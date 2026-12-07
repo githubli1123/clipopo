@@ -9,7 +9,7 @@ function createMainWindow(): BrowserWindow {
     width: 1024,
     height: 720,
     show: false,
-    webPreferences: createSecureWebPreferences(join(__dirname, '../preload/index.mjs')),
+    webPreferences: createSecureWebPreferences(join(__dirname, '../preload/index.cjs')),
   });
 
   win.once('ready-to-show', () => {

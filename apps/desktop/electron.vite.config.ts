@@ -5,8 +5,12 @@ export default defineConfig({
   main: {},
   preload: {
     build: {
-      externalizeDeps: {
-        exclude: ['@clipopo/shared', 'zod'],
+      externalizeDeps: false,
+      rolldownOptions: {
+        output: {
+          format: 'cjs',
+          entryFileNames: '[name].cjs',
+        },
       },
     },
   },
