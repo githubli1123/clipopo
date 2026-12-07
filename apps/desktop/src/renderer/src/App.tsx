@@ -1,22 +1,25 @@
-import type { SystemHealth } from '@clipopo/shared';
+import type { IpcResult, SystemHealth } from '@clipopo/shared';
 import { useState, type JSX } from 'react';
+import { useGlobalErrorReporter } from './hooks/useGlobalErrorReporter.js';
 
 export function App(): JSX.Element {
-  const [health, setHealth] = useState<SystemHealth | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  useGlobalErrorReporter();
+
+  const [healthResult, setHealthResult] = useState<IpcResult<SystemHealth> | null>(null);
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
 
   async function handleCheckHealth(): Promise<void> {
-    setErrorMessage(null);
+    setBridgeError(null);
     if (!window.clipopoBridge) {
-      setErrorMessage('Preload bridge unavailable');
+      setBridgeError('Preload bridge unavailable');
       return;
     }
 
     try {
       const result = await window.clipopoBridge.getHealth();
-      setHealth(result);
+      setHealthResult(result);
     } catch (error: unknown) {
-      setErrorMessage(error instanceof Error ? error.message : 'Unknown IPC error');
+      setBridgeError(error instanceof Error ? error.message : 'Unknown IPC error');
     }
   }
 
@@ -32,8 +35,8 @@ export function App(): JSX.Element {
       >
         Ping Core via Typed IPC
       </button>
-      {health && <pre>{JSON.stringify(health, null, 2)}</pre>}
-      {errorMessage && <p role="alert">{errorMessage}</p>}
+      {healthResult && <pre>{JSON.stringify(healthResult, null, 2)}</pre>}
+      {bridgeError && <p role="alert">{bridgeError}</p>}
     </main>
   );
 }

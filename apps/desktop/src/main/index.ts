@@ -1,10 +1,12 @@
 import { join } from 'node:path';
+import type { LoggerPort } from '@clipopo/core';
 import { app, BrowserWindow } from 'electron';
 import { loadDesktopEnv } from './env.js';
 import { registerIpcHandlers } from './ipc.js';
+import { createFileLogger } from './logger.js';
 import { createSecureWebPreferences } from './security.js';
 
-function createMainWindow(): BrowserWindow {
+function createMainWindow(logger: LoggerPort): BrowserWindow {
   const win = new BrowserWindow({
     width: 1024,
     height: 720,
@@ -14,6 +16,17 @@ function createMainWindow(): BrowserWindow {
 
   win.once('ready-to-show', () => {
     win.show();
+  });
+
+  win.webContents.on('render-process-gone', (_event, details) => {
+    logger.fatal('renderer process gone', {
+      reason: details.reason,
+      exitCode: details.exitCode,
+    });
+  });
+
+  win.on('unresponsive', () => {
+    logger.warn('main window became unresponsive');
   });
 
   const env = loadDesktopEnv();
@@ -26,13 +39,30 @@ function createMainWindow(): BrowserWindow {
   return win;
 }
 
+function registerProcessCrashHandlers(logger: LoggerPort): void {
+  process.on('uncaughtException', (error) => {
+    logger.fatal('uncaughtException in main process', { error });
+  });
+
+  process.on('unhandledRejection', (reason) => {
+    logger.fatal('unhandledRejection in main process', { reason });
+  });
+}
+
 void app.whenReady().then(() => {
-  registerIpcHandlers();
-  createMainWindow();
+  const logger = createFileLogger({
+    logDir: join(app.getPath('userData'), 'logs'),
+    scope: 'desktop-main',
+    enableConsole: !app.isPackaged,
+  });
+
+  registerProcessCrashHandlers(logger);
+  registerIpcHandlers(logger);
+  createMainWindow(logger);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow();
+      createMainWindow(logger);
     }
   });
 });

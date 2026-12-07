@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { createAppError, err, ok, parseSystemHealth, resolveEffectiveSyncPolicy } from './index.js';
+import {
+  createAppError,
+  err,
+  httpStatusForErrorCode,
+  ok,
+  parseAckResult,
+  parseSystemHealth,
+  parseSystemHealthResult,
+  resolveEffectiveSyncPolicy,
+  toPublicAppError,
+} from './index.js';
 
 describe('@clipopo/shared', () => {
   it('resolves inherited sync policy against type defaults', () => {
@@ -9,16 +19,33 @@ describe('@clipopo/shared', () => {
     expect(resolveEffectiveSyncPolicy('local_only', 'cloud_sync')).toBe('local_only');
   });
 
-  it('constructs ok and err Result values', () => {
+  it('constructs ok, err, and strips cause in public error conversion', () => {
     expect(ok(42)).toEqual({ ok: true, value: 42 });
-    const failure = err(createAppError('NOT_FOUND', 'missing'));
+    const failure = err(
+      createAppError('NOT_FOUND', 'missing', {
+        retryable: false,
+        cause: new Error('secret sql path'),
+      }),
+    );
     expect(failure.ok).toBe(false);
     if (!failure.ok) {
       expect(failure.error.code).toBe('NOT_FOUND');
+      expect(toPublicAppError(failure.error)).toEqual({
+        code: 'NOT_FOUND',
+        message: 'missing',
+        retryable: false,
+      });
     }
+    expect(toPublicAppError(new Error('unexpected'))).toEqual({
+      code: 'INTERNAL_ERROR',
+      message: 'Internal error',
+      retryable: false,
+    });
+    expect(httpStatusForErrorCode('CONFLICT')).toBe(409);
+    expect(httpStatusForErrorCode('RATE_LIMITED')).toBe(429);
   });
 
-  it('validates SystemHealth payloads at runtime with Zod', () => {
+  it('validates SystemHealth payloads and Result envelopes at runtime with Zod', () => {
     const valid = parseSystemHealth({
       status: 'ok',
       platform: 'desktop',
@@ -26,6 +53,20 @@ describe('@clipopo/shared', () => {
       coreVersion: '0.0.0-day0',
     });
     expect(valid.platform).toBe('desktop');
+
+    const okEnvelope = parseSystemHealthResult({
+      ok: true,
+      traceId: 'trace-123',
+      value: valid,
+    });
+    expect(okEnvelope.ok).toBe(true);
+
+    const errEnvelope = parseAckResult({
+      ok: false,
+      traceId: 'trace-456',
+      error: { code: 'INVALID_INPUT', message: 'bad payload', retryable: false },
+    });
+    expect(errEnvelope.ok).toBe(false);
 
     expect(() =>
       parseSystemHealth({
