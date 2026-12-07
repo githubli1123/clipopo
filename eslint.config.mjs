@@ -122,7 +122,7 @@ export default tseslint.config(
             },
             {
               from: { element: { type: 'desktop-renderer' } },
-              allow: { to: { element: { types: ['desktop-renderer', 'core', 'shared'] } } },
+              allow: { to: { element: { types: ['desktop-renderer', 'shared'] } } },
             },
             {
               from: { element: { type: 'server' } },
@@ -209,6 +209,11 @@ export default tseslint.config(
           paths: [
             { name: 'electron', message: 'Renderer cannot import electron directly.' },
             {
+              name: '@clipopo/core',
+              message:
+                'Renderer cannot import @clipopo/core directly; use preload IPC and @clipopo/shared.',
+            },
+            {
               name: 'react',
               importNames: ['useEffect'],
               message:
@@ -229,6 +234,11 @@ export default tseslint.config(
         {
           paths: [
             { name: 'electron', message: 'Renderer cannot import electron directly.' },
+            {
+              name: '@clipopo/core',
+              message:
+                'Renderer cannot import @clipopo/core directly; use preload IPC and @clipopo/shared.',
+            },
             ...NODE_BUILTIN_PATHS,
           ],
           patterns: NODE_BUILTIN_PATTERNS,

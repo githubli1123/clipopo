@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createAppError, err, ok, resolveEffectiveSyncPolicy } from './index.js';
+import { createAppError, err, ok, parseSystemHealth, resolveEffectiveSyncPolicy } from './index.js';
 
 describe('@clipopo/shared', () => {
   it('resolves inherited sync policy against type defaults', () => {
@@ -16,5 +16,24 @@ describe('@clipopo/shared', () => {
     if (!failure.ok) {
       expect(failure.error.code).toBe('NOT_FOUND');
     }
+  });
+
+  it('validates SystemHealth payloads at runtime with Zod', () => {
+    const valid = parseSystemHealth({
+      status: 'ok',
+      platform: 'desktop',
+      timestamp: '2026-12-07T00:00:00.000Z',
+      coreVersion: '0.0.0-day0',
+    });
+    expect(valid.platform).toBe('desktop');
+
+    expect(() =>
+      parseSystemHealth({
+        status: 'fail',
+        platform: 'desktop',
+        timestamp: '',
+        coreVersion: '0.0.0',
+      }),
+    ).toThrow();
   });
 });

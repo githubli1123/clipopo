@@ -4,7 +4,7 @@
 
 - `packages/shared`: Pure contracts, error codes, constants. Zero internal or runtime platform dependencies.
 - `packages/core`: Pure TypeScript domain logic & port interfaces. Depends ONLY on `@clipopo/shared`. No React, Electron, Node (`node:*`), or DOM APIs.
-- `apps/desktop`: Electron (`main` / `preload` / `renderer` Vite+React). `renderer` cannot import `electron`, `node:*`, or `main`.
+- `apps/desktop`: Electron (`main` / `preload` / `renderer` Vite+React). `renderer` cannot import `@clipopo/core`, `electron`, `node:*`, or `main`.
 - `apps/server`: TypeScript backend placeholder.
 
 ## Single Verification Gate

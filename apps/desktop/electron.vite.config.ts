@@ -6,7 +6,7 @@ export default defineConfig({
   preload: {
     build: {
       externalizeDeps: {
-        exclude: ['@clipopo/shared'],
+        exclude: ['@clipopo/shared', 'zod'],
       },
     },
   },
