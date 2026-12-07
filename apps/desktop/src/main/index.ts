@@ -31,9 +31,15 @@ function createMainWindow(logger: LoggerPort): BrowserWindow {
 
   const env = loadDesktopEnv();
   if (!app.isPackaged && env.rendererDevUrl) {
-    void win.loadURL(env.rendererDevUrl);
+    const devUrl = env.rendererDevUrl;
+    void win.loadURL(devUrl).catch((error: unknown) => {
+      logger.error('failed to load renderer dev URL', { url: devUrl, error });
+    });
   } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'));
+    const htmlPath = join(__dirname, '../renderer/index.html');
+    void win.loadFile(htmlPath).catch((error: unknown) => {
+      logger.error('failed to load renderer HTML file', { path: htmlPath, error });
+    });
   }
 
   return win;
@@ -49,23 +55,29 @@ function registerProcessCrashHandlers(logger: LoggerPort): void {
   });
 }
 
-void app.whenReady().then(() => {
-  const logger = createFileLogger({
-    logDir: join(app.getPath('userData'), 'logs'),
-    scope: 'desktop-main',
-    enableConsole: !app.isPackaged,
-  });
-
-  registerProcessCrashHandlers(logger);
-  registerIpcHandlers(logger);
-  createMainWindow(logger);
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow(logger);
-    }
-  });
+const logger = createFileLogger({
+  logDir: join(app.getPath('userData'), 'logs'),
+  scope: 'desktop-main',
+  enableConsole: !app.isPackaged,
 });
+
+registerProcessCrashHandlers(logger);
+
+void app
+  .whenReady()
+  .then(() => {
+    registerIpcHandlers(logger);
+    createMainWindow(logger);
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createMainWindow(logger);
+      }
+    });
+  })
+  .catch((error: unknown) => {
+    logger.fatal('failed to initialize desktop app', { error });
+  });
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

@@ -19,6 +19,8 @@ const TRACEABLE_REDACTED_KEYS = new Set([
   'sessionid',
 ]);
 
+const STACK_KEYS = new Set(['stack', 'componentstack']);
+
 const MAX_DEPTH = 8;
 
 function normalizeKey(key: string): string {
@@ -45,6 +47,7 @@ function redactTraceableValue(value: unknown): string {
 function sanitizeValue(
   input: unknown,
   maxStringLength: number,
+  maxStackLength: number,
   seen: WeakSet<object>,
   depth: number,
 ): unknown {
@@ -80,16 +83,18 @@ function sanitizeValue(
       message: truncateString(input.message, maxStringLength),
     };
     if (input.stack) {
-      base['stack'] = truncateString(input.stack, maxStringLength);
+      base['stack'] = truncateString(input.stack, maxStackLength);
     }
     if ('cause' in input && input.cause !== undefined) {
-      base['cause'] = sanitizeValue(input.cause, maxStringLength, seen, depth + 1);
+      base['cause'] = sanitizeValue(input.cause, maxStringLength, maxStackLength, seen, depth + 1);
     }
     return base;
   }
 
   if (Array.isArray(input)) {
-    return input.map((item) => sanitizeValue(item, maxStringLength, seen, depth + 1));
+    return input.map((item) =>
+      sanitizeValue(item, maxStringLength, maxStackLength, seen, depth + 1),
+    );
   }
 
   const out: Record<string, unknown> = {};
@@ -99,13 +104,19 @@ function sanitizeValue(
       out[key] = '[REDACTED]';
     } else if (TRACEABLE_REDACTED_KEYS.has(normalized)) {
       out[key] = redactTraceableValue(val);
+    } else if (STACK_KEYS.has(normalized) && typeof val === 'string') {
+      out[key] = truncateString(val, maxStackLength);
     } else {
-      out[key] = sanitizeValue(val, maxStringLength, seen, depth + 1);
+      out[key] = sanitizeValue(val, maxStringLength, maxStackLength, seen, depth + 1);
     }
   }
   return out;
 }
 
-export function sanitizeLogFields(input: unknown, maxStringLength = 500): unknown {
-  return sanitizeValue(input, maxStringLength, new WeakSet<object>(), 0);
+export function sanitizeLogFields(
+  input: unknown,
+  maxStringLength = 500,
+  maxStackLength = 4000,
+): unknown {
+  return sanitizeValue(input, maxStringLength, maxStackLength, new WeakSet<object>(), 0);
 }

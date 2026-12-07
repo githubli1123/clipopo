@@ -69,11 +69,20 @@ describe('@clipopo/server', () => {
   });
 
   it('returns unified envelope with echoed x-trace-id on /health and 404', () => {
-    const okRes = invokeHandler('GET', '/health', { 'x-trace-id': 'trace-xyz' });
+    const okRes = invokeHandler('GET', '/health', { 'x-trace-id': 'trace_01.ab-CD' });
     expect(okRes.statusCode).toBe(200);
-    expect(okRes.headers['x-trace-id']).toBe('trace-xyz');
+    expect(okRes.headers['x-trace-id']).toBe('trace_01.ab-CD');
     expect(okRes.body['ok']).toBe(true);
-    expect(okRes.body['traceId']).toBe('trace-xyz');
+    expect(okRes.body['traceId']).toBe('trace_01.ab-CD');
+
+    const invalidTraceRes = invokeHandler('GET', '/health', {
+      'x-trace-id': 'bad trace/id\r\n',
+    });
+    expect(invalidTraceRes.statusCode).toBe(200);
+    expect(invalidTraceRes.headers['x-trace-id']).not.toBe('bad trace/id\r\n');
+    expect(invalidTraceRes.headers['x-trace-id']).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
 
     const errRes = invokeHandler('GET', '/missing');
     expect(errRes.statusCode).toBe(404);

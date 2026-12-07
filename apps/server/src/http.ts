@@ -10,12 +10,14 @@ import {
 } from '@clipopo/shared';
 import { getServerHealth } from './health.js';
 
+const TRACE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
 function resolveTraceId(req: IncomingMessage): string {
   const header = req.headers['x-trace-id'];
   const raw = Array.isArray(header) ? header[0] : header;
   if (typeof raw === 'string') {
     const trimmed = raw.trim();
-    if (trimmed.length > 0 && trimmed.length <= 128) {
+    if (TRACE_ID_PATTERN.test(trimmed)) {
       return trimmed;
     }
   }

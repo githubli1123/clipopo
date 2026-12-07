@@ -46,4 +46,29 @@ describe('sanitizeLogFields', () => {
     expect(sanitized['self']).toBe('[Circular]');
     expect((sanitized['err'] as Record<string, unknown>)['message']).toBe('boom');
   });
+
+  it('preserves Error.stack and stack fields up to 4000 chars before truncating', () => {
+    const mediumStack = 'frame\n'.repeat(250); // 1500 chars
+    const hugeStack = 'frame\n'.repeat(800); // 4800 chars
+    const errWithMediumStack = new Error('medium');
+    errWithMediumStack.stack = mediumStack;
+    const errWithHugeStack = new Error('huge');
+    errWithHugeStack.stack = hugeStack;
+
+    const sanitized = sanitizeLogFields({
+      mediumErr: errWithMediumStack,
+      hugeErr: errWithHugeStack,
+      stack: mediumStack,
+      componentStack: hugeStack,
+      normalText: 'z'.repeat(1500),
+    }) as Record<string, unknown>;
+
+    expect((sanitized['mediumErr'] as Record<string, unknown>)['stack']).toBe(mediumStack);
+    expect(String((sanitized['hugeErr'] as Record<string, unknown>)['stack'])).toContain(
+      '...[truncated,len=4800]',
+    );
+    expect(sanitized['stack']).toBe(mediumStack);
+    expect(String(sanitized['componentStack'])).toContain('...[truncated,len=4800]');
+    expect(String(sanitized['normalText'])).toContain('...[truncated,len=1500]');
+  });
 });

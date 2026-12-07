@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type JSX, type ReactNode } from 'react';
+import { reportClientErrorSafely } from './reportClientError.js';
 
 interface ErrorBoundaryProps {
   readonly children: ReactNode;
@@ -23,14 +24,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   public override componentDidCatch(error: Error, info: ErrorInfo): void {
-    if (window.clipopoBridge) {
-      void window.clipopoBridge.reportClientError({
-        source: 'error-boundary',
-        message: error.message || 'Unexpected UI error',
-        stack: error.stack,
-        componentStack: info.componentStack ?? undefined,
-      });
-    }
+    reportClientErrorSafely({
+      source: 'error-boundary',
+      message: error.message || 'Unexpected UI error',
+      stack: error.stack,
+      componentStack: info.componentStack ?? undefined,
+    });
   }
 
   public override render(): ReactNode | JSX.Element {

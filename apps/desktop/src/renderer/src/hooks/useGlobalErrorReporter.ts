@@ -1,13 +1,11 @@
 import { useEffect } from 'react';
+import { reportClientErrorSafely } from '../reportClientError.js';
 
 export function useGlobalErrorReporter(): void {
   useEffect(() => {
     function handleWindowError(event: ErrorEvent): void {
-      if (!window.clipopoBridge) {
-        return;
-      }
       const errStack = event.error instanceof Error ? event.error.stack : undefined;
-      void window.clipopoBridge.reportClientError({
+      reportClientErrorSafely({
         source: 'window-error',
         message: event.message || 'Unhandled window error',
         stack: errStack,
@@ -15,13 +13,10 @@ export function useGlobalErrorReporter(): void {
     }
 
     function handleUnhandledRejection(event: PromiseRejectionEvent): void {
-      if (!window.clipopoBridge) {
-        return;
-      }
       const reason: unknown = event.reason;
       const message = reason instanceof Error ? reason.message : String(reason);
       const stack = reason instanceof Error ? reason.stack : undefined;
-      void window.clipopoBridge.reportClientError({
+      reportClientErrorSafely({
         source: 'unhandled-rejection',
         message: message || 'Unhandled promise rejection',
         stack,
