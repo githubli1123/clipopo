@@ -2,17 +2,9 @@ import {
   IPC_CHANNELS,
   parseAckResult,
   parseSystemHealthResult,
-  type Ack,
-  type ClientErrorReport,
-  type IpcResult,
-  type SystemHealth,
+  type ClipopoDesktopBridge,
 } from '@clipopo/shared';
 import { contextBridge, ipcRenderer } from 'electron';
-
-export interface ClipopoDesktopBridge {
-  getHealth(): Promise<IpcResult<SystemHealth>>;
-  reportClientError(report: ClientErrorReport): Promise<IpcResult<Ack>>;
-}
 
 const bridge: ClipopoDesktopBridge = {
   getHealth: async () =>

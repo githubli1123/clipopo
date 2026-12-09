@@ -1,9 +1,9 @@
 import { buildSystemHealth, type ClockPort, type LoggerPort } from '@clipopo/core';
 import {
   ClientErrorReportSchema,
+  EmptyIpcInputSchema,
   IPC_CHANNELS,
   type Ack,
-  type SystemHealth,
 } from '@clipopo/shared';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 
@@ -13,9 +13,10 @@ const systemClock: ClockPort = {
 };
 
 export function registerIpcHandlers(logger: LoggerPort): void {
-  registerSafeIpcHandler<undefined, SystemHealth>({
+  registerSafeIpcHandler({
     channel: IPC_CHANNELS.SYSTEM_HEALTH,
     logger,
+    inputSchema: EmptyIpcInputSchema,
     handler: () => buildSystemHealth('desktop', systemClock),
   });
 

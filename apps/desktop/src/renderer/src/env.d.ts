@@ -1,11 +1,6 @@
 /// <reference types="vite/client" />
 
-import type { Ack, ClientErrorReport, IpcResult, SystemHealth } from '@clipopo/shared';
-
-export interface ClipopoDesktopBridge {
-  getHealth(): Promise<IpcResult<SystemHealth>>;
-  reportClientError(report: ClientErrorReport): Promise<IpcResult<Ack>>;
-}
+import type { ClipopoDesktopBridge } from '@clipopo/shared';
 
 declare global {
   interface Window {

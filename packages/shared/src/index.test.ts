@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createAppError,
+  EmptyIpcInputSchema,
   err,
   httpStatusForErrorCode,
   ok,
@@ -76,5 +77,8 @@ describe('@clipopo/shared', () => {
         coreVersion: '0.0.0',
       }),
     ).toThrow();
+
+    expect(EmptyIpcInputSchema.safeParse(undefined).success).toBe(true);
+    expect(EmptyIpcInputSchema.safeParse({ extra: 1 }).success).toBe(false);
   });
 });

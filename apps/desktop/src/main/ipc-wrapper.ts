@@ -10,16 +10,22 @@ import {
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import type { z } from 'zod';
 
+export interface SafeIpcContext<TInput> {
+  readonly traceId: string;
+  readonly event: IpcMainInvokeEvent;
+  readonly input: TInput;
+  readonly logger: LoggerPort;
+}
+
+export type SafeIpcHandler<TInput, TOutput> = (
+  context: SafeIpcContext<TInput>,
+) => Promise<TOutput> | TOutput;
+
 export interface SafeIpcHandlerOptions<TInput, TOutput> {
   readonly channel: IpcChannel;
   readonly logger: LoggerPort;
-  readonly inputSchema?: z.ZodType<TInput>;
-  readonly handler: (context: {
-    readonly traceId: string;
-    readonly event: IpcMainInvokeEvent;
-    readonly input: TInput;
-    readonly logger: LoggerPort;
-  }) => Promise<TOutput> | TOutput;
+  readonly inputSchema: z.ZodType<TInput>;
+  readonly handler: SafeIpcHandler<TInput, TOutput>;
 }
 
 export function registerSafeIpcHandler<TInput, TOutput>(
@@ -33,26 +39,20 @@ export function registerSafeIpcHandler<TInput, TOutput>(
     const reqLogger = logger.child({ traceId, channel });
 
     try {
-      let parsedInput: TInput;
-      if (inputSchema) {
-        const parsed = inputSchema.safeParse(rawInput);
-        if (!parsed.success) {
-          const invalid = createAppError('INVALID_INPUT', 'Invalid IPC payload', {
-            retryable: false,
-            cause: parsed.error.issues,
-          });
-          reqLogger.warn('ipc validation failed', {
-            durationMs: Date.now() - startedAt,
-            issues: parsed.error.issues,
-          });
-          return { ok: false, traceId, error: toPublicAppError(invalid) };
-        }
-        parsedInput = parsed.data;
-      } else {
-        parsedInput = undefined as TInput;
+      const parsed = inputSchema.safeParse(rawInput);
+      if (!parsed.success) {
+        const invalid = createAppError('INVALID_INPUT', 'Invalid IPC payload', {
+          retryable: false,
+          cause: parsed.error.issues,
+        });
+        reqLogger.warn('ipc validation failed', {
+          durationMs: Date.now() - startedAt,
+          issues: parsed.error.issues,
+        });
+        return { ok: false, traceId, error: toPublicAppError(invalid) };
       }
 
-      const value = await handler({ traceId, event, input: parsedInput, logger: reqLogger });
+      const value = await handler({ traceId, event, input: parsed.data, logger: reqLogger });
       reqLogger.info('ipc completed', { durationMs: Date.now() - startedAt });
       return { ok: true, traceId, value };
     } catch (error: unknown) {

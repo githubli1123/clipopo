@@ -8,6 +8,8 @@ export const IPC_CHANNELS = {
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
 
+export const EmptyIpcInputSchema = z.undefined();
+
 export const SystemHealthSchema = z.object({
   status: z.literal('ok'),
   platform: z.enum(['desktop', 'server']),
@@ -46,4 +48,9 @@ export const AckResultSchema = createIpcResultSchema(AckSchema);
 
 export function parseAckResult(input: unknown): IpcResult<Ack> {
   return AckResultSchema.parse(input);
+}
+
+export interface ClipopoDesktopBridge {
+  getHealth(): Promise<IpcResult<SystemHealth>>;
+  reportClientError(report: ClientErrorReport): Promise<IpcResult<Ack>>;
 }
