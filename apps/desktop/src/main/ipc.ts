@@ -4,7 +4,7 @@ import {
   EmptyIpcInputSchema,
   IPC_CHANNELS,
   type Ack,
-} from '@clipopo/shared';
+} from '../shared/ipc.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 
 const systemClock: ClockPort = {

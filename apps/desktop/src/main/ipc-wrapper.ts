@@ -1,14 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { LoggerPort } from '@clipopo/core';
-import {
-  createAppError,
-  isAppError,
-  toPublicAppError,
-  type IpcChannel,
-  type IpcResult,
-} from '@clipopo/shared';
+import { createAppError, isAppError, toPublicAppError, type ResultEnvelope } from '@clipopo/shared';
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import type { z } from 'zod';
+import type { IpcChannel } from '../shared/ipc.js';
 
 export interface SafeIpcContext<TInput> {
   readonly traceId: string;
@@ -33,7 +28,7 @@ export function registerSafeIpcHandler<TInput, TOutput>(
 ): void {
   const { channel, logger, inputSchema, handler } = options;
 
-  ipcMain.handle(channel, async (event, rawInput: unknown): Promise<IpcResult<TOutput>> => {
+  ipcMain.handle(channel, async (event, rawInput: unknown): Promise<ResultEnvelope<TOutput>> => {
     const traceId = randomUUID();
     const startedAt = Date.now();
     const reqLogger = logger.child({ traceId, channel });

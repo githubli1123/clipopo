@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import type { ClipopoDesktopBridge } from '@clipopo/shared';
+import type { ClipopoDesktopBridge } from '../../shared/ipc.js';
 
 declare global {
   interface Window {

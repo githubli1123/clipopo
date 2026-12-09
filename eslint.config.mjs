@@ -53,17 +53,28 @@ export default tseslint.config(
         createTypeScriptImportResolver({
           alwaysTryTypes: true,
           noWarnOnMultipleProjects: true,
-          project: ['tsconfig.base.json', 'packages/*/tsconfig.json', 'apps/*/tsconfig.json'],
+          project: [
+            'tsconfig.base.json',
+            'packages/*/tsconfig.json',
+            'apps/*/tsconfig.json',
+            'apps/desktop/tsconfig.shared.json',
+          ],
         }),
       ],
       'boundaries/root-path': import.meta.dirname,
       'boundaries/elements': [
         { type: 'shared', pattern: 'packages/shared/src/**' },
         { type: 'core', pattern: 'packages/core/src/**' },
-        { type: 'desktop-main', pattern: 'apps/desktop/src/main/**' },
-        { type: 'desktop-preload', pattern: 'apps/desktop/src/preload/**' },
-        { type: 'desktop-renderer', pattern: 'apps/desktop/src/renderer/**' },
-        { type: 'server', pattern: 'apps/server/src/**' },
+        { type: 'desktop-shared', pattern: 'apps/desktop/src/shared/**', stopMatching: true },
+        { type: 'desktop-main', pattern: 'apps/desktop/src/main/**', stopMatching: true },
+        { type: 'desktop-preload', pattern: 'apps/desktop/src/preload/**', stopMatching: true },
+        { type: 'desktop-renderer', pattern: 'apps/desktop/src/renderer/**', stopMatching: true },
+        {
+          type: 'app',
+          partialMatch: false,
+          pattern: 'apps/(*)/src/**',
+          capture: ['appName'],
+        },
       ],
     },
     rules: {
@@ -113,20 +124,37 @@ export default tseslint.config(
               allow: { to: { element: { types: ['core', 'shared'] } } },
             },
             {
+              from: { element: { type: 'desktop-shared' } },
+              allow: { to: { element: { types: ['desktop-shared', 'shared'] } } },
+            },
+            {
               from: { element: { type: 'desktop-main' } },
-              allow: { to: { element: { types: ['desktop-main', 'core', 'shared'] } } },
+              allow: {
+                to: { element: { types: ['desktop-main', 'desktop-shared', 'core', 'shared'] } },
+              },
             },
             {
               from: { element: { type: 'desktop-preload' } },
-              allow: { to: { element: { types: ['desktop-preload', 'shared'] } } },
+              allow: {
+                to: { element: { types: ['desktop-preload', 'desktop-shared', 'shared'] } },
+              },
             },
             {
               from: { element: { type: 'desktop-renderer' } },
-              allow: { to: { element: { types: ['desktop-renderer', 'shared'] } } },
+              allow: {
+                to: { element: { types: ['desktop-renderer', 'desktop-shared', 'shared'] } },
+              },
             },
             {
-              from: { element: { type: 'server' } },
-              allow: { to: { element: { types: ['server', 'core', 'shared'] } } },
+              from: { element: { type: 'app' } },
+              allow: {
+                to: {
+                  element: [
+                    { type: 'app', captured: { appName: '{{ from.element.captured.appName }}' } },
+                    { types: ['core', 'shared'] },
+                  ],
+                },
+              },
             },
           ],
         },
@@ -175,6 +203,27 @@ export default tseslint.config(
               message: 'packages/core cannot depend on app layers.',
             },
           ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['apps/desktop/src/shared/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'react', message: 'apps/desktop/src/shared must remain UI-agnostic.' },
+            { name: 'react-dom', message: 'apps/desktop/src/shared must remain UI-agnostic.' },
+            { name: 'electron', message: 'apps/desktop/src/shared cannot import electron.' },
+            {
+              name: '@clipopo/core',
+              message: 'apps/desktop/src/shared cannot depend on @clipopo/core.',
+            },
+            ...NODE_BUILTIN_PATHS,
+          ],
+          patterns: NODE_BUILTIN_PATTERNS,
         },
       ],
     },

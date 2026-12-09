@@ -28,7 +28,7 @@ export interface AppError extends PublicAppError {
 export type Result<T, E = AppError> =
   { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
 
-export type IpcResult<T> =
+export type ResultEnvelope<T> =
   | { readonly ok: true; readonly traceId: string; readonly value: T }
   | { readonly ok: false; readonly traceId: string; readonly error: PublicAppError };
 
@@ -93,7 +93,7 @@ export function httpStatusForErrorCode(code: AppErrorCode): number {
   }
 }
 
-export function createIpcResultSchema<T extends z.ZodType>(valueSchema: T) {
+export function createResultEnvelopeSchema<T extends z.ZodType>(valueSchema: T) {
   return z.discriminatedUnion('ok', [
     z.object({
       ok: z.literal(true),

@@ -1,13 +1,8 @@
 import type { LoggerPort } from '@clipopo/core';
-import {
-  ClientErrorReportSchema,
-  createAppError,
-  EmptyIpcInputSchema,
-  IPC_CHANNELS,
-  type IpcResult,
-} from '@clipopo/shared';
+import { createAppError, type ResultEnvelope } from '@clipopo/shared';
 import type { IpcMainInvokeEvent } from 'electron';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ClientErrorReportSchema, EmptyIpcInputSchema, IPC_CHANNELS } from '../shared/ipc.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 
 type IpcListener = (event: IpcMainInvokeEvent, rawInput: unknown) => Promise<unknown>;
@@ -65,7 +60,7 @@ describe('registerSafeIpcHandler', () => {
     });
 
     const listener = getRegisteredListener(IPC_CHANNELS.SYSTEM_HEALTH);
-    const result = (await listener(FAKE_EVENT, undefined)) as IpcResult<{
+    const result = (await listener(FAKE_EVENT, undefined)) as ResultEnvelope<{
       received: undefined;
       ok: boolean;
     }>;
@@ -90,7 +85,7 @@ describe('registerSafeIpcHandler', () => {
     });
 
     const listener = getRegisteredListener(IPC_CHANNELS.SYSTEM_HEALTH);
-    const result = (await listener(FAKE_EVENT, { unexpected: true })) as IpcResult<unknown>;
+    const result = (await listener(FAKE_EVENT, { unexpected: true })) as ResultEnvelope<unknown>;
 
     expect(handlerSpy).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
@@ -119,7 +114,7 @@ describe('registerSafeIpcHandler', () => {
     const result = (await listener(FAKE_EVENT, {
       source: 'window-error',
       message: 'boom',
-    })) as IpcResult<{ accepted: true }>;
+    })) as ResultEnvelope<{ accepted: true }>;
 
     expect(receivedMessages).toEqual(['boom']);
     expect(result.ok).toBe(true);
@@ -147,7 +142,7 @@ describe('registerSafeIpcHandler', () => {
     });
 
     const listener = getRegisteredListener(IPC_CHANNELS.SYSTEM_HEALTH);
-    const result = (await listener(FAKE_EVENT, undefined)) as IpcResult<unknown>;
+    const result = (await listener(FAKE_EVENT, undefined)) as ResultEnvelope<unknown>;
 
     expect(warn).toHaveBeenCalledTimes(1);
     expect(result.ok).toBe(false);

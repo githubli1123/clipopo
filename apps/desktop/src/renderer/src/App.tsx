@@ -1,11 +1,11 @@
-import type { IpcResult, SystemHealth } from '@clipopo/shared';
+import type { ResultEnvelope, SystemHealth } from '@clipopo/shared';
 import { useState, type JSX } from 'react';
 import { useGlobalErrorReporter } from './hooks/useGlobalErrorReporter.js';
 
 export function App(): JSX.Element {
   useGlobalErrorReporter();
 
-  const [healthResult, setHealthResult] = useState<IpcResult<SystemHealth> | null>(null);
+  const [healthResult, setHealthResult] = useState<ResultEnvelope<SystemHealth> | null>(null);
   const [bridgeError, setBridgeError] = useState<string | null>(null);
 
   async function handleCheckHealth(): Promise<void> {

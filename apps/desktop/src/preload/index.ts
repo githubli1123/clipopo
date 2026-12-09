@@ -1,16 +1,12 @@
-import {
-  IPC_CHANNELS,
-  parseAckResult,
-  parseSystemHealthResult,
-  type ClipopoDesktopBridge,
-} from '@clipopo/shared';
+import { parseSystemHealthEnvelope } from '@clipopo/shared';
 import { contextBridge, ipcRenderer } from 'electron';
+import { IPC_CHANNELS, parseAckEnvelope, type ClipopoDesktopBridge } from '../shared/ipc.js';
 
 const bridge: ClipopoDesktopBridge = {
   getHealth: async () =>
-    parseSystemHealthResult(await ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_HEALTH)),
+    parseSystemHealthEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_HEALTH)),
   reportClientError: async (report) =>
-    parseAckResult(await ipcRenderer.invoke(IPC_CHANNELS.LOG_CLIENT_ERROR, report)),
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.LOG_CLIENT_ERROR, report)),
 };
 
 contextBridge.exposeInMainWorld('clipopoBridge', bridge);

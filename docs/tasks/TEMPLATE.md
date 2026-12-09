@@ -1,5 +1,8 @@
 # Task <NNN>: <Short Title>
 
+- **Task Type**: `Feature` | `Infra` | `Placeholder Replacement`
+  > Note: If `Placeholder Replacement`, replace the target placeholder module cleanly as a whole instead of patching around its `PLACEHOLDER` comments.
+
 ## Goal
 
 - <Clear, single-objective outcome>
@@ -20,7 +23,9 @@
 
 - Engineering rules: `AGENTS.md`
 - Shared contracts: `packages/shared/src/`
+- Desktop IPC contracts: `apps/desktop/src/shared/`
 - Flow diagrams: `docs/flows/`
+- Architecture decisions: `docs/adr/`
 
 ## Acceptance Criteria
 
@@ -32,7 +37,7 @@
 
 - Do **not** bypass `tsconfig`, ESLint boundary rules, or `pre-commit` hooks (`--no-verify` is forbidden).
 - Stop immediately and report in **Execution Report** if:
-  1. Implementing the task requires changing `packages/shared` contracts or `docs/flows/` outside scope;
+  1. Implementing the task requires changing `packages/shared` contracts, `docs/flows/`, or `docs/adr/` outside scope;
   2. Fixing the same test/lint/type failure fails twice.
 
 ## Execution Report (Filled by Assignee)

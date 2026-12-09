@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   createAppError,
-  EmptyIpcInputSchema,
+  createResultEnvelopeSchema,
   err,
   httpStatusForErrorCode,
   ok,
-  parseAckResult,
   parseSystemHealth,
-  parseSystemHealthResult,
+  parseSystemHealthEnvelope,
   resolveEffectiveSyncPolicy,
   toPublicAppError,
 } from './index.js';
@@ -46,7 +46,7 @@ describe('@clipopo/shared', () => {
     expect(httpStatusForErrorCode('RATE_LIMITED')).toBe(429);
   });
 
-  it('validates SystemHealth payloads and Result envelopes at runtime with Zod', () => {
+  it('validates SystemHealth payloads and ResultEnvelope at runtime with Zod', () => {
     const valid = parseSystemHealth({
       status: 'ok',
       platform: 'desktop',
@@ -55,14 +55,15 @@ describe('@clipopo/shared', () => {
     });
     expect(valid.platform).toBe('desktop');
 
-    const okEnvelope = parseSystemHealthResult({
+    const okEnvelope = parseSystemHealthEnvelope({
       ok: true,
       traceId: 'trace-123',
       value: valid,
     });
     expect(okEnvelope.ok).toBe(true);
 
-    const errEnvelope = parseAckResult({
+    const CustomEnvelopeSchema = createResultEnvelopeSchema(z.object({ count: z.number() }));
+    const errEnvelope = CustomEnvelopeSchema.parse({
       ok: false,
       traceId: 'trace-456',
       error: { code: 'INVALID_INPUT', message: 'bad payload', retryable: false },
@@ -77,8 +78,5 @@ describe('@clipopo/shared', () => {
         coreVersion: '0.0.0',
       }),
     ).toThrow();
-
-    expect(EmptyIpcInputSchema.safeParse(undefined).success).toBe(true);
-    expect(EmptyIpcInputSchema.safeParse({ extra: 1 }).success).toBe(false);
   });
 });

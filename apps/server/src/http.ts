@@ -1,3 +1,6 @@
+// PLACEHOLDER (Day 0): Native node:http health endpoint only.
+// REPLACE TRIGGER: Before adding the first real business route or auth middleware,
+// replace this module with a formal HTTP framework (e.g. Hono/Fastify). Do NOT add more if/else routes here.
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { LoggerPort } from '@clipopo/core';
@@ -6,7 +9,7 @@ import {
   httpStatusForErrorCode,
   isAppError,
   toPublicAppError,
-  type IpcResult,
+  type ResultEnvelope,
 } from '@clipopo/shared';
 import { getServerHealth } from './health.js';
 
@@ -28,7 +31,7 @@ function sendJson<T>(
   res: ServerResponse,
   statusCode: number,
   traceId: string,
-  payload: IpcResult<T>,
+  payload: ResultEnvelope<T>,
 ): void {
   res.writeHead(statusCode, {
     'content-type': 'application/json; charset=utf-8',

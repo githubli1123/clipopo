@@ -1,4 +1,4 @@
-import type { ClientErrorReport } from '@clipopo/shared';
+import type { ClientErrorReport } from '../../shared/ipc.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createClientErrorReporter } from './reportClientError.js';
 

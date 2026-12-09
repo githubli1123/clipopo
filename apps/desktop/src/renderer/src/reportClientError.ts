@@ -1,4 +1,4 @@
-import type { ClientErrorReport } from '@clipopo/shared';
+import type { ClientErrorReport } from '../../shared/ipc.js';
 
 export interface ClientErrorReporterOptions {
   readonly send: (report: ClientErrorReport) => Promise<unknown>;
