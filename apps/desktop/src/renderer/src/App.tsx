@@ -1,42 +1,163 @@
-import type { ResultEnvelope, SystemHealth } from '@clipopo/shared';
 import { useState, type JSX } from 'react';
+import { AuthSettingsModal } from './components/AuthSettingsModal.js';
+import { CaptureModal } from './components/CaptureModal.js';
+import { DocumentCanvas } from './components/DocumentCanvas.js';
+import { HeaderBar } from './components/HeaderBar.js';
+import { RightOutlinePanel } from './components/RightOutlinePanel.js';
+import { Sidebar } from './components/Sidebar.js';
+import { useClipopoApp } from './hooks/useClipopoApp.js';
 import { useGlobalErrorReporter } from './hooks/useGlobalErrorReporter.js';
 
 export function App(): JSX.Element {
   useGlobalErrorReporter();
 
-  const [healthResult, setHealthResult] = useState<ResultEnvelope<SystemHealth> | null>(null);
-  const [bridgeError, setBridgeError] = useState<string | null>(null);
+  const app = useClipopoApp();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [wideMode, setWideMode] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [authModalTab, setAuthModalTab] = useState<'auth' | 'mirror' | null>(null);
 
-  async function handleCheckHealth(): Promise<void> {
-    setBridgeError(null);
-    if (!window.clipopoBridge) {
-      setBridgeError('Preload bridge unavailable');
-      return;
-    }
+  function handleToggleTheme(): void {
+    const next = theme === 'light' ? 'dark' : 'light';
+    setTheme(next);
+    document.documentElement.dataset['theme'] = next;
+  }
 
-    try {
-      const result = await window.clipopoBridge.getHealth();
-      setHealthResult(result);
-    } catch (error: unknown) {
-      setBridgeError(error instanceof Error ? error.message : 'Unknown IPC error');
-    }
+  function handleSelectDoc(id: string): void {
+    app.setActiveId(id);
+    setEditMode(false);
+  }
+
+  function handleCopyText(text: string, label: string): void {
+    void navigator.clipboard
+      ?.writeText(text)
+      .then(() => app.showToast(`已复制${label}`))
+      .catch(() => app.showToast(`复制${label}失败`));
   }
 
   return (
-    <main style={{ fontFamily: 'system-ui, sans-serif', padding: '2rem', lineHeight: 1.6 }}>
-      <h1>clipopo Day 0 Shell</h1>
-      <p>Electron + React + TypeScript strict boundary scaffold is active.</p>
-      <button
-        type="button"
-        onClick={() => {
-          void handleCheckHealth();
-        }}
-      >
-        Ping Core via Typed IPC
-      </button>
-      {healthResult && <pre>{JSON.stringify(healthResult, null, 2)}</pre>}
-      {bridgeError && <p role="alert">{bridgeError}</p>}
-    </main>
+    <div className="app-shell">
+      {!sidebarCollapsed && (
+        <Sidebar
+          docs={app.docs}
+          activeDocId={app.activeDoc?.id ?? null}
+          filterKind={app.filterKind}
+          searchQuery={app.searchQuery}
+          authState={app.authState}
+          syncStatus={app.syncStatus}
+          settings={app.settings}
+          syncing={app.syncing}
+          onCollapse={() => setSidebarCollapsed(true)}
+          onSelectDoc={handleSelectDoc}
+          onFilterChange={app.setFilterKind}
+          onSearchChange={app.setSearchQuery}
+          onOpenCapture={() => setCaptureOpen(true)}
+          onOpenAuthModal={(tab) => setAuthModalTab(tab)}
+          onSyncNow={() => void app.syncNow()}
+        />
+      )}
+
+      <div className="main-col">
+        <HeaderBar
+          doc={app.activeDoc}
+          sidebarCollapsed={sidebarCollapsed}
+          inspectorOpen={inspectorOpen}
+          wideMode={wideMode}
+          editMode={editMode}
+          theme={theme}
+          onExpandSidebar={() => setSidebarCollapsed(false)}
+          onToggleInspector={() => setInspectorOpen((prev) => !prev)}
+          onToggleWideMode={() => setWideMode((prev) => !prev)}
+          onToggleEditMode={() => setEditMode((prev) => !prev)}
+          onToggleTheme={handleToggleTheme}
+          onToggleSyncPolicy={() => {
+            if (!app.activeDoc) return;
+            const next = app.activeDoc.syncPolicy === 'local_only' ? 'cloud_sync' : 'local_only';
+            void app.setDocSyncPolicy(app.activeDoc.id, next);
+          }}
+          onDeleteDoc={() => {
+            if (!app.activeDoc) return;
+            void app.deleteDoc(app.activeDoc.id);
+          }}
+          onCopyText={handleCopyText}
+        />
+
+        <div className="workspace-body">
+          {app.loading ? (
+            <div
+              style={{
+                flex: 1,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'var(--muted)',
+              }}
+            >
+              加载工作区...
+            </div>
+          ) : (
+            <DocumentCanvas
+              key={`${app.activeDoc?.id ?? 'empty'}-${editMode ? 'edit' : 'read'}`}
+              doc={app.activeDoc}
+              settings={app.settings}
+              wideMode={wideMode}
+              editMode={editMode}
+              onSaveEdit={(title, contentMd) => {
+                if (!app.activeDoc) return;
+                void app.updateDoc({ id: app.activeDoc.id, title, contentMd }).then((ok) => {
+                  if (ok) setEditMode(false);
+                });
+              }}
+              onCancelEdit={() => setEditMode(false)}
+              onUpdateTags={(tags) => {
+                if (!app.activeDoc) return;
+                void app.updateDoc({ id: app.activeDoc.id, tags });
+              }}
+              onOpenCapture={() => setCaptureOpen(true)}
+            />
+          )}
+
+          {inspectorOpen && (
+            <RightOutlinePanel doc={app.activeDoc} onClose={() => setInspectorOpen(false)} />
+          )}
+        </div>
+      </div>
+
+      {captureOpen && (
+        <CaptureModal
+          clipping={app.clipping}
+          onClose={() => setCaptureOpen(false)}
+          onClipUrl={app.clipUrl}
+          onCreateNote={app.createNote}
+        />
+      )}
+
+      {authModalTab && (
+        <AuthSettingsModal
+          initialTab={authModalTab}
+          authState={app.authState}
+          settings={app.settings}
+          onClose={() => setAuthModalTab(null)}
+          onRegister={app.register}
+          onLogin={app.login}
+          onLogout={app.logout}
+          onSyncNow={app.syncNow}
+          onSetDefaultPolicy={app.setDefaultSyncPolicy}
+          onSetMirrorConfig={app.setMirrorConfig}
+          onPickMirrorDir={app.pickMirrorDir}
+          onMirrorAll={app.mirrorAll}
+        />
+      )}
+
+      {app.toastMessage && (
+        <div className="toast-banner" onClick={app.dismissToast}>
+          <span className="status-dot" style={{ background: 'var(--accent)' }} />
+          <span>{app.toastMessage}</span>
+        </div>
+      )}
+    </div>
   );
 }
