@@ -1,0 +1,118 @@
+import { z } from 'zod';
+
+export const DocumentKindSchema = z.enum(['article_clip', 'note', 'video_note']);
+
+export type DocumentKind = z.infer<typeof DocumentKindSchema>;
+
+export const BlobHashHexSchema = z.string().regex(/^[0-9a-f]{64}$/i, 'Invalid sha256 hex hash');
+
+export type BlobHashHex = z.infer<typeof BlobHashHexSchema>;
+
+export const CloudDocumentSchema = z.object({
+  id: z.string().min(1).max(128),
+  userId: z.string().min(1).max(128),
+  kind: DocumentKindSchema,
+  title: z.string().min(1).max(500),
+  contentMd: z.string().max(5_000_000),
+  tags: z.array(z.string().min(1).max(64)).max(50),
+  sourceUrl: z.string().nullable(),
+  author: z.string().nullable(),
+  publishedAt: z.string().nullable(),
+  clipRule: z.string().nullable(),
+  wordCount: z.number().int().nonnegative(),
+  assetHashes: z.array(BlobHashHexSchema),
+  version: z.number().int().positive(),
+  syncSeq: z.number().int().nonnegative(),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+  deletedAt: z.string().nullable(),
+});
+
+export type CloudDocument = z.infer<typeof CloudDocumentSchema>;
+
+export const SyncPushDocSchema = z.object({
+  id: z.string().min(1).max(128),
+  kind: DocumentKindSchema,
+  title: z.string().min(1).max(500),
+  contentMd: z.string().max(5_000_000),
+  tags: z.array(z.string().min(1).max(64)).max(50),
+  sourceUrl: z.string().nullable().optional(),
+  author: z.string().nullable().optional(),
+  publishedAt: z.string().nullable().optional(),
+  clipRule: z.string().nullable().optional(),
+  wordCount: z.number().int().nonnegative(),
+  assetHashes: z.array(BlobHashHexSchema),
+  baseVersion: z.number().int().nonnegative(),
+  deleted: z.boolean().default(false),
+});
+
+export type SyncPushDoc = z.infer<typeof SyncPushDocSchema>;
+
+export const SyncRevokeItemSchema = z.object({
+  id: z.string().min(1).max(128),
+  baseVersion: z.number().int().positive(),
+});
+
+export type SyncRevokeItem = z.infer<typeof SyncRevokeItemSchema>;
+
+export const SyncPushRequestSchema = z.object({
+  deviceId: z.string().min(1).max(128),
+  docs: z.array(SyncPushDocSchema).max(100).default([]),
+  revokes: z.array(SyncRevokeItemSchema).max(100).default([]),
+});
+
+export type SyncPushRequest = z.infer<typeof SyncPushRequestSchema>;
+
+export const SyncPushAckSchema = z.object({
+  id: z.string().min(1),
+  version: z.number().int().positive(),
+  syncSeq: z.number().int().nonnegative(),
+  updatedAt: z.string().min(1),
+});
+
+export type SyncPushAck = z.infer<typeof SyncPushAckSchema>;
+
+export const SyncConflictSchema = z.object({
+  id: z.string().min(1),
+  reason: z.literal('VERSION_MISMATCH'),
+  serverDoc: CloudDocumentSchema,
+});
+
+export type SyncConflict = z.infer<typeof SyncConflictSchema>;
+
+export const SyncRevokeAckSchema = z.object({
+  id: z.string().min(1),
+  syncSeq: z.number().int().nonnegative(),
+  deletedAt: z.string().min(1),
+});
+
+export type SyncRevokeAck = z.infer<typeof SyncRevokeAckSchema>;
+
+export const SyncPushResponseSchema = z.object({
+  synced: z.array(SyncPushAckSchema),
+  conflicts: z.array(SyncConflictSchema),
+  revoked: z.array(SyncRevokeAckSchema),
+});
+
+export type SyncPushResponse = z.infer<typeof SyncPushResponseSchema>;
+
+export const SyncPullResponseSchema = z.object({
+  docs: z.array(CloudDocumentSchema),
+  nextCursor: z.number().int().nonnegative(),
+  hasMore: z.boolean(),
+});
+
+export type SyncPullResponse = z.infer<typeof SyncPullResponseSchema>;
+
+export const BlobCheckRequestSchema = z.object({
+  hashes: z.array(BlobHashHexSchema).max(200),
+});
+
+export type BlobCheckRequest = z.infer<typeof BlobCheckRequestSchema>;
+
+export const BlobCheckResponseSchema = z.object({
+  existing: z.array(BlobHashHexSchema),
+  missing: z.array(BlobHashHexSchema),
+});
+
+export type BlobCheckResponse = z.infer<typeof BlobCheckResponseSchema>;

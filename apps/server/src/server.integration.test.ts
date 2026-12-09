@@ -1,0 +1,457 @@
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { LoggerPort } from '@clipopo/core';
+import type {
+  AuthSessionResponse,
+  BlobCheckResponse,
+  CleanResult,
+  ClipRulesResponse,
+  ResultEnvelope,
+  SyncPullResponse,
+  SyncPushResponse,
+} from '@clipopo/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createRuleRegistry } from './clip/rule-registry.js';
+import { createServerApp, type ServerApp } from './http.js';
+import { createMemoryRepositories } from './repositories/memory-repositories.js';
+import { LocalCloudBlobStorage } from './storage/local-blob-storage.js';
+
+function createNoopLogger(): LoggerPort {
+  const noop = (): void => {};
+  return {
+    debug: noop,
+    info: noop,
+    warn: noop,
+    error: noop,
+    fatal: noop,
+    child: () => createNoopLogger(),
+  };
+}
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+async function createTestApp(): Promise<{ app: ServerApp; cleanup: () => void }> {
+  const blobDir = await mkdtemp(join(tmpdir(), 'clipopo-server-test-'));
+  tempDirs.push(blobDir);
+  const logger = createNoopLogger();
+  const ruleRegistry = await createRuleRegistry(logger);
+  const app = createServerApp(logger, {
+    jwtSecret: 'test-jwt-secret-key-at-least-32-chars',
+    repos: createMemoryRepositories(),
+    blobStorage: new LocalCloudBlobStorage(blobDir),
+    ruleRegistry,
+  });
+  return { app, cleanup: () => ruleRegistry.close() };
+}
+
+async function jsonEnvelope<T>(res: Response): Promise<ResultEnvelope<T>> {
+  return (await res.json()) as ResultEnvelope<T>;
+}
+
+describe('@clipopo/server v1 integration', () => {
+  it('supports registration, duplicate conflict, multi-device login, and /v1/auth/me', async () => {
+    const { app, cleanup } = await createTestApp();
+    try {
+      const unauth = await app.request('/v1/auth/me');
+      expect(unauth.status).toBe(401);
+
+      const regRes = await app.request('/v1/auth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'Alice@Example.com',
+          password: 'password123',
+          deviceName: 'Alice Desktop',
+          platform: 'desktop_win',
+        }),
+      });
+      expect(regRes.status).toBe(201);
+      const regEnv = await jsonEnvelope<AuthSessionResponse>(regRes);
+      expect(regEnv.ok).toBe(true);
+      if (!regEnv.ok) {
+        return;
+      }
+      expect(regEnv.value.user.email).toBe('alice@example.com');
+
+      const dupRes = await app.request('/v1/auth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'alice@example.com',
+          password: 'password123',
+          deviceName: 'Another',
+          platform: 'desktop_mac',
+        }),
+      });
+      expect(dupRes.status).toBe(409);
+
+      const badLogin = await app.request('/v1/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'alice@example.com',
+          password: 'wrong-password',
+          deviceName: 'Device B',
+          platform: 'desktop_mac',
+        }),
+      });
+      expect(badLogin.status).toBe(401);
+
+      const loginB = await app.request('/v1/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'alice@example.com',
+          password: 'password123',
+          deviceName: 'Device B',
+          platform: 'desktop_mac',
+        }),
+      });
+      expect(loginB.status).toBe(200);
+      const loginBEnv = await jsonEnvelope<AuthSessionResponse>(loginB);
+      expect(loginBEnv.ok).toBe(true);
+      if (!loginBEnv.ok) {
+        return;
+      }
+
+      const meRes = await app.request('/v1/auth/me', {
+        headers: { authorization: `Bearer ${loginBEnv.value.accessToken}` },
+      });
+      expect(meRes.status).toBe(200);
+      const meEnv = await jsonEnvelope<{ user: { email: string }; deviceId: string }>(meRes);
+      expect(meEnv.ok).toBe(true);
+      if (meEnv.ok) {
+        expect(meEnv.value.user.email).toBe('alice@example.com');
+        expect(meEnv.value.deviceId).toBe(loginBEnv.value.device.id);
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('cleans DOM via /v1/clean and returns rules via /v1/clip/rules', async () => {
+    const { app, cleanup } = await createTestApp();
+    try {
+      const regRes = await app.request('/v1/auth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'clipper@example.com',
+          password: 'password123',
+          deviceName: 'Win',
+          platform: 'desktop_win',
+        }),
+      });
+      const regEnv = await jsonEnvelope<AuthSessionResponse>(regRes);
+      if (!regEnv.ok) {
+        throw new Error('register failed');
+      }
+      const token = regEnv.value.accessToken;
+
+      const rulesRes = await app.request('/v1/clip/rules', {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(rulesRes.status).toBe(200);
+      const rulesEnv = await jsonEnvelope<ClipRulesResponse>(rulesRes);
+      expect(rulesEnv.ok).toBe(true);
+      if (rulesEnv.ok) {
+        expect(rulesEnv.value.count).toBeGreaterThanOrEqual(9);
+      }
+
+      const cleanRes = await app.request('/v1/clean', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          url: 'https://mp.weixin.qq.com/s/demo',
+          html: `<html><head><title>微信文章</title></head><body><div id="js_content"><p>正文内容</p><img data-src="https://mmbiz.qpic.cn/demo.png" /></div></body></html>`,
+        }),
+      });
+      expect(cleanRes.status).toBe(200);
+      const cleanEnv = await jsonEnvelope<CleanResult>(cleanRes);
+      expect(cleanEnv.ok).toBe(true);
+      if (cleanEnv.ok && cleanEnv.value.status === 'ok') {
+        expect(cleanEnv.value.rule).toBe('weixin');
+        expect(cleanEnv.value.usedImages).toEqual([{ url: 'https://mmbiz.qpic.cn/demo.png' }]);
+      }
+
+      const badUrlRes = await app.request('/v1/clean', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          url: 'not-a-url',
+          html: '<p>x</p>',
+        }),
+      });
+      expect(badUrlRes.status).toBe(400);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('deduplicates, verifies sha256, isolates per user, and downloads CAS blobs', async () => {
+    const { app, cleanup } = await createTestApp();
+    try {
+      const regA = await jsonEnvelope<AuthSessionResponse>(
+        await app.request('/v1/auth/register', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'usera@example.com',
+            password: 'password123',
+            deviceName: 'DevA',
+            platform: 'desktop_win',
+          }),
+        }),
+      );
+      const regB = await jsonEnvelope<AuthSessionResponse>(
+        await app.request('/v1/auth/register', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'userb@example.com',
+            password: 'password123',
+            deviceName: 'DevB',
+            platform: 'desktop_mac',
+          }),
+        }),
+      );
+      if (!regA.ok || !regB.ok) {
+        throw new Error('register failed');
+      }
+
+      const tokenA = regA.value.accessToken;
+      const tokenB = regB.value.accessToken;
+      const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+      const hash = createHash('sha256').update(bytes).digest('hex');
+
+      const check1 = await jsonEnvelope<BlobCheckResponse>(
+        await app.request('/v1/blobs/check', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${tokenA}`,
+          },
+          body: JSON.stringify({ hashes: [hash] }),
+        }),
+      );
+      expect(check1.ok && check1.value).toEqual({ existing: [], missing: [hash] });
+
+      const mismatchRes = await app.request(`/v1/blobs/${'f'.repeat(64)}`, {
+        method: 'PUT',
+        headers: {
+          'content-type': 'image/png',
+          authorization: `Bearer ${tokenA}`,
+        },
+        body: bytes,
+      });
+      expect(mismatchRes.status).toBe(400);
+
+      const uploadRes = await app.request(`/v1/blobs/${hash}`, {
+        method: 'PUT',
+        headers: {
+          'content-type': 'image/png',
+          authorization: `Bearer ${tokenA}`,
+        },
+        body: bytes,
+      });
+      expect(uploadRes.status).toBe(200);
+
+      const check2 = await jsonEnvelope<BlobCheckResponse>(
+        await app.request('/v1/blobs/check', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${tokenA}`,
+          },
+          body: JSON.stringify({ hashes: [hash] }),
+        }),
+      );
+      expect(check2.ok && check2.value).toEqual({ existing: [hash], missing: [] });
+
+      const getARes = await app.request(`/v1/blobs/${hash}`, {
+        headers: { authorization: `Bearer ${tokenA}` },
+      });
+      expect(getARes.status).toBe(200);
+      expect(getARes.headers.get('content-type')).toBe('image/png');
+      const fetchedBytes = new Uint8Array(await getARes.arrayBuffer());
+      expect(Array.from(fetchedBytes)).toEqual(Array.from(bytes));
+
+      const getBRes = await app.request(`/v1/blobs/${hash}`, {
+        headers: { authorization: `Bearer ${tokenB}` },
+      });
+      expect(getBRes.status).toBe(404);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('handles multi-device push, incremental pull, version conflicts, and local_only revoke', async () => {
+    const { app, cleanup } = await createTestApp();
+    try {
+      const regA = await jsonEnvelope<AuthSessionResponse>(
+        await app.request('/v1/auth/register', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'sync@example.com',
+            password: 'password123',
+            deviceName: 'DevA',
+            platform: 'desktop_win',
+          }),
+        }),
+      );
+      const loginB = await jsonEnvelope<AuthSessionResponse>(
+        await app.request('/v1/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'sync@example.com',
+            password: 'password123',
+            deviceName: 'DevB',
+            platform: 'desktop_mac',
+          }),
+        }),
+      );
+      if (!regA.ok || !loginB.ok) {
+        throw new Error('auth failed');
+      }
+
+      const tokenA = regA.value.accessToken;
+      const devA = regA.value.device.id;
+      const tokenB = loginB.value.accessToken;
+      const devB = loginB.value.device.id;
+      const imgHash = 'b'.repeat(64);
+
+      const push1 = await jsonEnvelope<SyncPushResponse>(
+        await app.request('/v1/sync/push', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${tokenA}`,
+          },
+          body: JSON.stringify({
+            deviceId: devA,
+            docs: [
+              {
+                id: 'doc-1',
+                kind: 'article_clip',
+                title: 'First Clip',
+                contentMd: `Hello ![img](blob://${imgHash})`,
+                tags: ['sync'],
+                sourceUrl: 'https://example.com/1',
+                wordCount: 10,
+                assetHashes: [imgHash],
+                baseVersion: 0,
+              },
+            ],
+          }),
+        }),
+      );
+      expect(push1.ok && push1.value.synced).toHaveLength(1);
+      expect(push1.ok && push1.value.synced[0]?.version).toBe(1);
+
+      const pullB1 = await jsonEnvelope<SyncPullResponse>(
+        await app.request('/v1/sync/pull?cursor=0', {
+          headers: { authorization: `Bearer ${tokenB}` },
+        }),
+      );
+      expect(pullB1.ok && pullB1.value.docs).toHaveLength(1);
+      expect(pullB1.ok && pullB1.value.nextCursor).toBe(1);
+
+      const pushA2 = await jsonEnvelope<SyncPushResponse>(
+        await app.request('/v1/sync/push', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${tokenA}`,
+          },
+          body: JSON.stringify({
+            deviceId: devA,
+            docs: [
+              {
+                id: 'doc-1',
+                kind: 'article_clip',
+                title: 'First Clip (Edited by A)',
+                contentMd: 'Updated by A',
+                tags: ['sync'],
+                wordCount: 12,
+                assetHashes: [],
+                baseVersion: 1,
+              },
+            ],
+          }),
+        }),
+      );
+      expect(pushA2.ok && pushA2.value.synced[0]?.version).toBe(2);
+
+      const stalePushB = await jsonEnvelope<SyncPushResponse>(
+        await app.request('/v1/sync/push', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${tokenB}`,
+          },
+          body: JSON.stringify({
+            deviceId: devB,
+            docs: [
+              {
+                id: 'doc-1',
+                kind: 'article_clip',
+                title: 'Stale Edit by B',
+                contentMd: 'Conflicting edit',
+                tags: ['sync'],
+                wordCount: 14,
+                assetHashes: [],
+                baseVersion: 1,
+              },
+            ],
+          }),
+        }),
+      );
+      expect(stalePushB.ok && stalePushB.value.conflicts).toHaveLength(1);
+      expect(stalePushB.ok && stalePushB.value.conflicts[0]?.serverDoc.version).toBe(2);
+
+      const revokeA = await jsonEnvelope<SyncPushResponse>(
+        await app.request('/v1/sync/push', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${tokenA}`,
+          },
+          body: JSON.stringify({
+            deviceId: devA,
+            revokes: [{ id: 'doc-1', baseVersion: 2 }],
+          }),
+        }),
+      );
+      expect(revokeA.ok && revokeA.value.revoked).toHaveLength(1);
+
+      const pullB2 = await jsonEnvelope<SyncPullResponse>(
+        await app.request('/v1/sync/pull?cursor=1', {
+          headers: { authorization: `Bearer ${tokenB}` },
+        }),
+      );
+      expect(pullB2.ok && pullB2.value.docs).toHaveLength(1);
+      expect(pullB2.ok && pullB2.value.docs[0]?.deletedAt).not.toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+});

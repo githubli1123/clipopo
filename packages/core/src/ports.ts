@@ -1,4 +1,16 @@
-import type { AppError, BlobDescriptor, BlobHash, BlobIngestSource, Result } from '@clipopo/shared';
+import type {
+  AppError,
+  BlobDescriptor,
+  BlobHash,
+  BlobIngestSource,
+  CleanRequest,
+  CleanResult,
+  CleanRule,
+  Result,
+  SyncPullResponse,
+  SyncPushRequest,
+  SyncPushResponse,
+} from '@clipopo/shared';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 
@@ -35,4 +47,51 @@ export interface BlobPort {
     range?: BlobReadRange,
   ): Promise<Result<AsyncIterable<Uint8Array>, AppError>>;
   remove(hash: BlobHash): Promise<Result<void, AppError>>;
+}
+
+export interface CleanPort {
+  clean(
+    request: CleanRequest,
+    rules?: readonly CleanRule[],
+  ): Promise<Result<CleanResult, AppError>>;
+}
+
+export interface CloudBlobObject {
+  readonly data: Uint8Array;
+  readonly mimeType: string;
+}
+
+export interface CloudBlobStoragePort {
+  put(storageKey: string, data: Uint8Array, mimeType: string): Promise<Result<void, AppError>>;
+  get(storageKey: string): Promise<Result<CloudBlobObject, AppError>>;
+  exists(storageKey: string): Promise<Result<boolean, AppError>>;
+  remove(storageKey: string): Promise<Result<void, AppError>>;
+}
+
+export interface LlmCompletionRequest {
+  readonly systemPrompt: string;
+  readonly userPrompt: string;
+  readonly model?: string;
+  readonly maxTokens?: number;
+}
+
+export interface LlmCompletionResponse {
+  readonly content: string;
+  readonly model: string;
+}
+
+export interface LlmPort {
+  complete(request: LlmCompletionRequest): Promise<Result<LlmCompletionResponse, AppError>>;
+}
+
+export type ExternalToolName = 'ffmpeg' | 'ffprobe' | 'yt-dlp';
+
+export interface ToolchainResolverPort {
+  resolveToolPath(tool: ExternalToolName): Promise<Result<string, AppError>>;
+  isToolReady(tool: ExternalToolName): Promise<boolean>;
+}
+
+export interface SyncPort {
+  push(request: SyncPushRequest): Promise<Result<SyncPushResponse, AppError>>;
+  pull(cursor: number, limit?: number): Promise<Result<SyncPullResponse, AppError>>;
 }

@@ -37,6 +37,12 @@ describe('@clipopo/server', () => {
       jwtSecret: undefined,
       blobStorageDriver: 'local',
       blobLocalDir: './data/blobs',
+      clipRulesDir: undefined,
+      s3Endpoint: undefined,
+      s3Bucket: undefined,
+      s3Region: 'auto',
+      s3AccessKeyId: undefined,
+      s3SecretAccessKey: undefined,
     });
 
     expect(
@@ -48,6 +54,12 @@ describe('@clipopo/server', () => {
         JWT_SECRET: '',
         BLOB_STORAGE_DRIVER: '',
         BLOB_LOCAL_DIR: '',
+        CLIP_RULES_DIR: '',
+        S3_ENDPOINT: '',
+        S3_BUCKET: '',
+        S3_REGION: '',
+        S3_ACCESS_KEY_ID: '',
+        S3_SECRET_ACCESS_KEY: '',
       }),
     ).toEqual({
       host: '127.0.0.1',
@@ -57,6 +69,12 @@ describe('@clipopo/server', () => {
       jwtSecret: undefined,
       blobStorageDriver: 'local',
       blobLocalDir: './data/blobs',
+      clipRulesDir: undefined,
+      s3Endpoint: undefined,
+      s3Bucket: undefined,
+      s3Region: 'auto',
+      s3AccessKeyId: undefined,
+      s3SecretAccessKey: undefined,
     });
 
     expect(
@@ -68,6 +86,12 @@ describe('@clipopo/server', () => {
         JWT_SECRET: 'super-secret-jwt-token-value',
         BLOB_STORAGE_DRIVER: 's3',
         BLOB_LOCAL_DIR: '/var/clipopo/blobs',
+        CLIP_RULES_DIR: '/etc/clipopo/rules',
+        S3_ENDPOINT: 'https://r2.example.com',
+        S3_BUCKET: 'clipopo-prod',
+        S3_REGION: 'us-east-1',
+        S3_ACCESS_KEY_ID: 'key-id',
+        S3_SECRET_ACCESS_KEY: 'secret-key',
       }),
     ).toEqual({
       host: '0.0.0.0',
@@ -77,6 +101,12 @@ describe('@clipopo/server', () => {
       jwtSecret: 'super-secret-jwt-token-value',
       blobStorageDriver: 's3',
       blobLocalDir: '/var/clipopo/blobs',
+      clipRulesDir: '/etc/clipopo/rules',
+      s3Endpoint: 'https://r2.example.com',
+      s3Bucket: 'clipopo-prod',
+      s3Region: 'us-east-1',
+      s3AccessKeyId: 'key-id',
+      s3SecretAccessKey: 'secret-key',
     });
   });
 

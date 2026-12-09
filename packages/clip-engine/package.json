@@ -16,7 +16,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@clipopo/shared": "workspace:*"
+    "@clipopo/shared": "workspace:*",
+    "@mozilla/readability": "^0.6.0",
+    "linkedom": "^0.18.15"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

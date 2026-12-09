@@ -8,6 +8,12 @@ const ServerEnvSchema = z.object({
   JWT_SECRET: z.string().min(16).optional(),
   BLOB_STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   BLOB_LOCAL_DIR: z.string().min(1).default('./data/blobs'),
+  CLIP_RULES_DIR: z.string().min(1).optional(),
+  S3_ENDPOINT: z.string().min(1).optional(),
+  S3_BUCKET: z.string().min(1).optional(),
+  S3_REGION: z.string().min(1).default('auto'),
+  S3_ACCESS_KEY_ID: z.string().min(1).optional(),
+  S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
 });
 
 export type BlobStorageDriver = 'local' | 's3';
@@ -20,6 +26,12 @@ export interface ServerEnv {
   readonly jwtSecret: string | undefined;
   readonly blobStorageDriver: BlobStorageDriver;
   readonly blobLocalDir: string;
+  readonly clipRulesDir: string | undefined;
+  readonly s3Endpoint: string | undefined;
+  readonly s3Bucket: string | undefined;
+  readonly s3Region: string;
+  readonly s3AccessKeyId: string | undefined;
+  readonly s3SecretAccessKey: string | undefined;
 }
 
 function emptyToUndefined(value: string | undefined): string | undefined {
@@ -37,6 +49,12 @@ export function loadServerEnv(
     JWT_SECRET: emptyToUndefined(rawEnv['JWT_SECRET']),
     BLOB_STORAGE_DRIVER: emptyToUndefined(rawEnv['BLOB_STORAGE_DRIVER']),
     BLOB_LOCAL_DIR: emptyToUndefined(rawEnv['BLOB_LOCAL_DIR']),
+    CLIP_RULES_DIR: emptyToUndefined(rawEnv['CLIP_RULES_DIR']),
+    S3_ENDPOINT: emptyToUndefined(rawEnv['S3_ENDPOINT']),
+    S3_BUCKET: emptyToUndefined(rawEnv['S3_BUCKET']),
+    S3_REGION: emptyToUndefined(rawEnv['S3_REGION']),
+    S3_ACCESS_KEY_ID: emptyToUndefined(rawEnv['S3_ACCESS_KEY_ID']),
+    S3_SECRET_ACCESS_KEY: emptyToUndefined(rawEnv['S3_SECRET_ACCESS_KEY']),
   });
 
   return {
@@ -47,5 +65,11 @@ export function loadServerEnv(
     jwtSecret: parsed.JWT_SECRET,
     blobStorageDriver: parsed.BLOB_STORAGE_DRIVER,
     blobLocalDir: parsed.BLOB_LOCAL_DIR,
+    clipRulesDir: parsed.CLIP_RULES_DIR,
+    s3Endpoint: parsed.S3_ENDPOINT,
+    s3Bucket: parsed.S3_BUCKET,
+    s3Region: parsed.S3_REGION,
+    s3AccessKeyId: parsed.S3_ACCESS_KEY_ID,
+    s3SecretAccessKey: parsed.S3_SECRET_ACCESS_KEY,
   };
 }

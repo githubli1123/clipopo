@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { LoggerPort } from '@clipopo/core';
+import type { CloudBlobStoragePort, LoggerPort } from '@clipopo/core';
 import {
   createAppError,
   httpStatusForErrorCode,
@@ -9,13 +9,34 @@ import {
 } from '@clipopo/shared';
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import { createAuthMiddleware } from './auth/middleware.js';
+import type { RuleRegistry } from './clip/rule-registry.js';
 import { getServerHealth } from './health.js';
+import type { ServerRepositories } from './repositories/types.js';
+import { createAuthRoutes } from './routes/auth.js';
+import { createBlobRoutes } from './routes/blobs.js';
+import { createClipRoutes } from './routes/clip.js';
+import { createSyncRoutes } from './routes/sync.js';
 
 const TRACE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
+export interface AuthUserContext {
+  readonly userId: string;
+  readonly email: string;
+  readonly deviceId: string;
+}
 
 export interface ServerAppVariables {
   traceId: string;
   reqLogger: LoggerPort;
+  authUser?: AuthUserContext;
+}
+
+export interface ServerAppDeps {
+  readonly jwtSecret: string;
+  readonly repos: ServerRepositories;
+  readonly blobStorage: CloudBlobStoragePort;
+  readonly ruleRegistry: RuleRegistry;
 }
 
 export type ServerApp = Hono<{ Variables: ServerAppVariables }>;
@@ -45,7 +66,7 @@ function toContentfulStatus(status: number): ContentfulStatusCode {
   }
 }
 
-export function createServerApp(logger: LoggerPort): ServerApp {
+export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): ServerApp {
   const app: ServerApp = new Hono<{ Variables: ServerAppVariables }>();
 
   app.use('*', async (c, next) => {
@@ -81,6 +102,41 @@ export function createServerApp(logger: LoggerPort): ServerApp {
     };
     return c.json(payload, 200, { 'x-trace-id': traceId });
   });
+
+  if (deps) {
+    const authMiddleware = createAuthMiddleware(deps.jwtSecret);
+    app.route(
+      '/v1/auth',
+      createAuthRoutes({
+        authRepo: deps.repos.auth,
+        jwtSecret: deps.jwtSecret,
+        authMiddleware,
+      }),
+    );
+    app.route(
+      '/v1',
+      createClipRoutes({
+        ruleRegistry: deps.ruleRegistry,
+        authMiddleware,
+      }),
+    );
+    app.route(
+      '/v1/blobs',
+      createBlobRoutes({
+        blobRepo: deps.repos.blobs,
+        blobStorage: deps.blobStorage,
+        authMiddleware,
+      }),
+    );
+    app.route(
+      '/v1/sync',
+      createSyncRoutes({
+        authRepo: deps.repos.auth,
+        docRepo: deps.repos.documents,
+        authMiddleware,
+      }),
+    );
+  }
 
   app.notFound((c) => {
     const traceId = c.get('traceId') ?? resolveTraceId(c.req.header('x-trace-id'));
