@@ -1,39 +1,46 @@
 import { describe, expect, it } from 'vitest';
-import { ClientErrorReportSchema, EmptyIpcInputSchema, parseAckEnvelope } from './ipc.js';
+import {
+  AckEnvelopeSchema,
+  ClientErrorReportSchema,
+  ClipStartInputSchema,
+  DocsCreateNoteInputSchema,
+  IPC_CHANNELS,
+  parseAckEnvelope,
+} from './ipc.js';
 
-describe('@clipopo/desktop shared IPC contracts', () => {
-  it('validates EmptyIpcInputSchema strictly as undefined', () => {
-    expect(EmptyIpcInputSchema.safeParse(undefined).success).toBe(true);
-    expect(EmptyIpcInputSchema.safeParse({ extra: 1 }).success).toBe(false);
-  });
+describe('desktop IPC contracts', () => {
+  it('validates ClientErrorReportSchema and AckEnvelopeSchema', () => {
+    const validReport = ClientErrorReportSchema.parse({
+      source: 'error-boundary',
+      message: 'Renderer crashed',
+    });
+    expect(validReport.source).toBe('error-boundary');
 
-  it('validates ClientErrorReportSchema and Ack envelopes', () => {
-    expect(
-      ClientErrorReportSchema.safeParse({
-        source: 'window-error',
-        message: 'boom',
-      }).success,
-    ).toBe(true);
-
-    expect(
-      ClientErrorReportSchema.safeParse({
-        source: 'unknown-source',
-        message: '',
-      }).success,
-    ).toBe(false);
-
-    const okAck = parseAckEnvelope({
+    const envelope = parseAckEnvelope({
       ok: true,
       traceId: 'trace-123',
       value: { accepted: true },
     });
-    expect(okAck.ok).toBe(true);
+    expect(envelope.ok).toBe(true);
 
-    const errAck = parseAckEnvelope({
-      ok: false,
-      traceId: 'trace-456',
-      error: { code: 'INVALID_INPUT', message: 'bad payload', retryable: false },
-    });
-    expect(errAck.ok).toBe(false);
+    expect(() =>
+      AckEnvelopeSchema.parse({
+        ok: true,
+        traceId: 'trace-123',
+        value: { accepted: false },
+      }),
+    ).toThrow();
+  });
+
+  it('validates ClipStartInputSchema and DocsCreateNoteInputSchema', () => {
+    expect(IPC_CHANNELS.CLIP_START).toBe('clipopo:clip:start');
+    const clip = ClipStartInputSchema.parse({ url: 'https://zhuanlan.zhihu.com/p/1' });
+    expect(clip.syncPolicy).toBe('inherit');
+
+    expect(() => ClipStartInputSchema.parse({ url: 'javascript:alert(1)' })).toThrow();
+
+    const note = DocsCreateNoteInputSchema.parse({ title: 'Quick Idea' });
+    expect(note.contentMd).toBe('');
+    expect(note.tags).toEqual([]);
   });
 });

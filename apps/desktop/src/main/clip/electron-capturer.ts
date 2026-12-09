@@ -1,0 +1,229 @@
+import type { LoggerPort } from '@clipopo/core';
+import { BrowserWindow, session } from 'electron';
+import { CAPTURE_PAGE_SCRIPT } from './capture-script.js';
+
+const CLIP_PARTITION = 'persist:webclip';
+const DESKTOP_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
+const CHALLENGE_TITLE_RE = /请稍候|安全验证|Attention Required|Just a moment|请完成安全验证/i;
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+
+export interface CapturedPage {
+  readonly html: string;
+  readonly finalUrl: string;
+}
+
+export interface FetchedImageBytes {
+  readonly data: Uint8Array;
+  readonly mimeType: string;
+}
+
+export interface PageCapturer {
+  capture(url: string): Promise<CapturedPage>;
+}
+
+export interface ImageFetcher {
+  fetchImage(url: string): Promise<FetchedImageBytes | null>;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForReady(win: BrowserWindow, timeoutMs = 15_000): Promise<boolean> {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (win.isDestroyed()) {
+      return false;
+    }
+    try {
+      const ready = (await win.webContents.executeJavaScript(
+        "document.readyState === 'complete' || document.readyState === 'interactive'",
+      )) as unknown;
+      if (ready === true) {
+        return true;
+      }
+    } catch {
+      // Navigation still settling
+    }
+    await sleep(400);
+  }
+  return false;
+}
+
+async function detectChallengeState(win: BrowserWindow): Promise<boolean> {
+  try {
+    const raw = (await win.webContents.executeJavaScript(
+      `JSON.stringify({
+        title: document.title || '',
+        cf: /challenge-platform|cdn-cgi\\/chl|turnstile|cf-chl/i.test(document.documentElement.innerHTML)
+      })`,
+    )) as unknown;
+    if (typeof raw !== 'string') {
+      return false;
+    }
+    const parsed = JSON.parse(raw) as { title?: unknown; cf?: unknown };
+    return (
+      parsed.cf === true ||
+      (typeof parsed.title === 'string' && CHALLENGE_TITLE_RE.test(parsed.title))
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function waitForChallengePass(
+  win: BrowserWindow,
+  logger: LoggerPort,
+  timeoutMs = 180_000,
+): Promise<boolean> {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    await sleep(2_000);
+    if (win.isDestroyed()) {
+      return false;
+    }
+    const stillChallenge = await detectChallengeState(win);
+    if (!stillChallenge) {
+      return true;
+    }
+    logger.info('waiting for user challenge verification', {
+      elapsedSec: Math.floor((Date.now() - started) / 1000),
+    });
+  }
+  return false;
+}
+
+async function loadWithProxyFallback(
+  win: BrowserWindow,
+  pageUrl: string,
+  logger: LoggerPort,
+): Promise<void> {
+  const ses = session.fromPartition(CLIP_PARTITION);
+  for (const mode of ['system', 'direct'] as const) {
+    try {
+      await ses.setProxy({ mode });
+    } catch {
+      // Proxy override unsupported in current environment
+    }
+    try {
+      await win.loadURL(pageUrl);
+    } catch (error: unknown) {
+      logger.warn('clip window loadURL warning', { mode, error });
+    }
+    await waitForReady(win, 15_000);
+    await sleep(1_500);
+    const hasContent = (await win.webContents
+      .executeJavaScript(
+        'Boolean(document.body && (document.body.children.length > 0 || document.body.innerText.length > 0))',
+      )
+      .catch(() => false)) as unknown;
+    if (hasContent === true) {
+      return;
+    }
+  }
+}
+
+export function createElectronCapturer(logger: LoggerPort): {
+  readonly capturer: PageCapturer;
+  readonly imageFetcher: ImageFetcher;
+} {
+  const capturer: PageCapturer = {
+    async capture(pageUrl: string): Promise<CapturedPage> {
+      const clipSes = session.fromPartition(CLIP_PARTITION);
+      clipSes.setUserAgent(DESKTOP_UA);
+
+      const win = new BrowserWindow({
+        width: 1280,
+        height: 900,
+        show: false,
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+          webSecurity: true,
+          allowRunningInsecureContent: false,
+          partition: CLIP_PARTITION,
+          backgroundThrottling: false,
+        },
+      });
+      win.webContents.setUserAgent(DESKTOP_UA);
+
+      try {
+        await loadWithProxyFallback(win, pageUrl, logger);
+        if (await detectChallengeState(win)) {
+          win.show();
+          const passed = await waitForChallengePass(win, logger);
+          if (!passed) {
+            throw new Error('Security verification timed out or window closed');
+          }
+        }
+
+        await win.webContents
+          .executeJavaScript(
+            `(async () => {
+              for (let y = 0; y < document.body.scrollHeight; y += 800) {
+                window.scrollTo(0, y);
+                await new Promise(r => setTimeout(r, 100));
+              }
+              window.scrollTo(0, 0);
+              return true;
+            })()`,
+          )
+          .catch(() => false);
+        await sleep(800);
+
+        const collected = (await win.webContents.executeJavaScript(CAPTURE_PAGE_SCRIPT)) as unknown;
+        if (
+          !collected ||
+          typeof collected !== 'object' ||
+          typeof (collected as { html?: unknown }).html !== 'string'
+        ) {
+          throw new Error('Failed to capture DOM from target page');
+        }
+        const finalUrl = win.webContents.getURL() || pageUrl;
+        return {
+          html: (collected as { html: string }).html,
+          finalUrl,
+        };
+      } finally {
+        if (!win.isDestroyed()) {
+          win.destroy();
+        }
+      }
+    },
+  };
+
+  const imageFetcher: ImageFetcher = {
+    async fetchImage(imageUrl: string): Promise<FetchedImageBytes | null> {
+      const clipSes = session.fromPartition(CLIP_PARTITION);
+      clipSes.setUserAgent(DESKTOP_UA);
+
+      for (const credentials of ['omit', 'include'] as const) {
+        try {
+          const resp = await clipSes.fetch(imageUrl, {
+            credentials,
+            signal: AbortSignal.timeout(20_000),
+          });
+          if (!resp.ok) {
+            continue;
+          }
+          const mimeType = resp.headers.get('content-type')?.split(';')[0]?.trim() || 'image/png';
+          if (mimeType && !/^(image\/|application\/octet-stream|binary)/i.test(mimeType)) {
+            continue;
+          }
+          const data = new Uint8Array(await resp.arrayBuffer());
+          if (data.byteLength === 0 || data.byteLength > MAX_IMAGE_BYTES) {
+            continue;
+          }
+          return { data, mimeType };
+        } catch {
+          // Retry with include credentials on next iteration
+        }
+      }
+      return null;
+    },
+  };
+
+  return { capturer, imageFetcher };
+}

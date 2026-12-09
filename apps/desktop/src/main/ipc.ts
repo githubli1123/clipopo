@@ -5,14 +5,30 @@ import {
   IPC_CHANNELS,
   type Ack,
 } from '../shared/ipc.js';
+import type { ClipService } from './clip/clip-service.js';
+import type { LocalStore } from './db/local-store.js';
+import { registerDocAndClipHandlers } from './ipc-docs.js';
+import { registerAuthSyncAndSettingsHandlers } from './ipc-sync.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
+import type { MdMirrorService } from './mirror/md-mirror.js';
+import type { CloudApiClient } from './sync/cloud-client.js';
+import type { SyncEngine } from './sync/sync-engine.js';
 
 const systemClock: ClockPort = {
   nowIso: () => new Date().toISOString(),
   nowMs: () => Date.now(),
 };
 
-export function registerIpcHandlers(logger: LoggerPort): void {
+export interface DesktopIpcServices {
+  readonly localStore: LocalStore;
+  readonly mdMirror: MdMirrorService;
+  readonly clipService: ClipService;
+  readonly cloudClient: CloudApiClient;
+  readonly syncEngine: SyncEngine;
+  readonly defaultServerUrl: string;
+}
+
+export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServices): void {
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.SYSTEM_HEALTH,
     logger,
@@ -33,5 +49,22 @@ export function registerIpcHandlers(logger: LoggerPort): void {
       });
       return { accepted: true };
     },
+  });
+
+  registerDocAndClipHandlers({
+    logger,
+    localStore: services.localStore,
+    mdMirror: services.mdMirror,
+    clipService: services.clipService,
+    syncEngine: services.syncEngine,
+  });
+
+  registerAuthSyncAndSettingsHandlers({
+    logger,
+    localStore: services.localStore,
+    mdMirror: services.mdMirror,
+    cloudClient: services.cloudClient,
+    syncEngine: services.syncEngine,
+    defaultServerUrl: services.defaultServerUrl,
   });
 }

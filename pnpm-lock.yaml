@@ -53,6 +53,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@clipopo/clip-engine':
+        specifier: workspace:*
+        version: link:../../packages/clip-engine
       '@clipopo/core':
         specifier: workspace:*
         version: link:../../packages/core

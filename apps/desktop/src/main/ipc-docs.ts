@@ -1,0 +1,163 @@
+import type { LoggerPort } from '@clipopo/core';
+import { createAppError } from '@clipopo/shared';
+import {
+  ClipStartInputSchema,
+  DocsCreateNoteInputSchema,
+  DocsGetInputSchema,
+  DocsListInputSchema,
+  DocsSetSyncPolicyInputSchema,
+  DocsUpdateInputSchema,
+  IPC_CHANNELS,
+  type Ack,
+  type DesktopDocDto,
+} from '../shared/ipc.js';
+import type { ClipService } from './clip/clip-service.js';
+import type { LocalStore } from './db/local-store.js';
+import type { LocalDocument } from './db/types.js';
+import { registerSafeIpcHandler } from './ipc-wrapper.js';
+import type { MdMirrorService } from './mirror/md-mirror.js';
+import type { SyncEngine } from './sync/sync-engine.js';
+
+function toDocDto(doc: LocalDocument): DesktopDocDto {
+  return {
+    ...doc,
+    tags: [...doc.tags],
+    assetHashes: [...doc.assetHashes],
+  };
+}
+
+export function registerDocAndClipHandlers(deps: {
+  readonly logger: LoggerPort;
+  readonly localStore: LocalStore;
+  readonly mdMirror: MdMirrorService;
+  readonly clipService: ClipService;
+  readonly syncEngine: SyncEngine;
+}): void {
+  const { logger, localStore, mdMirror, clipService, syncEngine } = deps;
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.DOCS_LIST,
+    logger,
+    inputSchema: DocsListInputSchema,
+    handler: ({ input }) =>
+      localStore
+        .listDocuments({
+          kind: input?.kind,
+          query: input?.query,
+        })
+        .map(toDocDto),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.DOCS_GET,
+    logger,
+    inputSchema: DocsGetInputSchema,
+    handler: ({ input }) => {
+      const doc = localStore.getDocument(input.id);
+      return doc ? toDocDto(doc) : null;
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.DOCS_CREATE_NOTE,
+    logger,
+    inputSchema: DocsCreateNoteInputSchema,
+    handler: async ({ input }) => {
+      const doc = localStore.createDocument({
+        kind: 'note',
+        title: input.title,
+        contentMd: input.contentMd,
+        tags: input.tags,
+        syncPolicy: input.syncPolicy,
+      });
+      await mdMirror.syncDocument(doc);
+      if (doc.syncStatus === 'pending_upload') {
+        syncEngine.schedulePush();
+      }
+      return toDocDto(doc);
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.DOCS_UPDATE,
+    logger,
+    inputSchema: DocsUpdateInputSchema,
+    handler: async ({ input }) => {
+      const updated = localStore.updateDocument(input.id, {
+        title: input.title,
+        contentMd: input.contentMd,
+        tags: input.tags,
+      });
+      if (!updated) {
+        throw Object.assign(
+          new Error('Document not found'),
+          createAppError('NOT_FOUND', 'Document not found', { retryable: false }),
+        );
+      }
+      await mdMirror.syncDocument(updated);
+      if (updated.syncStatus === 'pending_upload') {
+        syncEngine.schedulePush();
+      }
+      return toDocDto(updated);
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.DOCS_SET_SYNC_POLICY,
+    logger,
+    inputSchema: DocsSetSyncPolicyInputSchema,
+    handler: async ({ input }) => {
+      const updated = localStore.setDocumentSyncPolicy(input.id, input.syncPolicy);
+      if (!updated) {
+        throw Object.assign(
+          new Error('Document not found'),
+          createAppError('NOT_FOUND', 'Document not found', { retryable: false }),
+        );
+      }
+      await mdMirror.syncDocument(updated);
+      if (
+        updated.syncStatus === 'pending_upload' ||
+        updated.syncStatus === 'pending_cloud_revoke'
+      ) {
+        syncEngine.schedulePush();
+      }
+      return toDocDto(updated);
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.DOCS_DELETE,
+    logger,
+    inputSchema: DocsGetInputSchema,
+    handler: async ({ input }): Promise<Ack> => {
+      const deleted = localStore.softDeleteDocument(input.id);
+      if (!deleted) {
+        throw Object.assign(
+          new Error('Document not found'),
+          createAppError('NOT_FOUND', 'Document not found', { retryable: false }),
+        );
+      }
+      await mdMirror.syncDocument(deleted);
+      if (deleted.syncStatus === 'pending_upload') {
+        syncEngine.schedulePush();
+      }
+      return { accepted: true };
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.CLIP_START,
+    logger,
+    inputSchema: ClipStartInputSchema,
+    handler: async ({ input }) => {
+      const res = await clipService.clipUrl({
+        url: input.url,
+        syncPolicy: input.syncPolicy,
+      });
+      if (!res.ok) {
+        throw Object.assign(new Error(res.error.message), res.error);
+      }
+      return toDocDto(res.value);
+    },
+  });
+}

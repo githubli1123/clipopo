@@ -1,13 +1,52 @@
 import {
   createResultEnvelopeSchema,
+  type EffectiveSyncPolicy,
   type ResultEnvelope,
+  type SyncPolicy,
   type SystemHealth,
 } from '@clipopo/shared';
 import { z } from 'zod';
+import type {
+  AuthLoginInput,
+  AuthRegisterInput,
+  ClipStartInput,
+  DesktopAuthState,
+  DesktopDocDto,
+  DesktopSettingsDto,
+  DocsCreateNoteInput,
+  DocsListInput,
+  DocsSetSyncPolicyInput,
+  DocsUpdateInput,
+  MirrorAllResult,
+  PickMirrorDirResult,
+  SettingsSetMirrorConfigInput,
+  SyncRunSummaryDto,
+  SyncStatusDto,
+} from './ipc-schemas.js';
+
+export * from './ipc-schemas.js';
 
 export const IPC_CHANNELS = {
   SYSTEM_HEALTH: 'clipopo:system:health',
   LOG_CLIENT_ERROR: 'clipopo:log:client-error',
+  DOCS_LIST: 'clipopo:docs:list',
+  DOCS_GET: 'clipopo:docs:get',
+  DOCS_CREATE_NOTE: 'clipopo:docs:create-note',
+  DOCS_UPDATE: 'clipopo:docs:update',
+  DOCS_SET_SYNC_POLICY: 'clipopo:docs:set-sync-policy',
+  DOCS_DELETE: 'clipopo:docs:delete',
+  CLIP_START: 'clipopo:clip:start',
+  AUTH_GET_SESSION: 'clipopo:auth:get-session',
+  AUTH_REGISTER: 'clipopo:auth:register',
+  AUTH_LOGIN: 'clipopo:auth:login',
+  AUTH_LOGOUT: 'clipopo:auth:logout',
+  SYNC_NOW: 'clipopo:sync:now',
+  SYNC_GET_STATUS: 'clipopo:sync:get-status',
+  SETTINGS_GET: 'clipopo:settings:get',
+  SETTINGS_SET_DEFAULT_SYNC_POLICY: 'clipopo:settings:set-default-sync-policy',
+  SETTINGS_SET_MIRROR_CONFIG: 'clipopo:settings:set-mirror-config',
+  SETTINGS_PICK_MIRROR_DIR: 'clipopo:settings:pick-mirror-dir',
+  SETTINGS_MIRROR_ALL: 'clipopo:settings:mirror-all',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -38,4 +77,24 @@ export function parseAckEnvelope(input: unknown): ResultEnvelope<Ack> {
 export interface ClipopoDesktopBridge {
   getHealth(): Promise<ResultEnvelope<SystemHealth>>;
   reportClientError(report: ClientErrorReport): Promise<ResultEnvelope<Ack>>;
+  listDocs(input?: DocsListInput): Promise<ResultEnvelope<DesktopDocDto[]>>;
+  getDoc(id: string): Promise<ResultEnvelope<DesktopDocDto | null>>;
+  createNote(input: DocsCreateNoteInput): Promise<ResultEnvelope<DesktopDocDto>>;
+  updateDoc(input: DocsUpdateInput): Promise<ResultEnvelope<DesktopDocDto>>;
+  setDocSyncPolicy(
+    input: DocsSetSyncPolicyInput & { syncPolicy: SyncPolicy },
+  ): Promise<ResultEnvelope<DesktopDocDto>>;
+  deleteDoc(id: string): Promise<ResultEnvelope<Ack>>;
+  clipUrl(input: ClipStartInput): Promise<ResultEnvelope<DesktopDocDto>>;
+  getAuthState(): Promise<ResultEnvelope<DesktopAuthState>>;
+  register(input: AuthRegisterInput): Promise<ResultEnvelope<DesktopAuthState>>;
+  login(input: AuthLoginInput): Promise<ResultEnvelope<DesktopAuthState>>;
+  logout(): Promise<ResultEnvelope<Ack>>;
+  syncNow(): Promise<ResultEnvelope<SyncRunSummaryDto>>;
+  getSyncStatus(): Promise<ResultEnvelope<SyncStatusDto>>;
+  getSettings(): Promise<ResultEnvelope<DesktopSettingsDto>>;
+  setDefaultSyncPolicy(policy: EffectiveSyncPolicy): Promise<ResultEnvelope<DesktopSettingsDto>>;
+  setMirrorConfig(input: SettingsSetMirrorConfigInput): Promise<ResultEnvelope<DesktopSettingsDto>>;
+  pickMirrorDir(): Promise<ResultEnvelope<PickMirrorDirResult>>;
+  mirrorAll(): Promise<ResultEnvelope<MirrorAllResult>>;
 }

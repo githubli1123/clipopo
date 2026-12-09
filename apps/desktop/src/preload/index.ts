@@ -1,12 +1,104 @@
 import { parseSystemHealthEnvelope } from '@clipopo/shared';
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC_CHANNELS, parseAckEnvelope, type ClipopoDesktopBridge } from '../shared/ipc.js';
+import { z } from 'zod';
+import {
+  DesktopAuthStateSchema,
+  DesktopDocDtoSchema,
+  DesktopSettingsDtoSchema,
+  IPC_CHANNELS,
+  MirrorAllResultSchema,
+  parseAckEnvelope,
+  parseTypedEnvelope,
+  PickMirrorDirResultSchema,
+  SyncRunSummarySchema,
+  SyncStatusDtoSchema,
+  type ClipopoDesktopBridge,
+} from '../shared/ipc.js';
 
 const bridge: ClipopoDesktopBridge = {
   getHealth: async () =>
     parseSystemHealthEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_HEALTH)),
   reportClientError: async (report) =>
     parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.LOG_CLIENT_ERROR, report)),
+  listDocs: async (input) =>
+    parseTypedEnvelope(
+      z.array(DesktopDocDtoSchema),
+      await ipcRenderer.invoke(IPC_CHANNELS.DOCS_LIST, input),
+    ),
+  getDoc: async (id) =>
+    parseTypedEnvelope(
+      DesktopDocDtoSchema.nullable(),
+      await ipcRenderer.invoke(IPC_CHANNELS.DOCS_GET, { id }),
+    ),
+  createNote: async (input) =>
+    parseTypedEnvelope(
+      DesktopDocDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.DOCS_CREATE_NOTE, input),
+    ),
+  updateDoc: async (input) =>
+    parseTypedEnvelope(
+      DesktopDocDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.DOCS_UPDATE, input),
+    ),
+  setDocSyncPolicy: async (input) =>
+    parseTypedEnvelope(
+      DesktopDocDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.DOCS_SET_SYNC_POLICY, input),
+    ),
+  deleteDoc: async (id) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.DOCS_DELETE, { id })),
+  clipUrl: async (input) =>
+    parseTypedEnvelope(
+      DesktopDocDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.CLIP_START, input),
+    ),
+  getAuthState: async () =>
+    parseTypedEnvelope(
+      DesktopAuthStateSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.AUTH_GET_SESSION),
+    ),
+  register: async (input) =>
+    parseTypedEnvelope(
+      DesktopAuthStateSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.AUTH_REGISTER, input),
+    ),
+  login: async (input) =>
+    parseTypedEnvelope(
+      DesktopAuthStateSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.AUTH_LOGIN, input),
+    ),
+  logout: async () => parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.AUTH_LOGOUT)),
+  syncNow: async () =>
+    parseTypedEnvelope(SyncRunSummarySchema, await ipcRenderer.invoke(IPC_CHANNELS.SYNC_NOW)),
+  getSyncStatus: async () =>
+    parseTypedEnvelope(SyncStatusDtoSchema, await ipcRenderer.invoke(IPC_CHANNELS.SYNC_GET_STATUS)),
+  getSettings: async () =>
+    parseTypedEnvelope(
+      DesktopSettingsDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),
+    ),
+  setDefaultSyncPolicy: async (defaultSyncPolicy) =>
+    parseTypedEnvelope(
+      DesktopSettingsDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_SET_DEFAULT_SYNC_POLICY, {
+        defaultSyncPolicy,
+      }),
+    ),
+  setMirrorConfig: async (input) =>
+    parseTypedEnvelope(
+      DesktopSettingsDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_SET_MIRROR_CONFIG, input),
+    ),
+  pickMirrorDir: async () =>
+    parseTypedEnvelope(
+      PickMirrorDirResultSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_PICK_MIRROR_DIR),
+    ),
+  mirrorAll: async () =>
+    parseTypedEnvelope(
+      MirrorAllResultSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_MIRROR_ALL),
+    ),
 };
 
 contextBridge.exposeInMainWorld('clipopoBridge', bridge);

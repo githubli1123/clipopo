@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@clipopo/clip-engine": "workspace:*",
     "@clipopo/core": "workspace:*",
     "@clipopo/shared": "workspace:*",
     "react": "^19.3.1",

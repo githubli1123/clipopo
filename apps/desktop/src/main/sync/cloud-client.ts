@@ -1,0 +1,273 @@
+import {
+  AuthSessionResponseSchema,
+  BlobCheckResponseSchema,
+  CleanResultSchema,
+  ClipRulesResponseSchema,
+  createAppError,
+  createResultEnvelopeSchema,
+  err,
+  ok,
+  SyncPullResponseSchema,
+  SyncPushResponseSchema,
+  type AppError,
+  type AuthSessionResponse,
+  type BlobCheckResponse,
+  type CleanRequest,
+  type CleanResult,
+  type ClipRulesResponse,
+  type LoginRequest,
+  type RegisterRequest,
+  type Result,
+  type SyncPullResponse,
+  type SyncPushRequest,
+  type SyncPushResponse,
+} from '@clipopo/shared';
+import type { z } from 'zod';
+import type { DesktopAuthSession } from '../db/types.js';
+
+const BlobUploadAckSchema = BlobCheckResponseSchema.or(AuthSessionResponseSchema).optional();
+void BlobUploadAckSchema;
+
+export type FetchLike = typeof fetch;
+
+function normalizeBaseUrl(serverUrl: string): string {
+  return serverUrl.replace(/\/+$/, '');
+}
+
+async function requestEnvelope<T>(
+  fetchImpl: FetchLike,
+  url: string,
+  init: RequestInit,
+  valueSchema: z.ZodType<T>,
+): Promise<Result<T, AppError>> {
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      ...init,
+      signal: init.signal ?? AbortSignal.timeout(20_000),
+    });
+  } catch (error: unknown) {
+    return err(
+      createAppError(
+        'INTERNAL_ERROR',
+        error instanceof Error ? error.message : 'Network request failed',
+        { retryable: true, cause: error },
+      ),
+    );
+  }
+
+  let json: unknown;
+  try {
+    json = await response.json();
+  } catch (error: unknown) {
+    return err(
+      createAppError('INTERNAL_ERROR', `Invalid server response (${response.status})`, {
+        retryable: response.status >= 500,
+        cause: error,
+      }),
+    );
+  }
+
+  const envelopeSchema = createResultEnvelopeSchema(valueSchema);
+  const parsed = envelopeSchema.safeParse(json);
+  if (!parsed.success) {
+    return err(
+      createAppError('INTERNAL_ERROR', `Malformed server envelope (${response.status})`, {
+        retryable: false,
+      }),
+    );
+  }
+
+  if (!parsed.data.ok) {
+    return err(parsed.data.error);
+  }
+  return ok(parsed.data.value);
+}
+
+export class CloudApiClient {
+  constructor(private readonly fetchImpl: FetchLike = fetch) {}
+
+  register(
+    serverUrl: string,
+    body: RegisterRequest,
+  ): Promise<Result<AuthSessionResponse, AppError>> {
+    return requestEnvelope(
+      this.fetchImpl,
+      `${normalizeBaseUrl(serverUrl)}/v1/auth/register`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      AuthSessionResponseSchema,
+    );
+  }
+
+  login(serverUrl: string, body: LoginRequest): Promise<Result<AuthSessionResponse, AppError>> {
+    return requestEnvelope(
+      this.fetchImpl,
+      `${normalizeBaseUrl(serverUrl)}/v1/auth/login`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      AuthSessionResponseSchema,
+    );
+  }
+
+  clean(session: DesktopAuthSession, body: CleanRequest): Promise<Result<CleanResult, AppError>> {
+    return requestEnvelope(
+      this.fetchImpl,
+      `${normalizeBaseUrl(session.serverUrl)}/v1/clean`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${session.accessToken}`,
+        },
+        body: JSON.stringify(body),
+      },
+      CleanResultSchema,
+    );
+  }
+
+  getClipRules(session: DesktopAuthSession): Promise<Result<ClipRulesResponse, AppError>> {
+    return requestEnvelope(
+      this.fetchImpl,
+      `${normalizeBaseUrl(session.serverUrl)}/v1/clip/rules`,
+      {
+        method: 'GET',
+        headers: {
+          authorization: `Bearer ${session.accessToken}`,
+        },
+      },
+      ClipRulesResponseSchema,
+    );
+  }
+
+  checkBlobs(
+    session: DesktopAuthSession,
+    hashes: readonly string[],
+  ): Promise<Result<BlobCheckResponse, AppError>> {
+    return requestEnvelope(
+      this.fetchImpl,
+      `${normalizeBaseUrl(session.serverUrl)}/v1/blobs/check`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${session.accessToken}`,
+        },
+        body: JSON.stringify({ hashes }),
+      },
+      BlobCheckResponseSchema,
+    );
+  }
+
+  async uploadBlob(
+    session: DesktopAuthSession,
+    hash: string,
+    data: Uint8Array,
+    mimeType: string,
+  ): Promise<Result<void, AppError>> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${normalizeBaseUrl(session.serverUrl)}/v1/blobs/${hash}`, {
+        method: 'PUT',
+        headers: {
+          'content-type': mimeType,
+          authorization: `Bearer ${session.accessToken}`,
+        },
+        body: Buffer.from(data),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (error: unknown) {
+      return err(
+        createAppError('INTERNAL_ERROR', 'Blob upload failed', { retryable: true, cause: error }),
+      );
+    }
+
+    if (!response.ok) {
+      return err(
+        createAppError('STORAGE_IO_ERROR', `Blob upload returned ${response.status}`, {
+          retryable: response.status >= 500,
+        }),
+      );
+    }
+    return ok(undefined);
+  }
+
+  async downloadBlob(
+    session: DesktopAuthSession,
+    hash: string,
+  ): Promise<Result<{ readonly data: Uint8Array; readonly mimeType: string }, AppError>> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${normalizeBaseUrl(session.serverUrl)}/v1/blobs/${hash}`, {
+        method: 'GET',
+        headers: {
+          authorization: `Bearer ${session.accessToken}`,
+        },
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (error: unknown) {
+      return err(
+        createAppError('INTERNAL_ERROR', 'Blob download failed', { retryable: true, cause: error }),
+      );
+    }
+
+    if (response.status === 404) {
+      return err(createAppError('NOT_FOUND', 'Remote blob not found', { retryable: false }));
+    }
+    if (!response.ok) {
+      return err(
+        createAppError('STORAGE_IO_ERROR', `Blob download returned ${response.status}`, {
+          retryable: response.status >= 500,
+        }),
+      );
+    }
+
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const mimeType =
+      response.headers.get('content-type')?.split(';')[0]?.trim() || 'application/octet-stream';
+    return ok({ data: bytes, mimeType });
+  }
+
+  pushSync(
+    session: DesktopAuthSession,
+    body: SyncPushRequest,
+  ): Promise<Result<SyncPushResponse, AppError>> {
+    return requestEnvelope(
+      this.fetchImpl,
+      `${normalizeBaseUrl(session.serverUrl)}/v1/sync/push`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${session.accessToken}`,
+        },
+        body: JSON.stringify(body),
+      },
+      SyncPushResponseSchema,
+    );
+  }
+
+  pullSync(
+    session: DesktopAuthSession,
+    cursor: number,
+    limit = 100,
+  ): Promise<Result<SyncPullResponse, AppError>> {
+    return requestEnvelope(
+      this.fetchImpl,
+      `${normalizeBaseUrl(session.serverUrl)}/v1/sync/pull?cursor=${cursor}&limit=${limit}`,
+      {
+        method: 'GET',
+        headers: {
+          authorization: `Bearer ${session.accessToken}`,
+        },
+      },
+      SyncPullResponseSchema,
+    );
+  }
+}

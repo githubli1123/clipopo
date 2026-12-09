@@ -1,0 +1,207 @@
+import type { LoggerPort } from '@clipopo/core';
+import type { DevicePlatform } from '@clipopo/shared';
+import { dialog } from 'electron';
+import {
+  AuthLoginInputSchema,
+  AuthRegisterInputSchema,
+  EmptyIpcInputSchema,
+  IPC_CHANNELS,
+  SettingsSetDefaultPolicyInputSchema,
+  SettingsSetMirrorConfigInputSchema,
+  type Ack,
+  type DesktopAuthState,
+  type DesktopSettingsDto,
+} from '../shared/ipc.js';
+import type { LocalStore } from './db/local-store.js';
+import { registerSafeIpcHandler } from './ipc-wrapper.js';
+import type { MdMirrorService } from './mirror/md-mirror.js';
+import type { CloudApiClient } from './sync/cloud-client.js';
+import type { SyncEngine } from './sync/sync-engine.js';
+
+function currentDevicePlatform(): DevicePlatform {
+  if (process.platform === 'darwin') {
+    return 'desktop_mac';
+  }
+  if (process.platform === 'linux') {
+    return 'desktop_linux';
+  }
+  return 'desktop_win';
+}
+
+function buildAuthState(localStore: LocalStore, defaultServerUrl: string): DesktopAuthState {
+  const session = localStore.getAuthSession();
+  if (!session) {
+    return {
+      authenticated: false,
+      serverUrl: defaultServerUrl,
+      user: null,
+      device: null,
+    };
+  }
+  return {
+    authenticated: true,
+    serverUrl: session.serverUrl,
+    user: session.user,
+    device: session.device,
+  };
+}
+
+function buildSettingsDto(localStore: LocalStore, defaultServerUrl: string): DesktopSettingsDto {
+  const mirror = localStore.getMirrorConfig();
+  const session = localStore.getAuthSession();
+  return {
+    defaultSyncPolicy: localStore.getDefaultSyncPolicy(),
+    mirrorEnabled: mirror.enabled,
+    mirrorTargetDir: mirror.targetDir,
+    serverUrl: session?.serverUrl ?? defaultServerUrl,
+  };
+}
+
+export function registerAuthSyncAndSettingsHandlers(deps: {
+  readonly logger: LoggerPort;
+  readonly localStore: LocalStore;
+  readonly mdMirror: MdMirrorService;
+  readonly cloudClient: CloudApiClient;
+  readonly syncEngine: SyncEngine;
+  readonly defaultServerUrl: string;
+}): void {
+  const { logger, localStore, mdMirror, cloudClient, syncEngine, defaultServerUrl } = deps;
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.AUTH_GET_SESSION,
+    logger,
+    inputSchema: EmptyIpcInputSchema,
+    handler: () => buildAuthState(localStore, defaultServerUrl),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.AUTH_REGISTER,
+    logger,
+    inputSchema: AuthRegisterInputSchema,
+    handler: async ({ input }) => {
+      const serverUrl = input.serverUrl ?? defaultServerUrl;
+      const res = await cloudClient.register(serverUrl, {
+        email: input.email,
+        password: input.password,
+        deviceName: input.deviceName,
+        platform: currentDevicePlatform(),
+      });
+      if (!res.ok) {
+        throw Object.assign(new Error(res.error.message), res.error);
+      }
+      localStore.setAuthSession({
+        serverUrl,
+        accessToken: res.value.accessToken,
+        user: res.value.user,
+        device: res.value.device,
+      });
+      void syncEngine.syncNow('auth_register');
+      return buildAuthState(localStore, defaultServerUrl);
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.AUTH_LOGIN,
+    logger,
+    inputSchema: AuthLoginInputSchema,
+    handler: async ({ input }) => {
+      const serverUrl = input.serverUrl ?? defaultServerUrl;
+      const existingDeviceId = localStore.getAuthSession()?.device.id;
+      const res = await cloudClient.login(serverUrl, {
+        email: input.email,
+        password: input.password,
+        deviceId: existingDeviceId,
+        deviceName: input.deviceName,
+        platform: currentDevicePlatform(),
+      });
+      if (!res.ok) {
+        throw Object.assign(new Error(res.error.message), res.error);
+      }
+      localStore.setAuthSession({
+        serverUrl,
+        accessToken: res.value.accessToken,
+        user: res.value.user,
+        device: res.value.device,
+      });
+      void syncEngine.syncNow('auth_login');
+      return buildAuthState(localStore, defaultServerUrl);
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.AUTH_LOGOUT,
+    logger,
+    inputSchema: EmptyIpcInputSchema,
+    handler: (): Ack => {
+      localStore.setAuthSession(null);
+      localStore.setSyncCursor(0);
+      return { accepted: true };
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.SYNC_NOW,
+    logger,
+    inputSchema: EmptyIpcInputSchema,
+    handler: () => syncEngine.syncNow('manual'),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.SYNC_GET_STATUS,
+    logger,
+    inputSchema: EmptyIpcInputSchema,
+    handler: () => syncEngine.getStatus(),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.SETTINGS_GET,
+    logger,
+    inputSchema: EmptyIpcInputSchema,
+    handler: () => buildSettingsDto(localStore, defaultServerUrl),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.SETTINGS_SET_DEFAULT_SYNC_POLICY,
+    logger,
+    inputSchema: SettingsSetDefaultPolicyInputSchema,
+    handler: ({ input }) => {
+      localStore.setDefaultSyncPolicy(input.defaultSyncPolicy);
+      return buildSettingsDto(localStore, defaultServerUrl);
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.SETTINGS_SET_MIRROR_CONFIG,
+    logger,
+    inputSchema: SettingsSetMirrorConfigInputSchema,
+    handler: ({ input }) => {
+      localStore.setMirrorConfig({
+        enabled: input.enabled,
+        targetDir: input.targetDir.trim(),
+      });
+      return buildSettingsDto(localStore, defaultServerUrl);
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.SETTINGS_PICK_MIRROR_DIR,
+    logger,
+    inputSchema: EmptyIpcInputSchema,
+    handler: async () => {
+      const picked = await dialog.showOpenDialog({
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      return {
+        canceled: picked.canceled,
+        path: picked.canceled ? null : (picked.filePaths[0] ?? null),
+      };
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.SETTINGS_MIRROR_ALL,
+    logger,
+    inputSchema: EmptyIpcInputSchema,
+    handler: () => mdMirror.mirrorAll(),
+  });
+}

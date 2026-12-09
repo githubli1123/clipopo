@@ -1,0 +1,181 @@
+import {
+  BlobHashHexSchema,
+  createResultEnvelopeSchema,
+  DeviceInfoSchema,
+  DocumentKindSchema,
+  type ResultEnvelope,
+  type SyncPolicy,
+  type SyncStatus,
+  UserProfileSchema,
+} from '@clipopo/shared';
+import { z } from 'zod';
+
+const DesktopSyncPolicySchema: z.ZodType<SyncPolicy> = z.enum([
+  'inherit',
+  'local_only',
+  'cloud_sync',
+]);
+
+const DesktopSyncStatusSchema: z.ZodType<SyncStatus> = z.enum([
+  'local',
+  'pending_upload',
+  'synced',
+  'conflict',
+  'pending_cloud_revoke',
+  'deleted',
+]);
+
+export const DesktopDocDtoSchema = z.object({
+  id: z.string().min(1),
+  kind: DocumentKindSchema,
+  title: z.string(),
+  contentMd: z.string(),
+  tags: z.array(z.string()),
+  sourceUrl: z.string().nullable(),
+  author: z.string().nullable(),
+  publishedAt: z.string().nullable(),
+  clipRule: z.string().nullable(),
+  wordCount: z.number().int().nonnegative(),
+  assetHashes: z.array(BlobHashHexSchema),
+  syncPolicy: DesktopSyncPolicySchema,
+  syncStatus: DesktopSyncStatusSchema,
+  baseVersion: z.number().int().nonnegative(),
+  conflictOf: z.string().nullable(),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+  deletedAt: z.string().nullable(),
+});
+
+export type DesktopDocDto = z.infer<typeof DesktopDocDtoSchema>;
+
+export const DocsListInputSchema = z
+  .object({
+    kind: DocumentKindSchema.optional(),
+    query: z.string().max(200).optional(),
+  })
+  .optional();
+
+export type DocsListInput = z.infer<typeof DocsListInputSchema>;
+
+export const DocsGetInputSchema = z.object({
+  id: z.string().min(1).max(128),
+});
+
+export const DocsCreateNoteInputSchema = z.object({
+  title: z.string().min(1).max(500),
+  contentMd: z.string().max(5_000_000).default(''),
+  tags: z.array(z.string().min(1).max(64)).max(50).default([]),
+  syncPolicy: DesktopSyncPolicySchema.default('inherit'),
+});
+
+export type DocsCreateNoteInput = z.infer<typeof DocsCreateNoteInputSchema>;
+
+export const DocsUpdateInputSchema = z.object({
+  id: z.string().min(1).max(128),
+  title: z.string().min(1).max(500).optional(),
+  contentMd: z.string().max(5_000_000).optional(),
+  tags: z.array(z.string().min(1).max(64)).max(50).optional(),
+});
+
+export type DocsUpdateInput = z.infer<typeof DocsUpdateInputSchema>;
+
+export const DocsSetSyncPolicyInputSchema = z.object({
+  id: z.string().min(1).max(128),
+  syncPolicy: DesktopSyncPolicySchema,
+});
+
+export type DocsSetSyncPolicyInput = z.infer<typeof DocsSetSyncPolicyInputSchema>;
+
+export const ClipStartInputSchema = z.object({
+  url: z.url({ protocol: /^https?$/, message: 'URL must use http or https scheme' }),
+  syncPolicy: DesktopSyncPolicySchema.default('inherit'),
+});
+
+export type ClipStartInput = z.infer<typeof ClipStartInputSchema>;
+
+export const AuthRegisterInputSchema = z.object({
+  serverUrl: z.url({ protocol: /^https?$/ }).optional(),
+  email: z.email(),
+  password: z.string().min(8).max(128),
+  deviceName: z.string().min(1).max(100),
+});
+
+export type AuthRegisterInput = z.infer<typeof AuthRegisterInputSchema>;
+
+export const AuthLoginInputSchema = z.object({
+  serverUrl: z.url({ protocol: /^https?$/ }).optional(),
+  email: z.email(),
+  password: z.string().min(1).max(128),
+  deviceName: z.string().min(1).max(100),
+});
+
+export type AuthLoginInput = z.infer<typeof AuthLoginInputSchema>;
+
+export const DesktopAuthStateSchema = z.object({
+  authenticated: z.boolean(),
+  serverUrl: z.string().min(1),
+  user: UserProfileSchema.nullable(),
+  device: DeviceInfoSchema.nullable(),
+});
+
+export type DesktopAuthState = z.infer<typeof DesktopAuthStateSchema>;
+
+export const SyncStatusDtoSchema = z.object({
+  state: z.enum(['idle', 'syncing', 'error']),
+  lastSyncedAt: z.string().nullable(),
+  lastError: z.string().nullable(),
+  pendingCount: z.number().int().nonnegative(),
+});
+
+export type SyncStatusDto = z.infer<typeof SyncStatusDtoSchema>;
+
+export const SyncRunSummarySchema = z.object({
+  status: z.enum(['ok', 'unauthenticated', 'error']),
+  synced: z.number().int().nonnegative(),
+  pulled: z.number().int().nonnegative(),
+  conflicts: z.number().int().nonnegative(),
+  revoked: z.number().int().nonnegative(),
+  error: z.string().optional(),
+});
+
+export type SyncRunSummaryDto = z.infer<typeof SyncRunSummarySchema>;
+
+export const DesktopSettingsDtoSchema = z.object({
+  defaultSyncPolicy: z.enum(['local_only', 'cloud_sync']),
+  mirrorEnabled: z.boolean(),
+  mirrorTargetDir: z.string(),
+  serverUrl: z.string(),
+});
+
+export type DesktopSettingsDto = z.infer<typeof DesktopSettingsDtoSchema>;
+
+export const SettingsSetDefaultPolicyInputSchema = z.object({
+  defaultSyncPolicy: z.enum(['local_only', 'cloud_sync']),
+});
+
+export const SettingsSetMirrorConfigInputSchema = z.object({
+  enabled: z.boolean(),
+  targetDir: z.string().max(1000),
+});
+
+export type SettingsSetMirrorConfigInput = z.infer<typeof SettingsSetMirrorConfigInputSchema>;
+
+export const PickMirrorDirResultSchema = z.object({
+  canceled: z.boolean(),
+  path: z.string().nullable(),
+});
+
+export type PickMirrorDirResult = z.infer<typeof PickMirrorDirResultSchema>;
+
+export const MirrorAllResultSchema = z.object({
+  mirrored: z.number().int().nonnegative(),
+});
+
+export type MirrorAllResult = z.infer<typeof MirrorAllResultSchema>;
+
+export function parseTypedEnvelope<T>(
+  valueSchema: z.ZodType<T>,
+  input: unknown,
+): ResultEnvelope<T> {
+  return createResultEnvelopeSchema(valueSchema).parse(input);
+}

@@ -1,21 +1,43 @@
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { app, BrowserWindow } from 'electron';
+import { ClipService } from './clip/clip-service.js';
+import { createElectronCapturer } from './clip/electron-capturer.js';
+import { LocalStore } from './db/local-store.js';
 import { loadDesktopEnv } from './env.js';
 import { registerIpcHandlers } from './ipc.js';
 import { createFileLogger } from './logger.js';
+import { MdMirrorService } from './mirror/md-mirror.js';
 import { createSecureWebPreferences } from './security.js';
+import {
+  registerBlobProtocolHandler,
+  registerBlobSchemePrivileges,
+} from './storage/blob-protocol.js';
+import { CasBlobStore } from './storage/cas-blob-store.js';
+import { CloudApiClient } from './sync/cloud-client.js';
+import { SyncEngine } from './sync/sync-engine.js';
 
-function createMainWindow(logger: LoggerPort): BrowserWindow {
+const env = loadDesktopEnv();
+if (env.debugInstance) {
+  app.setPath('userData', join(app.getPath('appData'), `clipopo-desktop-${env.debugInstance}`));
+}
+
+registerBlobSchemePrivileges();
+
+function createMainWindow(logger: LoggerPort, onFocus: () => void): BrowserWindow {
   const win = new BrowserWindow({
-    width: 1024,
-    height: 720,
+    width: 1200,
+    height: 780,
     show: false,
     webPreferences: createSecureWebPreferences(join(__dirname, '../preload/index.cjs')),
   });
 
   win.once('ready-to-show', () => {
     win.show();
+  });
+
+  win.on('focus', () => {
+    onFocus();
   });
 
   win.webContents.on('render-process-gone', (_event, details) => {
@@ -29,7 +51,6 @@ function createMainWindow(logger: LoggerPort): BrowserWindow {
     logger.warn('main window became unresponsive');
   });
 
-  const env = loadDesktopEnv();
   if (!app.isPackaged && env.rendererDevUrl) {
     const devUrl = env.rendererDevUrl;
     void win.loadURL(devUrl).catch((error: unknown) => {
@@ -63,21 +84,65 @@ const logger = createFileLogger({
 
 registerProcessCrashHandlers(logger);
 
+let activeLocalStore: LocalStore | null = null;
+let activeSyncEngine: SyncEngine | null = null;
+
 void app
   .whenReady()
   .then(() => {
-    registerIpcHandlers(logger);
-    createMainWindow(logger);
+    const userDataDir = app.getPath('userData');
+    const localStore = new LocalStore(join(userDataDir, 'clipopo.db'));
+    const casStore = new CasBlobStore(join(userDataDir, 'blobs'), localStore);
+    const mdMirror = new MdMirrorService(localStore, casStore, logger);
+    const cloudClient = new CloudApiClient();
+    const syncEngine = new SyncEngine(localStore, casStore, mdMirror, cloudClient, logger);
+    const { capturer, imageFetcher } = createElectronCapturer(logger);
+    const clipService = new ClipService({
+      localStore,
+      casStore,
+      mdMirror,
+      cloudClient,
+      capturer,
+      imageFetcher,
+      logger,
+      onDocumentChanged: () => syncEngine.schedulePush(),
+    });
+
+    activeLocalStore = localStore;
+    activeSyncEngine = syncEngine;
+
+    registerBlobProtocolHandler(casStore);
+    registerIpcHandlers(logger, {
+      localStore,
+      mdMirror,
+      clipService,
+      cloudClient,
+      syncEngine,
+      defaultServerUrl: env.serverUrl,
+    });
+
+    const triggerFocusSync = (): void => {
+      void syncEngine.syncNow('focus');
+    };
+
+    createMainWindow(logger, triggerFocusSync);
+    syncEngine.startPolling(30_000);
+    void syncEngine.syncNow('startup');
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
-        createMainWindow(logger);
+        createMainWindow(logger, triggerFocusSync);
       }
     });
   })
   .catch((error: unknown) => {
     logger.fatal('failed to initialize desktop app', { error });
   });
+
+app.on('before-quit', () => {
+  activeSyncEngine?.stop();
+  activeLocalStore?.close();
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
