@@ -1,13 +1,27 @@
-// PLACEHOLDER (Day 0): Minimal single-process HTTP bootstrap.
-// REPLACE TRIGGER: Replace alongside http.ts when adopting a formal HTTP framework in Step 2.
-import { createServer } from 'node:http';
+import { serve } from '@hono/node-server';
 import { loadServerEnv } from './env.js';
-import { createRequestHandler } from './http.js';
+import { createServerApp } from './http.js';
 import { createServerLogger } from './logger.js';
 
 const env = loadServerEnv();
 const logger = createServerLogger('server');
-const server = createServer(createRequestHandler(logger));
+const app = createServerApp(logger);
+
+const server = serve(
+  {
+    fetch: app.fetch,
+    hostname: env.host,
+    port: env.port,
+  },
+  (info) => {
+    logger.info('server listening', {
+      host: env.host,
+      port: info.port,
+      nodeEnv: env.nodeEnv,
+      blobStorageDriver: env.blobStorageDriver,
+    });
+  },
+);
 
 let shuttingDown = false;
 
@@ -45,8 +59,4 @@ process.on('uncaughtException', (error) => {
 process.on('unhandledRejection', (reason) => {
   logger.fatal('unhandledRejection in server', { reason });
   shutdown('unhandledRejection', 1);
-});
-
-server.listen(env.port, '127.0.0.1', () => {
-  logger.info('server listening', { host: '127.0.0.1', port: env.port, nodeEnv: env.nodeEnv });
 });

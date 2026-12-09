@@ -1,0 +1,46 @@
+sequenceDiagram
+    autonumber
+    participant DeviceA
+    participant CloudServer
+    participant Postgres
+    participant BlobStore
+    participant DeviceB
+
+    Note over DeviceA: Local document created/updated (cloud_sync)
+    DeviceA->>CloudServer: POST /v1/blobs/check { hashes[] }
+    CloudServer->>Postgres: Query existing (user_id, hash)
+    Postgres-->>CloudServer: missingHashes[]
+    loop For each hash in missingHashes[]
+        DeviceA->>CloudServer: PUT /v1/blobs/:hash (binary stream)
+        CloudServer->>CloudServer: Verify sha256 == :hash
+        CloudServer->>BlobStore: Put object by storageKey
+        CloudServer->>Postgres: Insert blob metadata
+    end
+
+    DeviceA->>CloudServer: POST /v1/sync/push { docs[], revokes[] }
+    CloudServer->>Postgres: Check optimistic baseVersion
+    alt Version matches
+        Postgres-->>CloudServer: Assign new version + monotonic syncSeq
+        CloudServer-->>DeviceA: Ack synced (version, syncSeq)
+    else Version mismatch (409 CONFLICT)
+        Postgres-->>CloudServer: Return latest server document
+        CloudServer-->>DeviceA: 409 Conflict + serverDoc
+        DeviceA->>DeviceA: Keep local copy as SyncStatus.conflict
+    end
+
+    Note over DeviceA: User switches item to local_only
+    DeviceA->>CloudServer: POST /v1/sync/push { revokes: [docId] }
+    CloudServer->>Postgres: Soft-delete cloud doc (new syncSeq tombstone)
+    CloudServer-->>DeviceA: Revoked -> mark local_only
+
+    Note over DeviceB: Startup / focus / reconnect / 30s poll
+    DeviceB->>CloudServer: GET /v1/sync/pull?cursor=lastSyncSeq
+    CloudServer->>Postgres: Select docs where sync_seq > cursor
+    Postgres-->>CloudServer: deltas[] + nextCursor
+    CloudServer-->>DeviceB: PullResponse
+    opt Missing blob hashes referenced by deltas
+        DeviceB->>CloudServer: GET /v1/blobs/:hash
+        CloudServer->>BlobStore: Stream object
+        CloudServer-->>DeviceB: Write into DeviceB LocalCAS
+    end
+    DeviceB->>DeviceB: Apply deltas + update cursor + optional MD mirror

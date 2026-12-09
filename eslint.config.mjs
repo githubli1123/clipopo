@@ -65,6 +65,7 @@ export default tseslint.config(
       'boundaries/elements': [
         { type: 'shared', pattern: 'packages/shared/src/**' },
         { type: 'core', pattern: 'packages/core/src/**' },
+        { type: 'clip-engine', pattern: 'packages/clip-engine/src/**' },
         { type: 'desktop-shared', pattern: 'apps/desktop/src/shared/**', stopMatching: true },
         { type: 'desktop-main', pattern: 'apps/desktop/src/main/**', stopMatching: true },
         { type: 'desktop-preload', pattern: 'apps/desktop/src/preload/**', stopMatching: true },
@@ -124,13 +125,21 @@ export default tseslint.config(
               allow: { to: { element: { types: ['core', 'shared'] } } },
             },
             {
+              from: { element: { type: 'clip-engine' } },
+              allow: { to: { element: { types: ['clip-engine', 'shared'] } } },
+            },
+            {
               from: { element: { type: 'desktop-shared' } },
               allow: { to: { element: { types: ['desktop-shared', 'shared'] } } },
             },
             {
               from: { element: { type: 'desktop-main' } },
               allow: {
-                to: { element: { types: ['desktop-main', 'desktop-shared', 'core', 'shared'] } },
+                to: {
+                  element: {
+                    types: ['desktop-main', 'desktop-shared', 'core', 'clip-engine', 'shared'],
+                  },
+                },
               },
             },
             {
@@ -151,7 +160,7 @@ export default tseslint.config(
                 to: {
                   element: [
                     { type: 'app', captured: { appName: '{{ from.element.captured.appName }}' } },
-                    { types: ['core', 'shared'] },
+                    { types: ['core', 'clip-engine', 'shared'] },
                   ],
                 },
               },
@@ -201,6 +210,29 @@ export default tseslint.config(
             {
               group: ['@clipopo/desktop', '@clipopo/server'],
               message: 'packages/core cannot depend on app layers.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['packages/clip-engine/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'react', message: 'packages/clip-engine must remain UI-agnostic.' },
+            { name: 'react-dom', message: 'packages/clip-engine must remain UI-agnostic.' },
+            { name: 'electron', message: 'packages/clip-engine cannot import electron.' },
+            ...NODE_BUILTIN_PATHS,
+          ],
+          patterns: [
+            ...NODE_BUILTIN_PATTERNS,
+            {
+              group: ['@clipopo/core', '@clipopo/desktop', '@clipopo/server'],
+              message: 'packages/clip-engine can depend only on @clipopo/shared.',
             },
           ],
         },

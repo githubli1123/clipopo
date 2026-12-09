@@ -1,9 +1,9 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { LoggerPort } from '@clipopo/core';
+import { createAppError } from '@clipopo/shared';
 import { describe, expect, it } from 'vitest';
 import { loadServerEnv } from './env.js';
 import { getServerHealth } from './health.js';
-import { createRequestHandler } from './http.js';
+import { createServerApp } from './http.js';
 
 function createNoopLogger(): LoggerPort {
   const noop = (): void => {};
@@ -14,34 +14,6 @@ function createNoopLogger(): LoggerPort {
     error: noop,
     fatal: noop,
     child: () => createNoopLogger(),
-  };
-}
-
-function invokeHandler(
-  method: string,
-  url: string,
-  headers: Record<string, string> = {},
-): { statusCode: number; headers: Record<string, string>; body: Record<string, unknown> } {
-  const req = { method, url, headers } as unknown as IncomingMessage;
-  let statusCode = 0;
-  let resHeaders: Record<string, string> = {};
-  let rawBody = '';
-
-  const res = {
-    writeHead(code: number, hdrs: Record<string, string>) {
-      statusCode = code;
-      resHeaders = hdrs;
-    },
-    end(chunk?: string) {
-      rawBody = chunk ?? '';
-    },
-  } as unknown as ServerResponse;
-
-  createRequestHandler(createNoopLogger())(req, res);
-  return {
-    statusCode,
-    headers: resHeaders,
-    body: JSON.parse(rawBody) as Record<string, unknown>,
   };
 }
 
@@ -57,41 +29,132 @@ describe('@clipopo/server', () => {
   });
 
   it('parses server env defaults and overrides with Zod', () => {
-    expect(loadServerEnv({})).toEqual({ port: 8787, nodeEnv: 'development' });
-    expect(loadServerEnv({ CLIPOPO_SERVER_PORT: '', NODE_ENV: '' })).toEqual({
+    expect(loadServerEnv({})).toEqual({
+      host: '127.0.0.1',
       port: 8787,
       nodeEnv: 'development',
+      databaseUrl: undefined,
+      jwtSecret: undefined,
+      blobStorageDriver: 'local',
+      blobLocalDir: './data/blobs',
     });
-    expect(loadServerEnv({ CLIPOPO_SERVER_PORT: '9000', NODE_ENV: 'production' })).toEqual({
+
+    expect(
+      loadServerEnv({
+        CLIPOPO_SERVER_HOST: '',
+        CLIPOPO_SERVER_PORT: '',
+        NODE_ENV: '',
+        DATABASE_URL: '',
+        JWT_SECRET: '',
+        BLOB_STORAGE_DRIVER: '',
+        BLOB_LOCAL_DIR: '',
+      }),
+    ).toEqual({
+      host: '127.0.0.1',
+      port: 8787,
+      nodeEnv: 'development',
+      databaseUrl: undefined,
+      jwtSecret: undefined,
+      blobStorageDriver: 'local',
+      blobLocalDir: './data/blobs',
+    });
+
+    expect(
+      loadServerEnv({
+        CLIPOPO_SERVER_HOST: '0.0.0.0',
+        CLIPOPO_SERVER_PORT: '9000',
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgres://clipopo:pass@db:5432/clipopo',
+        JWT_SECRET: 'super-secret-jwt-token-value',
+        BLOB_STORAGE_DRIVER: 's3',
+        BLOB_LOCAL_DIR: '/var/clipopo/blobs',
+      }),
+    ).toEqual({
+      host: '0.0.0.0',
       port: 9000,
       nodeEnv: 'production',
+      databaseUrl: 'postgres://clipopo:pass@db:5432/clipopo',
+      jwtSecret: 'super-secret-jwt-token-value',
+      blobStorageDriver: 's3',
+      blobLocalDir: '/var/clipopo/blobs',
     });
   });
 
-  it('returns unified envelope with echoed x-trace-id on /health and 404', () => {
-    const okRes = invokeHandler('GET', '/health', { 'x-trace-id': 'trace_01.ab-CD' });
-    expect(okRes.statusCode).toBe(200);
-    expect(okRes.headers['x-trace-id']).toBe('trace_01.ab-CD');
-    expect(okRes.body['ok']).toBe(true);
-    expect(okRes.body['traceId']).toBe('trace_01.ab-CD');
+  it('returns unified envelope with echoed x-trace-id on /health and 404', async () => {
+    const app = createServerApp(createNoopLogger());
 
-    const invalidTraceRes = invokeHandler('GET', '/health', {
-      'x-trace-id': 'bad trace/id\r\n',
+    const okRes = await app.request('/health', {
+      headers: { 'x-trace-id': 'trace_01.ab-CD' },
     });
-    expect(invalidTraceRes.statusCode).toBe(200);
-    expect(invalidTraceRes.headers['x-trace-id']).not.toBe('bad trace/id\r\n');
-    expect(invalidTraceRes.headers['x-trace-id']).toMatch(
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get('x-trace-id')).toBe('trace_01.ab-CD');
+    const okBody = (await okRes.json()) as Record<string, unknown>;
+    expect(okBody['ok']).toBe(true);
+    expect(okBody['traceId']).toBe('trace_01.ab-CD');
+
+    const invalidTraceRes = await app.request('/health', {
+      headers: { 'x-trace-id': 'bad trace/id\r\n' },
+    });
+    expect(invalidTraceRes.status).toBe(200);
+    const generatedTrace = invalidTraceRes.headers.get('x-trace-id');
+    expect(generatedTrace).not.toBe('bad trace/id\r\n');
+    expect(generatedTrace).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
     );
 
-    const errRes = invokeHandler('GET', '/missing');
-    expect(errRes.statusCode).toBe(404);
-    expect(errRes.body['ok']).toBe(false);
-    expect(typeof errRes.body['traceId']).toBe('string');
-    expect(errRes.body['error']).toEqual({
+    const errRes = await app.request('/missing');
+    expect(errRes.status).toBe(404);
+    expect(typeof errRes.headers.get('x-trace-id')).toBe('string');
+    const errBody = (await errRes.json()) as Record<string, unknown>;
+    expect(errBody['ok']).toBe(false);
+    expect(errBody['traceId']).toBe(errRes.headers.get('x-trace-id'));
+    expect(errBody['error']).toEqual({
       code: 'NOT_FOUND',
       message: 'Route not found',
       retryable: false,
+    });
+  });
+
+  it('formats unexpected errors and AppError instances through onError', async () => {
+    const app = createServerApp(createNoopLogger());
+    app.get('/boom-domain', () => {
+      throw Object.assign(
+        new Error('Bad payload'),
+        createAppError('INVALID_INPUT', 'Bad payload', { retryable: false }),
+      );
+    });
+    app.get('/boom-unknown', () => {
+      throw new Error('sensitive internal detail');
+    });
+
+    const domainRes = await app.request('/boom-domain', {
+      headers: { 'x-trace-id': 'trace-domain-1' },
+    });
+    expect(domainRes.status).toBe(400);
+    expect(domainRes.headers.get('x-trace-id')).toBe('trace-domain-1');
+    expect(await domainRes.json()).toEqual({
+      ok: false,
+      traceId: 'trace-domain-1',
+      error: {
+        code: 'INVALID_INPUT',
+        message: 'Bad payload',
+        retryable: false,
+      },
+    });
+
+    const unknownRes = await app.request('/boom-unknown', {
+      headers: { 'x-trace-id': 'trace-unknown-1' },
+    });
+    expect(unknownRes.status).toBe(500);
+    expect(unknownRes.headers.get('x-trace-id')).toBe('trace-unknown-1');
+    expect(await unknownRes.json()).toEqual({
+      ok: false,
+      traceId: 'trace-unknown-1',
+      error: {
+        code: 'INTERNAL_ERROR',
+        message: 'Internal error',
+        retryable: false,
+      },
     });
   });
 });

@@ -1,0 +1,37 @@
+sequenceDiagram
+    autonumber
+    participant Renderer
+    participant DesktopMain
+    participant ClipWindow
+    participant ClipEngine
+    participant CloudServer
+    participant LocalCAS
+    participant LocalSQLite
+    participant MDMirror
+
+    Renderer->>DesktopMain: Start article clip (url, syncPolicy)
+    DesktopMain->>ClipWindow: Load URL in persist:webclip (system/direct proxy)
+    alt Challenge page detected
+        ClipWindow-->>Renderer: Prompt user to pass challenge
+        ClipWindow->>ClipWindow: Wait for challenge completion
+    end
+    ClipWindow-->>DesktopMain: Return denoised HTML + finalUrl
+    alt syncPolicy == cloud_sync and online
+        DesktopMain->>CloudServer: POST /v1/clean { url, html, capturedAt }
+        CloudServer->>ClipEngine: clipDocument(req, rules)
+        ClipEngine-->>CloudServer: { meta, markdown, usedImages[], rule }
+        CloudServer-->>DesktopMain: ResultEnvelope<CleanResult>
+    else syncPolicy == local_only or offline
+        DesktopMain->>ClipEngine: clipDocument(req, localRules)
+        ClipEngine-->>DesktopMain: { meta, markdown, usedImages[], rule }
+    end
+    loop For each img in usedImages[]
+        DesktopMain->>ClipWindow: session.fetch(img.url) with cookies
+        DesktopMain->>LocalCAS: ingest(byteStream) -> sha256
+    end
+    DesktopMain->>DesktopMain: Rewrite image links to blob://<sha256>
+    DesktopMain->>LocalSQLite: Save Document + assetHashes + syncStatus
+    opt One-way Obsidian MD mirror enabled
+        DesktopMain->>MDMirror: Export readable .md + relative assets/
+    end
+    DesktopMain-->>Renderer: Clip completed & display document
