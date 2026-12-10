@@ -8,9 +8,48 @@
 
 ## Unreleased
 
+> 新任务收尾时按以下骨架追加改动；尚无未归档变更。
+
+```markdown
 ### 目标与背景
 
-- 完成 P1 稳定性、安全边界与可观测性批量加固，并推进 P2 架构上提与视频笔记前置基础设施（大视频本地流式播放、大文件同步跳过、本地跨账号安全 Blob GC、列表轻量化与 SQLite FTS5 全文检索、服务端可配置 CORS）。
+- ...
+
+### 关键变更
+
+- ...
+
+### 受影响模块矩阵
+
+| 模块                   | 变更状态 | 主要改动 |
+| :--------------------- | :------- | :------- |
+| `packages/shared`      | 无变更   | -        |
+| `packages/clip-engine` | 无变更   | -        |
+| `packages/core`        | 无变更   | -        |
+| `apps/desktop`         | 无变更   | -        |
+| `apps/server`          | 无变更   | -        |
+| `docs · infra`         | 无变更   | -        |
+
+### 关键决策与踩坑
+
+- ...
+
+### 遗留债 / 下一步
+
+- ...
+
+### 关联提交
+
+- `<hash>` (`YYYY-MM-DD`) `<commit message>`
+```
+
+---
+
+## Stage 5: P1 加固、P2 架构上提与视频笔记前置基建 (2026-12-10)
+
+### 目标与背景
+
+- 完成 P1 稳定性、安全边界与可观测性批量加固，并推进 P2 架构上提与视频笔记前置基础设施（大视频本地流式播放、大文件同步跳过、本地跨账号安全 Blob GC、列表轻量化与 SQLite FTS5 全文检索、服务端强制 PostgreSQL + CORS、跨端统一异常模型与 MIME 映射）。
 
 ### 关键变更
 
@@ -35,9 +74,9 @@
   - `CoreSyncEngine` 默认跳过大于 25MB（`DEFAULT_MAX_CLOUD_BLOB_BYTES`）的本地大视频 Blob 上传，保留笔记正文与小图跨端同步。
   - 新增跨全账号引用检查的本地安全 Blob GC（`apps/desktop/src/main/storage/blob-gc.ts`、`blob-gc.test.ts`），支持启动低频延迟清理（24h 宽限期）与设置页手动「立即清理」。
   - `apps/desktop/src/main/db/migrations.ts` 升级至 `v3` 并建立 `documents_fts`（`trigram`）外部内容表与同步触发器，`local-store-search.ts` 提供 `DesktopDocSummaryDto` 轻量列表与混合检索（3+ 字符走 FTS5，1–2 字符回退 `LIKE`），渲染层改为按需 `getDoc`。
-- **服务端强制 PostgreSQL 持久化与独立测试库迁移（`refactor:`）**：
+- **服务端强制 PostgreSQL 持久化与独立测试库迁移（`refactor:` / `fix:`）**：
   - 删除 `apps/server/src/repositories/memory-repositories.ts` 内存回退实现，服务端在全部环境强制要求 `DATABASE_URL` 并通过 `apps/server/src/env.ts`（`loadDotEnvFiles`）与 `drizzle.config.js` 自动加载 `.env`。
-  - 新增 `apps/server/src/test/global-setup.ts`、`test-db.ts` 与 `vitest.config.mjs`，在独立测试库 `clipopo_test`（`TEST_DATABASE_URL`）自动同步 Drizzle schema 并在每条用例前 `TRUNCATE` 隔离状态，将 `server.integration.test.ts` 全量迁至真实 PostgreSQL（合并原 `pg.integration.test.ts` 用例）。
+  - 新增 `apps/server/src/test/global-setup.ts`、`test-db.ts` 与 `vitest.config.mjs`，在独立测试库 `clipopo_test`（`TEST_DATABASE_URL`）自动同步 Drizzle schema 并在每条用例前 `TRUNCATE` 隔离状态；`test-db.ts` 在调用 `drizzle-kit/api` `pushSchema` 前重置 `public` schema，规避 `drizzle-kit@0.31.11` 对已存在复合主键表内省时的 `$1/$2` 参数透传缺陷。
   - 更新 `.env.example`、`turbo.json`（透传 `TEST_DATABASE_URL`）及 `.github/workflows/ci.yml`（为 Linux CI 接入 `postgres:16-alpine` 服务容器）。
 - **异常抛出统一与桌面 MIME 映射收敛（`refactor:`）**：
   - `packages/shared/src/errors.ts` 新增 `AppException`、`toAppException` 与 `throwAppError`（及 `index.test.ts` 单测），全面替换 `packages/core`、`apps/server` 与 `apps/desktop` 中的 26 处 `throw Object.assign(new Error(...), ...)` 及 `SyncAppError`。
@@ -45,14 +84,35 @@
 
 ### 受影响模块矩阵
 
-| 模块                   | 变更状态 | 主要改动                                                                                              |
-| :--------------------- | :------- | :---------------------------------------------------------------------------------------------------- |
-| `packages/shared`      | 契约扩展 | 新增 `AppException`、`toAppException`、`throwAppError`                                                |
-| `packages/clip-engine` | 无变更   | -                                                                                                     |
-| `packages/core`        | 领域重构 | `CoreSyncEngine`、`sync-ports.ts`、`>25MB` 跳过策略，以及切换至 `AppException`                        |
-| `apps/desktop`         | 重点升级 | CAS/SSRF/Hash/`safeStorage`/Range/GC/FTS5，抽离 `storage/mime.ts` 与替换 IPC 处 `AppException`        |
-| `apps/server`          | 加固重构 | 认证限流、CORS、强制 PG、真实 PG 集成测试，以及路由/中间件统一使用 `throwAppError` / `toAppException` |
-| `docs · infra`         | 文档更新 | 记录 `Unreleased` 变更清单                                                                            |
+| 模块                   | 变更状态 | 主要改动                                                                                                        |
+| :--------------------- | :------- | :-------------------------------------------------------------------------------------------------------------- |
+| `packages/shared`      | 契约扩展 | 新增 `AppException`、`toAppException`、`throwAppError`                                                          |
+| `packages/clip-engine` | 无变更   | -                                                                                                               |
+| `packages/core`        | 领域重构 | `CoreSyncEngine`、`sync-ports.ts`、`>25MB` 跳过策略，以及切换至 `AppException`                                  |
+| `apps/desktop`         | 重点升级 | CAS/SSRF/Hash/`safeStorage`/Range/GC/FTS5，抽离 `storage/mime.ts` 与替换 IPC 处 `AppException`                  |
+| `apps/server`          | 加固重构 | 认证限流、CORS、强制 PG、真实 PG 集成测试（`test-db.ts`），路由/中间件统一使用 `throwAppError`/`toAppException` |
+| `docs · infra`         | 文档同步 | 同步 `AGENTS.md`、`docs/spec.md`、`docs/flows/multi-device-sync.mmd`，归档 Stage 5 与 CI PG 服务配置            |
+
+### 关键决策与踩坑
+
+- **V1 视频本地优先边界**：`clipopo-blob://` 协议已通过 `Range`（`206`）支持大视频流式播放，`CoreSyncEngine` 对 `> 25MB` 大视频自动跳过上传以保正文/缩略图跨端同步，S3/R2 分片直传与云端 GC 留待视频云同步阶段接入。
+- **SQLite FTS5 `trigram` 与短词回退**：`tokenize='trigram'` 对 1–2 个中文字符查询返回空集，`local-store-search.ts` 自动对含 `< 3` 字符词条的检索回退至参数化 `LIKE`，同时触发器透传原始 `source_url` 以保证与 `rebuild` 一致。
+- **`drizzle-kit` 复合主键内省陷阱**：`drizzle-kit@0.31.11` `pushSchema` 的 `sql.raw(query)` 不透传 `$1/$2` 参数，重跑时会因 `documents(user_id, id)` 复合主键内省崩溃，测试环境已通过前置重建 `public` schema 保证幂等。
+
+### 遗留债 / 下一步
+
+- 视频笔记业务功能开发（文件导入/录屏播放 UI、`ffmpeg` 音画与字幕提取、时间戳笔记交互）。
+- 未来开启视频云同步前再补 S3/R2 预签名分片直传及服务端孤立 Blob GC。
+- 生产认证演进（Refresh Token / 会话吊销 / 需要多实例水平扩展时再切 Redis 限流与 `jose`）。
+
+### 关联提交
+
+- `4398162` (`2026-12-10`) `fix: harden CAS storage, clip security, sync integrity, token encryption, and auth rate limiting`
+- `40725cf` (`2026-12-10`) `refactor: extract CoreSyncEngine into core and add configurable server CORS`
+- `69ec4f1` (`2026-12-10`) `feat: add blob range streaming, large-blob sync skip, local blob GC, and FTS5 search`
+- `599d1a5` (`2026-12-10`) `refactor(server): require PostgreSQL, remove memory repos, and run tests on clipopo_test`
+- `2cbf094` (`2026-12-10`) `fix(server): reset test schema before drizzle pushSchema`
+- `f928165` (`2026-12-10`) `refactor: unify AppException across monorepo and consolidate desktop MIME map`
 
 ---
 
