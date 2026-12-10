@@ -31,6 +31,8 @@ export async function ensureTestDatabaseAndSchema(databaseUrl: string): Promise<
 
   const pool = new pg.Pool({ connectionString: databaseUrl });
   try {
+    // Reset test schema so drizzle-kit/api pushSchema does not hit its composite-PK $1/$2 introspection bug
+    await pool.query('DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;');
     const { pushSchema } = await import('drizzle-kit/api');
     const { apply } = await pushSchema(schema, drizzle(pool));
     await apply();
