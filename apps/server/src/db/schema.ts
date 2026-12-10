@@ -34,7 +34,7 @@ export const devices = pgTable(
 export const documents = pgTable(
   'documents',
   {
-    id: text('id').primaryKey(),
+    id: text('id').notNull(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -54,7 +54,10 @@ export const documents = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
-  (table) => [index('documents_user_sync_seq_idx').on(table.userId, table.syncSeq)],
+  (table) => [
+    primaryKey({ columns: [table.userId, table.id] }),
+    index('documents_user_sync_seq_idx').on(table.userId, table.syncSeq),
+  ],
 );
 
 export const blobs = pgTable(

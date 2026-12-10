@@ -71,8 +71,9 @@ export class LocalStoreKvAndBlobs {
     this.setKv('auth_session', JSON.stringify(session));
   }
 
-  getSyncCursor(): number {
-    const raw = this.getKv('sync_cursor');
+  getSyncCursor(userId?: string): number {
+    const key = userId ? `sync_cursor:${userId}` : 'sync_cursor';
+    const raw = this.getKv(key);
     if (!raw) {
       return 0;
     }
@@ -80,8 +81,37 @@ export class LocalStoreKvAndBlobs {
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
   }
 
-  setSyncCursor(cursor: number): void {
-    this.setKv('sync_cursor', String(Math.max(0, Math.floor(cursor))));
+  setSyncCursor(cursor: number, userId?: string): void {
+    const key = userId ? `sync_cursor:${userId}` : 'sync_cursor';
+    this.setKv(key, String(Math.max(0, Math.floor(cursor))));
+  }
+
+  claimLegacySyncCursor(userId: string): void {
+    const legacy = this.getKv('sync_cursor');
+    if (legacy === null) {
+      return;
+    }
+    const userKey = `sync_cursor:${userId}`;
+    if (this.getKv(userKey) === null) {
+      this.setKv(userKey, legacy);
+    }
+    this.deleteKv('sync_cursor');
+  }
+
+  getDeviceIdForEmail(email: string): string | null {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized) {
+      return null;
+    }
+    return this.getKv(`device_id:${normalized}`);
+  }
+
+  setDeviceIdForEmail(email: string, deviceId: string): void {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized || !deviceId.trim()) {
+      return;
+    }
+    this.setKv(`device_id:${normalized}`, deviceId.trim());
   }
 
   getDefaultSyncPolicy(): EffectiveSyncPolicy {

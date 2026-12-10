@@ -10,6 +10,7 @@ import type {
 
 export interface LocalDocument {
   readonly id: string;
+  readonly ownerUserId: string | null;
   readonly kind: DocumentKind;
   readonly title: string;
   readonly contentMd: string;
@@ -23,6 +24,7 @@ export interface LocalDocument {
   readonly syncPolicy: SyncPolicy;
   readonly syncStatus: SyncStatus;
   readonly baseVersion: number;
+  readonly localRev: number;
   readonly conflictOf: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;

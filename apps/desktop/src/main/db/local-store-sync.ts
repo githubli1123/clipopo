@@ -39,6 +39,7 @@ function toSyncStatus(raw: string): SyncStatus {
 export function mapDocumentRow(row: Record<string, SQLOutputValue>): LocalDocument {
   return {
     id: asString(row['id']),
+    ownerUserId: asNullableString(row['owner_user_id']),
     kind: toDocumentKind(asString(row['kind'])),
     title: asString(row['title']),
     contentMd: asString(row['content_md']),
@@ -52,6 +53,7 @@ export function mapDocumentRow(row: Record<string, SQLOutputValue>): LocalDocume
     syncPolicy: toSyncPolicy(asString(row['sync_policy'], 'inherit')),
     syncStatus: toSyncStatus(asString(row['sync_status'], 'local')),
     baseVersion: asNumber(row['base_version']),
+    localRev: asNumber(row['local_rev'], 1),
     conflictOf: asNullableString(row['conflict_of']),
     createdAt: asString(row['created_at']),
     updatedAt: asString(row['updated_at']),
@@ -67,43 +69,85 @@ export class LocalStoreSyncOps {
     return row ? mapDocumentRow(row) : null;
   }
 
-  getPendingUploadDocs(): LocalDocument[] {
+  getPendingUploadDocs(ownerUserId: string | null): LocalDocument[] {
+    if (ownerUserId === null) {
+      return this.db
+        .prepare(
+          "SELECT * FROM documents WHERE owner_user_id IS NULL AND sync_status = 'pending_upload' ORDER BY updated_at ASC",
+        )
+        .all()
+        .map(mapDocumentRow);
+    }
     return this.db
       .prepare(
-        "SELECT * FROM documents WHERE sync_status = 'pending_upload' ORDER BY updated_at ASC",
+        "SELECT * FROM documents WHERE owner_user_id = ? AND sync_status = 'pending_upload' ORDER BY updated_at ASC",
       )
-      .all()
+      .all(ownerUserId)
       .map(mapDocumentRow);
   }
 
-  getPendingRevokeDocs(): LocalDocument[] {
+  getPendingRevokeDocs(ownerUserId: string | null): LocalDocument[] {
+    if (ownerUserId === null) {
+      return this.db
+        .prepare(
+          "SELECT * FROM documents WHERE owner_user_id IS NULL AND sync_status = 'pending_cloud_revoke' AND base_version > 0 ORDER BY updated_at ASC",
+        )
+        .all()
+        .map(mapDocumentRow);
+    }
     return this.db
       .prepare(
-        "SELECT * FROM documents WHERE sync_status = 'pending_cloud_revoke' AND base_version > 0 ORDER BY updated_at ASC",
+        "SELECT * FROM documents WHERE owner_user_id = ? AND sync_status = 'pending_cloud_revoke' AND base_version > 0 ORDER BY updated_at ASC",
       )
-      .all()
+      .all(ownerUserId)
       .map(mapDocumentRow);
   }
 
-  markDocSynced(id: string, version: number, updatedAt: string): void {
+  markDocSynced(
+    id: string,
+    version: number,
+    updatedAt: string,
+    expectedLocalRev?: number,
+  ): boolean {
     const existing = this.getById(id);
     if (!existing) {
-      return;
+      return true;
     }
+
+    if (expectedLocalRev !== undefined && existing.localRev !== expectedLocalRev) {
+      this.db.prepare('UPDATE documents SET base_version = ? WHERE id = ?').run(version, id);
+      return false;
+    }
+
     const status: SyncStatus = existing.deletedAt !== null ? 'deleted' : 'synced';
     this.db
       .prepare(
         'UPDATE documents SET base_version = ?, sync_status = ?, updated_at = ? WHERE id = ?',
       )
       .run(version, status, updatedAt, id);
+    return true;
   }
 
-  markDocRevoked(id: string): void {
+  markDocRevoked(id: string, expectedLocalRev?: number): boolean {
+    const existing = this.getById(id);
+    if (!existing) {
+      return true;
+    }
+
+    if (
+      existing.syncStatus !== 'pending_cloud_revoke' ||
+      (expectedLocalRev !== undefined && existing.localRev !== expectedLocalRev)
+    ) {
+      this.db.prepare('UPDATE documents SET base_version = 0 WHERE id = ?').run(id);
+      return false;
+    }
+
     this.db
       .prepare(
         "UPDATE documents SET base_version = 0, sync_status = 'local', updated_at = ? WHERE id = ?",
       )
       .run(new Date().toISOString(), id);
+    return true;
   }
 
   recordConflictCopy(
@@ -112,16 +156,18 @@ export class LocalStoreSyncOps {
   ): { readonly conflictDoc: LocalDocument; readonly updatedDoc: LocalDocument } {
     const conflictId = randomUUID();
     const now = new Date().toISOString();
+    const ownerId = localDoc.ownerUserId ?? serverDoc.userId;
     this.db
       .prepare(
         `INSERT INTO documents (
-          id, kind, title, content_md, tags_json, source_url, author, published_at,
+          id, owner_user_id, kind, title, content_md, tags_json, source_url, author, published_at,
           clip_rule, word_count, asset_hashes_json, sync_policy, sync_status,
-          base_version, conflict_of, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local_only', 'conflict', 0, ?, ?, ?, NULL)`,
+          base_version, local_rev, conflict_of, created_at, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local_only', 'conflict', 0, 1, ?, ?, ?, NULL)`,
       )
       .run(
         conflictId,
+        ownerId,
         localDoc.kind,
         `[冲突副本] ${localDoc.title}`,
         localDoc.contentMd,
@@ -137,7 +183,7 @@ export class LocalStoreSyncOps {
         now,
       );
 
-    this.overwriteWithRemote(serverDoc);
+    this.overwriteWithRemote(serverDoc, ownerId);
     const conflictDoc = this.getById(conflictId);
     const updatedDoc = this.getById(serverDoc.id);
     if (!conflictDoc || !updatedDoc) {
@@ -146,13 +192,17 @@ export class LocalStoreSyncOps {
     return { conflictDoc, updatedDoc };
   }
 
-  applyRemoteDocument(remote: CloudDocument): {
+  applyRemoteDocument(
+    remote: CloudDocument,
+    ownerUserId?: string,
+  ): {
     readonly doc: LocalDocument;
     readonly conflictDoc?: LocalDocument;
   } {
+    const resolvedOwner = ownerUserId ?? remote.userId;
     const existing = this.getById(remote.id);
     if (!existing) {
-      this.insertRemoteDocument(remote);
+      this.insertRemoteDocument(remote, resolvedOwner);
       const inserted = this.getById(remote.id);
       if (!inserted) {
         throw new Error(`Failed to insert remote doc ${remote.id}`);
@@ -160,9 +210,16 @@ export class LocalStoreSyncOps {
       return { doc: inserted };
     }
 
-    if (existing.syncStatus === 'pending_upload' && existing.baseVersion < remote.version) {
-      const result = this.recordConflictCopy(existing, remote);
-      return { doc: result.updatedDoc, conflictDoc: result.conflictDoc };
+    if (existing.ownerUserId !== null && existing.ownerUserId !== resolvedOwner) {
+      return { doc: existing };
+    }
+
+    if (existing.syncStatus === 'pending_upload') {
+      if (existing.baseVersion < remote.version) {
+        const result = this.recordConflictCopy(existing, remote);
+        return { doc: result.updatedDoc, conflictDoc: result.conflictDoc };
+      }
+      return { doc: existing };
     }
 
     if (existing.syncStatus === 'pending_cloud_revoke') {
@@ -183,7 +240,7 @@ export class LocalStoreSyncOps {
       return { doc: existing };
     }
 
-    this.overwriteWithRemote(remote);
+    this.overwriteWithRemote(remote, resolvedOwner);
     const updated = this.getById(remote.id);
     if (!updated) {
       throw new Error(`Failed to update remote doc ${remote.id}`);
@@ -191,18 +248,19 @@ export class LocalStoreSyncOps {
     return { doc: updated };
   }
 
-  private insertRemoteDocument(remote: CloudDocument): void {
+  private insertRemoteDocument(remote: CloudDocument, ownerUserId: string): void {
     const syncStatus: SyncStatus = remote.deletedAt !== null ? 'deleted' : 'synced';
     this.db
       .prepare(
         `INSERT INTO documents (
-          id, kind, title, content_md, tags_json, source_url, author, published_at,
+          id, owner_user_id, kind, title, content_md, tags_json, source_url, author, published_at,
           clip_rule, word_count, asset_hashes_json, sync_policy, sync_status,
-          base_version, conflict_of, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cloud_sync', ?, ?, NULL, ?, ?, ?)`,
+          base_version, local_rev, conflict_of, created_at, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cloud_sync', ?, ?, 1, NULL, ?, ?, ?)`,
       )
       .run(
         remote.id,
+        ownerUserId,
         remote.kind,
         remote.title,
         remote.contentMd,
@@ -221,18 +279,19 @@ export class LocalStoreSyncOps {
       );
   }
 
-  private overwriteWithRemote(remote: CloudDocument): void {
+  private overwriteWithRemote(remote: CloudDocument, ownerUserId: string): void {
     const syncStatus: SyncStatus = remote.deletedAt !== null ? 'deleted' : 'synced';
     this.db
       .prepare(
         `UPDATE documents
-         SET kind = ?, title = ?, content_md = ?, tags_json = ?, source_url = ?,
-             author = ?, published_at = ?, clip_rule = ?, word_count = ?,
+         SET owner_user_id = ?, kind = ?, title = ?, content_md = ?, tags_json = ?,
+             source_url = ?, author = ?, published_at = ?, clip_rule = ?, word_count = ?,
              asset_hashes_json = ?, sync_policy = 'cloud_sync', sync_status = ?,
-             base_version = ?, updated_at = ?, deleted_at = ?
+             base_version = ?, local_rev = local_rev + 1, updated_at = ?, deleted_at = ?
          WHERE id = ?`,
       )
       .run(
+        ownerUserId,
         remote.kind,
         remote.title,
         remote.contentMd,

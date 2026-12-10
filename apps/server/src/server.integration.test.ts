@@ -454,4 +454,143 @@ describe('@clipopo/server v1 integration', () => {
       cleanup();
     }
   });
+
+  it('isolates documents with identical IDs across users and handles idempotent stale revokes', async () => {
+    const { app, cleanup } = await createTestApp();
+    try {
+      const regA = await jsonEnvelope<AuthSessionResponse>(
+        await app.request('/v1/auth/register', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'tenant-a@example.com',
+            password: 'password123',
+            deviceName: 'DevA',
+            platform: 'desktop_win',
+          }),
+        }),
+      );
+      const regB = await jsonEnvelope<AuthSessionResponse>(
+        await app.request('/v1/auth/register', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'tenant-b@example.com',
+            password: 'password123',
+            deviceName: 'DevB',
+            platform: 'desktop_mac',
+          }),
+        }),
+      );
+      if (!regA.ok || !regB.ok) {
+        throw new Error('auth failed');
+      }
+
+      const pushDocBody = (deviceId: string, title: string) =>
+        JSON.stringify({
+          deviceId,
+          docs: [
+            {
+              id: 'shared-doc-id',
+              kind: 'note',
+              title,
+              contentMd: `content for ${title}`,
+              tags: [],
+              wordCount: 3,
+              assetHashes: [],
+              baseVersion: 0,
+            },
+          ],
+        });
+
+      const resA = await jsonEnvelope<SyncPushResponse>(
+        await app.request('/v1/sync/push', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${regA.value.accessToken}`,
+          },
+          body: pushDocBody(regA.value.device.id, 'User A Doc'),
+        }),
+      );
+      const resB = await jsonEnvelope<SyncPushResponse>(
+        await app.request('/v1/sync/push', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${regB.value.accessToken}`,
+          },
+          body: pushDocBody(regB.value.device.id, 'User B Doc'),
+        }),
+      );
+      expect(resA.ok && resA.value.synced).toHaveLength(1);
+      expect(resB.ok && resB.value.synced).toHaveLength(1);
+
+      // Advance User A doc to version 2
+      await app.request('/v1/sync/push', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${regA.value.accessToken}`,
+        },
+        body: JSON.stringify({
+          deviceId: regA.value.device.id,
+          docs: [
+            {
+              id: 'shared-doc-id',
+              kind: 'note',
+              title: 'User A Doc v2',
+              contentMd: 'v2',
+              tags: [],
+              wordCount: 1,
+              assetHashes: [],
+              baseVersion: 1,
+            },
+          ],
+        }),
+      });
+
+      // Revoke User A doc with stale baseVersion=1, then revoke again idempotently
+      const rev1 = await jsonEnvelope<SyncPushResponse>(
+        await app.request('/v1/sync/push', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${regA.value.accessToken}`,
+          },
+          body: JSON.stringify({
+            deviceId: regA.value.device.id,
+            revokes: [{ id: 'shared-doc-id', baseVersion: 1 }],
+          }),
+        }),
+      );
+      const rev2 = await jsonEnvelope<SyncPushResponse>(
+        await app.request('/v1/sync/push', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${regA.value.accessToken}`,
+          },
+          body: JSON.stringify({
+            deviceId: regA.value.device.id,
+            revokes: [{ id: 'shared-doc-id', baseVersion: 1 }],
+          }),
+        }),
+      );
+      expect(rev1.ok && rev1.value.revoked).toHaveLength(1);
+      expect(rev2.ok && rev2.value.revoked).toHaveLength(1);
+
+      // User B's doc with the same ID must remain intact
+      const pullB = await jsonEnvelope<SyncPullResponse>(
+        await app.request('/v1/sync/pull?cursor=0', {
+          headers: { authorization: `Bearer ${regB.value.accessToken}` },
+        }),
+      );
+      expect(pullB.ok && pullB.value.docs).toHaveLength(1);
+      expect(pullB.ok && pullB.value.docs[0]?.title).toBe('User B Doc');
+      expect(pullB.ok && pullB.value.docs[0]?.deletedAt).toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
 });

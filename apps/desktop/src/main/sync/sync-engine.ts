@@ -233,6 +233,9 @@ export class SyncEngine {
       return { synced: 0, conflicts: 0, revoked: 0 };
     }
 
+    const pushedRevById = new Map(pendingDocs.map((d) => [d.id, d.localRev]));
+    const revokedRevById = new Map(pendingRevokes.map((d) => [d.id, d.localRev]));
+
     await this.uploadMissingAssets(session, pendingDocs);
 
     const pushDocs: SyncPushDoc[] = pendingDocs.map((d) => ({
@@ -264,9 +267,21 @@ export class SyncEngine {
     if (!pushRes.ok) {
       throw new Error(pushRes.error.message);
     }
+    if (this.localStore.getAuthSession()?.user.id !== session.user.id) {
+      return { synced: 0, conflicts: 0, revoked: 0 };
+    }
 
     for (const ack of pushRes.value.synced) {
-      this.localStore.markDocSynced(ack.id, ack.version, ack.updatedAt);
+      if (
+        !this.localStore.markDocSynced(
+          ack.id,
+          ack.version,
+          ack.updatedAt,
+          pushedRevById.get(ack.id),
+        )
+      ) {
+        this.queued = true;
+      }
     }
 
     for (const conflict of pushRes.value.conflicts) {
@@ -281,7 +296,9 @@ export class SyncEngine {
     }
 
     for (const rev of pushRes.value.revoked) {
-      this.localStore.markDocRevoked(rev.id);
+      if (!this.localStore.markDocRevoked(rev.id, revokedRevById.get(rev.id))) {
+        this.queued = true;
+      }
     }
 
     return {
@@ -301,10 +318,13 @@ export class SyncEngine {
       if (!pullRes.ok) {
         throw new Error(pullRes.error.message);
       }
+      if (this.localStore.getAuthSession()?.user.id !== session.user.id) {
+        break;
+      }
 
       for (const remote of pullRes.value.docs) {
         await this.ensureRemoteAssetsCached(session, remote);
-        const applied = this.localStore.applyRemoteDocument(remote);
+        const applied = this.localStore.applyRemoteDocument(remote, session.user.id);
         await this.mdMirror.syncDocument(applied.doc);
         if (applied.conflictDoc) {
           await this.mdMirror.syncDocument(applied.conflictDoc);

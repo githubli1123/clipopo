@@ -20,9 +20,24 @@ import type { SyncEngine } from './sync/sync-engine.js';
 
 function toDocDto(doc: LocalDocument): DesktopDocDto {
   return {
-    ...doc,
+    id: doc.id,
+    kind: doc.kind,
+    title: doc.title,
+    contentMd: doc.contentMd,
     tags: [...doc.tags],
+    sourceUrl: doc.sourceUrl,
+    author: doc.author,
+    publishedAt: doc.publishedAt,
+    clipRule: doc.clipRule,
+    wordCount: doc.wordCount,
     assetHashes: [...doc.assetHashes],
+    syncPolicy: doc.syncPolicy,
+    syncStatus: doc.syncStatus,
+    baseVersion: doc.baseVersion,
+    conflictOf: doc.conflictOf,
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+    deletedAt: doc.deletedAt,
   };
 }
 

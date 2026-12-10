@@ -75,7 +75,7 @@ export class PgDocumentRepository implements DocumentRepository {
           updatedAt: now,
           deletedAt,
         })
-        .onConflictDoNothing({ target: documents.id })
+        .onConflictDoNothing({ target: [documents.userId, documents.id] })
         .returning();
 
       if (inserted[0]) {
@@ -154,22 +154,39 @@ export class PgDocumentRepository implements DocumentRepository {
   }
 
   async revokeDoc(userId: string, item: SyncRevokeItem): Promise<SyncRevokeAck | null> {
+    const existingRows = await this.db
+      .select()
+      .from(documents)
+      .where(and(eq(documents.id, item.id), eq(documents.userId, userId)))
+      .limit(1);
+
+    const existing = existingRows[0];
+    if (!existing) {
+      return {
+        id: item.id,
+        syncSeq: 0,
+        deletedAt: new Date().toISOString(),
+      };
+    }
+
+    if (existing.deletedAt !== null) {
+      return {
+        id: existing.id,
+        syncSeq: existing.syncSeq,
+        deletedAt: existing.deletedAt.toISOString(),
+      };
+    }
+
     const now = new Date();
     const updated = await this.db
       .update(documents)
       .set({
-        version: item.baseVersion + 1,
+        version: existing.version + 1,
         syncSeq: sql`nextval(pg_get_serial_sequence('documents', 'sync_seq'))`,
         updatedAt: now,
         deletedAt: now,
       })
-      .where(
-        and(
-          eq(documents.id, item.id),
-          eq(documents.userId, userId),
-          eq(documents.version, item.baseVersion),
-        ),
-      )
+      .where(and(eq(documents.id, item.id), eq(documents.userId, userId)))
       .returning();
 
     const row = updated[0];

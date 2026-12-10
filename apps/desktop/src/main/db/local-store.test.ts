@@ -1,9 +1,27 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { CloudDocument } from '@clipopo/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LocalStore } from './local-store.js';
+import type { DesktopAuthSession } from './types.js';
+
+function makeSession(userId: string, email: string): DesktopAuthSession {
+  return {
+    serverUrl: 'http://127.0.0.1:8787',
+    accessToken: `token-${userId}`,
+    user: { id: userId, email, createdAt: '2026-12-09T00:00:00.000Z' },
+    device: {
+      id: `dev-${userId}`,
+      userId,
+      name: `device-${userId}`,
+      platform: 'desktop_win',
+      lastSeenAt: '2026-12-09T00:00:00.000Z',
+      createdAt: '2026-12-09T00:00:00.000Z',
+    },
+  };
+}
 
 const tempDirs: string[] = [];
 
@@ -124,6 +142,144 @@ describe('LocalStore (node:sqlite)', () => {
       });
     } finally {
       store2.close();
+    }
+  });
+
+  it('migrates legacy v0 database to v2 and preserves existing rows', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clipopo-migrate-'));
+    tempDirs.push(dir);
+    const dbPath = join(dir, 'legacy.db');
+
+    const rawDb = new DatabaseSync(dbPath);
+    rawDb.exec(`
+      CREATE TABLE documents (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content_md TEXT NOT NULL,
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        source_url TEXT,
+        author TEXT,
+        published_at TEXT,
+        clip_rule TEXT,
+        word_count INTEGER NOT NULL DEFAULT 0,
+        asset_hashes_json TEXT NOT NULL DEFAULT '[]',
+        sync_policy TEXT NOT NULL DEFAULT 'inherit',
+        sync_status TEXT NOT NULL DEFAULT 'local',
+        base_version INTEGER NOT NULL DEFAULT 0,
+        conflict_of TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      );
+      CREATE TABLE blobs (hash TEXT PRIMARY KEY, byte_size INTEGER NOT NULL, mime_type TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE kv_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+      INSERT INTO documents (id, kind, title, content_md, created_at, updated_at)
+      VALUES ('legacy-1', 'note', 'Legacy Note', 'Old body', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z');
+      INSERT INTO kv_state (key, value, updated_at) VALUES ('sync_cursor', '17', '2026-12-01T00:00:00.000Z');
+    `);
+    rawDb.close();
+
+    const store = new LocalStore(dbPath);
+    try {
+      const legacyDoc = store.getDocument('legacy-1');
+      expect(legacyDoc?.title).toBe('Legacy Note');
+      expect(legacyDoc?.ownerUserId).toBeNull();
+      expect(legacyDoc?.localRev).toBe(1);
+
+      store.setAuthSession(makeSession('u-a', 'a@example.com'));
+      const claimed = store.claimUnownedDocuments('u-a');
+      expect(claimed).toBe(1);
+      expect(store.getSyncCursor()).toBe(17);
+      expect(store.getDocument('legacy-1')?.syncStatus).toBe('pending_upload');
+    } finally {
+      store.close();
+    }
+
+    const checkDb = new DatabaseSync(dbPath);
+    const uv = checkDb.prepare('PRAGMA user_version').get();
+    checkDb.close();
+    expect(uv?.['user_version']).toBe(2);
+  });
+
+  it('isolates documents and cursors across accounts and reconciles inherit policies', () => {
+    const store = createTestStore();
+    try {
+      // Anonymous draft before login
+      store.createDocument({ id: 'anon-doc', kind: 'note', title: 'Draft', contentMd: 'body' });
+
+      // User A logs in and claims anonymous doc
+      store.setAuthSession(makeSession('user-a', 'a@example.com'));
+      store.claimUnownedDocuments('user-a');
+      store.setSyncCursor(15);
+
+      const explicitCloud = store.createDocument({
+        id: 'a-explicit-cloud',
+        kind: 'note',
+        title: 'Always Cloud',
+        contentMd: 'body',
+        syncPolicy: 'cloud_sync',
+      });
+      const inheritSynced = store.createDocument({
+        id: 'a-inherit-synced',
+        kind: 'note',
+        title: 'Inherit Synced',
+        contentMd: 'body',
+        syncPolicy: 'inherit',
+      });
+      store.markDocSynced(inheritSynced.id, 3, '2026-12-09T10:00:00.000Z');
+
+      // Switching default policy to local_only reconciles inherit docs only
+      const changed = store.setDefaultSyncPolicy('local_only');
+      expect(changed).toBe(2); // anon-doc (pending_upload->local) + a-inherit-synced (synced->pending_cloud_revoke)
+      expect(store.getDocument('anon-doc')?.syncStatus).toBe('local');
+      expect(store.getDocument('a-inherit-synced')?.syncStatus).toBe('pending_cloud_revoke');
+      expect(store.getDocument(explicitCloud.id)?.syncStatus).toBe('pending_upload');
+
+      // Switching back to cloud_sync moves local inherit docs to pending_upload
+      store.setDefaultSyncPolicy('cloud_sync');
+      expect(store.getDocument('anon-doc')?.syncStatus).toBe('pending_upload');
+
+      // Logout hides User A docs
+      store.setAuthSession(null);
+      expect(store.listDocuments()).toHaveLength(0);
+
+      // Login as User B sees clean workspace and cursor 0
+      store.setAuthSession(makeSession('user-b', 'b@example.com'));
+      expect(store.listDocuments()).toHaveLength(0);
+      expect(store.getSyncCursor()).toBe(0);
+      expect(store.getPendingUploadDocs()).toHaveLength(0);
+
+      // Re-login as User A restores docs and cursor
+      store.setAuthSession(makeSession('user-a', 'a@example.com'));
+      expect(store.listDocuments()).toHaveLength(3);
+      expect(store.getSyncCursor()).toBe(15);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('recomputes assetHashes automatically when contentMd is updated', () => {
+    const store = createTestStore();
+    try {
+      const h1 = 'a'.repeat(64);
+      const h2 = 'b'.repeat(64);
+      const doc = store.createDocument({
+        id: 'doc-assets',
+        kind: 'note',
+        title: 'Assets',
+        contentMd: `![one](blob://${h1})`,
+      });
+      expect(doc.assetHashes).toEqual([h1]);
+      expect(doc.localRev).toBe(1);
+
+      const updated = store.updateDocument('doc-assets', {
+        contentMd: `![two](blob://${h2})`,
+      });
+      expect(updated?.assetHashes).toEqual([h2]);
+      expect(updated?.localRev).toBe(2);
+    } finally {
+      store.close();
     }
   });
 });

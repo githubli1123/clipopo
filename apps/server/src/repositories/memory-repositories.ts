@@ -23,7 +23,7 @@ export function createMemoryRepositories(): ServerRepositories {
   const usersById = new Map<string, StoredUser>();
   const usersByEmail = new Map<string, StoredUser>();
   const devicesById = new Map<string, DeviceInfo>();
-  const docsById = new Map<string, CloudDocument>();
+  const docsByKey = new Map<string, CloudDocument>();
   const blobsByKey = new Map<string, StoredBlobMeta>();
   let nextSeq = 1;
 
@@ -98,7 +98,8 @@ export function createMemoryRepositories(): ServerRepositories {
 
   const documents: DocumentRepository = {
     pushDoc(userId, doc: SyncPushDoc) {
-      const existing = docsById.get(doc.id);
+      const key = `${userId}:${doc.id}`;
+      const existing = docsByKey.get(key);
       const now = new Date().toISOString();
       const deletedAt = doc.deleted ? now : null;
 
@@ -129,16 +130,9 @@ export function createMemoryRepositories(): ServerRepositories {
           updatedAt: now,
           deletedAt,
         };
-        docsById.set(created.id, created);
+        docsByKey.set(key, created);
         const ack: SyncPushAck = { id: created.id, version: 1, syncSeq: seq, updatedAt: now };
         return Promise.resolve({ kind: 'synced' as const, ack });
-      }
-
-      if (existing.userId !== userId) {
-        throw Object.assign(
-          new Error(`Document ${doc.id} belongs to another user`),
-          createAppError('FORBIDDEN', 'Document access denied', { retryable: false }),
-        );
       }
 
       if (existing.version !== doc.baseVersion) {
@@ -169,7 +163,7 @@ export function createMemoryRepositories(): ServerRepositories {
         updatedAt: now,
         deletedAt,
       };
-      docsById.set(updated.id, updated);
+      docsByKey.set(key, updated);
       const ack: SyncPushAck = {
         id: updated.id,
         version: nextVersion,
@@ -180,11 +174,21 @@ export function createMemoryRepositories(): ServerRepositories {
     },
 
     revokeDoc(userId, item: SyncRevokeItem) {
-      const existing = docsById.get(item.id);
-      if (!existing || existing.userId !== userId || existing.version !== item.baseVersion) {
-        return Promise.resolve(null);
-      }
+      const key = `${userId}:${item.id}`;
+      const existing = docsByKey.get(key);
       const now = new Date().toISOString();
+      if (!existing) {
+        const ack: SyncRevokeAck = { id: item.id, syncSeq: 0, deletedAt: now };
+        return Promise.resolve(ack);
+      }
+      if (existing.deletedAt !== null) {
+        const ack: SyncRevokeAck = {
+          id: existing.id,
+          syncSeq: existing.syncSeq,
+          deletedAt: existing.deletedAt,
+        };
+        return Promise.resolve(ack);
+      }
       const seq = nextSeq++;
       const updated: CloudDocument = {
         ...existing,
@@ -193,13 +197,13 @@ export function createMemoryRepositories(): ServerRepositories {
         updatedAt: now,
         deletedAt: now,
       };
-      docsById.set(updated.id, updated);
+      docsByKey.set(key, updated);
       const ack: SyncRevokeAck = { id: updated.id, syncSeq: seq, deletedAt: now };
       return Promise.resolve(ack);
     },
 
     pullSince(userId, cursor, limit): Promise<SyncPullResponse> {
-      const matched = Array.from(docsById.values())
+      const matched = Array.from(docsByKey.values())
         .filter((d) => d.userId === userId && d.syncSeq > cursor)
         .sort((a, b) => a.syncSeq - b.syncSeq);
 

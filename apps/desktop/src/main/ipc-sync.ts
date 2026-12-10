@@ -89,12 +89,14 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
       if (!res.ok) {
         throw Object.assign(new Error(res.error.message), res.error);
       }
+      localStore.setDeviceIdForEmail(res.value.user.email, res.value.device.id);
       localStore.setAuthSession({
         serverUrl,
         accessToken: res.value.accessToken,
         user: res.value.user,
         device: res.value.device,
       });
+      localStore.claimUnownedDocuments(res.value.user.id);
       void syncEngine.syncNow('auth_register');
       return buildAuthState(localStore, defaultServerUrl);
     },
@@ -106,7 +108,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
     inputSchema: AuthLoginInputSchema,
     handler: async ({ input }) => {
       const serverUrl = input.serverUrl ?? defaultServerUrl;
-      const existingDeviceId = localStore.getAuthSession()?.device.id;
+      const existingDeviceId = localStore.getDeviceIdForEmail(input.email) ?? undefined;
       const res = await cloudClient.login(serverUrl, {
         email: input.email,
         password: input.password,
@@ -117,12 +119,14 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
       if (!res.ok) {
         throw Object.assign(new Error(res.error.message), res.error);
       }
+      localStore.setDeviceIdForEmail(res.value.user.email, res.value.device.id);
       localStore.setAuthSession({
         serverUrl,
         accessToken: res.value.accessToken,
         user: res.value.user,
         device: res.value.device,
       });
+      localStore.claimUnownedDocuments(res.value.user.id);
       void syncEngine.syncNow('auth_login');
       return buildAuthState(localStore, defaultServerUrl);
     },
@@ -134,7 +138,6 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
     inputSchema: EmptyIpcInputSchema,
     handler: (): Ack => {
       localStore.setAuthSession(null);
-      localStore.setSyncCursor(0);
       return { accepted: true };
     },
   });
@@ -165,7 +168,10 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
     logger,
     inputSchema: SettingsSetDefaultPolicyInputSchema,
     handler: ({ input }) => {
-      localStore.setDefaultSyncPolicy(input.defaultSyncPolicy);
+      const affected = localStore.setDefaultSyncPolicy(input.defaultSyncPolicy);
+      if (affected > 0) {
+        syncEngine.schedulePush();
+      }
       return buildSettingsDto(localStore, defaultServerUrl);
     },
   });

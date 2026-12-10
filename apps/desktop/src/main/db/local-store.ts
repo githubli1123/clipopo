@@ -11,8 +11,14 @@ import {
   type SyncPolicy,
   type SyncStatus,
 } from '@clipopo/shared';
+import { extractBlobHashesFromMarkdown } from './blob-refs.js';
 import { LocalStoreKvAndBlobs } from './local-store-kv.js';
+import {
+  claimUnownedDocumentsInDb,
+  reconcileInheritSyncPoliciesInDb,
+} from './local-store-policy.js';
 import { LocalStoreSyncOps, mapDocumentRow } from './local-store-sync.js';
+import { runLocalStoreMigrations } from './migrations.js';
 import type {
   CachedRulesState,
   CreateLocalDocumentInput,
@@ -22,6 +28,17 @@ import type {
   MirrorConfig,
   UpdateLocalDocumentPatch,
 } from './types.js';
+
+function mergeAssetHashes(
+  explicit: readonly string[] | undefined,
+  markdown: string,
+): readonly string[] {
+  const fromMd = extractBlobHashesFromMarkdown(markdown);
+  if (!explicit || explicit.length === 0) {
+    return fromMd;
+  }
+  return [...new Set([...explicit.map((h) => h.toLowerCase()), ...fromMd])];
+}
 
 export class LocalStore {
   private readonly db: DatabaseSync;
@@ -33,47 +50,8 @@ export class LocalStore {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA foreign_keys = ON;
-
-      CREATE TABLE IF NOT EXISTS documents (
-        id TEXT PRIMARY KEY,
-        kind TEXT NOT NULL,
-        title TEXT NOT NULL,
-        content_md TEXT NOT NULL,
-        tags_json TEXT NOT NULL DEFAULT '[]',
-        source_url TEXT,
-        author TEXT,
-        published_at TEXT,
-        clip_rule TEXT,
-        word_count INTEGER NOT NULL DEFAULT 0,
-        asset_hashes_json TEXT NOT NULL DEFAULT '[]',
-        sync_policy TEXT NOT NULL DEFAULT 'inherit',
-        sync_status TEXT NOT NULL DEFAULT 'local',
-        base_version INTEGER NOT NULL DEFAULT 0,
-        conflict_of TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        deleted_at TEXT
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_documents_updated ON documents(updated_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_documents_sync_status ON documents(sync_status);
-
-      CREATE TABLE IF NOT EXISTS blobs (
-        hash TEXT PRIMARY KEY,
-        byte_size INTEGER NOT NULL,
-        mime_type TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS kv_state (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-    `);
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+    runLocalStoreMigrations(this.db);
     this.kv = new LocalStoreKvAndBlobs(this.db);
     this.syncOps = new LocalStoreSyncOps(this.db);
   }
@@ -82,15 +60,25 @@ export class LocalStore {
     this.db.close();
   }
 
+  private getActiveUserId(): string | null {
+    return this.kv.getAuthSession()?.user.id ?? null;
+  }
+
   listDocuments(filter?: {
     readonly kind?: DocumentKind;
     readonly query?: string;
     readonly includeDeleted?: boolean;
   }): LocalDocument[] {
-    const rows = this.db
-      .prepare('SELECT * FROM documents ORDER BY updated_at DESC')
-      .all()
-      .map(mapDocumentRow);
+    const ownerId = this.getActiveUserId();
+    const rows = (
+      ownerId === null
+        ? this.db
+            .prepare('SELECT * FROM documents WHERE owner_user_id IS NULL ORDER BY updated_at DESC')
+            .all()
+        : this.db
+            .prepare('SELECT * FROM documents WHERE owner_user_id = ? ORDER BY updated_at DESC')
+            .all(ownerId)
+    ).map(mapDocumentRow);
 
     const q = filter?.query?.trim().toLowerCase() ?? '';
     return rows.filter((doc) => {
@@ -113,28 +101,37 @@ export class LocalStore {
   }
 
   getDocument(id: string): LocalDocument | null {
-    const row = this.db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
+    const ownerId = this.getActiveUserId();
+    const row =
+      ownerId === null
+        ? this.db.prepare('SELECT * FROM documents WHERE id = ? AND owner_user_id IS NULL').get(id)
+        : this.db
+            .prepare('SELECT * FROM documents WHERE id = ? AND owner_user_id = ?')
+            .get(id, ownerId);
     return row ? mapDocumentRow(row) : null;
   }
 
   createDocument(input: CreateLocalDocumentInput): LocalDocument {
     const now = new Date().toISOString();
     const id = input.id ?? randomUUID();
+    const ownerId = this.getActiveUserId();
     const policy: SyncPolicy = input.syncPolicy ?? 'inherit';
     const effective = resolveEffectiveSyncPolicy(policy, this.getDefaultSyncPolicy());
     const syncStatus: SyncStatus = effective === 'cloud_sync' ? 'pending_upload' : 'local';
     const wordCount = input.wordCount ?? input.contentMd.replace(/\s+/g, '').length;
+    const assetHashes = mergeAssetHashes(input.assetHashes, input.contentMd);
 
     this.db
       .prepare(
         `INSERT INTO documents (
-          id, kind, title, content_md, tags_json, source_url, author, published_at,
+          id, owner_user_id, kind, title, content_md, tags_json, source_url, author, published_at,
           clip_rule, word_count, asset_hashes_json, sync_policy, sync_status,
-          base_version, conflict_of, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, NULL)`,
+          base_version, local_rev, conflict_of, created_at, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, NULL, ?, ?, NULL)`,
       )
       .run(
         id,
+        ownerId,
         input.kind,
         input.title,
         input.contentMd,
@@ -144,7 +141,7 @@ export class LocalStore {
         input.publishedAt ?? null,
         input.clipRule ?? null,
         wordCount,
-        JSON.stringify(input.assetHashes ?? []),
+        JSON.stringify(assetHashes),
         policy,
         syncStatus,
         now,
@@ -167,7 +164,12 @@ export class LocalStore {
     const nextTitle = patch.title ?? existing.title;
     const nextContent = patch.contentMd ?? existing.contentMd;
     const nextTags = patch.tags ?? existing.tags;
-    const nextAssets = patch.assetHashes ?? existing.assetHashes;
+    const nextAssets =
+      patch.assetHashes !== undefined
+        ? [...patch.assetHashes]
+        : patch.contentMd !== undefined
+          ? extractBlobHashesFromMarkdown(nextContent)
+          : [...existing.assetHashes];
     const nextWords = patch.wordCount ?? nextContent.replace(/\s+/g, '').length;
 
     const effective = resolveEffectiveSyncPolicy(existing.syncPolicy, this.getDefaultSyncPolicy());
@@ -178,7 +180,7 @@ export class LocalStore {
       .prepare(
         `UPDATE documents
          SET title = ?, content_md = ?, tags_json = ?, word_count = ?,
-             asset_hashes_json = ?, sync_status = ?, updated_at = ?
+             asset_hashes_json = ?, sync_status = ?, local_rev = local_rev + 1, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -200,17 +202,18 @@ export class LocalStore {
       return null;
     }
     const effective = resolveEffectiveSyncPolicy(policy, this.getDefaultSyncPolicy());
-    let nextStatus: SyncStatus;
-    if (effective === 'local_only') {
-      nextStatus = existing.baseVersion > 0 ? 'pending_cloud_revoke' : 'local';
-    } else {
-      nextStatus = 'pending_upload';
-    }
+    const nextStatus: SyncStatus =
+      effective === 'local_only'
+        ? existing.baseVersion > 0
+          ? 'pending_cloud_revoke'
+          : 'local'
+        : 'pending_upload';
 
     this.db
-      .prepare('UPDATE documents SET sync_policy = ?, sync_status = ?, updated_at = ? WHERE id = ?')
+      .prepare(
+        'UPDATE documents SET sync_policy = ?, sync_status = ?, local_rev = local_rev + 1, updated_at = ? WHERE id = ?',
+      )
       .run(policy, nextStatus, new Date().toISOString(), id);
-
     return this.getDocument(id);
   }
 
@@ -225,22 +228,34 @@ export class LocalStore {
       effective === 'cloud_sync' && existing.baseVersion > 0 ? 'pending_upload' : 'deleted';
 
     this.db
-      .prepare('UPDATE documents SET deleted_at = ?, sync_status = ?, updated_at = ? WHERE id = ?')
+      .prepare(
+        'UPDATE documents SET deleted_at = ?, sync_status = ?, local_rev = local_rev + 1, updated_at = ? WHERE id = ?',
+      )
       .run(now, nextStatus, now, id);
     return this.getDocument(id);
   }
 
+  claimUnownedDocuments(userId: string): number {
+    this.kv.claimLegacySyncCursor(userId);
+    return claimUnownedDocumentsInDb(this.db, userId, this.getDefaultSyncPolicy());
+  }
+
   getPendingUploadDocs(): LocalDocument[] {
-    return this.syncOps.getPendingUploadDocs();
+    return this.syncOps.getPendingUploadDocs(this.getActiveUserId());
   }
   getPendingRevokeDocs(): LocalDocument[] {
-    return this.syncOps.getPendingRevokeDocs();
+    return this.syncOps.getPendingRevokeDocs(this.getActiveUserId());
   }
-  markDocSynced(id: string, version: number, updatedAt: string): void {
-    this.syncOps.markDocSynced(id, version, updatedAt);
+  markDocSynced(
+    id: string,
+    version: number,
+    updatedAt: string,
+    expectedLocalRev?: number,
+  ): boolean {
+    return this.syncOps.markDocSynced(id, version, updatedAt, expectedLocalRev);
   }
-  markDocRevoked(id: string): void {
-    this.syncOps.markDocRevoked(id);
+  markDocRevoked(id: string, expectedLocalRev?: number): boolean {
+    return this.syncOps.markDocRevoked(id, expectedLocalRev);
   }
   recordConflictCopy(
     localDoc: LocalDocument,
@@ -248,11 +263,14 @@ export class LocalStore {
   ): { readonly conflictDoc: LocalDocument; readonly updatedDoc: LocalDocument } {
     return this.syncOps.recordConflictCopy(localDoc, serverDoc);
   }
-  applyRemoteDocument(remote: CloudDocument): {
-    readonly doc: LocalDocument;
-    readonly conflictDoc?: LocalDocument;
-  } {
-    return this.syncOps.applyRemoteDocument(remote);
+  applyRemoteDocument(
+    remote: CloudDocument,
+    ownerUserId?: string,
+  ): { readonly doc: LocalDocument; readonly conflictDoc?: LocalDocument } {
+    return this.syncOps.applyRemoteDocument(
+      remote,
+      ownerUserId ?? this.getActiveUserId() ?? remote.userId,
+    );
   }
 
   recordBlob(meta: LocalBlobMeta): void {
@@ -270,18 +288,27 @@ export class LocalStore {
   setAuthSession(session: DesktopAuthSession | null): void {
     this.kv.setAuthSession(session);
   }
+  getDeviceIdForEmail(email: string): string | null {
+    return this.kv.getDeviceIdForEmail(email);
+  }
+  setDeviceIdForEmail(email: string, deviceId: string): void {
+    this.kv.setDeviceIdForEmail(email, deviceId);
+  }
   getSyncCursor(): number {
-    return this.kv.getSyncCursor();
+    return this.kv.getSyncCursor(this.getActiveUserId() ?? undefined);
   }
   setSyncCursor(cursor: number): void {
-    this.kv.setSyncCursor(cursor);
+    this.kv.setSyncCursor(cursor, this.getActiveUserId() ?? undefined);
   }
   getDefaultSyncPolicy(): EffectiveSyncPolicy {
     return this.kv.getDefaultSyncPolicy();
   }
-  setDefaultSyncPolicy(policy: EffectiveSyncPolicy): void {
+
+  setDefaultSyncPolicy(policy: EffectiveSyncPolicy): number {
     this.kv.setDefaultSyncPolicy(policy);
+    return reconcileInheritSyncPoliciesInDb(this.db, this.getActiveUserId(), policy);
   }
+
   getMirrorConfig(): MirrorConfig {
     return this.kv.getMirrorConfig();
   }

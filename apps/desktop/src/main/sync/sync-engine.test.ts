@@ -27,13 +27,23 @@ function createNoopLogger(): LoggerPort {
 
 interface MockServerHandle {
   readonly baseUrl: string;
+  readonly setBeforePushHook: (hook: ((body: SyncPushRequest) => void) | null) => void;
+  readonly getPushedDocIdsForUser: (token: string) => string[];
   readonly close: () => Promise<void>;
 }
 
 async function startMockCloudServer(): Promise<MockServerHandle> {
   const docs = new Map<string, CloudDocument>();
   const blobs = new Map<string, { data: Uint8Array; mimeType: string }>();
+  const pushedByToken = new Map<string, string[]>();
+  let beforePushHook: ((body: SyncPushRequest) => void) | null = null;
   let seq = 1;
+
+  const docKey = (userId: string, docId: string): string => `${userId}:${docId}`;
+  const resolveUserId = (req: IncomingMessage): string => {
+    const auth = req.headers.authorization ?? '';
+    return auth.startsWith('Bearer ') ? auth.slice(7).trim() : 'u1';
+  };
 
   const readRaw = (req: IncomingMessage): Promise<Buffer> =>
     new Promise((resolve, reject) => {
@@ -85,18 +95,25 @@ async function startMockCloudServer(): Promise<MockServerHandle> {
         return;
       }
       if (req.method === 'POST' && url.pathname === '/v1/sync/push') {
+        const userId = resolveUserId(req);
         const body = JSON.parse((await readRaw(req)).toString('utf8')) as SyncPushRequest;
+        beforePushHook?.(body);
+        const tokenLog = pushedByToken.get(userId) ?? [];
+        for (const d of body.docs) {
+          tokenLog.push(d.id);
+        }
+        pushedByToken.set(userId, tokenLog);
         const synced = [];
         const conflicts = [];
         const revoked = [];
         for (const d of body.docs) {
-          const existing = docs.get(d.id);
+          const existing = docs.get(docKey(userId, d.id));
           if (!existing || existing.version === d.baseVersion) {
             const nextVer = (existing?.version ?? 0) + 1;
             const now = new Date().toISOString();
             const saved: CloudDocument = {
               id: d.id,
-              userId: 'u1',
+              userId,
               kind: d.kind,
               title: d.title,
               contentMd: d.contentMd,
@@ -113,18 +130,26 @@ async function startMockCloudServer(): Promise<MockServerHandle> {
               updatedAt: now,
               deletedAt: d.deleted ? now : null,
             };
-            docs.set(d.id, saved);
+            docs.set(docKey(userId, d.id), saved);
             synced.push({ id: d.id, version: nextVer, syncSeq: saved.syncSeq, updatedAt: now });
           } else {
             conflicts.push({ id: d.id, reason: 'VERSION_MISMATCH' as const, serverDoc: existing });
           }
         }
         for (const r of body.revokes) {
-          const existing = docs.get(r.id);
-          if (existing && existing.version === r.baseVersion) {
-            const now = new Date().toISOString();
+          const existing = docs.get(docKey(userId, r.id));
+          const now = new Date().toISOString();
+          if (!existing) {
+            revoked.push({ id: r.id, syncSeq: 0, deletedAt: now });
+          } else if (existing.deletedAt !== null) {
+            revoked.push({
+              id: existing.id,
+              syncSeq: existing.syncSeq,
+              deletedAt: existing.deletedAt,
+            });
+          } else {
             const nextSeq = seq++;
-            docs.set(r.id, {
+            docs.set(docKey(userId, r.id), {
               ...existing,
               version: existing.version + 1,
               syncSeq: nextSeq,
@@ -138,9 +163,10 @@ async function startMockCloudServer(): Promise<MockServerHandle> {
         return;
       }
       if (req.method === 'GET' && url.pathname === '/v1/sync/pull') {
+        const userId = resolveUserId(req);
         const cursor = Number(url.searchParams.get('cursor') ?? '0');
         const matched = Array.from(docs.values())
-          .filter((d) => d.syncSeq > cursor)
+          .filter((d) => d.userId === userId && d.syncSeq > cursor)
           .sort((a, b) => a.syncSeq - b.syncSeq);
         const last = matched[matched.length - 1];
         sendJson(res, 200, {
@@ -162,6 +188,10 @@ async function startMockCloudServer(): Promise<MockServerHandle> {
   }
   return {
     baseUrl: `http://127.0.0.1:${addr.port}`,
+    setBeforePushHook: (hook) => {
+      beforePushHook = hook;
+    },
+    getPushedDocIdsForUser: (token) => pushedByToken.get(token) ?? [],
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
@@ -177,7 +207,28 @@ afterEach(() => {
   }
 });
 
-function createDeviceNode(serverUrl: string, deviceId: string) {
+function createSessionForUser(
+  userId: string,
+  email: string,
+  serverUrl: string,
+  deviceId: string,
+): DesktopAuthSession {
+  return {
+    serverUrl,
+    accessToken: userId,
+    user: { id: userId, email, createdAt: '2026-12-09T00:00:00.000Z' },
+    device: {
+      id: deviceId,
+      userId,
+      name: deviceId,
+      platform: 'desktop_win',
+      lastSeenAt: '2026-12-09T00:00:00.000Z',
+      createdAt: '2026-12-09T00:00:00.000Z',
+    },
+  };
+}
+
+function createDeviceNode(serverUrl: string, deviceId: string, userId = 'u1') {
   const dir = mkdtempSync(join(tmpdir(), `clipopo-${deviceId}-`));
   tempDirs.push(dir);
   const logger = createNoopLogger();
@@ -187,20 +238,7 @@ function createDeviceNode(serverUrl: string, deviceId: string) {
   const client = new CloudApiClient();
   const engine = new SyncEngine(store, cas, mirror, client, logger);
 
-  const session: DesktopAuthSession = {
-    serverUrl,
-    accessToken: 'test-token',
-    user: { id: 'u1', email: 'sync@example.com', createdAt: '2026-12-09T00:00:00.000Z' },
-    device: {
-      id: deviceId,
-      userId: 'u1',
-      name: deviceId,
-      platform: 'desktop_win',
-      lastSeenAt: '2026-12-09T00:00:00.000Z',
-      createdAt: '2026-12-09T00:00:00.000Z',
-    },
-  };
-  store.setAuthSession(session);
+  store.setAuthSession(createSessionForUser(userId, 'sync@example.com', serverUrl, deviceId));
   return { store, cas, engine };
 }
 
@@ -268,6 +306,110 @@ describe('SyncEngine (Device A <-> Device B)', () => {
       devB.engine.stop();
       devA.store.close();
       devB.store.close();
+      await mock.close();
+    }
+  });
+
+  it('re-queues concurrent local edits made during in-flight push without losing updates', async () => {
+    const mock = await startMockCloudServer();
+    const devA = createDeviceNode(mock.baseUrl, 'devA', 'u1');
+    const devB = createDeviceNode(mock.baseUrl, 'devB', 'u1');
+
+    try {
+      devA.store.createDocument({
+        id: 'doc-inflight',
+        kind: 'note',
+        title: 'Inflight Note',
+        contentMd: 'v1 content',
+      });
+
+      let triggered = false;
+      mock.setBeforePushHook((body) => {
+        if (!triggered && body.docs.some((d) => d.id === 'doc-inflight' && d.baseVersion === 0)) {
+          triggered = true;
+          devA.store.updateDocument('doc-inflight', { contentMd: 'v2 edit while v1 in flight' });
+        }
+      });
+
+      const res = await devA.engine.syncNow('test');
+      expect(res.status).toBe('ok');
+
+      const docA = devA.store.getDocument('doc-inflight');
+      expect(docA?.syncStatus).toBe('synced');
+      expect(docA?.baseVersion).toBe(2);
+
+      await devB.engine.syncNow('test');
+      expect(devB.store.getDocument('doc-inflight')?.contentMd).toBe('v2 edit while v1 in flight');
+    } finally {
+      devA.engine.stop();
+      devB.engine.stop();
+      devA.store.close();
+      devB.store.close();
+      await mock.close();
+    }
+  });
+
+  it('completes revoke idempotently even when cloud version advanced ahead of local baseVersion', async () => {
+    const mock = await startMockCloudServer();
+    const devA = createDeviceNode(mock.baseUrl, 'devA', 'u1');
+    const devB = createDeviceNode(mock.baseUrl, 'devB', 'u1');
+
+    try {
+      devA.store.createDocument({
+        id: 'doc-stale-revoke',
+        kind: 'note',
+        title: 'Revoke Test',
+        contentMd: 'v1',
+      });
+      await devA.engine.syncNow('test');
+
+      // Device B updates cloud to v2
+      await devB.engine.syncNow('test');
+      devB.store.updateDocument('doc-stale-revoke', { contentMd: 'v2 from B' });
+      await devB.engine.syncNow('test');
+
+      // Device A (still at baseVersion=1) revokes to local_only
+      devA.store.setDocumentSyncPolicy('doc-stale-revoke', 'local_only');
+      const resA = await devA.engine.syncNow('test');
+      expect(resA.status).toBe('ok');
+      expect(resA.revoked).toBe(1);
+      expect(devA.store.getDocument('doc-stale-revoke')?.syncStatus).toBe('local');
+      expect(devA.store.getDocument('doc-stale-revoke')?.baseVersion).toBe(0);
+    } finally {
+      devA.engine.stop();
+      devB.engine.stop();
+      devA.store.close();
+      devB.store.close();
+      await mock.close();
+    }
+  });
+
+  it('never leaks User A pending documents when switching to User B on the same device', async () => {
+    const mock = await startMockCloudServer();
+    const node = createDeviceNode(mock.baseUrl, 'shared-pc', 'user-a');
+
+    try {
+      node.store.createDocument({
+        id: 'user-a-private',
+        kind: 'note',
+        title: 'User A Private',
+        contentMd: 'secret A',
+      });
+
+      // Logout User A without syncing, then login User B
+      node.store.setAuthSession(null);
+      node.store.setAuthSession(
+        createSessionForUser('user-b', 'b@example.com', mock.baseUrl, 'shared-pc-b'),
+      );
+      node.store.claimUnownedDocuments('user-b');
+
+      const resB = await node.engine.syncNow('login-b');
+      expect(resB.status).toBe('ok');
+      expect(resB.synced).toBe(0);
+      expect(mock.getPushedDocIdsForUser('user-b')).toEqual([]);
+    } finally {
+      node.engine.stop();
+      node.store.close();
       await mock.close();
     }
   });

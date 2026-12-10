@@ -3,11 +3,10 @@ import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { rewriteImageUrls } from '@clipopo/clip-engine';
 import type { LoggerPort } from '@clipopo/core';
+import { extractBlobHashesFromMarkdown } from '../db/blob-refs.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
-
-const BLOB_URI_PATTERN = /blob:\/\/([0-9a-f]{64})/gi;
 
 function safeSlug(raw: string, max = 60): string {
   return (
@@ -53,17 +52,6 @@ function buildMirrorFrontmatter(doc: LocalDocument): string {
   return lines.join('\n');
 }
 
-function extractBlobHashes(markdown: string): string[] {
-  const hashes = new Set<string>();
-  for (const match of markdown.matchAll(BLOB_URI_PATTERN)) {
-    const hex = match[1]?.toLowerCase();
-    if (hex) {
-      hashes.add(hex);
-    }
-  }
-  return [...hashes];
-}
-
 export class MdMirrorService {
   constructor(
     private readonly localStore: LocalStore,
@@ -97,7 +85,7 @@ export class MdMirrorService {
     await mkdir(assetsDir, { recursive: true });
 
     const replacements = new Map<string, string>();
-    for (const hash of extractBlobHashes(doc.contentMd)) {
+    for (const hash of extractBlobHashesFromMarkdown(doc.contentMd)) {
       const blob = await this.casStore.readBytes(hash);
       if (!blob) {
         continue;
