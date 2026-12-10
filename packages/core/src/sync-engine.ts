@@ -1,16 +1,27 @@
 import {
   AppException,
-  type BlobHash,
-  type CloudDocument,
-  type SyncPushDoc,
-  type SyncRevokeItem,
+  SYNC_PUSH_MAX_DOCS,
+  SYNC_PUSH_MAX_REVOKES,
+  type AppErrorCode,
+  type SyncPushResponse,
 } from '@clipopo/shared';
 import type { ClockPort, LoggerPort } from './ports.js';
+import {
+  cacheRemoteDocAssets,
+  uploadMissingAssetsForDocs,
+  type SyncAssetDeps,
+} from './sync-assets.js';
+import {
+  buildPushBatches,
+  DEFAULT_SYNC_PUSH_BATCH_SIZE,
+  toSyncPushDocs,
+  toSyncRevokeItems,
+  type PushBatch,
+} from './sync-batch.js';
 import {
   DEFAULT_MAX_CLOUD_BLOB_BYTES,
   type SyncBlobStorePort,
   type SyncCloudClientPort,
-  type SyncLocalDocument,
   type SyncLocalStorePort,
   type SyncMirrorPort,
   type SyncRunSummary,
@@ -19,6 +30,7 @@ import {
 } from './sync-ports.js';
 
 const RULES_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
+const ZERO_COUNTS = { synced: 0, pulled: 0, conflicts: 0, revoked: 0, rejected: 0 } as const;
 
 const defaultClock: ClockPort = {
   nowIso: () => new Date().toISOString(),
@@ -37,12 +49,11 @@ export interface CoreSyncEngineDeps {
 
 export class CoreSyncEngine {
   private readonly localStore: SyncLocalStorePort;
-  private readonly blobStore: SyncBlobStorePort;
   private readonly cloudClient: SyncCloudClientPort;
   private readonly logger: LoggerPort;
   private readonly mirror?: SyncMirrorPort;
   private readonly clock: ClockPort;
-  private readonly maxCloudBlobBytes: number;
+  private readonly assetDeps: SyncAssetDeps;
 
   private activePromise: Promise<SyncRunSummary> | null = null;
   private queued = false;
@@ -50,15 +61,20 @@ export class CoreSyncEngine {
   private statusState: 'idle' | 'syncing' | 'error' = 'idle';
   private lastSyncedAt: string | null = null;
   private lastError: string | null = null;
+  private lastErrorCode: AppErrorCode | null = null;
 
   constructor(deps: CoreSyncEngineDeps) {
     this.localStore = deps.localStore;
-    this.blobStore = deps.blobStore;
     this.cloudClient = deps.cloudClient;
     this.logger = deps.logger;
     this.mirror = deps.mirror;
     this.clock = deps.clock ?? defaultClock;
-    this.maxCloudBlobBytes = deps.maxCloudBlobBytes ?? DEFAULT_MAX_CLOUD_BLOB_BYTES;
+    this.assetDeps = {
+      blobStore: deps.blobStore,
+      cloudClient: deps.cloudClient,
+      logger: deps.logger,
+      maxCloudBlobBytes: deps.maxCloudBlobBytes ?? DEFAULT_MAX_CLOUD_BLOB_BYTES,
+    };
   }
 
   getStatus(): SyncStatusSnapshot {
@@ -68,6 +84,7 @@ export class CoreSyncEngine {
       state: this.statusState,
       lastSyncedAt: this.lastSyncedAt,
       lastError: this.lastError,
+      lastErrorCode: this.lastErrorCode,
       pendingCount,
     };
   }
@@ -102,7 +119,8 @@ export class CoreSyncEngine {
     if (!session) {
       this.statusState = 'idle';
       this.lastError = null;
-      return { status: 'unauthenticated', synced: 0, pulled: 0, conflicts: 0, revoked: 0 };
+      this.lastErrorCode = null;
+      return { status: 'unauthenticated', ...ZERO_COUNTS };
     }
 
     this.statusState = 'syncing';
@@ -114,46 +132,38 @@ export class CoreSyncEngine {
       this.statusState = 'idle';
       this.lastSyncedAt = this.clock.nowIso();
       this.lastError = null;
+      this.lastErrorCode = null;
       this.logger.info('sync completed', { reason, ...pushCounts, ...pullCounts });
-      return {
-        status: 'ok',
-        synced: pushCounts.synced,
-        conflicts: pushCounts.conflicts,
-        revoked: pushCounts.revoked,
-        pulled: pullCounts.pulled,
-      };
+      return { status: 'ok', ...pushCounts, pulled: pullCounts.pulled };
     } catch (error: unknown) {
-      if (error instanceof AppException && error.code === 'UNAUTHORIZED') {
-        const current = this.localStore.getAuthSession();
-        if (current?.accessToken === session.accessToken) {
-          this.localStore.setAuthSession(null);
-        }
-        const expiredMessage = '登录已过期，请重新登录';
-        this.statusState = 'error';
-        this.lastError = expiredMessage;
-        this.logger.warn('sync unauthorized; cleared expired session', { reason });
-        return {
-          status: 'unauthenticated',
-          synced: 0,
-          pulled: 0,
-          conflicts: 0,
-          revoked: 0,
-          error: expiredMessage,
-        };
+      return this.handleSyncError(session, reason, error);
+    }
+  }
+
+  private handleSyncError(session: SyncSession, reason: string, error: unknown): SyncRunSummary {
+    if (error instanceof AppException && error.code === 'UNAUTHORIZED') {
+      const current = this.localStore.getAuthSession();
+      if (current?.accessToken === session.accessToken) {
+        this.localStore.setAuthSession(null);
       }
-      const message = error instanceof Error ? error.message : String(error);
       this.statusState = 'error';
-      this.lastError = message;
-      this.logger.warn('sync failed', { reason, message });
+      this.lastError = error.message;
+      this.lastErrorCode = 'UNAUTHORIZED';
+      this.logger.warn('sync unauthorized; cleared expired session', { reason });
       return {
-        status: 'error',
-        synced: 0,
-        pulled: 0,
-        conflicts: 0,
-        revoked: 0,
-        error: message,
+        status: 'unauthenticated',
+        ...ZERO_COUNTS,
+        errorCode: 'UNAUTHORIZED',
+        error: error.message,
       };
     }
+    const message = error instanceof Error ? error.message : String(error);
+    const errorCode: AppErrorCode = error instanceof AppException ? error.code : 'INTERNAL_ERROR';
+    this.statusState = 'error';
+    this.lastError = message;
+    this.lastErrorCode = errorCode;
+    this.logger.warn('sync failed', { reason, errorCode, message });
+    return { status: 'error', ...ZERO_COUNTS, errorCode, error: message };
   }
 
   private async maybeRefreshRules(session: SyncSession): Promise<void> {
@@ -168,137 +178,60 @@ export class CoreSyncEngine {
       }
       return;
     }
-    this.localStore.setCachedRules({
-      version: res.value.version,
-      rules: res.value.rules,
-    });
+    this.localStore.setCachedRules({ version: res.value.version, rules: res.value.rules });
     this.lastRulesRefreshMs = this.clock.nowMs();
-  }
-
-  private async uploadMissingAssets(
-    session: SyncSession,
-    docs: readonly SyncLocalDocument[],
-  ): Promise<void> {
-    const uniqueHashes = new Set<string>();
-    for (const doc of docs) {
-      for (const h of doc.assetHashes) {
-        uniqueHashes.add(h.toLowerCase());
-      }
-    }
-    if (uniqueHashes.size === 0) {
-      return;
-    }
-
-    const eligibleHashes: string[] = [];
-    for (const hash of uniqueHashes) {
-      const size = await this.blobStore.getBlobSize(hash);
-      if (size !== null && size > this.maxCloudBlobBytes) {
-        this.logger.info('skipping large local blob upload above cloud limit', {
-          hash,
-          byteSize: size,
-          maxCloudBlobBytes: this.maxCloudBlobBytes,
-        });
-        continue;
-      }
-      eligibleHashes.push(hash);
-    }
-    if (eligibleHashes.length === 0) {
-      return;
-    }
-
-    const checkRes = await this.cloudClient.checkBlobs(session, eligibleHashes);
-    if (!checkRes.ok) {
-      throw new AppException(checkRes.error);
-    }
-
-    for (const missingHash of checkRes.value.missing) {
-      const localBlob = await this.blobStore.readBytes(missingHash);
-      if (!localBlob) {
-        continue;
-      }
-      const upRes = await this.cloudClient.uploadBlob(
-        session,
-        missingHash,
-        localBlob.data,
-        localBlob.mimeType,
-      );
-      if (!upRes.ok) {
-        throw new AppException(upRes.error);
-      }
-    }
-  }
-
-  private async ensureRemoteAssetsCached(
-    session: SyncSession,
-    remoteDoc: CloudDocument,
-  ): Promise<void> {
-    if (remoteDoc.deletedAt !== null) {
-      return;
-    }
-    for (const hash of remoteDoc.assetHashes) {
-      const existsRes = await this.blobStore.has(hash as BlobHash);
-      if (existsRes.ok && existsRes.value) {
-        continue;
-      }
-      const dlRes = await this.cloudClient.downloadBlob(session, hash);
-      if (!dlRes.ok) {
-        if (dlRes.error.code === 'UNAUTHORIZED') {
-          throw new AppException(dlRes.error);
-        }
-        this.logger.warn('failed to download remote blob', { hash, message: dlRes.error.message });
-        continue;
-      }
-      await this.blobStore.ingestBytes(dlRes.value.data, dlRes.value.mimeType);
-    }
   }
 
   private async pushPending(session: SyncSession): Promise<{
     readonly synced: number;
     readonly conflicts: number;
     readonly revoked: number;
+    readonly rejected: number;
   }> {
-    const pendingDocs = this.localStore.getPendingUploadDocs();
-    const pendingRevokes = this.localStore.getPendingRevokeDocs();
-    if (pendingDocs.length === 0 && pendingRevokes.length === 0) {
-      return { synced: 0, conflicts: 0, revoked: 0 };
+    const batches = buildPushBatches(
+      this.localStore.getPendingUploadDocs(),
+      this.localStore.getPendingRevokeDocs(),
+      Math.min(DEFAULT_SYNC_PUSH_BATCH_SIZE, SYNC_PUSH_MAX_DOCS),
+      SYNC_PUSH_MAX_REVOKES,
+    );
+    let synced = 0;
+    let conflicts = 0;
+    let revoked = 0;
+    let rejected = 0;
+
+    for (const batch of batches) {
+      const res = await this.pushSingleBatch(session, batch);
+      if (res === null) {
+        break;
+      }
+      synced += res.synced.length;
+      conflicts += res.conflicts.length;
+      revoked += res.revoked.length;
+      rejected += (res.rejected ?? []).length;
     }
 
-    const pushedRevById = new Map(pendingDocs.map((d) => [d.id, d.localRev]));
-    const revokedRevById = new Map(pendingRevokes.map((d) => [d.id, d.localRev]));
+    return { synced, conflicts, revoked, rejected };
+  }
 
-    await this.uploadMissingAssets(session, pendingDocs);
+  private async pushSingleBatch(
+    session: SyncSession,
+    batch: PushBatch,
+  ): Promise<SyncPushResponse | null> {
+    const pushedRevById = new Map(batch.docs.map((d) => [d.id, d.localRev]));
+    const revokedRevById = new Map(batch.revokes.map((d) => [d.id, d.localRev]));
 
-    const pushDocs: SyncPushDoc[] = pendingDocs.map((d) => ({
-      id: d.id,
-      kind: d.kind,
-      title: d.title,
-      contentMd: d.contentMd,
-      tags: [...d.tags],
-      sourceUrl: d.sourceUrl,
-      author: d.author,
-      publishedAt: d.publishedAt,
-      clipRule: d.clipRule,
-      wordCount: d.wordCount,
-      assetHashes: [...d.assetHashes],
-      baseVersion: d.baseVersion,
-      deleted: d.deletedAt !== null,
-    }));
-
-    const revokes: SyncRevokeItem[] = pendingRevokes.map((d) => ({
-      id: d.id,
-      baseVersion: d.baseVersion,
-    }));
+    await uploadMissingAssetsForDocs(this.assetDeps, session, batch.docs);
 
     const pushRes = await this.cloudClient.pushSync(session, {
       deviceId: session.device.id,
-      docs: pushDocs,
-      revokes,
+      docs: toSyncPushDocs(batch.docs, session.device.id),
+      revokes: toSyncRevokeItems(batch.revokes),
     });
     if (!pushRes.ok) {
       throw new AppException(pushRes.error);
     }
     if (this.localStore.getAuthSession()?.user.id !== session.user.id) {
-      return { synced: 0, conflicts: 0, revoked: 0 };
+      return null;
     }
 
     for (const ack of pushRes.value.synced) {
@@ -313,29 +246,29 @@ export class CoreSyncEngine {
         this.queued = true;
       }
     }
-
     for (const conflict of pushRes.value.conflicts) {
       const localDoc = this.localStore.getDocument(conflict.id);
       if (!localDoc) {
         continue;
       }
-      await this.ensureRemoteAssetsCached(session, conflict.serverDoc);
+      await cacheRemoteDocAssets(this.assetDeps, session, conflict.serverDoc);
       const recorded = this.localStore.recordConflictCopy(localDoc, conflict.serverDoc);
       await this.mirror?.syncDocument(recorded.conflictDoc);
       await this.mirror?.syncDocument(recorded.updatedDoc);
     }
-
     for (const rev of pushRes.value.revoked) {
       if (!this.localStore.markDocRevoked(rev.id, revokedRevById.get(rev.id))) {
         this.queued = true;
       }
     }
-
-    return {
-      synced: pushRes.value.synced.length,
-      conflicts: pushRes.value.conflicts.length,
-      revoked: pushRes.value.revoked.length,
-    };
+    for (const rej of pushRes.value.rejected ?? []) {
+      this.logger.warn('sync push rejected document', {
+        docId: rej.id,
+        reason: rej.reason,
+        message: rej.message,
+      });
+    }
+    return pushRes.value;
   }
 
   private async pullRemote(session: SyncSession): Promise<{ readonly pulled: number }> {
@@ -353,7 +286,7 @@ export class CoreSyncEngine {
       }
 
       for (const remote of pullRes.value.docs) {
-        await this.ensureRemoteAssetsCached(session, remote);
+        await cacheRemoteDocAssets(this.assetDeps, session, remote);
         const applied = this.localStore.applyRemoteDocument(remote, session.user.id);
         await this.mirror?.syncDocument(applied.doc);
         if (applied.conflictDoc) {

@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+export const SYNC_PUSH_MAX_DOCS = 100;
+export const SYNC_PUSH_MAX_REVOKES = 100;
+export const BLOB_CHECK_MAX_HASHES = 200;
+
 export const DocumentKindSchema = z.enum(['article_clip', 'note', 'video_note']);
 
 export type DocumentKind = z.infer<typeof DocumentKindSchema>;
@@ -44,6 +48,7 @@ export const SyncPushDocSchema = z.object({
   assetHashes: z.array(BlobHashHexSchema),
   baseVersion: z.number().int().nonnegative(),
   deleted: z.boolean().default(false),
+  clientMutationId: z.string().min(1).max(128).optional(),
 });
 
 export type SyncPushDoc = z.infer<typeof SyncPushDocSchema>;
@@ -56,9 +61,9 @@ export const SyncRevokeItemSchema = z.object({
 export type SyncRevokeItem = z.infer<typeof SyncRevokeItemSchema>;
 
 export const SyncPushRequestSchema = z.object({
-  deviceId: z.string().min(1).max(128),
-  docs: z.array(SyncPushDocSchema).max(100).default([]),
-  revokes: z.array(SyncRevokeItemSchema).max(100).default([]),
+  deviceId: z.string().min(1).max(128).optional(),
+  docs: z.array(SyncPushDocSchema).max(SYNC_PUSH_MAX_DOCS).default([]),
+  revokes: z.array(SyncRevokeItemSchema).max(SYNC_PUSH_MAX_REVOKES).default([]),
 });
 
 export type SyncPushRequest = z.infer<typeof SyncPushRequestSchema>;
@@ -88,10 +93,23 @@ export const SyncRevokeAckSchema = z.object({
 
 export type SyncRevokeAck = z.infer<typeof SyncRevokeAckSchema>;
 
+export const SyncRejectedReasonSchema = z.enum(['INVALID_BASE_VERSION', 'INTERNAL_ERROR']);
+
+export type SyncRejectedReason = z.infer<typeof SyncRejectedReasonSchema>;
+
+export const SyncRejectedSchema = z.object({
+  id: z.string().min(1),
+  reason: SyncRejectedReasonSchema,
+  message: z.string().min(1),
+});
+
+export type SyncRejected = z.infer<typeof SyncRejectedSchema>;
+
 export const SyncPushResponseSchema = z.object({
   synced: z.array(SyncPushAckSchema),
   conflicts: z.array(SyncConflictSchema),
   revoked: z.array(SyncRevokeAckSchema),
+  rejected: z.array(SyncRejectedSchema).default([]),
 });
 
 export type SyncPushResponse = z.infer<typeof SyncPushResponseSchema>;
@@ -105,7 +123,7 @@ export const SyncPullResponseSchema = z.object({
 export type SyncPullResponse = z.infer<typeof SyncPullResponseSchema>;
 
 export const BlobCheckRequestSchema = z.object({
-  hashes: z.array(BlobHashHexSchema).max(200),
+  hashes: z.array(BlobHashHexSchema).max(BLOB_CHECK_MAX_HASHES),
 });
 
 export type BlobCheckRequest = z.infer<typeof BlobCheckRequestSchema>;

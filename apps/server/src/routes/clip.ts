@@ -3,6 +3,7 @@ import { CleanRequestSchema, type ClipRulesResponse } from '@clipopo/shared';
 import { Hono, type MiddlewareHandler } from 'hono';
 import type { RuleRegistry } from '../clip/rule-registry.js';
 import type { ServerAppVariables } from '../http.js';
+import { BODY_LIMITS, createBodyLimitMiddleware } from './body-limit.js';
 import { okEnvelope, parseJsonBody, requireAuthUser } from './helpers.js';
 
 export function createClipRoutes(deps: {
@@ -13,7 +14,7 @@ export function createClipRoutes(deps: {
 
   router.use('*', deps.authMiddleware);
 
-  router.post('/clean', async (c) => {
+  router.post('/clean', createBodyLimitMiddleware(BODY_LIMITS.clean), async (c) => {
     requireAuthUser(c);
     const input = await parseJsonBody(c, CleanRequestSchema);
     const result = clipDocument(input, deps.ruleRegistry.getRules());

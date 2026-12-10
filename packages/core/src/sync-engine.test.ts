@@ -1,4 +1,11 @@
-import { createAppError, err, ok, type CloudDocument } from '@clipopo/shared';
+import {
+  BLOB_CHECK_MAX_HASHES,
+  createAppError,
+  err,
+  ok,
+  type CloudDocument,
+  type SyncPushRequest,
+} from '@clipopo/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { LoggerPort } from './ports.js';
 import { CoreSyncEngine } from './sync-engine.js';
@@ -118,6 +125,7 @@ describe('CoreSyncEngine', () => {
             ],
             conflicts: [],
             revoked: [],
+            rejected: [],
           }),
         ),
       ),
@@ -147,11 +155,13 @@ describe('CoreSyncEngine', () => {
       pulled: 0,
       conflicts: 0,
       revoked: 0,
+      rejected: 0,
     });
     expect(engine.getStatus()).toEqual({
       state: 'idle',
       lastSyncedAt: '2026-12-10T00:00:02.000Z',
       lastError: null,
+      lastErrorCode: null,
       pendingCount: 0,
     });
   });
@@ -205,6 +215,9 @@ describe('CoreSyncEngine', () => {
 
     const res = await engine.syncNow('poll');
     expect(res.status).toBe('unauthenticated');
+    expect(res.errorCode).toBe('UNAUTHORIZED');
+    expect(res.error).toBe('Token expired');
+    expect(engine.getStatus().lastErrorCode).toBe('UNAUTHORIZED');
     expect(setAuthSession).toHaveBeenCalledWith(null);
     expect(session).toBeNull();
   });
@@ -270,6 +283,7 @@ describe('CoreSyncEngine', () => {
             ],
             conflicts: [],
             revoked: [],
+            rejected: [],
           }),
         ),
       ),
@@ -297,5 +311,110 @@ describe('CoreSyncEngine', () => {
       new Uint8Array([1, 2, 3]),
       'image/png',
     );
+  });
+
+  it('chunks large pending docs/blobs into bounded batches and records rejected docs', async () => {
+    const session = createSampleSession();
+    const totalDocs = 105;
+    const totalHashes = 205;
+    const allHashes = Array.from({ length: totalHashes }, (_, i) =>
+      i.toString(16).padStart(64, '0'),
+    );
+    let pending: SyncLocalDocument[] = Array.from({ length: totalDocs }, (_, idx) => {
+      const slice = idx === 0 ? allHashes : [allHashes[idx]!];
+      return {
+        ...createPendingDoc(`doc-${idx}`),
+        assetHashes: slice,
+      };
+    });
+
+    const localStore: SyncLocalStorePort = {
+      getAuthSession: () => session,
+      setAuthSession: vi.fn(),
+      getCachedRules: () => ({ version: 'v1', rules: [] }),
+      setCachedRules: vi.fn(),
+      getPendingUploadDocs: () => pending,
+      getPendingRevokeDocs: () => [],
+      getDocument: (id) => pending.find((d) => d.id === id) ?? null,
+      markDocSynced: vi.fn((id) => {
+        pending = pending.filter((d) => d.id !== id);
+        return true;
+      }),
+      markDocRevoked: vi.fn(() => true),
+      recordConflictCopy: vi.fn(),
+      applyRemoteDocument: vi.fn(),
+      getSyncCursor: () => 0,
+      setSyncCursor: vi.fn(),
+    };
+
+    const blobStore: SyncBlobStorePort = {
+      has: vi.fn(() => Promise.resolve(ok(true))),
+      getBlobSize: vi.fn(() => Promise.resolve(10)),
+      readBytes: vi.fn(() => Promise.resolve(null)),
+      ingestBytes: vi.fn(),
+    };
+
+    const checkBatchSizes: number[] = [];
+    const pushBatchSizes: number[] = [];
+    const mutationIds: string[] = [];
+
+    const cloudClient: SyncCloudClientPort = {
+      getClipRules: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, rules: [] }))),
+      checkBlobs: vi.fn((_s: SyncSession, hashes: readonly string[]) => {
+        checkBatchSizes.push(hashes.length);
+        return Promise.resolve(ok({ existing: [...hashes], missing: [] }));
+      }),
+      uploadBlob: vi.fn(() => Promise.resolve(ok(undefined))),
+      downloadBlob: vi.fn(),
+      pushSync: vi.fn((_s: SyncSession, body: SyncPushRequest) => {
+        pushBatchSizes.push(body.docs.length);
+        for (const d of body.docs) {
+          if (d.clientMutationId) {
+            mutationIds.push(d.clientMutationId);
+          }
+        }
+        const isFirstBatch = pushBatchSizes.length === 1;
+        const rejectedDoc = isFirstBatch ? body.docs[body.docs.length - 1] : undefined;
+        const syncedDocs = isFirstBatch ? body.docs.slice(0, -1) : body.docs;
+        return Promise.resolve(
+          ok({
+            synced: syncedDocs.map((d, i) => ({
+              id: d.id,
+              version: 1,
+              syncSeq: i + 1,
+              updatedAt: '2026-12-10T00:00:01Z',
+            })),
+            conflicts: [],
+            revoked: [],
+            rejected: rejectedDoc
+              ? [
+                  {
+                    id: rejectedDoc.id,
+                    reason: 'INVALID_BASE_VERSION' as const,
+                    message: 'missing doc',
+                  },
+                ]
+              : [],
+          }),
+        );
+      }),
+      pullSync: vi.fn(() => Promise.resolve(ok({ docs: [], nextCursor: 1, hasMore: false }))),
+    };
+
+    const engine = new CoreSyncEngine({
+      localStore,
+      blobStore,
+      cloudClient,
+      logger: createNoopLogger(),
+    });
+
+    const summary = await engine.syncNow('bulk');
+    expect(summary.status).toBe('ok');
+    expect(summary.synced).toBe(totalDocs - 1);
+    expect(summary.rejected).toBe(1);
+    expect(pushBatchSizes).toEqual([50, 50, 5]);
+    expect(Math.max(...checkBatchSizes)).toBeLessThanOrEqual(BLOB_CHECK_MAX_HASHES);
+    expect(mutationIds).toHaveLength(totalDocs);
+    expect(mutationIds[0]).toBe('d1:doc-0:1');
   });
 });

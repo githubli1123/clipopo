@@ -93,7 +93,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
       if (!res.ok) {
         throw toAppException(res.error);
       }
-      localStore.setDeviceIdForEmail(res.value.user.email, res.value.device.id);
+      localStore.setDeviceIdForEmail(res.value.user.email, res.value.device.id, serverUrl);
       localStore.setAuthSession({
         serverUrl,
         accessToken: res.value.accessToken,
@@ -112,7 +112,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
     inputSchema: AuthLoginInputSchema,
     handler: async ({ input }) => {
       const serverUrl = input.serverUrl ?? defaultServerUrl;
-      const existingDeviceId = localStore.getDeviceIdForEmail(input.email) ?? undefined;
+      const existingDeviceId = localStore.getDeviceIdForEmail(input.email, serverUrl) ?? undefined;
       const res = await cloudClient.login(serverUrl, {
         email: input.email,
         password: input.password,
@@ -123,7 +123,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
       if (!res.ok) {
         throw toAppException(res.error);
       }
-      localStore.setDeviceIdForEmail(res.value.user.email, res.value.device.id);
+      localStore.setDeviceIdForEmail(res.value.user.email, res.value.device.id, serverUrl);
       localStore.setAuthSession({
         serverUrl,
         accessToken: res.value.accessToken,

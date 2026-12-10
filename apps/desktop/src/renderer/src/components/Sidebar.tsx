@@ -163,6 +163,9 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                       whiteSpace: 'nowrap',
                     }}
                   >
+                    {doc.syncStatus === 'conflict' && (
+                      <span style={{ color: 'var(--danger)', marginRight: 4 }}>[冲突副本]</span>
+                    )}
                     {doc.title}
                   </span>
                 </div>

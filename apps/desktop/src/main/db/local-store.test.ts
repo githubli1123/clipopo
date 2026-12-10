@@ -7,9 +7,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LocalStore } from './local-store.js';
 import type { DesktopAuthSession } from './types.js';
 
-function makeSession(userId: string, email: string): DesktopAuthSession {
+function makeSession(
+  userId: string,
+  email: string,
+  serverUrl = 'http://127.0.0.1:8787',
+): DesktopAuthSession {
   return {
-    serverUrl: 'http://127.0.0.1:8787',
+    serverUrl,
     accessToken: `token-${userId}`,
     user: { id: userId, email, createdAt: '2026-12-09T00:00:00.000Z' },
     device: {
@@ -112,7 +116,7 @@ describe('LocalStore (node:sqlite)', () => {
       const applied = store.applyRemoteDocument(remoteDoc);
       expect(applied.doc.contentMd).toBe('remote edit v2');
       expect(applied.doc.baseVersion).toBe(2);
-      expect(applied.conflictDoc?.title).toBe('[冲突副本] My Note');
+      expect(applied.conflictDoc?.title).toBe('My Note');
       expect(applied.conflictDoc?.syncPolicy).toBe('local_only');
       expect(applied.conflictDoc?.syncStatus).toBe('conflict');
       expect(applied.conflictDoc?.conflictOf).toBe('doc-c');
@@ -259,6 +263,24 @@ describe('LocalStore (node:sqlite)', () => {
       store.setAuthSession(makeSession('user-a', 'a@example.com'));
       expect(store.listDocuments()).toHaveLength(3);
       expect(store.getSyncCursor()).toBe(15);
+
+      // Switching serverUrl for the same user isolates cursor and deviceId
+      store.setAuthSession(makeSession('user-a', 'a@example.com', 'https://other.clipopo.app/'));
+      expect(store.getSyncCursor()).toBe(0);
+      store.setSyncCursor(99);
+      expect(store.getSyncCursor()).toBe(99);
+
+      store.setAuthSession(makeSession('user-a', 'a@example.com', 'http://127.0.0.1:8787'));
+      expect(store.getSyncCursor()).toBe(15);
+
+      store.setDeviceIdForEmail('a@example.com', 'dev-server-1', 'http://127.0.0.1:8787');
+      store.setDeviceIdForEmail('a@example.com', 'dev-server-2', 'https://other.clipopo.app');
+      expect(store.getDeviceIdForEmail('a@example.com', 'http://127.0.0.1:8787/')).toBe(
+        'dev-server-1',
+      );
+      expect(store.getDeviceIdForEmail('a@example.com', 'https://other.clipopo.app')).toBe(
+        'dev-server-2',
+      );
     } finally {
       store.close();
     }

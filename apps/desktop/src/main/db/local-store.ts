@@ -243,7 +243,8 @@ export class LocalStore {
   }
 
   claimUnownedDocuments(userId: string): number {
-    this.kv.claimLegacySyncCursor(userId);
+    const session = this.kv.getAuthSession();
+    this.kv.claimLegacySyncCursor(userId, session?.serverUrl);
     return claimUnownedDocumentsInDb(this.db, userId, this.getDefaultSyncPolicy());
   }
 
@@ -313,17 +314,19 @@ export class LocalStore {
   setAuthSession(session: DesktopAuthSession | null): void {
     this.kv.setAuthSession(session);
   }
-  getDeviceIdForEmail(email: string): string | null {
-    return this.kv.getDeviceIdForEmail(email);
+  getDeviceIdForEmail(email: string, serverUrl?: string): string | null {
+    return this.kv.getDeviceIdForEmail(email, serverUrl);
   }
-  setDeviceIdForEmail(email: string, deviceId: string): void {
-    this.kv.setDeviceIdForEmail(email, deviceId);
+  setDeviceIdForEmail(email: string, deviceId: string, serverUrl?: string): void {
+    this.kv.setDeviceIdForEmail(email, deviceId, serverUrl);
   }
   getSyncCursor(): number {
-    return this.kv.getSyncCursor(this.getActiveUserId() ?? undefined);
+    const session = this.kv.getAuthSession();
+    return this.kv.getSyncCursor(session?.user.id, session?.serverUrl);
   }
   setSyncCursor(cursor: number): void {
-    this.kv.setSyncCursor(cursor, this.getActiveUserId() ?? undefined);
+    const session = this.kv.getAuthSession();
+    this.kv.setSyncCursor(cursor, session?.user.id, session?.serverUrl);
   }
   getDefaultSyncPolicy(): EffectiveSyncPolicy {
     return this.kv.getDefaultSyncPolicy();

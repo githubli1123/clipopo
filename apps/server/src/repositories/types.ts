@@ -5,6 +5,7 @@ import type {
   SyncPullResponse,
   SyncPushAck,
   SyncPushDoc,
+  SyncRejected,
   SyncRevokeAck,
   SyncRevokeItem,
   UserProfile,
@@ -50,6 +51,7 @@ export interface DocumentRepository {
   ): Promise<
     | { readonly kind: 'synced'; readonly ack: SyncPushAck }
     | { readonly kind: 'conflict'; readonly conflict: SyncConflict }
+    | { readonly kind: 'rejected'; readonly rejected: SyncRejected }
   >;
   revokeDoc(userId: string, item: SyncRevokeItem): Promise<SyncRevokeAck | null>;
   pullSince(userId: string, cursor: number, limit: number): Promise<SyncPullResponse>;

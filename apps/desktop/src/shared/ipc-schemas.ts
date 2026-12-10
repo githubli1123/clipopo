@@ -1,4 +1,5 @@
 import {
+  AppErrorCodeSchema,
   BlobHashHexSchema,
   createResultEnvelopeSchema,
   DeviceInfoSchema,
@@ -124,6 +125,7 @@ export const SyncStatusDtoSchema = z.object({
   state: z.enum(['idle', 'syncing', 'error']),
   lastSyncedAt: z.string().nullable(),
   lastError: z.string().nullable(),
+  lastErrorCode: AppErrorCodeSchema.nullable().optional(),
   pendingCount: z.number().int().nonnegative(),
 });
 
@@ -135,6 +137,8 @@ export const SyncRunSummarySchema = z.object({
   pulled: z.number().int().nonnegative(),
   conflicts: z.number().int().nonnegative(),
   revoked: z.number().int().nonnegative(),
+  rejected: z.number().int().nonnegative().optional(),
+  errorCode: AppErrorCodeSchema.optional(),
   error: z.string().optional(),
 });
 

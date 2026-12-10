@@ -30,6 +30,40 @@ export function asStringArray(val: SQLOutputValue | undefined): string[] {
   return [];
 }
 
+function normalizeServerScope(serverUrl?: string): string | null {
+  if (!serverUrl) {
+    return null;
+  }
+  const trimmed = serverUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const path = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin.toLowerCase()}${path === '/' ? '' : path}`;
+  } catch {
+    return trimmed.replace(/\/+$/, '').toLowerCase();
+  }
+}
+
+function buildSyncCursorKey(userId?: string, serverUrl?: string): string {
+  const scope = normalizeServerScope(serverUrl);
+  if (userId && scope) {
+    return `sync_cursor:${scope}:${userId}`;
+  }
+  return userId ? `sync_cursor:${userId}` : 'sync_cursor';
+}
+
+function buildDeviceIdKey(email: string, serverUrl?: string): string | null {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  const scope = normalizeServerScope(serverUrl);
+  return scope ? `device_id:${scope}:${normalized}` : `device_id:${normalized}`;
+}
+
 export class LocalStoreKvAndBlobs {
   constructor(
     private readonly db: DatabaseSync,
@@ -87,8 +121,8 @@ export class LocalStoreKvAndBlobs {
     this.setKv('auth_session', JSON.stringify(stored));
   }
 
-  getSyncCursor(userId?: string): number {
-    const key = userId ? `sync_cursor:${userId}` : 'sync_cursor';
+  getSyncCursor(userId?: string, serverUrl?: string): number {
+    const key = buildSyncCursorKey(userId, serverUrl);
     const raw = this.getKv(key);
     if (!raw) {
       return 0;
@@ -97,37 +131,54 @@ export class LocalStoreKvAndBlobs {
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
   }
 
-  setSyncCursor(cursor: number, userId?: string): void {
-    const key = userId ? `sync_cursor:${userId}` : 'sync_cursor';
+  setSyncCursor(cursor: number, userId?: string, serverUrl?: string): void {
+    const key = buildSyncCursorKey(userId, serverUrl);
     this.setKv(key, String(Math.max(0, Math.floor(cursor))));
   }
 
-  claimLegacySyncCursor(userId: string): void {
-    const legacy = this.getKv('sync_cursor');
-    if (legacy === null) {
-      return;
+  claimLegacySyncCursor(userId: string, serverUrl?: string): void {
+    const targetKey = buildSyncCursorKey(userId, serverUrl);
+    const legacyKeys = normalizeServerScope(serverUrl)
+      ? [`sync_cursor:${userId}`, 'sync_cursor']
+      : ['sync_cursor'];
+
+    for (const legacyKey of legacyKeys) {
+      if (legacyKey === targetKey) {
+        continue;
+      }
+      const legacyVal = this.getKv(legacyKey);
+      if (legacyVal === null) {
+        continue;
+      }
+      if (this.getKv(targetKey) === null) {
+        this.setKv(targetKey, legacyVal);
+      }
+      this.deleteKv(legacyKey);
     }
-    const userKey = `sync_cursor:${userId}`;
-    if (this.getKv(userKey) === null) {
-      this.setKv(userKey, legacy);
-    }
-    this.deleteKv('sync_cursor');
   }
 
-  getDeviceIdForEmail(email: string): string | null {
-    const normalized = email.trim().toLowerCase();
-    if (!normalized) {
+  getDeviceIdForEmail(email: string, serverUrl?: string): string | null {
+    const scopedKey = buildDeviceIdKey(email, serverUrl);
+    if (!scopedKey) {
       return null;
     }
-    return this.getKv(`device_id:${normalized}`);
+    const scoped = this.getKv(scopedKey);
+    if (scoped !== null) {
+      return scoped;
+    }
+    const legacyKey = buildDeviceIdKey(email);
+    if (legacyKey && legacyKey !== scopedKey) {
+      return this.getKv(legacyKey);
+    }
+    return null;
   }
 
-  setDeviceIdForEmail(email: string, deviceId: string): void {
-    const normalized = email.trim().toLowerCase();
-    if (!normalized || !deviceId.trim()) {
+  setDeviceIdForEmail(email: string, deviceId: string, serverUrl?: string): void {
+    const key = buildDeviceIdKey(email, serverUrl);
+    if (!key || !deviceId.trim()) {
       return;
     }
-    this.setKv(`device_id:${normalized}`, deviceId.trim());
+    this.setKv(key, deviceId.trim());
   }
 
   getDefaultSyncPolicy(): EffectiveSyncPolicy {

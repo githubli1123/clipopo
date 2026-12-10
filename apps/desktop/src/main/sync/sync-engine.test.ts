@@ -175,7 +175,7 @@ async function startMockCloudServer(): Promise<MockServerHandle> {
             revoked.push({ id: r.id, syncSeq: nextSeq, deletedAt: now });
           }
         }
-        sendJson(res, 200, { synced, conflicts, revoked });
+        sendJson(res, 200, { synced, conflicts, revoked, rejected: [] });
         return;
       }
       if (req.method === 'GET' && url.pathname === '/v1/sync/pull') {
@@ -314,7 +314,12 @@ describe('SyncEngine (Device A <-> Device B)', () => {
 
       const bDocs = devB.store.listDocuments();
       expect(
-        bDocs.some((d) => d.title === '[冲突副本] Synced Post' && d.syncStatus === 'conflict'),
+        bDocs.some(
+          (d) =>
+            d.title === 'Synced Post' &&
+            d.syncStatus === 'conflict' &&
+            d.conflictOf === 'doc-sync-1',
+        ),
       ).toBe(true);
       expect(devB.store.getDocument('doc-sync-1')?.contentMd).toBe('Updated on A (v2)');
 
@@ -447,7 +452,7 @@ describe('SyncEngine (Device A <-> Device B)', () => {
       mock.setRejectUnauthorized(true);
       const first = await node.engine.syncNow('poll');
       expect(first.status).toBe('unauthenticated');
-      expect(first.error).toContain('重新登录');
+      expect(first.errorCode).toBe('UNAUTHORIZED');
       expect(node.store.getAuthSession()).toBeNull();
 
       const countAfterExpiry = mock.getRequestCount();

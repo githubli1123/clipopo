@@ -10,9 +10,10 @@ import {
 import { Hono, type MiddlewareHandler } from 'hono';
 import type { ServerAppVariables } from '../http.js';
 import type { BlobRepository } from '../repositories/types.js';
+import { BODY_LIMITS, createBodyLimitMiddleware } from './body-limit.js';
 import { okEnvelope, parseJsonBody, requireAuthUser } from './helpers.js';
 
-const MAX_BLOB_BYTES = 25 * 1024 * 1024;
+const MAX_BLOB_BYTES = BODY_LIMITS.blobUpload;
 
 function normalizeHashOrThrow(rawHash: string): string {
   const parsed = BlobHashHexSchema.safeParse(rawHash);
@@ -31,7 +32,7 @@ export function createBlobRoutes(deps: {
 
   router.use('*', deps.authMiddleware);
 
-  router.post('/check', async (c) => {
+  router.post('/check', createBodyLimitMiddleware(BODY_LIMITS.blobCheck), async (c) => {
     const authUser = requireAuthUser(c);
     const input = await parseJsonBody(c, BlobCheckRequestSchema);
     const normalized = [...new Set(input.hashes.map((h) => h.toLowerCase()))];
@@ -42,7 +43,7 @@ export function createBlobRoutes(deps: {
     return okEnvelope(c, payload, 200);
   });
 
-  router.put('/:hash', async (c) => {
+  router.put('/:hash', createBodyLimitMiddleware(BODY_LIMITS.blobUpload), async (c) => {
     const authUser = requireAuthUser(c);
     const hash = normalizeHashOrThrow(c.req.param('hash'));
 

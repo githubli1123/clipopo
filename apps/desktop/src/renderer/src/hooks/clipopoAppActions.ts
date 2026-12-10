@@ -149,12 +149,16 @@ export async function executeLogout(deps: {
 
 export function formatSyncSummaryToast(summary: SyncRunSummaryDto): string {
   if (summary.status === 'unauthenticated') {
-    return summary.error ?? '请先登录云端账号再同步';
+    if (summary.errorCode === 'UNAUTHORIZED') {
+      return '登录已过期，请重新登录';
+    }
+    return '请先登录云端账号再同步';
   }
   if (summary.status === 'error') {
     return `同步失败：${summary.error ?? '未知错误'}`;
   }
-  return `同步完成：上传 ${summary.synced}，拉取 ${summary.pulled}，冲突 ${summary.conflicts}`;
+  const rejectedNote = (summary.rejected ?? 0) > 0 ? `，跳过 ${summary.rejected}` : '';
+  return `同步完成：上传 ${summary.synced}，拉取 ${summary.pulled}，冲突 ${summary.conflicts}${rejectedNote}`;
 }
 
 export function formatCleanupBlobsToast(result: CleanupBlobsResult): string {

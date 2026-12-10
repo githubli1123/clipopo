@@ -714,4 +714,320 @@ describe('@clipopo/server v1 integration', () => {
       cleanup();
     }
   });
+
+  it('serializes concurrent same-user pushes so syncSeq has no visibility gaps', async () => {
+    const { app, cleanup } = await createTestApp();
+    try {
+      const regA = await jsonEnvelope<AuthSessionResponse>(
+        await app.request('/v1/auth/register', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'concurrent@example.com',
+            password: 'password123',
+            deviceName: 'DevA',
+            platform: 'desktop_win',
+          }),
+        }),
+      );
+      const loginB = await jsonEnvelope<AuthSessionResponse>(
+        await app.request('/v1/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'concurrent@example.com',
+            password: 'password123',
+            deviceName: 'DevB',
+            platform: 'desktop_mac',
+          }),
+        }),
+      );
+      if (!regA.ok || !loginB.ok) {
+        throw new Error('auth failed');
+      }
+
+      const tokens = [regA.value.accessToken, loginB.value.accessToken];
+      const pushResults = await Promise.all(
+        Array.from({ length: 10 }, async (_, idx) => {
+          const res = await app.request('/v1/sync/push', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              authorization: `Bearer ${tokens[idx % 2]!}`,
+            },
+            body: JSON.stringify({
+              docs: [
+                {
+                  id: `concurrent-doc-${idx}`,
+                  kind: 'note',
+                  title: `Concurrent ${idx}`,
+                  contentMd: `Body ${idx}`,
+                  tags: [],
+                  wordCount: 6,
+                  assetHashes: [],
+                  baseVersion: 0,
+                  clientMutationId: `dev:concurrent-doc-${idx}:1`,
+                },
+              ],
+            }),
+          });
+          return jsonEnvelope<SyncPushResponse>(res);
+        }),
+      );
+
+      const seqs: number[] = [];
+      for (const env of pushResults) {
+        expect(env.ok).toBe(true);
+        if (env.ok) {
+          expect(env.value.synced).toHaveLength(1);
+          seqs.push(env.value.synced[0]!.syncSeq);
+        }
+      }
+      seqs.sort((a, b) => a - b);
+      expect(seqs).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+      const pullRes = await jsonEnvelope<SyncPullResponse>(
+        await app.request('/v1/sync/pull?cursor=0', {
+          headers: { authorization: `Bearer ${tokens[0]!}` },
+        }),
+      );
+      expect(pullRes.ok && pullRes.value.docs).toHaveLength(10);
+      expect(pullRes.ok && pullRes.value.nextCursor).toBe(10);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('handles idempotent mutation retries, isolates poison-pill docs, and derives deviceId from JWT', async () => {
+    const { app, cleanup } = await createTestApp();
+    try {
+      const regA = await jsonEnvelope<AuthSessionResponse>(
+        await app.request('/v1/auth/register', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'idempotent@example.com',
+            password: 'password123',
+            deviceName: 'DevA',
+            platform: 'desktop_win',
+          }),
+        }),
+      );
+      if (!regA.ok) {
+        throw new Error('register failed');
+      }
+      const token = regA.value.accessToken;
+
+      const batch1 = await jsonEnvelope<SyncPushResponse>(
+        await app.request('/v1/sync/push', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            docs: [
+              {
+                id: 'good-doc',
+                kind: 'note',
+                title: 'Good v1',
+                contentMd: 'hello',
+                tags: [],
+                wordCount: 5,
+                assetHashes: [],
+                baseVersion: 0,
+                clientMutationId: 'mut-good-1',
+              },
+              {
+                id: 'poison-doc',
+                kind: 'note',
+                title: 'Missing baseVersion',
+                contentMd: 'bad',
+                tags: [],
+                wordCount: 3,
+                assetHashes: [],
+                baseVersion: 99,
+              },
+            ],
+          }),
+        }),
+      );
+      expect(batch1.ok).toBe(true);
+      if (!batch1.ok) {
+        return;
+      }
+      expect(batch1.value.synced).toHaveLength(1);
+      expect(batch1.value.synced[0]?.id).toBe('good-doc');
+      expect(batch1.value.synced[0]?.version).toBe(1);
+      expect(batch1.value.conflicts).toEqual([]);
+      expect(batch1.value.rejected).toHaveLength(1);
+      expect(batch1.value.rejected[0]).toMatchObject({
+        id: 'poison-doc',
+        reason: 'INVALID_BASE_VERSION',
+      });
+
+      const firstSeq = batch1.value.synced[0]!.syncSeq;
+
+      // Retry v1 create with same clientMutationId -> idempotent ack, no conflict
+      const retryCreate = await jsonEnvelope<SyncPushResponse>(
+        await app.request('/v1/sync/push', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            docs: [
+              {
+                id: 'good-doc',
+                kind: 'note',
+                title: 'Good v1',
+                contentMd: 'hello',
+                tags: [],
+                wordCount: 5,
+                assetHashes: [],
+                baseVersion: 0,
+                clientMutationId: 'mut-good-1',
+              },
+            ],
+          }),
+        }),
+      );
+      expect(retryCreate.ok).toBe(true);
+      if (retryCreate.ok) {
+        expect(retryCreate.value.conflicts).toEqual([]);
+        expect(retryCreate.value.synced[0]?.version).toBe(1);
+        expect(retryCreate.value.synced[0]?.syncSeq).toBe(firstSeq);
+      }
+
+      // Advance to v2, then replay mut-good-2 -> idempotent v2 ack
+      const updateV2 = await jsonEnvelope<SyncPushResponse>(
+        await app.request('/v1/sync/push', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            docs: [
+              {
+                id: 'good-doc',
+                kind: 'note',
+                title: 'Good v2',
+                contentMd: 'updated',
+                tags: [],
+                wordCount: 7,
+                assetHashes: [],
+                baseVersion: 1,
+                clientMutationId: 'mut-good-2',
+              },
+            ],
+          }),
+        }),
+      );
+      expect(updateV2.ok && updateV2.value.synced[0]?.version).toBe(2);
+      const secondSeq = updateV2.ok ? updateV2.value.synced[0]!.syncSeq : 0;
+
+      const replayV2 = await jsonEnvelope<SyncPushResponse>(
+        await app.request('/v1/sync/push', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            docs: [
+              {
+                id: 'good-doc',
+                kind: 'note',
+                title: 'Good v2',
+                contentMd: 'updated',
+                tags: [],
+                wordCount: 7,
+                assetHashes: [],
+                baseVersion: 1,
+                clientMutationId: 'mut-good-2',
+              },
+            ],
+          }),
+        }),
+      );
+      expect(replayV2.ok).toBe(true);
+      if (replayV2.ok) {
+        expect(replayV2.value.conflicts).toEqual([]);
+        expect(replayV2.value.synced[0]?.version).toBe(2);
+        expect(replayV2.value.synced[0]?.syncSeq).toBe(secondSeq);
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('rejects oversized buffered and chunked payloads with 413 ResultEnvelope', async () => {
+    const { app, cleanup } = await createTestApp();
+    try {
+      const regA = await jsonEnvelope<AuthSessionResponse>(
+        await app.request('/v1/auth/register', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'bodylimit@example.com',
+            password: 'password123',
+            deviceName: 'DevA',
+            platform: 'desktop_win',
+          }),
+        }),
+      );
+      if (!regA.ok) {
+        throw new Error('register failed');
+      }
+
+      const oversizedJson = JSON.stringify({ padding: 'x'.repeat(1_200_000) });
+      const bufferedRes = await app.request('/v1/blobs/check', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${regA.value.accessToken}`,
+          'x-trace-id': 'trace-buffered-413',
+        },
+        body: oversizedJson,
+      });
+      expect(bufferedRes.status).toBe(413);
+      expect(bufferedRes.headers.get('x-trace-id')).toBe('trace-buffered-413');
+      const bufferedEnv = await jsonEnvelope<never>(bufferedRes);
+      expect(bufferedEnv.ok).toBe(false);
+      if (!bufferedEnv.ok) {
+        expect(bufferedEnv.error.code).toBe('INVALID_INPUT');
+      }
+
+      const chunk = new Uint8Array(300_000).fill(97);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i < 5; i += 1) {
+            controller.enqueue(chunk);
+          }
+          controller.close();
+        },
+      });
+      const req = new Request('http://localhost/v1/auth/login', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-trace-id': 'trace-chunked-413',
+        },
+        body: stream,
+        duplex: 'half',
+      });
+      const chunkedRes = await app.fetch(req);
+      expect(chunkedRes.status).toBe(413);
+      expect(chunkedRes.headers.get('x-trace-id')).toBe('trace-chunked-413');
+      const chunkedEnv = await jsonEnvelope<never>(chunkedRes);
+      expect(chunkedEnv.ok).toBe(false);
+      if (!chunkedEnv.ok) {
+        expect(chunkedEnv.error.code).toBe('INVALID_INPUT');
+      }
+    } finally {
+      cleanup();
+    }
+  });
 });

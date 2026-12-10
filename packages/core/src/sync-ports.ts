@@ -1,5 +1,6 @@
 import type {
   AppError,
+  AppErrorCode,
   BlobCheckResponse,
   BlobDescriptor,
   BlobHash,
@@ -59,6 +60,7 @@ export interface SyncStatusSnapshot {
   readonly state: 'idle' | 'syncing' | 'error';
   readonly lastSyncedAt: string | null;
   readonly lastError: string | null;
+  readonly lastErrorCode?: AppErrorCode | null;
   readonly pendingCount: number;
 }
 
@@ -68,6 +70,8 @@ export interface SyncRunSummary {
   readonly pulled: number;
   readonly conflicts: number;
   readonly revoked: number;
+  readonly rejected?: number;
+  readonly errorCode?: AppErrorCode;
   readonly error?: string;
 }
 

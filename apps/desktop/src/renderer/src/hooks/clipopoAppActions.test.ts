@@ -104,7 +104,7 @@ describe('clipopoAppActions', () => {
     expect(onError).toHaveBeenCalledWith('bridge dead');
   });
 
-  it('formatSyncSummaryToast surfaces expired-session prompt when unauthenticated has error', () => {
+  it('formatSyncSummaryToast surfaces expired-session prompt when unauthenticated has UNAUTHORIZED code', () => {
     expect(
       formatSyncSummaryToast({
         status: 'unauthenticated',
@@ -112,7 +112,8 @@ describe('clipopoAppActions', () => {
         pulled: 0,
         conflicts: 0,
         revoked: 0,
-        error: '登录已过期，请重新登录',
+        errorCode: 'UNAUTHORIZED',
+        error: 'Token expired',
       }),
     ).toBe('登录已过期，请重新登录');
 

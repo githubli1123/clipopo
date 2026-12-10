@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BLOB_CHECK_MAX_HASHES,
+  BlobCheckRequestSchema,
   CleanRequestSchema,
   CleanResultSchema,
   LoginRequestSchema,
   RegisterRequestSchema,
+  SYNC_PUSH_MAX_DOCS,
+  SYNC_PUSH_MAX_REVOKES,
   SyncPushRequestSchema,
+  SyncPushResponseSchema,
 } from './index.js';
 
 describe('@clipopo/shared contracts', () => {
@@ -97,5 +102,47 @@ describe('@clipopo/shared contracts', () => {
         ],
       }),
     ).toThrow();
+  });
+
+  it('enforces shared batch limits, optional deviceId/clientMutationId, and rejected response field', () => {
+    expect(SYNC_PUSH_MAX_DOCS).toBe(100);
+    expect(SYNC_PUSH_MAX_REVOKES).toBe(100);
+    expect(BLOB_CHECK_MAX_HASHES).toBe(200);
+
+    const parsedReq = SyncPushRequestSchema.parse({
+      docs: [
+        {
+          id: 'doc-1',
+          kind: 'note',
+          title: 'Note',
+          contentMd: 'Body',
+          tags: [],
+          wordCount: 4,
+          assetHashes: [],
+          baseVersion: 0,
+          clientMutationId: 'dev-1:doc-1:1',
+        },
+      ],
+    });
+    expect(parsedReq.deviceId).toBeUndefined();
+    expect(parsedReq.docs[0]?.clientMutationId).toBe('dev-1:doc-1:1');
+
+    const tooManyHashes = Array.from({ length: BLOB_CHECK_MAX_HASHES + 1 }, () => 'a'.repeat(64));
+    expect(() => BlobCheckRequestSchema.parse({ hashes: tooManyHashes })).toThrow();
+
+    const compatRes = SyncPushResponseSchema.parse({
+      synced: [],
+      conflicts: [],
+      revoked: [],
+    });
+    expect(compatRes.rejected).toEqual([]);
+
+    const withRejected = SyncPushResponseSchema.parse({
+      synced: [],
+      conflicts: [],
+      revoked: [],
+      rejected: [{ id: 'doc-x', reason: 'INVALID_BASE_VERSION', message: 'missing doc' }],
+    });
+    expect(withRejected.rejected).toHaveLength(1);
   });
 });

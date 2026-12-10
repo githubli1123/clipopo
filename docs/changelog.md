@@ -8,40 +8,31 @@
 
 ## Unreleased
 
-> 新任务收尾时按以下骨架追加改动；尚无未归档变更。
-
-```markdown
 ### 目标与背景
 
-- ...
+- 修复架构评审识别的第一批同步协议与服务端稳定性 Bug，并剥离领域层与数据层中的硬编码 UI 文案。
 
 ### 关键变更
 
-- ...
+- **同步并发 `sync_seq` 串行化与推送幂等/单篇容错（`packages/shared` · `apps/server`）**：
+  - 在 `packages/shared/src/document.ts` 导出统一限流上限常量（`SYNC_PUSH_MAX_DOCS`、`SYNC_PUSH_MAX_REVOKES`、`BLOB_CHECK_MAX_HASHES`），新增可选 `clientMutationId`、可选 `deviceId` 与单篇拒收结构 `rejected[]`（`SyncRejectedSchema`）。
+  - 在 `apps/server/src/db/schema.ts` 为 `users` 新增每用户单调 `sync_seq`、`documents` 新增 `last_mutation_id` 并将 `documents.sync_seq` 改为事务分配；`PgDocumentRepository` 在单篇事务内先对用户行加 `FOR UPDATE` 锁再读写，按 `clientMutationId` 做幂等重放保护、缺行更新转为 `rejected`（不因单篇毒丸拖垮整批 500）。
+  - `apps/server/src/routes/sync.ts` 统一使用 JWT 验签后的 `authUser.deviceId` 更新设备活跃时间，并为单篇推送意外异常兜底收入 `rejected[]`。
+- **客户端分批推送、请求体限流与游标/文案解耦（`packages/core` · `apps/desktop` · `apps/server`）**：
+  - `packages/core` 新增 `sync-batch.ts` 与 `sync-assets.ts`，`CoreSyncEngine` 按 `50` 篇分批推送文档、按 `200` 个分片调用 `/v1/blobs/check`，每篇携带 `clientMutationId` 并在遇到 `UNAUTHORIZED` 时通过结构化 `errorCode` 上报。
+  - `apps/server/src/routes/body-limit.ts` 接入 `hono/body-limit`（认证与查重 `1MiB`、清洗 `12MiB`、同步推送 `20MiB`、Blob 上传 `25MiB`），超限时返回带 `x-trace-id` 的 `413 ResultEnvelope`。
+  - `apps/desktop/src/main/db/local-store-kv.ts` 将 `sync_cursor` 与 `device_id` 缓存键按规范化 `serverUrl` + 用户隔离并自动迁移历史键；`local-store-sync.ts` 移除 `[冲突副本] ` 标题前缀改由 `Sidebar.tsx` 展示，`clipopoAppActions.ts` 根据 `errorCode` 渲染登录过期提示。
 
 ### 受影响模块矩阵
 
-| 模块                   | 变更状态 | 主要改动 |
-| :--------------------- | :------- | :------- |
-| `packages/shared`      | 无变更   | -        |
-| `packages/clip-engine` | 无变更   | -        |
-| `packages/core`        | 无变更   | -        |
-| `apps/desktop`         | 无变更   | -        |
-| `apps/server`          | 无变更   | -        |
-| `docs · infra`         | 无变更   | -        |
-
-### 关键决策与踩坑
-
-- ...
-
-### 遗留债 / 下一步
-
-- ...
-
-### 关联提交
-
-- `<hash>` (`YYYY-MM-DD`) `<commit message>`
-```
+| 模块                   | 变更状态 | 主要改动                                                                                     |
+| :--------------------- | :------- | :------------------------------------------------------------------------------------------- |
+| `packages/shared`      | 契约扩展 | 导出批次上限常量、新增 `clientMutationId` / `rejected[]`、允许可选 `deviceId`                |
+| `packages/clip-engine` | 无变更   | -                                                                                            |
+| `packages/core`        | 修复拆分 | 新增 `sync-batch.ts` / `sync-assets.ts`，实现分批推送/查重、幂等键与 `errorCode` 结构化      |
+| `apps/desktop`         | 隔离解耦 | `serverUrl` 级 `sync_cursor`/`device_id` 隔离、去数据层中文文案、渲染层承接过期与冲突展示    |
+| `apps/server`          | 加固修复 | 每用户串行 `sync_seq`、推送幂等与 `rejected[]`、`bodyLimit` 中间件、使用 `authUser.deviceId` |
+| `docs · infra`         | 文档更新 | 记录 `Unreleased` 修复清单                                                                   |
 
 ---
 

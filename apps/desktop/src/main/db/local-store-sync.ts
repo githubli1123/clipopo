@@ -169,7 +169,7 @@ export class LocalStoreSyncOps {
         conflictId,
         ownerId,
         localDoc.kind,
-        `[冲突副本] ${localDoc.title}`,
+        localDoc.title,
         localDoc.contentMd,
         JSON.stringify(localDoc.tags),
         localDoc.sourceUrl,

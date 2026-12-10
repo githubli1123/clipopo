@@ -10,6 +10,7 @@ import { hashPassword, signAccessToken, verifyPassword } from '../auth/crypto.js
 import { createRateLimitMiddleware } from '../auth/rate-limit.js';
 import type { ServerAppVariables } from '../http.js';
 import type { AuthRepository } from '../repositories/types.js';
+import { BODY_LIMITS, createBodyLimitMiddleware } from './body-limit.js';
 import { okEnvelope, parseJsonBody, requireAuthUser } from './helpers.js';
 
 export interface AuthRateLimitConfig {
@@ -44,7 +45,9 @@ export function createAuthRoutes(deps: {
     now: deps.rateLimit?.now,
   });
 
-  router.post('/register', registerLimiter, async (c) => {
+  const authBodyLimit = createBodyLimitMiddleware(BODY_LIMITS.auth);
+
+  router.post('/register', authBodyLimit, registerLimiter, async (c) => {
     const input = await parseJsonBody(c, RegisterRequestSchema);
     const email = input.email.trim().toLowerCase();
 
@@ -73,7 +76,7 @@ export function createAuthRoutes(deps: {
     return okEnvelope(c, payload, 201);
   });
 
-  router.post('/login', loginLimiter, async (c) => {
+  router.post('/login', authBodyLimit, loginLimiter, async (c) => {
     const input = await parseJsonBody(c, LoginRequestSchema);
     const email = input.email.trim().toLowerCase();
 

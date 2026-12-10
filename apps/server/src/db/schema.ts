@@ -1,5 +1,5 @@
 import {
-  bigserial,
+  bigint,
   index,
   integer,
   jsonb,
@@ -13,6 +13,7 @@ export const users = pgTable('users', {
   id: text('id').primaryKey(),
   email: text('email').notNull().unique(),
   passwordHash: text('password_hash').notNull(),
+  syncSeq: bigint('sync_seq', { mode: 'number' }).notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -49,7 +50,8 @@ export const documents = pgTable(
     wordCount: integer('word_count').notNull().default(0),
     assetHashes: jsonb('asset_hashes').$type<string[]>().notNull().default([]),
     version: integer('version').notNull().default(1),
-    syncSeq: bigserial('sync_seq', { mode: 'number' }).notNull(),
+    syncSeq: bigint('sync_seq', { mode: 'number' }).notNull(),
+    lastMutationId: text('last_mutation_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
