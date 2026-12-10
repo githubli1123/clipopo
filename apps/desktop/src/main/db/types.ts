@@ -31,6 +31,8 @@ export interface LocalDocument {
   readonly deletedAt: string | null;
 }
 
+export type LocalDocumentSummary = Omit<LocalDocument, 'contentMd'>;
+
 export interface CreateLocalDocumentInput {
   readonly id?: string;
   readonly kind: DocumentKind;

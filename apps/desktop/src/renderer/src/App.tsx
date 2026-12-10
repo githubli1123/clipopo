@@ -149,6 +149,7 @@ export function App(): JSX.Element {
           onSetMirrorConfig={app.setMirrorConfig}
           onPickMirrorDir={app.pickMirrorDir}
           onMirrorAll={app.mirrorAll}
+          onCleanupOrphanBlobs={app.cleanupOrphanBlobs}
         />
       )}
 

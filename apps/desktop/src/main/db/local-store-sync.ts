@@ -10,19 +10,19 @@ import {
 import { asNullableString, asNumber, asString, asStringArray } from './local-store-kv.js';
 import type { LocalDocument } from './types.js';
 
-function toDocumentKind(raw: string): DocumentKind {
+export function toDocumentKind(raw: string): DocumentKind {
   const parsed = DocumentKindSchema.safeParse(raw);
   return parsed.success ? parsed.data : 'article_clip';
 }
 
-function toSyncPolicy(raw: string): SyncPolicy {
+export function toSyncPolicy(raw: string): SyncPolicy {
   if (raw === 'local_only' || raw === 'cloud_sync' || raw === 'inherit') {
     return raw;
   }
   return 'inherit';
 }
 
-function toSyncStatus(raw: string): SyncStatus {
+export function toSyncStatus(raw: string): SyncStatus {
   switch (raw) {
     case 'local':
     case 'pending_upload':

@@ -10,7 +10,7 @@
 
 ### 目标与背景
 
-- 完成 P1 稳定性、安全边界与可观测性批量加固，并补齐核心回归单元测试。
+- 完成 P1 稳定性、安全边界与可观测性批量加固，并推进 P2 架构上提与视频笔记前置基础设施（大视频本地流式播放、大文件同步跳过、本地跨账号安全 Blob GC、列表轻量化与 SQLite FTS5 全文检索、服务端可配置 CORS）。
 
 ### 关键变更
 
@@ -27,17 +27,25 @@
 - **本地 Token 加密与服务端认证加固**：
   - 新增 `apps/desktop/src/main/db/secret-codec.ts`（及 `secret-codec.test.ts`），桌面主进程使用 Electron `safeStorage` 对 `kv_state.auth_session.accessToken` 加密落盘并兼容历史明文记录。
   - `apps/server/src/auth/crypto.ts`（及 `crypto.test.ts`）显式校验 JWT header `alg === 'HS256'`；新增 `apps/server/src/auth/rate-limit.ts`（及 `rate-limit.test.ts`）对 `/v1/auth/login` 与 `/v1/auth/register` 增加速率限制并在 `server.integration.test.ts` 验证。
+- **领域上提与服务端 CORS（P2 前置）**：
+  - 将 `CoreSyncEngine` 及同步端口契约（`packages/core/src/sync-engine.ts`、`sync-ports.ts`、`sync-engine.test.ts`）上提至 `packages/core`，`apps/desktop/src/main/sync/sync-engine.ts` 收敛为桌面适配壳。
+  - `apps/server` 新增可配置 CORS 中间件（`apps/server/src/cors.ts`、`cors.test.ts`）与 `CORS_ALLOWED_ORIGINS` 环境变量（`apps/server/src/env.ts`、`http.ts`、`index.ts`），支持浏览器扩展与本地开发调试并保留 `X-Trace-Id`。
+- **视频笔记前置与本地存储/搜索升级（P2）**：
+  - `clipopo-blob://` 协议通过 `apps/desktop/src/main/storage/blob-protocol-handler.ts`（及单测）支持 HTTP `Range` (`206 Partial Content`) 与 `HEAD` 流式读取，大视频拖拽播放不再全量加载进内存。
+  - `CoreSyncEngine` 默认跳过大于 25MB（`DEFAULT_MAX_CLOUD_BLOB_BYTES`）的本地大视频 Blob 上传，保留笔记正文与小图跨端同步。
+  - 新增跨全账号引用检查的本地安全 Blob GC（`apps/desktop/src/main/storage/blob-gc.ts`、`blob-gc.test.ts`），支持启动低频延迟清理（24h 宽限期）与设置页手动「立即清理」。
+  - `apps/desktop/src/main/db/migrations.ts` 升级至 `v3` 并建立 `documents_fts`（`trigram`）外部内容表与同步触发器，`local-store-search.ts` 提供 `DesktopDocSummaryDto` 轻量列表与混合检索（3+ 字符走 FTS5，1–2 字符回退 `LIKE`），渲染层改为按需 `getDoc`。
 
 ### 受影响模块矩阵
 
-| 模块                   | 变更状态 | 主要改动                                                                                   |
-| :--------------------- | :------- | :----------------------------------------------------------------------------------------- |
-| `packages/shared`      | 无变更   | -                                                                                          |
-| `packages/clip-engine` | 无变更   | -                                                                                          |
-| `packages/core`        | 无变更   | -                                                                                          |
-| `apps/desktop`         | 安全加固 | CAS 句柄与并发竞态、剪藏 SSRF/下载拦截、`downloadBlob` hash 校验、`safeStorage`、Hook 兜底 |
-| `apps/server`          | 认证加固 | JWT `alg` 强制校验、`/v1/auth/login` 与 `/v1/auth/register` 限流中间件与集成测试           |
-| `docs · infra`         | 文档更新 | 记录 `Unreleased` 变更清单                                                                 |
+| 模块                   | 变更状态 | 主要改动                                                                                              |
+| :--------------------- | :------- | :---------------------------------------------------------------------------------------------------- |
+| `packages/shared`      | 无变更   | -                                                                                                     |
+| `packages/clip-engine` | 无变更   | -                                                                                                     |
+| `packages/core`        | 领域上提 | `CoreSyncEngine`、`sync-ports.ts` 与 `>25MB` 大文件跳过策略                                           |
+| `apps/desktop`         | 重点升级 | CAS 句柄/并发修复、剪藏 SSRF 防护、Hash 校验、`safeStorage`、Range 流式、`blob-gc`、DocSummary + FTS5 |
+| `apps/server`          | 加固扩展 | JWT `alg` 校验、认证限流中间件、可配置 `cors.ts` 与 `CORS_ALLOWED_ORIGINS`                            |
+| `docs · infra`         | 文档更新 | 记录 `Unreleased` 变更清单                                                                            |
 
 ---
 

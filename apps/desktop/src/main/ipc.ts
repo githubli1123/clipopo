@@ -11,6 +11,7 @@ import { registerDocAndClipHandlers } from './ipc-docs.js';
 import { registerAuthSyncAndSettingsHandlers } from './ipc-sync.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 import type { MdMirrorService } from './mirror/md-mirror.js';
+import type { CasBlobStore } from './storage/cas-blob-store.js';
 import type { CloudApiClient } from './sync/cloud-client.js';
 import type { SyncEngine } from './sync/sync-engine.js';
 
@@ -21,6 +22,7 @@ const systemClock: ClockPort = {
 
 export interface DesktopIpcServices {
   readonly localStore: LocalStore;
+  readonly casStore: CasBlobStore;
   readonly mdMirror: MdMirrorService;
   readonly clipService: ClipService;
   readonly cloudClient: CloudApiClient;
@@ -62,6 +64,7 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
   registerAuthSyncAndSettingsHandlers({
     logger,
     localStore: services.localStore,
+    casStore: services.casStore,
     mdMirror: services.mdMirror,
     cloudClient: services.cloudClient,
     syncEngine: services.syncEngine,

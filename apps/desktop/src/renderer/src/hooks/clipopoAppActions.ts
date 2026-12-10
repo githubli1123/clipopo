@@ -1,9 +1,68 @@
-import type { EffectiveSyncPolicy, ResultEnvelope } from '@clipopo/shared';
 import type {
+  DocumentKind,
+  EffectiveSyncPolicy,
+  ResultEnvelope,
+  SyncPolicy,
+} from '@clipopo/shared';
+import type {
+  AuthLoginInput,
+  AuthRegisterInput,
+  CleanupBlobsResult,
   ClipopoDesktopBridge,
+  ClipStartInput,
+  DesktopAuthState,
+  DesktopDocDto,
+  DesktopDocSummaryDto,
   DesktopSettingsDto,
+  DocsCreateNoteInput,
+  DocsUpdateInput,
+  SettingsSetMirrorConfigInput,
   SyncRunSummaryDto,
+  SyncStatusDto,
 } from '../../../shared/ipc.js';
+
+export type DocFilterKind = 'all' | DocumentKind;
+
+export function requireBridge(): ClipopoDesktopBridge {
+  if (!window.clipopoBridge) {
+    throw new Error('Desktop preload bridge unavailable');
+  }
+  return window.clipopoBridge;
+}
+
+export interface ClipopoAppState {
+  readonly docs: DesktopDocSummaryDto[];
+  readonly activeDoc: DesktopDocDto | null;
+  readonly filterKind: DocFilterKind;
+  readonly searchQuery: string;
+  readonly authState: DesktopAuthState | null;
+  readonly syncStatus: SyncStatusDto | null;
+  readonly settings: DesktopSettingsDto | null;
+  readonly loading: boolean;
+  readonly clipping: boolean;
+  readonly syncing: boolean;
+  readonly toastMessage: string | null;
+  setActiveId: (id: string | null) => void;
+  setFilterKind: (kind: DocFilterKind) => void;
+  setSearchQuery: (query: string) => void;
+  showToast: (msg: string) => void;
+  dismissToast: () => void;
+  refreshAll: () => Promise<void>;
+  clipUrl: (input: ClipStartInput) => Promise<boolean>;
+  createNote: (input: DocsCreateNoteInput) => Promise<boolean>;
+  updateDoc: (input: DocsUpdateInput) => Promise<boolean>;
+  setDocSyncPolicy: (id: string, syncPolicy: SyncPolicy) => Promise<boolean>;
+  deleteDoc: (id: string) => Promise<boolean>;
+  register: (input: AuthRegisterInput) => Promise<boolean>;
+  login: (input: AuthLoginInput) => Promise<boolean>;
+  logout: () => Promise<void>;
+  syncNow: () => Promise<void>;
+  setDefaultSyncPolicy: (policy: EffectiveSyncPolicy) => Promise<void>;
+  setMirrorConfig: (input: SettingsSetMirrorConfigInput) => Promise<void>;
+  pickMirrorDir: () => Promise<string | null>;
+  mirrorAll: () => Promise<void>;
+  cleanupOrphanBlobs: () => Promise<void>;
+}
 
 export function toErrorMessage(error: unknown, fallback = '操作失败'): string {
   if (error instanceof Error && error.message.trim()) {
@@ -96,4 +155,92 @@ export function formatSyncSummaryToast(summary: SyncRunSummaryDto): string {
     return `同步失败：${summary.error ?? '未知错误'}`;
   }
   return `同步完成：上传 ${summary.synced}，拉取 ${summary.pulled}，冲突 ${summary.conflicts}`;
+}
+
+export function formatCleanupBlobsToast(result: CleanupBlobsResult): string {
+  if (result.removedCount === 0) {
+    return '没有可清理的未引用本地缓存';
+  }
+  const freedMb = (result.freedBytes / (1024 * 1024)).toFixed(2);
+  return `已清理 ${result.removedCount} 个未引用缓存（释放 ${freedMb} MB）`;
+}
+
+export async function executeCleanupOrphanBlobs(deps: {
+  readonly bridge: ClipopoDesktopBridge;
+  readonly showToast: (message: string) => void;
+}): Promise<void> {
+  await runGuarded(
+    async () => {
+      const res = await deps.bridge.cleanupOrphanBlobs();
+      deps.showToast(res.ok ? formatCleanupBlobsToast(res.value) : res.error.message);
+    },
+    deps.showToast,
+    undefined,
+  );
+}
+
+export async function executeSetMirrorConfig(deps: {
+  readonly bridge: ClipopoDesktopBridge;
+  readonly input: SettingsSetMirrorConfigInput;
+  readonly setSettings: (settings: DesktopSettingsDto) => void;
+  readonly showToast: (message: string) => void;
+}): Promise<void> {
+  const res = await deps.bridge.setMirrorConfig(deps.input);
+  if (res.ok) {
+    deps.setSettings(res.value);
+    deps.showToast('Obsidian 单向镜像配置已保存');
+  } else {
+    deps.showToast(res.error.message);
+  }
+}
+
+export async function executePickMirrorDir(bridge: ClipopoDesktopBridge): Promise<string | null> {
+  const res = await bridge.pickMirrorDir();
+  return res.ok && !res.value.canceled ? res.value.path : null;
+}
+
+export async function executeRefreshWorkspace(deps: {
+  readonly bridge: ClipopoDesktopBridge;
+  readonly query: string;
+  readonly activeId: string | null;
+  readonly setDocs: (docs: DesktopDocSummaryDto[]) => void;
+  readonly setActiveId: (id: string | null) => void;
+  readonly setActiveDoc: (doc: DesktopDocDto | null) => void;
+  readonly setAuthState: (state: DesktopAuthState) => void;
+  readonly setSyncStatus: (status: SyncStatusDto) => void;
+  readonly setSettings: (settings: DesktopSettingsDto) => void;
+}): Promise<void> {
+  const q = deps.query.trim();
+  const [docsEnv, authEnv, syncEnv, settingsEnv] = await Promise.all([
+    deps.bridge.listDocs(q ? { query: q } : undefined),
+    deps.bridge.getAuthState(),
+    deps.bridge.getSyncStatus(),
+    deps.bridge.getSettings(),
+  ]);
+  if (docsEnv.ok) {
+    deps.setDocs(docsEnv.value);
+    const prevId = deps.activeId;
+    const nextId =
+      prevId && docsEnv.value.some((d) => d.id === prevId)
+        ? prevId
+        : (docsEnv.value[0]?.id ?? null);
+    deps.setActiveId(nextId);
+    if (nextId === prevId && nextId !== null) {
+      const docEnv = await deps.bridge.getDoc(nextId);
+      if (docEnv.ok) deps.setActiveDoc(docEnv.value);
+    } else if (nextId === null) {
+      deps.setActiveDoc(null);
+    }
+  }
+  if (authEnv.ok) deps.setAuthState(authEnv.value);
+  if (syncEnv.ok) deps.setSyncStatus(syncEnv.value);
+  if (settingsEnv.ok) deps.setSettings(settingsEnv.value);
+}
+
+export async function executeMirrorAll(deps: {
+  readonly bridge: ClipopoDesktopBridge;
+  readonly showToast: (message: string) => void;
+}): Promise<void> {
+  const res = await deps.bridge.mirrorAll();
+  deps.showToast(res.ok ? `已全量镜像 ${res.value.mirrored} 篇文档` : res.error.message);
 }

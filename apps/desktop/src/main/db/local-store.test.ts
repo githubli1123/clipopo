@@ -192,6 +192,11 @@ describe('LocalStore (node:sqlite)', () => {
       expect(claimed).toBe(1);
       expect(store.getSyncCursor()).toBe(17);
       expect(store.getDocument('legacy-1')?.syncStatus).toBe('pending_upload');
+
+      // Migrated row must be indexed in FTS5 as well
+      const ftsHits = store.listDocumentSummaries({ query: 'Old' });
+      expect(ftsHits).toHaveLength(1);
+      expect(ftsHits[0]?.id).toBe('legacy-1');
     } finally {
       store.close();
     }
@@ -199,7 +204,7 @@ describe('LocalStore (node:sqlite)', () => {
     const checkDb = new DatabaseSync(dbPath);
     const uv = checkDb.prepare('PRAGMA user_version').get();
     checkDb.close();
-    expect(uv?.['user_version']).toBe(2);
+    expect(uv?.['user_version']).toBe(3);
   });
 
   it('isolates documents and cursors across accounts and reconciles inherit policies', () => {
@@ -278,6 +283,58 @@ describe('LocalStore (node:sqlite)', () => {
       });
       expect(updated?.assetHashes).toEqual([h2]);
       expect(updated?.localRev).toBe(2);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('searches lightweight summaries via FTS5 trigram and LIKE fallback without loading contentMd', () => {
+    const store = createTestStore();
+    try {
+      store.createDocument({
+        id: 'doc-fts-1',
+        kind: 'video_note',
+        title: '分布式系统讲座',
+        contentMd: '第 12 分钟讲到了 Raft 共识算法以及视频字幕索引设计。',
+        tags: ['架构', '视频笔记'],
+        sourceUrl: 'https://video.example.com/raft',
+      });
+      store.createDocument({
+        id: 'doc-fts-2',
+        kind: 'note',
+        title: '短笔记',
+        contentMd: '今天买了一杯咖啡',
+        tags: ['生活'],
+      });
+      store.createDocument({
+        id: 'doc-deleted',
+        kind: 'note',
+        title: '已删除视频笔记',
+        contentMd: '包含 Raft 但已被删除',
+      });
+      store.softDeleteDocument('doc-deleted');
+
+      const allSummaries = store.listDocumentSummaries();
+      expect(allSummaries).toHaveLength(2);
+      expect('contentMd' in (allSummaries[0] as Record<string, unknown>)).toBe(false);
+
+      // 3+ char CJK & English terms use FTS5 trigram and match body text
+      const ftsCjk = store.listDocumentSummaries({ query: '字幕索引' });
+      expect(ftsCjk.map((d) => d.id)).toEqual(['doc-fts-1']);
+
+      const ftsEn = store.listDocumentSummaries({ query: 'Raft' });
+      expect(ftsEn.map((d) => d.id)).toEqual(['doc-fts-1']);
+
+      // 1-2 char CJK falls back cleanly to SQL LIKE
+      const shortCjk = store.listDocumentSummaries({ query: '咖啡' });
+      expect(shortCjk.map((d) => d.id)).toEqual(['doc-fts-2']);
+
+      // FTS5 update trigger reflects edits
+      store.updateDocument('doc-fts-2', { contentMd: '今天学习了 TypeScript 编译器原理' });
+      expect(store.listDocumentSummaries({ query: '咖啡' })).toHaveLength(0);
+      expect(store.listDocumentSummaries({ query: 'TypeScript' }).map((d) => d.id)).toEqual([
+        'doc-fts-2',
+      ]);
     } finally {
       store.close();
     }

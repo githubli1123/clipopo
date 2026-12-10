@@ -2,6 +2,7 @@ import type { ResultEnvelope } from '@clipopo/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { ClipopoDesktopBridge, DesktopSettingsDto } from '../../../shared/ipc.js';
 import {
+  executeCleanupOrphanBlobs,
   executeLogout,
   executeSetDefaultSyncPolicy,
   formatSyncSummaryToast,
@@ -124,5 +125,28 @@ describe('clipopoAppActions', () => {
         revoked: 0,
       }),
     ).toBe('请先登录云端账号再同步');
+  });
+
+  it('executeCleanupOrphanBlobs formats freed size or empty message cleanly', async () => {
+    const showToast = vi.fn();
+    const emptyBridge = {
+      cleanupOrphanBlobs: vi.fn(() =>
+        Promise.resolve(okEnv({ removedCount: 0, freedBytes: 0, skippedRecentCount: 0 })),
+      ),
+    } as unknown as ClipopoDesktopBridge;
+
+    await executeCleanupOrphanBlobs({ bridge: emptyBridge, showToast });
+    expect(showToast).toHaveBeenCalledWith('没有可清理的未引用本地缓存');
+
+    const freedBridge = {
+      cleanupOrphanBlobs: vi.fn(() =>
+        Promise.resolve(
+          okEnv({ removedCount: 2, freedBytes: 3 * 1024 * 1024, skippedRecentCount: 0 }),
+        ),
+      ),
+    } as unknown as ClipopoDesktopBridge;
+
+    await executeCleanupOrphanBlobs({ bridge: freedBridge, showToast });
+    expect(showToast).toHaveBeenCalledWith('已清理 2 个未引用缓存（释放 3.00 MB）');
   });
 });

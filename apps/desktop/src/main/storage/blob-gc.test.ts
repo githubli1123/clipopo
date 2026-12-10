@@ -1,0 +1,132 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { LoggerPort } from '@clipopo/core';
+import { afterEach, describe, expect, it } from 'vitest';
+import { LocalStore } from '../db/local-store.js';
+import type { DesktopAuthSession } from '../db/types.js';
+import { DEFAULT_BLOB_GC_GRACE_MS, runLocalBlobGc } from './blob-gc.js';
+import { CasBlobStore, toByteStream } from './cas-blob-store.js';
+
+function createNoopLogger(): LoggerPort {
+  const noop = (): void => {};
+  return {
+    debug: noop,
+    info: noop,
+    warn: noop,
+    error: noop,
+    fatal: noop,
+    child: () => createNoopLogger(),
+  };
+}
+
+function createSession(userId: string): DesktopAuthSession {
+  return {
+    serverUrl: 'http://127.0.0.1:8787',
+    accessToken: `tok-${userId}`,
+    user: { id: userId, email: `${userId}@example.com`, createdAt: '2026-12-10T00:00:00.000Z' },
+    device: {
+      id: `dev-${userId}`,
+      userId,
+      name: 'Win',
+      platform: 'desktop_win',
+      lastSeenAt: '2026-12-10T00:00:00.000Z',
+      createdAt: '2026-12-10T00:00:00.000Z',
+    },
+  };
+}
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('runLocalBlobGc', () => {
+  it('protects blobs referenced by another account while removing soft-deleted and orphan blobs past grace period', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clipopo-gc-'));
+    tempDirs.push(dir);
+    const store = new LocalStore(join(dir, 'clipopo.db'));
+    const cas = new CasBlobStore(join(dir, 'blobs'), store);
+    const logger = createNoopLogger();
+
+    try {
+      const aBlob = await cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'image/png',
+        stream: toByteStream(new Uint8Array([1, 1, 1, 1])),
+      });
+      const deletedBlob = await cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'video/mp4',
+        stream: toByteStream(new Uint8Array([2, 2, 2, 2, 2, 2])),
+      });
+      const orphanBlob = await cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'image/jpeg',
+        stream: toByteStream(new Uint8Array([3, 3, 3])),
+      });
+      if (!aBlob.ok || !deletedBlob.ok || !orphanBlob.ok) {
+        throw new Error('ingest failed');
+      }
+
+      store.setAuthSession(createSession('user-a'));
+      store.createDocument({
+        id: 'doc-a',
+        kind: 'note',
+        title: 'User A Active Doc',
+        contentMd: `![img](clipopo-blob://${aBlob.value.hash})`,
+      });
+      store.createDocument({
+        id: 'doc-deleted',
+        kind: 'video_note',
+        title: 'Deleted Video Note',
+        contentMd: '',
+        assetHashes: [deletedBlob.value.hash],
+      });
+      store.softDeleteDocument('doc-deleted');
+
+      // Switch active account to User B — User A's active blob must still stay protected
+      store.setAuthSession(createSession('user-b'));
+
+      // Within grace period: recent orphans are skipped
+      const duringGrace = await runLocalBlobGc({
+        localStore: store,
+        casStore: cas,
+        logger,
+        gracePeriodMs: DEFAULT_BLOB_GC_GRACE_MS,
+        nowMs: Date.now() + 60_000,
+      });
+      expect(duringGrace).toEqual({
+        removedCount: 0,
+        freedBytes: 0,
+        skippedRecentCount: 2,
+      });
+
+      // Past grace period (or gracePeriodMs=0 manual cleanup): deleted & orphan blobs are removed, user-a blob kept
+      const pastGrace = await runLocalBlobGc({
+        localStore: store,
+        casStore: cas,
+        logger,
+        gracePeriodMs: DEFAULT_BLOB_GC_GRACE_MS,
+        nowMs: Date.now() + DEFAULT_BLOB_GC_GRACE_MS + 60_000,
+      });
+      expect(pastGrace).toEqual({
+        removedCount: 2,
+        freedBytes: 9,
+        skippedRecentCount: 0,
+      });
+
+      expect(await cas.has(aBlob.value.hash)).toEqual({ ok: true, value: true });
+      expect(await cas.has(deletedBlob.value.hash)).toEqual({ ok: true, value: false });
+      expect(await cas.has(orphanBlob.value.hash)).toEqual({ ok: true, value: false });
+    } finally {
+      store.close();
+    }
+  });
+});

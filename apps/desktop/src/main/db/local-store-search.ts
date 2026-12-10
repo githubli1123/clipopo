@@ -1,0 +1,103 @@
+import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
+import type { DocumentKind } from '@clipopo/shared';
+import { asNullableString, asNumber, asString, asStringArray } from './local-store-kv.js';
+import { toDocumentKind, toSyncPolicy, toSyncStatus } from './local-store-sync.js';
+import type { LocalDocumentSummary } from './types.js';
+
+export interface DocumentSearchFilter {
+  readonly kind?: DocumentKind;
+  readonly query?: string;
+  readonly includeDeleted?: boolean;
+}
+
+const SUMMARY_COLUMNS = `
+  d.id, d.owner_user_id, d.kind, d.title, d.tags_json, d.source_url, d.author,
+  d.published_at, d.clip_rule, d.word_count, d.asset_hashes_json, d.sync_policy,
+  d.sync_status, d.base_version, d.local_rev, d.conflict_of, d.created_at,
+  d.updated_at, d.deleted_at
+`;
+
+export function mapDocumentSummaryRow(row: Record<string, SQLOutputValue>): LocalDocumentSummary {
+  return {
+    id: asString(row['id']),
+    ownerUserId: asNullableString(row['owner_user_id']),
+    kind: toDocumentKind(asString(row['kind'])),
+    title: asString(row['title']),
+    tags: asStringArray(row['tags_json']),
+    sourceUrl: asNullableString(row['source_url']),
+    author: asNullableString(row['author']),
+    publishedAt: asNullableString(row['published_at']),
+    clipRule: asNullableString(row['clip_rule']),
+    wordCount: asNumber(row['word_count']),
+    assetHashes: asStringArray(row['asset_hashes_json']),
+    syncPolicy: toSyncPolicy(asString(row['sync_policy'], 'inherit')),
+    syncStatus: toSyncStatus(asString(row['sync_status'], 'local')),
+    baseVersion: asNumber(row['base_version']),
+    localRev: asNumber(row['local_rev'], 1),
+    conflictOf: asNullableString(row['conflict_of']),
+    createdAt: asString(row['created_at']),
+    updatedAt: asString(row['updated_at']),
+    deletedAt: asNullableString(row['deleted_at']),
+  };
+}
+
+function escapeLikeTerm(term: string): string {
+  return `%${term.toLowerCase().replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+}
+
+export function listDocumentSummariesInDb(
+  db: DatabaseSync,
+  ownerId: string | null,
+  filter?: DocumentSearchFilter,
+): LocalDocumentSummary[] {
+  const where: string[] = [];
+  const params: SQLInputValue[] = [];
+  let joinClause = '';
+
+  if (ownerId === null) {
+    where.push('d.owner_user_id IS NULL');
+  } else {
+    where.push('d.owner_user_id = ?');
+    params.push(ownerId);
+  }
+
+  if (!filter?.includeDeleted) {
+    where.push('d.deleted_at IS NULL');
+  }
+  if (filter?.kind) {
+    where.push('d.kind = ?');
+    params.push(filter.kind);
+  }
+
+  const rawQuery = filter?.query?.trim() ?? '';
+  if (rawQuery.length > 0) {
+    const terms = rawQuery.split(/\s+/).filter((t) => t.length > 0);
+    const canUseFts = terms.length > 0 && terms.every((t) => t.length >= 3);
+    if (canUseFts) {
+      joinClause = 'JOIN documents_fts ON d.rowid = documents_fts.rowid';
+      const ftsMatch = terms.map((t) => `"${t.replace(/"/g, '""')}"`).join(' ');
+      where.push('documents_fts MATCH ?');
+      params.push(ftsMatch);
+    } else {
+      for (const term of terms) {
+        const pattern = escapeLikeTerm(term);
+        where.push(
+          "(LOWER(d.title) LIKE ? ESCAPE '\\' OR LOWER(d.content_md) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(d.source_url, '')) LIKE ? ESCAPE '\\' OR LOWER(d.tags_json) LIKE ? ESCAPE '\\')",
+        );
+        params.push(pattern, pattern, pattern, pattern);
+      }
+    }
+  }
+
+  const sql = `
+    SELECT ${SUMMARY_COLUMNS}
+    FROM documents d
+    ${joinClause}
+    WHERE ${where.join(' AND ')}
+    ORDER BY d.updated_at DESC
+  `;
+  return db
+    .prepare(sql)
+    .all(...params)
+    .map(mapDocumentSummaryRow);
+}

@@ -2,8 +2,10 @@ import { parseSystemHealthEnvelope } from '@clipopo/shared';
 import { contextBridge, ipcRenderer } from 'electron';
 import { z } from 'zod';
 import {
+  CleanupBlobsResultSchema,
   DesktopAuthStateSchema,
   DesktopDocDtoSchema,
+  DesktopDocSummaryDtoSchema,
   DesktopSettingsDtoSchema,
   IPC_CHANNELS,
   MirrorAllResultSchema,
@@ -22,7 +24,7 @@ const bridge: ClipopoDesktopBridge = {
     parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.LOG_CLIENT_ERROR, report)),
   listDocs: async (input) =>
     parseTypedEnvelope(
-      z.array(DesktopDocDtoSchema),
+      z.array(DesktopDocSummaryDtoSchema),
       await ipcRenderer.invoke(IPC_CHANNELS.DOCS_LIST, input),
     ),
   getDoc: async (id) =>
@@ -98,6 +100,11 @@ const bridge: ClipopoDesktopBridge = {
     parseTypedEnvelope(
       MirrorAllResultSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_MIRROR_ALL),
+    ),
+  cleanupOrphanBlobs: async () =>
+    parseTypedEnvelope(
+      CleanupBlobsResultSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_CLEANUP_ORPHAN_BLOBS),
     ),
 };
 

@@ -11,7 +11,7 @@ import {
 import type { JSX } from 'react';
 import type {
   DesktopAuthState,
-  DesktopDocDto,
+  DesktopDocSummaryDto,
   DesktopSettingsDto,
   SyncStatusDto,
 } from '../../../shared/ipc.js';
@@ -19,7 +19,7 @@ import type { DocFilterKind } from '../hooks/useClipopoApp.js';
 import { domainLabelFromUrl } from '../utils/markdown.js';
 
 interface SidebarProps {
-  readonly docs: readonly DesktopDocDto[];
+  readonly docs: readonly DesktopDocSummaryDto[];
   readonly activeDocId: string | null;
   readonly filterKind: DocFilterKind;
   readonly searchQuery: string;
@@ -36,7 +36,7 @@ interface SidebarProps {
   readonly onSyncNow: () => void;
 }
 
-function statusColor(doc: DesktopDocDto): string {
+function statusColor(doc: DesktopDocSummaryDto): string {
   switch (doc.syncStatus) {
     case 'synced':
       return 'var(--success)';
@@ -70,20 +70,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     onSyncNow,
   } = props;
 
-  const q = searchQuery.trim().toLowerCase();
-  const filtered = docs.filter((doc) => {
-    if (filterKind !== 'all' && doc.kind !== filterKind) {
-      return false;
-    }
-    if (!q) {
-      return true;
-    }
-    return (
-      doc.title.toLowerCase().includes(q) ||
-      (doc.sourceUrl?.toLowerCase().includes(q) ?? false) ||
-      doc.tags.some((t) => t.toLowerCase().includes(q))
-    );
-  });
+  const filtered = docs.filter((doc) => filterKind === 'all' || doc.kind === filterKind);
 
   const clipCount = docs.filter((d) => d.kind === 'article_clip').length;
   const noteCount = docs.filter((d) => d.kind === 'note').length;
@@ -115,7 +102,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             className="search-input"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="搜索标题、标签、网址..."
+            placeholder="全文搜索标题、正文、标签..."
           />
         </div>
 

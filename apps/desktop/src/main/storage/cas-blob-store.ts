@@ -270,6 +270,32 @@ export class CasBlobStore implements BlobPort {
     }
   }
 
+  async getBlobStat(
+    hash: string,
+  ): Promise<{ readonly byteSize: number; readonly mimeType: string } | null> {
+    const blobPath = this.resolveBlobPath(hash);
+    if (!blobPath) {
+      return null;
+    }
+    try {
+      const info = await stat(blobPath);
+      if (!info.isFile()) {
+        return null;
+      }
+      const meta = this.localStore.getBlobMeta(hash);
+      return {
+        byteSize: info.size,
+        mimeType: meta?.mimeType ?? 'application/octet-stream',
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async getBlobSize(hash: string): Promise<number | null> {
+    return (await this.getBlobStat(hash))?.byteSize ?? null;
+  }
+
   async readBytes(
     hash: string,
   ): Promise<{ readonly data: Uint8Array; readonly mimeType: string } | null> {

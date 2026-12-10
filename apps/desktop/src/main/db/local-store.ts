@@ -12,11 +12,12 @@ import {
   type SyncStatus,
 } from '@clipopo/shared';
 import { extractBlobHashesFromMarkdown } from './blob-refs.js';
-import { LocalStoreKvAndBlobs } from './local-store-kv.js';
+import { LocalStoreKvAndBlobs, asString, asStringArray } from './local-store-kv.js';
 import {
   claimUnownedDocumentsInDb,
   reconcileInheritSyncPoliciesInDb,
 } from './local-store-policy.js';
+import { listDocumentSummariesInDb, type DocumentSearchFilter } from './local-store-search.js';
 import { LocalStoreSyncOps, mapDocumentRow } from './local-store-sync.js';
 import { runLocalStoreMigrations } from './migrations.js';
 import type { SecretCodec } from './secret-codec.js';
@@ -26,6 +27,7 @@ import type {
   DesktopAuthSession,
   LocalBlobMeta,
   LocalDocument,
+  LocalDocumentSummary,
   MirrorConfig,
   UpdateLocalDocumentPatch,
 } from './types.js';
@@ -63,6 +65,10 @@ export class LocalStore {
 
   private getActiveUserId(): string | null {
     return this.kv.getAuthSession()?.user.id ?? null;
+  }
+
+  listDocumentSummaries(filter?: DocumentSearchFilter): LocalDocumentSummary[] {
+    return listDocumentSummariesInDb(this.db, this.getActiveUserId(), filter);
   }
 
   listDocuments(filter?: {
@@ -282,6 +288,24 @@ export class LocalStore {
   }
   removeBlobMeta(hash: string): void {
     this.kv.removeBlobMeta(hash);
+  }
+  listAllBlobs(): LocalBlobMeta[] {
+    return this.kv.listAllBlobs();
+  }
+  getReferencedBlobHashesAllAccounts(): Set<string> {
+    const rows = this.db
+      .prepare('SELECT asset_hashes_json, content_md FROM documents WHERE deleted_at IS NULL')
+      .all();
+    const refs = new Set<string>();
+    for (const row of rows) {
+      for (const h of asStringArray(row['asset_hashes_json'])) {
+        refs.add(h.toLowerCase());
+      }
+      for (const h of extractBlobHashesFromMarkdown(asString(row['content_md']))) {
+        refs.add(h.toLowerCase());
+      }
+    }
+    return refs;
   }
   getAuthSession(): DesktopAuthSession | null {
     return this.kv.getAuthSession();

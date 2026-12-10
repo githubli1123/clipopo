@@ -23,10 +23,11 @@ export class SyncEngine {
     mdMirror: MdMirrorService,
     cloudClient: CloudApiClient,
     logger: LoggerPort,
+    options?: { readonly maxCloudBlobBytes?: number },
   ) {
     const blobStore: SyncBlobStorePort = {
       has: (hash) => casStore.has(hash),
-      getBlobSize: (hash) => Promise.resolve(localStore.getBlobMeta(hash)?.byteSize ?? null),
+      getBlobSize: (hash) => casStore.getBlobSize(hash),
       readBytes: (hash) => casStore.readBytes(hash),
       ingestBytes: (data, mimeType) =>
         casStore.ingest({
@@ -42,6 +43,7 @@ export class SyncEngine {
       cloudClient,
       mirror: mdMirror,
       logger,
+      maxCloudBlobBytes: options?.maxCloudBlobBytes,
     });
   }
 

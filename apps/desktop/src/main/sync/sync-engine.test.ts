@@ -248,7 +248,12 @@ function createSessionForUser(
   };
 }
 
-function createDeviceNode(serverUrl: string, deviceId: string, userId = 'u1') {
+function createDeviceNode(
+  serverUrl: string,
+  deviceId: string,
+  userId = 'u1',
+  options?: { readonly maxCloudBlobBytes?: number },
+) {
   const dir = mkdtempSync(join(tmpdir(), `clipopo-${deviceId}-`));
   tempDirs.push(dir);
   const logger = createNoopLogger();
@@ -256,7 +261,7 @@ function createDeviceNode(serverUrl: string, deviceId: string, userId = 'u1') {
   const cas = new CasBlobStore(join(dir, 'blobs'), store);
   const mirror = new MdMirrorService(store, cas, logger);
   const client = new CloudApiClient();
-  const engine = new SyncEngine(store, cas, mirror, client, logger);
+  const engine = new SyncEngine(store, cas, mirror, client, logger, options);
 
   store.setAuthSession(createSessionForUser(userId, 'sync@example.com', serverUrl, deviceId));
   return { store, cas, engine };
@@ -452,6 +457,57 @@ describe('SyncEngine (Device A <-> Device B)', () => {
     } finally {
       node.engine.stop();
       node.store.close();
+      await mock.close();
+    }
+  });
+
+  it('skips uploading oversized video blobs while syncing note markdown and small thumbnails', async () => {
+    const mock = await startMockCloudServer();
+    const devA = createDeviceNode(mock.baseUrl, 'devA-video', 'u1', { maxCloudBlobBytes: 16 });
+    const devB = createDeviceNode(mock.baseUrl, 'devB-video', 'u1', { maxCloudBlobBytes: 16 });
+
+    try {
+      const thumb = new Uint8Array([1, 2, 3, 4]);
+      const video = new Uint8Array(32).fill(9);
+      const thumbRes = await devA.cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'image/png',
+        stream: toByteStream(thumb),
+      });
+      const videoRes = await devA.cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'video/mp4',
+        stream: toByteStream(video),
+      });
+      if (!thumbRes.ok || !videoRes.ok) {
+        throw new Error('ingest failed');
+      }
+
+      devA.store.createDocument({
+        id: 'video-note-1',
+        kind: 'video_note',
+        title: 'Local Video Note',
+        contentMd: `Thumb ![t](blob://${thumbRes.value.hash})\nVideo [v](blob://${videoRes.value.hash})`,
+        assetHashes: [thumbRes.value.hash, videoRes.value.hash],
+      });
+
+      const syncA = await devA.engine.syncNow('test');
+      expect(syncA.status).toBe('ok');
+      expect(syncA.synced).toBe(1);
+
+      const syncB = await devB.engine.syncNow('test');
+      expect(syncB.status).toBe('ok');
+      expect(syncB.pulled).toBe(1);
+
+      const pulled = devB.store.getDocument('video-note-1');
+      expect(pulled?.title).toBe('Local Video Note');
+      expect(await devB.cas.readBytes(thumbRes.value.hash)).not.toBeNull();
+      expect(await devB.cas.readBytes(videoRes.value.hash)).toBeNull();
+    } finally {
+      devA.engine.stop();
+      devB.engine.stop();
+      devA.store.close();
+      devB.store.close();
       await mock.close();
     }
   });

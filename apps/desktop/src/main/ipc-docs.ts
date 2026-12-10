@@ -10,20 +10,20 @@ import {
   IPC_CHANNELS,
   type Ack,
   type DesktopDocDto,
+  type DesktopDocSummaryDto,
 } from '../shared/ipc.js';
 import type { ClipService } from './clip/clip-service.js';
 import type { LocalStore } from './db/local-store.js';
-import type { LocalDocument } from './db/types.js';
+import type { LocalDocument, LocalDocumentSummary } from './db/types.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 import type { MdMirrorService } from './mirror/md-mirror.js';
 import type { SyncEngine } from './sync/sync-engine.js';
 
-function toDocDto(doc: LocalDocument): DesktopDocDto {
+function toDocSummaryDto(doc: LocalDocumentSummary): DesktopDocSummaryDto {
   return {
     id: doc.id,
     kind: doc.kind,
     title: doc.title,
-    contentMd: doc.contentMd,
     tags: [...doc.tags],
     sourceUrl: doc.sourceUrl,
     author: doc.author,
@@ -38,6 +38,13 @@ function toDocDto(doc: LocalDocument): DesktopDocDto {
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
     deletedAt: doc.deletedAt,
+  };
+}
+
+function toDocDto(doc: LocalDocument): DesktopDocDto {
+  return {
+    ...toDocSummaryDto(doc),
+    contentMd: doc.contentMd,
   };
 }
 
@@ -56,11 +63,11 @@ export function registerDocAndClipHandlers(deps: {
     inputSchema: DocsListInputSchema,
     handler: ({ input }) =>
       localStore
-        .listDocuments({
+        .listDocumentSummaries({
           kind: input?.kind,
           query: input?.query,
         })
-        .map(toDocDto),
+        .map(toDocSummaryDto),
   });
 
   registerSafeIpcHandler({

@@ -22,6 +22,7 @@ interface AuthSettingsModalProps {
   readonly onSetMirrorConfig: (input: SettingsSetMirrorConfigInput) => Promise<void>;
   readonly onPickMirrorDir: () => Promise<string | null>;
   readonly onMirrorAll: () => Promise<void>;
+  readonly onCleanupOrphanBlobs: () => Promise<void>;
 }
 
 export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
@@ -38,6 +39,7 @@ export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
     onSetMirrorConfig,
     onPickMirrorDir,
     onMirrorAll,
+    onCleanupOrphanBlobs,
   } = props;
 
   const [tab, setTab] = useState<'auth' | 'mirror'>(initialTab);
@@ -294,6 +296,31 @@ export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
                     保存镜像配置
                   </button>
                 </div>
+              </div>
+
+              <div
+                style={{
+                  borderTop: '1px solid var(--border)',
+                  paddingTop: 12,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600 }}>本地媒体缓存清理</div>
+                  <div style={{ color: 'var(--muted)' }}>
+                    安全清理所有账号已删除或不再被引用的本地视频/图片缓存
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => void onCleanupOrphanBlobs()}
+                >
+                  立即清理
+                </button>
               </div>
             </div>
           )}

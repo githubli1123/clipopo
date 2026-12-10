@@ -1,71 +1,40 @@
-import type { DocumentKind, EffectiveSyncPolicy, SyncPolicy } from '@clipopo/shared';
-import { useCallback, useEffect, useState } from 'react';
-import {
-  executeLogout,
-  executeSetDefaultSyncPolicy,
-  formatSyncSummaryToast,
-  runEnvelopeBoolAction,
-  runGuarded,
-} from './clipopoAppActions.js';
+import type { EffectiveSyncPolicy, SyncPolicy } from '@clipopo/shared';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AuthLoginInput,
   AuthRegisterInput,
-  ClipopoDesktopBridge,
   ClipStartInput,
   DesktopAuthState,
   DesktopDocDto,
+  DesktopDocSummaryDto,
   DesktopSettingsDto,
   DocsCreateNoteInput,
   DocsUpdateInput,
   SettingsSetMirrorConfigInput,
   SyncStatusDto,
 } from '../../../shared/ipc.js';
+import {
+  executeCleanupOrphanBlobs,
+  executeLogout,
+  executeMirrorAll,
+  executePickMirrorDir,
+  executeRefreshWorkspace,
+  executeSetDefaultSyncPolicy,
+  executeSetMirrorConfig,
+  formatSyncSummaryToast,
+  requireBridge,
+  runEnvelopeBoolAction,
+  runGuarded,
+  type ClipopoAppState,
+  type DocFilterKind,
+} from './clipopoAppActions.js';
 
-export type DocFilterKind = 'all' | DocumentKind;
-
-function requireBridge(): ClipopoDesktopBridge {
-  if (!window.clipopoBridge) {
-    throw new Error('Desktop preload bridge unavailable');
-  }
-  return window.clipopoBridge;
-}
-
-export interface ClipopoAppState {
-  readonly docs: DesktopDocDto[];
-  readonly activeDoc: DesktopDocDto | null;
-  readonly filterKind: DocFilterKind;
-  readonly searchQuery: string;
-  readonly authState: DesktopAuthState | null;
-  readonly syncStatus: SyncStatusDto | null;
-  readonly settings: DesktopSettingsDto | null;
-  readonly loading: boolean;
-  readonly clipping: boolean;
-  readonly syncing: boolean;
-  readonly toastMessage: string | null;
-  setActiveId: (id: string | null) => void;
-  setFilterKind: (kind: DocFilterKind) => void;
-  setSearchQuery: (query: string) => void;
-  showToast: (msg: string) => void;
-  dismissToast: () => void;
-  refreshAll: () => Promise<void>;
-  clipUrl: (input: ClipStartInput) => Promise<boolean>;
-  createNote: (input: DocsCreateNoteInput) => Promise<boolean>;
-  updateDoc: (input: DocsUpdateInput) => Promise<boolean>;
-  setDocSyncPolicy: (id: string, syncPolicy: SyncPolicy) => Promise<boolean>;
-  deleteDoc: (id: string) => Promise<boolean>;
-  register: (input: AuthRegisterInput) => Promise<boolean>;
-  login: (input: AuthLoginInput) => Promise<boolean>;
-  logout: () => Promise<void>;
-  syncNow: () => Promise<void>;
-  setDefaultSyncPolicy: (policy: EffectiveSyncPolicy) => Promise<void>;
-  setMirrorConfig: (input: SettingsSetMirrorConfigInput) => Promise<void>;
-  pickMirrorDir: () => Promise<string | null>;
-  mirrorAll: () => Promise<void>;
-}
+export type { ClipopoAppState, DocFilterKind };
 
 export function useClipopoApp(): ClipopoAppState {
-  const [docs, setDocs] = useState<DesktopDocDto[]>([]);
+  const [docs, setDocs] = useState<DesktopDocSummaryDto[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeDoc, setActiveDoc] = useState<DesktopDocDto | null>(null);
   const [filterKind, setFilterKind] = useState<DocFilterKind>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [authState, setAuthState] = useState<DesktopAuthState | null>(null);
@@ -76,35 +45,36 @@ export function useClipopoApp(): ClipopoAppState {
   const [syncing, setSyncing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-  }, []);
+  const activeIdRef = useRef<string | null>(null);
+  const searchQueryRef = useRef('');
+  const searchMountedRef = useRef(false);
 
-  const dismissToast = useCallback(() => {
-    setToastMessage(null);
-  }, []);
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
 
-  const refreshAll = useCallback(async () => {
-    const bridge = requireBridge();
-    const [docsEnv, authEnv, syncEnv, settingsEnv] = await Promise.all([
-      bridge.listDocs(),
-      bridge.getAuthState(),
-      bridge.getSyncStatus(),
-      bridge.getSettings(),
-    ]);
-    if (docsEnv.ok) {
-      setDocs(docsEnv.value);
-      setActiveId((prev) => {
-        if (prev && docsEnv.value.some((d) => d.id === prev)) {
-          return prev;
-        }
-        return docsEnv.value[0]?.id ?? null;
-      });
-    }
-    if (authEnv.ok) setAuthState(authEnv.value);
-    if (syncEnv.ok) setSyncStatus(syncEnv.value);
-    if (settingsEnv.ok) setSettings(settingsEnv.value);
-  }, []);
+  useEffect(() => {
+    searchQueryRef.current = searchQuery;
+  }, [searchQuery]);
+
+  const showToast = useCallback((msg: string) => setToastMessage(msg), []);
+  const dismissToast = useCallback(() => setToastMessage(null), []);
+
+  const refreshAll = useCallback(
+    () =>
+      executeRefreshWorkspace({
+        bridge: requireBridge(),
+        query: searchQueryRef.current,
+        activeId: activeIdRef.current,
+        setDocs,
+        setActiveId,
+        setActiveDoc,
+        setAuthState,
+        setSyncStatus,
+        setSettings,
+      }),
+    [],
+  );
 
   useEffect(() => {
     void refreshAll()
@@ -115,9 +85,45 @@ export function useClipopoApp(): ClipopoAppState {
   }, [refreshAll]);
 
   useEffect(() => {
-    if (!authState?.authenticated) {
+    if (!activeId) {
+      setActiveDoc(null);
       return undefined;
     }
+    let cancelled = false;
+    void requireBridge()
+      .getDoc(activeId)
+      .then((res) => {
+        if (!cancelled && res.ok) setActiveDoc(res.value);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId]);
+
+  useEffect(() => {
+    if (!searchMountedRef.current) {
+      searchMountedRef.current = true;
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      const q = searchQuery.trim();
+      void requireBridge()
+        .listDocs(q ? { query: q } : undefined)
+        .then((res) => {
+          if (!cancelled && res.ok) setDocs(res.value);
+        })
+        .catch(() => undefined);
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (!authState?.authenticated) return undefined;
     const timer = window.setInterval(() => {
       void refreshAll().catch(() => undefined);
     }, 10_000);
@@ -125,9 +131,7 @@ export function useClipopoApp(): ClipopoAppState {
   }, [authState?.authenticated, refreshAll]);
 
   useEffect(() => {
-    if (!toastMessage) {
-      return undefined;
-    }
+    if (!toastMessage) return undefined;
     const timer = window.setTimeout(() => setToastMessage(null), 3_000);
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
@@ -139,8 +143,9 @@ export function useClipopoApp(): ClipopoAppState {
         return await runEnvelopeBoolAction(
           () => requireBridge().clipUrl(input),
           async (doc) => {
-            await refreshAll();
+            setActiveDoc(doc);
             setActiveId(doc.id);
+            await refreshAll();
             showToast(`剪藏完成：「${doc.title}」`);
           },
           showToast,
@@ -157,8 +162,9 @@ export function useClipopoApp(): ClipopoAppState {
       runEnvelopeBoolAction(
         () => requireBridge().createNote(input),
         async (doc) => {
-          await refreshAll();
+          setActiveDoc(doc);
           setActiveId(doc.id);
+          await refreshAll();
           showToast(`已创建笔记「${doc.title}」`);
         },
         showToast,
@@ -170,7 +176,8 @@ export function useClipopoApp(): ClipopoAppState {
     (input: DocsUpdateInput): Promise<boolean> =>
       runEnvelopeBoolAction(
         () => requireBridge().updateDoc(input),
-        async () => {
+        async (doc) => {
+          setActiveDoc(doc);
           await refreshAll();
           showToast('已保存更改');
         },
@@ -183,7 +190,8 @@ export function useClipopoApp(): ClipopoAppState {
     (id: string, syncPolicy: SyncPolicy): Promise<boolean> =>
       runEnvelopeBoolAction(
         () => requireBridge().setDocSyncPolicy({ id, syncPolicy }),
-        async () => {
+        async (doc) => {
+          setActiveDoc(doc);
           await refreshAll();
           showToast(syncPolicy === 'local_only' ? '已设为仅本地 (local_only)' : '已设为云同步');
         },
@@ -278,17 +286,15 @@ export function useClipopoApp(): ClipopoAppState {
   );
 
   const setMirrorConfig = useCallback(
-    (input: SettingsSetMirrorConfigInput): Promise<void> =>
+    (input: SettingsSetMirrorConfigInput) =>
       runGuarded(
-        async () => {
-          const res = await requireBridge().setMirrorConfig(input);
-          if (res.ok) {
-            setSettings(res.value);
-            showToast('Obsidian 单向镜像配置已保存');
-          } else {
-            showToast(res.error.message);
-          }
-        },
+        () =>
+          executeSetMirrorConfig({
+            bridge: requireBridge(),
+            input,
+            setSettings,
+            showToast,
+          }),
         showToast,
         undefined,
       ),
@@ -297,38 +303,29 @@ export function useClipopoApp(): ClipopoAppState {
 
   const pickMirrorDir = useCallback(
     (): Promise<string | null> =>
-      runGuarded(
-        async () => {
-          const res = await requireBridge().pickMirrorDir();
-          if (res.ok && !res.value.canceled && res.value.path) {
-            return res.value.path;
-          }
-          return null;
-        },
-        showToast,
-        null,
-      ),
+      runGuarded(() => executePickMirrorDir(requireBridge()), showToast, null),
     [showToast],
   );
 
   const mirrorAll = useCallback(
-    (): Promise<void> =>
+    () =>
       runGuarded(
-        async () => {
-          const res = await requireBridge().mirrorAll();
-          if (res.ok) {
-            showToast(`已全量镜像 ${res.value.mirrored} 篇文档`);
-          } else {
-            showToast(res.error.message);
-          }
-        },
+        () => executeMirrorAll({ bridge: requireBridge(), showToast }),
         showToast,
         undefined,
       ),
     [showToast],
   );
 
-  const activeDoc = docs.find((d) => d.id === activeId) ?? null;
+  const cleanupOrphanBlobs = useCallback(
+    () =>
+      runGuarded(
+        () => executeCleanupOrphanBlobs({ bridge: requireBridge(), showToast }),
+        showToast,
+        undefined,
+      ),
+    [showToast],
+  );
 
   return {
     docs,
@@ -361,5 +358,6 @@ export function useClipopoApp(): ClipopoAppState {
     setMirrorConfig,
     pickMirrorDir,
     mirrorAll,
+    cleanupOrphanBlobs,
   };
 }

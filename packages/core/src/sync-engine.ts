@@ -6,15 +6,16 @@ import type {
   SyncRevokeItem,
 } from '@clipopo/shared';
 import type { ClockPort, LoggerPort } from './ports.js';
-import type {
-  SyncBlobStorePort,
-  SyncCloudClientPort,
-  SyncLocalDocument,
-  SyncLocalStorePort,
-  SyncMirrorPort,
-  SyncRunSummary,
-  SyncSession,
-  SyncStatusSnapshot,
+import {
+  DEFAULT_MAX_CLOUD_BLOB_BYTES,
+  type SyncBlobStorePort,
+  type SyncCloudClientPort,
+  type SyncLocalDocument,
+  type SyncLocalStorePort,
+  type SyncMirrorPort,
+  type SyncRunSummary,
+  type SyncSession,
+  type SyncStatusSnapshot,
 } from './sync-ports.js';
 
 const RULES_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
@@ -38,6 +39,7 @@ export interface CoreSyncEngineDeps {
   readonly logger: LoggerPort;
   readonly mirror?: SyncMirrorPort;
   readonly clock?: ClockPort;
+  readonly maxCloudBlobBytes?: number;
 }
 
 export class CoreSyncEngine {
@@ -47,6 +49,7 @@ export class CoreSyncEngine {
   private readonly logger: LoggerPort;
   private readonly mirror?: SyncMirrorPort;
   private readonly clock: ClockPort;
+  private readonly maxCloudBlobBytes: number;
 
   private activePromise: Promise<SyncRunSummary> | null = null;
   private queued = false;
@@ -62,6 +65,7 @@ export class CoreSyncEngine {
     this.logger = deps.logger;
     this.mirror = deps.mirror;
     this.clock = deps.clock ?? defaultClock;
+    this.maxCloudBlobBytes = deps.maxCloudBlobBytes ?? DEFAULT_MAX_CLOUD_BLOB_BYTES;
   }
 
   getStatus(): SyncStatusSnapshot {
@@ -182,17 +186,34 @@ export class CoreSyncEngine {
     session: SyncSession,
     docs: readonly SyncLocalDocument[],
   ): Promise<void> {
-    const hashes = new Set<string>();
+    const uniqueHashes = new Set<string>();
     for (const doc of docs) {
       for (const h of doc.assetHashes) {
-        hashes.add(h.toLowerCase());
+        uniqueHashes.add(h.toLowerCase());
       }
     }
-    if (hashes.size === 0) {
+    if (uniqueHashes.size === 0) {
       return;
     }
 
-    const checkRes = await this.cloudClient.checkBlobs(session, [...hashes]);
+    const eligibleHashes: string[] = [];
+    for (const hash of uniqueHashes) {
+      const size = await this.blobStore.getBlobSize(hash);
+      if (size !== null && size > this.maxCloudBlobBytes) {
+        this.logger.info('skipping large local blob upload above cloud limit', {
+          hash,
+          byteSize: size,
+          maxCloudBlobBytes: this.maxCloudBlobBytes,
+        });
+        continue;
+      }
+      eligibleHashes.push(hash);
+    }
+    if (eligibleHashes.length === 0) {
+      return;
+    }
+
+    const checkRes = await this.cloudClient.checkBlobs(session, eligibleHashes);
     if (!checkRes.ok) {
       throw new SyncAppError(checkRes.error);
     }

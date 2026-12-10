@@ -208,4 +208,94 @@ describe('CoreSyncEngine', () => {
     expect(setAuthSession).toHaveBeenCalledWith(null);
     expect(session).toBeNull();
   });
+
+  it('skips blobs exceeding maxCloudBlobBytes while still syncing document metadata and smaller assets', async () => {
+    const session = createSampleSession();
+    const smallHash = 'a'.repeat(64);
+    const largeVideoHash = 'b'.repeat(64);
+    let pending: SyncLocalDocument[] = [
+      {
+        ...createPendingDoc('doc-video'),
+        kind: 'video_note',
+        assetHashes: [smallHash, largeVideoHash],
+        contentMd: `![thumb](clipopo-blob://${smallHash})\n\n[video](clipopo-blob://${largeVideoHash})`,
+      },
+    ];
+
+    const localStore: SyncLocalStorePort = {
+      getAuthSession: () => session,
+      setAuthSession: vi.fn(),
+      getCachedRules: () => ({ version: 'v1', rules: [] }),
+      setCachedRules: vi.fn(),
+      getPendingUploadDocs: () => pending,
+      getPendingRevokeDocs: () => [],
+      getDocument: (id) => pending.find((d) => d.id === id) ?? null,
+      markDocSynced: vi.fn((id) => {
+        pending = pending.filter((d) => d.id !== id);
+        return true;
+      }),
+      markDocRevoked: vi.fn(() => true),
+      recordConflictCopy: vi.fn(),
+      applyRemoteDocument: vi.fn(),
+      getSyncCursor: () => 0,
+      setSyncCursor: vi.fn(),
+    };
+
+    const readBytes = vi.fn((hash: string) =>
+      Promise.resolve(
+        hash === smallHash ? { data: new Uint8Array([1, 2, 3]), mimeType: 'image/png' } : null,
+      ),
+    );
+    const blobStore: SyncBlobStorePort = {
+      has: vi.fn(() => Promise.resolve(ok(true))),
+      getBlobSize: vi.fn((hash) => Promise.resolve(hash === largeVideoHash ? 100 : 3)),
+      readBytes,
+      ingestBytes: vi.fn(),
+    };
+
+    const checkBlobs = vi.fn((_s: SyncSession, hashes: readonly string[]) =>
+      Promise.resolve(ok({ existing: [], missing: [...hashes] })),
+    );
+    const uploadBlob = vi.fn(() => Promise.resolve(ok(undefined)));
+    const cloudClient: SyncCloudClientPort = {
+      getClipRules: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, rules: [] }))),
+      checkBlobs,
+      uploadBlob,
+      downloadBlob: vi.fn(),
+      pushSync: vi.fn(() =>
+        Promise.resolve(
+          ok({
+            synced: [
+              { id: 'doc-video', version: 1, syncSeq: 1, updatedAt: '2026-12-10T00:00:01Z' },
+            ],
+            conflicts: [],
+            revoked: [],
+          }),
+        ),
+      ),
+      pullSync: vi.fn(() => Promise.resolve(ok({ docs: [], nextCursor: 1, hasMore: false }))),
+    };
+
+    const engine = new CoreSyncEngine({
+      localStore,
+      blobStore,
+      cloudClient,
+      logger: createNoopLogger(),
+      maxCloudBlobBytes: 16,
+    });
+
+    const summary = await engine.syncNow('test');
+    expect(summary.status).toBe('ok');
+    expect(summary.synced).toBe(1);
+    expect(checkBlobs).toHaveBeenCalledWith(session, [smallHash]);
+    expect(readBytes).toHaveBeenCalledTimes(1);
+    expect(readBytes).toHaveBeenCalledWith(smallHash);
+    expect(uploadBlob).toHaveBeenCalledTimes(1);
+    expect(uploadBlob).toHaveBeenCalledWith(
+      session,
+      smallHash,
+      new Uint8Array([1, 2, 3]),
+      'image/png',
+    );
+  });
 });

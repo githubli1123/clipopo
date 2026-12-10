@@ -203,4 +203,16 @@ export class LocalStoreKvAndBlobs {
   removeBlobMeta(hash: string): void {
     this.db.prepare('DELETE FROM blobs WHERE hash = ?').run(hash.toLowerCase());
   }
+
+  listAllBlobs(): LocalBlobMeta[] {
+    const rows = this.db
+      .prepare('SELECT hash, byte_size, mime_type, created_at FROM blobs ORDER BY created_at ASC')
+      .all();
+    return rows.map((row) => ({
+      hash: asString(row['hash']),
+      byteSize: asNumber(row['byte_size']),
+      mimeType: asString(row['mime_type'], 'application/octet-stream'),
+      createdAt: asString(row['created_at']),
+    }));
+  }
 }

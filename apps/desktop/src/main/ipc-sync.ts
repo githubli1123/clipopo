@@ -15,6 +15,8 @@ import {
 import type { LocalStore } from './db/local-store.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 import type { MdMirrorService } from './mirror/md-mirror.js';
+import { runLocalBlobGc } from './storage/blob-gc.js';
+import type { CasBlobStore } from './storage/cas-blob-store.js';
 import type { CloudApiClient } from './sync/cloud-client.js';
 import type { SyncEngine } from './sync/sync-engine.js';
 
@@ -60,12 +62,14 @@ function buildSettingsDto(localStore: LocalStore, defaultServerUrl: string): Des
 export function registerAuthSyncAndSettingsHandlers(deps: {
   readonly logger: LoggerPort;
   readonly localStore: LocalStore;
+  readonly casStore: CasBlobStore;
   readonly mdMirror: MdMirrorService;
   readonly cloudClient: CloudApiClient;
   readonly syncEngine: SyncEngine;
   readonly defaultServerUrl: string;
 }): void {
-  const { logger, localStore, mdMirror, cloudClient, syncEngine, defaultServerUrl } = deps;
+  const { logger, localStore, casStore, mdMirror, cloudClient, syncEngine, defaultServerUrl } =
+    deps;
 
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.AUTH_GET_SESSION,
@@ -209,5 +213,18 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
     logger,
     inputSchema: EmptyIpcInputSchema,
     handler: () => mdMirror.mirrorAll(),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.SETTINGS_CLEANUP_ORPHAN_BLOBS,
+    logger,
+    inputSchema: EmptyIpcInputSchema,
+    handler: () =>
+      runLocalBlobGc({
+        localStore,
+        casStore,
+        logger,
+        gracePeriodMs: 0,
+      }),
   });
 }

@@ -173,6 +173,18 @@ export const MirrorAllResultSchema = z.object({
 
 export type MirrorAllResult = z.infer<typeof MirrorAllResultSchema>;
 
+export const CleanupBlobsResultSchema = z.object({
+  removedCount: z.number().int().nonnegative(),
+  freedBytes: z.number().int().nonnegative(),
+  skippedRecentCount: z.number().int().nonnegative(),
+});
+
+export type CleanupBlobsResult = z.infer<typeof CleanupBlobsResultSchema>;
+
+export const DesktopDocSummaryDtoSchema = DesktopDocDtoSchema.omit({ contentMd: true });
+
+export type DesktopDocSummaryDto = z.infer<typeof DesktopDocSummaryDtoSchema>;
+
 export function parseTypedEnvelope<T>(
   valueSchema: z.ZodType<T>,
   input: unknown,

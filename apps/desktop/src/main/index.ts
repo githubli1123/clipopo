@@ -14,6 +14,7 @@ import {
   registerBlobProtocolHandler,
   registerBlobSchemePrivileges,
 } from './storage/blob-protocol.js';
+import { DEFAULT_BLOB_GC_GRACE_MS, runLocalBlobGc } from './storage/blob-gc.js';
 import { CasBlobStore } from './storage/cas-blob-store.js';
 import { CloudApiClient } from './sync/cloud-client.js';
 import { SyncEngine } from './sync/sync-engine.js';
@@ -87,6 +88,7 @@ registerProcessCrashHandlers(logger);
 
 let activeLocalStore: LocalStore | null = null;
 let activeSyncEngine: SyncEngine | null = null;
+let startupGcTimer: NodeJS.Timeout | null = null;
 
 void app
   .whenReady()
@@ -117,6 +119,7 @@ void app
     registerBlobProtocolHandler(casStore);
     registerIpcHandlers(logger, {
       localStore,
+      casStore,
       mdMirror,
       clipService,
       cloudClient,
@@ -131,6 +134,18 @@ void app
     createMainWindow(logger, triggerFocusSync);
     syncEngine.startPolling(30_000);
     void syncEngine.syncNow('startup');
+    startupGcTimer = setTimeout(() => {
+      startupGcTimer = null;
+      void runLocalBlobGc({
+        localStore,
+        casStore,
+        logger,
+        gracePeriodMs: DEFAULT_BLOB_GC_GRACE_MS,
+      }).catch((error: unknown) => {
+        logger.warn('startup blob GC failed', { error });
+      });
+    }, 15_000);
+    startupGcTimer.unref();
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
@@ -143,6 +158,10 @@ void app
   });
 
 app.on('before-quit', () => {
+  if (startupGcTimer) {
+    clearTimeout(startupGcTimer);
+    startupGcTimer = null;
+  }
   activeSyncEngine?.stop();
   activeLocalStore?.close();
 });

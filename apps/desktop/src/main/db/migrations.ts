@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 function readUserVersion(db: DatabaseSync): number {
   const row = db.prepare('PRAGMA user_version').get();
@@ -86,6 +86,40 @@ function applyV2(db: DatabaseSync): void {
   );
 }
 
+function applyV3(db: DatabaseSync): void {
+  db.exec(`
+    CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
+      title,
+      content_md,
+      tags_json,
+      source_url,
+      content='documents',
+      content_rowid='rowid',
+      tokenize='trigram'
+    );
+
+    CREATE TRIGGER IF NOT EXISTS documents_fts_ai AFTER INSERT ON documents BEGIN
+      INSERT INTO documents_fts(rowid, title, content_md, tags_json, source_url)
+      VALUES (new.rowid, new.title, new.content_md, new.tags_json, new.source_url);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS documents_fts_ad AFTER DELETE ON documents BEGIN
+      INSERT INTO documents_fts(documents_fts, rowid, title, content_md, tags_json, source_url)
+      VALUES ('delete', old.rowid, old.title, old.content_md, old.tags_json, old.source_url);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS documents_fts_au
+    AFTER UPDATE OF title, content_md, tags_json, source_url ON documents BEGIN
+      INSERT INTO documents_fts(documents_fts, rowid, title, content_md, tags_json, source_url)
+      VALUES ('delete', old.rowid, old.title, old.content_md, old.tags_json, old.source_url);
+      INSERT INTO documents_fts(rowid, title, content_md, tags_json, source_url)
+      VALUES (new.rowid, new.title, new.content_md, new.tags_json, new.source_url);
+    END;
+
+    INSERT INTO documents_fts(documents_fts) VALUES('rebuild');
+  `);
+}
+
 export function runLocalStoreMigrations(db: DatabaseSync): void {
   let version = readUserVersion(db);
   if (version < 1) {
@@ -94,5 +128,9 @@ export function runLocalStoreMigrations(db: DatabaseSync): void {
   }
   if (version < 2) {
     runMigration(db, 2, () => applyV2(db));
+    version = 2;
+  }
+  if (version < 3) {
+    runMigration(db, 3, () => applyV3(db));
   }
 }

@@ -9,9 +9,11 @@ import { z } from 'zod';
 import type {
   AuthLoginInput,
   AuthRegisterInput,
+  CleanupBlobsResult,
   ClipStartInput,
   DesktopAuthState,
   DesktopDocDto,
+  DesktopDocSummaryDto,
   DesktopSettingsDto,
   DocsCreateNoteInput,
   DocsListInput,
@@ -47,6 +49,7 @@ export const IPC_CHANNELS = {
   SETTINGS_SET_MIRROR_CONFIG: 'clipopo:settings:set-mirror-config',
   SETTINGS_PICK_MIRROR_DIR: 'clipopo:settings:pick-mirror-dir',
   SETTINGS_MIRROR_ALL: 'clipopo:settings:mirror-all',
+  SETTINGS_CLEANUP_ORPHAN_BLOBS: 'clipopo:settings:cleanup-orphan-blobs',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -77,7 +80,7 @@ export function parseAckEnvelope(input: unknown): ResultEnvelope<Ack> {
 export interface ClipopoDesktopBridge {
   getHealth(): Promise<ResultEnvelope<SystemHealth>>;
   reportClientError(report: ClientErrorReport): Promise<ResultEnvelope<Ack>>;
-  listDocs(input?: DocsListInput): Promise<ResultEnvelope<DesktopDocDto[]>>;
+  listDocs(input?: DocsListInput): Promise<ResultEnvelope<DesktopDocSummaryDto[]>>;
   getDoc(id: string): Promise<ResultEnvelope<DesktopDocDto | null>>;
   createNote(input: DocsCreateNoteInput): Promise<ResultEnvelope<DesktopDocDto>>;
   updateDoc(input: DocsUpdateInput): Promise<ResultEnvelope<DesktopDocDto>>;
@@ -97,4 +100,5 @@ export interface ClipopoDesktopBridge {
   setMirrorConfig(input: SettingsSetMirrorConfigInput): Promise<ResultEnvelope<DesktopSettingsDto>>;
   pickMirrorDir(): Promise<ResultEnvelope<PickMirrorDirResult>>;
   mirrorAll(): Promise<ResultEnvelope<MirrorAllResult>>;
+  cleanupOrphanBlobs(): Promise<ResultEnvelope<CleanupBlobsResult>>;
 }
