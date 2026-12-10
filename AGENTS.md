@@ -20,3 +20,4 @@
 - Do not read `process.env` directly outside dedicated config modules (`env.ts`).
 - Keep modules small (ESLint enforces max 350 non-blank lines per source file); prefer clear names over redundant comments.
 - If fixing the same failure fails twice, stop and `git reset` to the last green commit instead of piling workarounds.
+- Record completed task changes under `Unreleased` in `docs/changelog.md`, and archive them into a numbered `Stage N` section when a milestone completes.

@@ -26,12 +26,14 @@
 - Desktop IPC contracts: `apps/desktop/src/shared/`
 - Flow diagrams: `docs/flows/`
 - Architecture decisions: `docs/adr/`
+- Engineering changelog: `docs/changelog.md`
 
 ## Acceptance Criteria
 
 - [ ] <Functional behavior / unit test requirement>
 - [ ] `pnpm check` passes with 0 errors and 0 warnings
 - [ ] `pnpm build` passes (required when `apps/desktop` is modified)
+- [ ] `docs/changelog.md` updated under `Unreleased` (or archived into a new `Stage N` on milestone completion)
 
 ## Stop Conditions
 

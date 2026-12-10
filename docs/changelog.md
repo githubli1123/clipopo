@@ -1,0 +1,292 @@
+# Clipopo 工程演进与更新日志
+
+本文件按阶段里程碑记录 `clipopo` 的工程基建、架构演进与核心业务变更，并与 [spec.md](./spec.md)、[adr/README.md](./adr/README.md) 及 [flows/README.md](./flows/README.md) 配套，用于工程复盘、遗留债追踪与多 Agent 协作交接。
+
+- **维护约定**：每个任务完成时将增量改动记入下方 `## Unreleased`；当一个里程碑收口时，将 `Unreleased` 归档为新的倒序编号章节 `## Stage N: ...`。
+
+---
+
+## Unreleased
+
+> 新任务收尾时按以下骨架追加改动；尚无未归档变更。
+
+```markdown
+### 目标与背景
+
+- ...
+
+### 关键变更
+
+- ...
+
+### 受影响模块矩阵
+
+| 模块                   | 变更状态 | 主要改动 |
+| :--------------------- | :------- | :------- |
+| `packages/shared`      | 无变更   | -        |
+| `packages/clip-engine` | 无变更   | -        |
+| `packages/core`        | 无变更   | -        |
+| `apps/desktop`         | 无变更   | -        |
+| `apps/server`          | 无变更   | -        |
+| `docs · infra`         | 无变更   | -        |
+
+### 关键决策与踩坑
+
+- ...
+
+### 遗留债 / 下一步
+
+- ...
+
+### 关联提交
+
+- `<hash>` (`YYYY-MM-DD`) `<commit message>`
+```
+
+---
+
+## Stage 4: P0 同步状态机、SQLite 迁移与多账号隔离修复 (2026-12-10)
+
+### 目标与背景
+
+- Stage 3 跑通 MVP 业务闭环后，对同步状态机与本地持久化做了系统性边界排查，集中修复多账号本地隔离、SQLite 表结构演进、并发编辑/推送竞态以及云端撤回死锁等 P0 正确性缺陷。
+- 同步消除 ESLint 配置中的已弃用 API 告警，确保静态检查零警告。
+
+### 关键变更
+
+- **桌面端 SQLite 迁移与多账号隔离**：
+  - 新增基于 `PRAGMA user_version` 的版本化迁移模块（`apps/desktop/src/main/db/migrations.ts`）。
+  - 为本地文档表引入 `owner_user_id` 列实现多账号本地数据隔离，并在 `ipc-docs.ts` / `ipc-sync.ts` / `md-mirror.ts` 中对齐用户上下文。
+- **同步状态机并发与策略修复**：
+  - 引入 `local_rev` 乐观守卫，防止同步推送期间本地继续编辑导致的更新丢失（lost update）。
+  - 拆分策略对账逻辑（`local-store-policy.ts`），修复 `inherit` 同步策略重算，并通过 `blob-refs.ts` 自动重算文档的 `assetHashes`。
+  - 实现幂等 `revokeDoc`，确保文档从 `cloud_sync` 撤回为 `local_only` 时，即使云端版本已变更也不会永久卡死。
+- **服务端数据隔离与测试补强**：
+  - 在 `apps/server/src/db/schema.ts` 将 `documents` 主键升级为 `(userId, id)` 复合主键，并同步更新 `memory-repositories.ts` 与 `pg-document-repository.ts`。
+  - 在 `local-store.test.ts`、`sync-engine.test.ts` 与 `server.integration.test.ts` 补齐对应回归测试。
+- **工程与规范清理**：
+  - 在 `.gitignore` 忽略服务端本地数据目录 `apps/server/data/`。
+  - 在 `eslint.config.mjs` 将已弃用的 `tseslint.config` 替换为 ESLint 原生 `defineConfig`。
+
+### 受影响模块矩阵
+
+| 模块                   | 变更状态 | 主要改动                                                                                                                  |
+| :--------------------- | :------- | :------------------------------------------------------------------------------------------------------------------------ |
+| `packages/shared`      | 无变更   | 沿用 Stage 3 同步与文档契约                                                                                               |
+| `packages/clip-engine` | 无变更   | -                                                                                                                         |
+| `packages/core`        | 无变更   | -                                                                                                                         |
+| `apps/desktop`         | 重点加固 | `migrations.ts` 版本化迁移、`owner_user_id` 隔离、`local_rev` 并发守卫、`local-store-policy.ts`、`blob-refs.ts`、幂等撤回 |
+| `apps/server`          | 数据修复 | `documents` 表 `(userId, id)` 复合主键、内存/PG 仓储隔离修复、集成测试                                                    |
+| `docs · infra`         | 规范清理 | `.gitignore` 忽略 `apps/server/data/`、`eslint.config.mjs` 升级至 `defineConfig`                                          |
+
+### 关键决策与踩坑
+
+- **撤回死锁根因（Vulnerability C）**：此前文档切换为 `local_only` 并标记 `pending_cloud_revoke` 时若严格校验云端版本号，遇多端修改会导致撤回永远重试失败；改为幂等 `revokeDoc`（目标版本不存在或已落后时按期望状态收敛）后解除死锁。
+- **多账号主键冲突**：服务端原先仅以 `id` 作为 `documents` 主键，不同账号若生成或导入同 ID 文档会互相冲突；改为 `(userId, id)` 复合主键，与桌面端 `owner_user_id` 对齐。
+- 同步流程契约详见 [multi-device-sync.mmd](./flows/multi-device-sync.mmd)。
+
+### 遗留债 / 下一步
+
+- 若存在已部署的 PostgreSQL 历史库，需补充生成并执行 `(userId, id)` 复合主键的正式 Drizzle 数据库迁移。
+- 对 `apps/server` 做一轮完整的人工架构审查与生产加固（Token 生命周期、限流、多实例水平扩展就绪度）。
+- 在单独的 `docs:` / `chore:` 任务中同步更新 `AGENTS.md` 的 Workspace Map（移除 `apps/server` 仍写为 Day 0 占位符的旧描述，并补充 `packages/clip-engine`）。
+- 后续待补能力：孤立 CAS Blob 垃圾回收（GC）、桌面端 E2E 测试，以及视频/多媒体抓取等 P1/P2 产品能力。
+
+### 关联提交
+
+- `5978212` (`2026-12-10`) `fix: resolve P0 sync state machine, SQLite migrations, and multi-account isolation`
+- `341c747` (`2026-12-10`) `chore(lint): replace deprecated tseslint.config with eslint defineConfig`
+
+---
+
+## Stage 3: MVP 业务闭环 — 剪藏引擎、Hono 后端、桌面端存储/同步与三栏 UI (2026-12-09)
+
+### 目标与背景
+
+- 结束纯基建阶段，围绕 [spec.md](./spec.md) 打通文章剪藏、两阶段反防盗链抓图、本地持久化、可选云端同步与单向 Markdown 镜像的完整 MVP 业务闭环。
+- 正式替换 `apps/server` 的 Day 0 `node:http` 占位模块，并确立跨端清洗与混合执行器的架构边界。
+
+### 关键变更
+
+- **架构与流程文档对齐**：
+  - 对齐 [spec.md](./spec.md)，撰写 [0002-clip-engine-hono-and-sync-architecture.md](./adr/0002-clip-engine-hono-and-sync-architecture.md)。
+  - 新增两张业务流程图：[article-clip-two-phase.mmd](./flows/article-clip-two-phase.mmd) 与 [multi-device-sync.mmd](./flows/multi-device-sync.mmd)，并新增 `docker-compose.yml` 提供本地 PostgreSQL 环境。
+- **共享清洗引擎与核心契约**：
+  - 新增独立包 `packages/clip-engine`（基于 `linkedom` + `@mozilla/readability` + 站点规则注册 + DOM 归一化 + `srcset` 选图 + Markdown 渲染），并通过 `eslint.config.mjs` 限制仅 `apps/server` 与 `apps/desktop/src/main` 可导入。
+  - 在 `packages/shared` 补充 `auth.ts`、`clip.ts`、`document.ts` 契约与 `contracts.test.ts`；在 `packages/core/src/ports.ts` 定义 L1 能力端口（`CleanPort`、`CloudBlobStoragePort`、`LlmPort`、`ToolchainResolverPort`、`SyncPort`）。
+- **Hono 控制面与多租户后端**：
+  - 以 `Hono`（`@hono/node-server`）整体替换 Day 0 `http.ts` / `index.ts` 占位符，引入 Drizzle ORM + PostgreSQL schema 与双仓储实现（Memory / PG）。
+  - 实现本地磁盘与 S3 兼容的 `CloudBlobStoragePort`，并打通 `/v1/auth`、`/v1/clean`、`/v1/blobs`、`/v1/sync` 路由及集成测试。
+- **桌面端主进程服务与三栏 UI**：
+  - 主进程新增 `node:sqlite` `LocalStore`、SHA-256 `CasBlobStore`、自定义 `blob://` 协议、两阶段 `ClipService` / `ElectronCapturer`、纯 HTTP `SyncEngine` / `CloudClient`、单向 `MdMirrorService` 及类型安全的 IPC handlers。
+  - 渲染层落地 Notion/Obsidian 风格三栏工作台 UI（`Sidebar`、`DocumentCanvas`、`DocumentPropertiesCard`、`HeaderBar`、`RightOutlinePanel`、`CaptureModal`、`AuthSettingsModal`、`useClipopoApp`）。
+
+### 受影响模块矩阵
+
+| 模块                   | 变更状态   | 主要改动                                                                                               |
+| :--------------------- | :--------- | :----------------------------------------------------------------------------------------------------- |
+| `packages/shared`      | 契约扩展   | 新增 `auth.ts`、`clip.ts`、`document.ts` 与 `contracts.test.ts`                                        |
+| `packages/clip-engine` | 新增模块   | 独立 DOM 清洗与 Markdown 渲染引擎（含内置站点规则与单元测试）                                          |
+| `packages/core`        | 端口扩展   | 在 `ports.ts` 新增 `CleanPort`、`CloudBlobStoragePort`、`LlmPort`、`ToolchainResolverPort`、`SyncPort` |
+| `apps/desktop`         | 业务成型   | 主进程 SQLite/CAS/Clip/Sync/Mirror 服务、IPC 扩展与三栏 React 工作台 UI                                |
+| `apps/server`          | 整包替换   | 由 Day 0 `node:http` 占位符替换为 Hono + Drizzle PG + 本地/S3 Blob + 鉴权/同步路由                     |
+| `docs · infra`         | 规范与环境 | 更新 `spec.md`、新增 `ADR-0002`、两张 `.mmd` 流程图、`docker-compose.yml`、ESLint 边界放行规则         |
+
+### 关键决策与踩坑
+
+- **为什么独立出 `packages/clip-engine`**：DOM 清洗（`linkedom` + `Readability`）同时被云端与桌面端本地剪藏复用，但 `packages/core` 严禁引入 DOM/Node 依赖，因此拆成仅依赖 `@clipopo/shared` 的平行引擎包（详见 [ADR-0002](./adr/0002-clip-engine-hono-and-sync-architecture.md)）。
+- **两阶段剪藏降带宽**：先清洗 DOM 提取真实留存的 `usedImages[]`，再由客户端带登录态与 Referer 下载防盗链图片入 CAS，避免全量拉取广告/装饰图（详见 [article-clip-two-phase.mmd](./flows/article-clip-two-phase.mmd)）。
+- **Scheme A+ 持久化折中**：本地以 SQLite + CAS（`blob://<sha256>`）作为唯一事实源保障多端同步确定性，同时提供单向 `.md` + 相对路径 `assets/` 自动镜像满足本地透明可读性。
+
+### 遗留债 / 下一步
+
+- 本阶段尚未覆盖多账号本地隔离、SQLite 版本迁移、并发编辑推送守卫与幂等撤回边界（已于 Stage 4 集中修复）。
+- 服务端代码快速成型后尚待开发者深度审查与压测。
+
+### 关联提交
+
+- `6bd6c57` (`2026-12-09`) `chore: align MVP spec, add clip-engine scaffold, and migrate server to Hono`
+- `1d51270` (`2026-12-09`) `feat: add shared contracts, clip-engine, and Hono server with auth, clean, blobs, and sync`
+- `78be61a` (`2026-12-09`) `feat(desktop): add SQLite store, CAS blobs, clip capture, HTTP sync, and MD mirror`
+- `9c3eda8` (`2026-12-09`) `feat(desktop): add 3-pane Notion/Obsidian UI for clipping, editing, sync, and mirror`
+
+---
+
+## Stage 2: Day 0 架构冻结与契约收口 (2026-12-09)
+
+### 目标与背景
+
+- 在进入业务代码之前，把跨越共享契约与桌面端专有 IPC 的耦合点拆干净，防止后期模块扩张时发生边界漂移与类型重复定义。
+- 形成正式的 Day 0 架构冻结文档与占位符替换约束。
+
+### 关键变更
+
+- **IPC 契约收口与强校验**：
+  - 要求所有 IPC handler 显式提供 Zod 输入 schema，并在 `ipc-wrapper.ts` 中落地统一校验及单元测试（`ipc-wrapper.test.ts`）。
+  - 去重 preload 与 renderer 之间的 `ClipopoBridge` 类型定义；补充 `.vscode/settings.json` 与 `.vscode/extensions.json`。
+- **共享信封泛化与桌面端 IPC 剥离**：
+  - 将原 `packages/shared/src/ipc.ts` 中的 `IpcResult` 泛化为跨平台通用的 `ResultEnvelope`（`errors.ts`），新增 `packages/shared/src/health.ts`。
+  - 将 Electron 专有的 IPC 通道与契约迁至 `apps/desktop/src/shared/ipc.ts`，配套新增 `apps/desktop/tsconfig.shared.json` 并收紧 `eslint.config.mjs` 边界规则。
+- **架构冻结文档化**：
+  - 新增 [adr/README.md](./adr/README.md) 与 [0001-day0-boundaries-and-placeholders.md](./adr/0001-day0-boundaries-and-placeholders.md)，固化四层工作区边界与 `PLACEHOLDER` 整包替换触发规则，同步更新 `AGENTS.md` 与 `docs/tasks/TEMPLATE.md`。
+
+### 受影响模块矩阵
+
+| 模块                   | 变更状态 | 主要改动                                                                                             |
+| :--------------------- | :------- | :--------------------------------------------------------------------------------------------------- |
+| `packages/shared`      | 契约纯化 | 删除桌面专有 `ipc.ts`，泛化 `ResultEnvelope`，新增 `health.ts`                                       |
+| `packages/clip-engine` | 尚未创建 | -                                                                                                    |
+| `packages/core`        | 无变更   | -                                                                                                    |
+| `apps/desktop`         | 结构收口 | 迁移契约至 `src/shared/ipc.ts`、强制 IPC Zod 入参校验、去重 Bridge 类型、新增 `tsconfig.shared.json` |
+| `apps/server`          | 轻微适配 | 对齐泛化后的 `ResultEnvelope` 与健康检查契约                                                         |
+| `docs · infra`         | 架构冻结 | 新增 `ADR-0001` 与 `docs/adr/README.md`、更新 `AGENTS.md`、模板与 VS Code 配置                       |
+
+### 关键决策与踩坑
+
+- **TS6307 复合工程引用坑**：将 `apps/desktop/src/shared/ipc.ts` 独立出来后，必须在 `tsconfig.node.json` 与 `tsconfig.web.json` 中同时覆盖 `src/shared/**/*.ts`（并与 `tsconfig.shared.json` 协同），否则 TypeScript composite build 会报错 `TS6307`。
+- **占位符治理原则**：明确 `PLACEHOLDER` 标记模块一旦触发业务需求须整包替换而非打补丁（详见 [ADR-0001](./adr/0001-day0-boundaries-and-placeholders.md)）。
+
+### 遗留债 / 下一步
+
+- 进入实际 MVP 业务开发：搭建 `clip-engine`、替换 `apps/server` HTTP 占位符并落地桌面端持久化与 UI（已于 Stage 3 完成）。
+
+### 关联提交
+
+- `830bcb6` (`2026-12-09`) `refactor: require IPC input schemas, deduplicate bridge type, and add VS Code settings`
+- `45a4214` (`2026-12-09`) `refactor: generalize ResultEnvelope, scope desktop IPC, and freeze Day 0 architecture`
+
+---
+
+## Stage 1: Electron 沙箱 Preload 修复、统一错误契约与崩溃防线 (2026-12-07)
+
+### 目标与背景
+
+- 解决 Electron 开启 `sandbox: true` 后无法加载 ESM preload 脚本的启动报错。
+- 铺设全栈统一的错误信封、敏感信息脱敏日志与前后端/主进程崩溃捕获边界，确保问题可追踪且不泄露凭证。
+
+### 关键变更
+
+- **沙箱 Preload 打包修复**：
+  - 配置 `apps/desktop/electron.vite.config.ts` 将 preload 产物输出为内联依赖的 CommonJS（`out/preload/index.cjs`，`externalizeDeps: false`）。
+  - 在 `apps/desktop/src/main/security.ts` 与 `security.test.ts` 增加对 `.mjs` preload 路径的显式拒绝守卫。
+- **统一错误信封、脱敏日志与崩溃边界**：
+  - 在 `packages/shared` 新增统一错误码/信封（`errors.ts`）与递归脱敏器（`redact.ts`）；在 `packages/core` 定义 `LoggerPort`。
+  - 桌面端落地主进程结构化日志（`logger.ts`）、IPC 异常包装（`ipc-wrapper.ts`）、React `ErrorBoundary.tsx` 与全局错误上报 `useGlobalErrorReporter.ts`。
+  - 服务端占位框架补充基础请求日志与 `x-trace-id` 透传（`http.ts`、`logger.ts`）。
+- **实战安全性与可观测性加固**：
+  - 放宽 `Error.stack` 截断上限（高于普通字符串 500 字符限制），避免 Windows 长路径吞掉业务调用栈帧。
+  - 渲染进程上报增加 `.catch` 兜底与速率限制节流（`reportClientError.ts`），杜绝 IPC 异常时触发 `unhandledrejection` 死循环。
+  - 将主进程崩溃监听注册提前至 `app.whenReady()` 之前，并为 `loadURL` / `loadFile` 显式补充错误日志；服务端对 `x-trace-id` 增加 `^[A-Za-z0-9._-]+$` 字符集校验。
+
+### 受影响模块矩阵
+
+| 模块                   | 变更状态   | 主要改动                                                                                            |
+| :--------------------- | :--------- | :-------------------------------------------------------------------------------------------------- |
+| `packages/shared`      | 能力新增   | 统一错误信封 `errors.ts`、递归脱敏 `redact.ts`（含栈长度分级截断）与单元测试                        |
+| `packages/clip-engine` | 尚未创建   | -                                                                                                   |
+| `packages/core`        | 端口新增   | 在 `ports.ts` 新增 `LoggerPort`                                                                     |
+| `apps/desktop`         | 修复与加固 | CommonJS preload 打包、`security.ts` 守卫、`logger.ts`、`ipc-wrapper.ts`、`ErrorBoundary`、上报节流 |
+| `apps/server`          | 可观测性   | `http.ts` / `logger.ts` 错误处理与 `x-trace-id` 严格字符集校验                                      |
+| `docs · infra`         | 无变更     | -                                                                                                   |
+
+### 关键决策与踩坑
+
+- **Electron 沙箱对 ESM Preload 的限制**：`sandbox: true` 环境下 Electron preload 无法直接加载 `.mjs` ESM 模块；改为构建单一 `.cjs` 产物并在 `security.ts` 单元测试锁定该不变量。
+- **异常上报防死循环**：前端全局错误监听器上报本身也是异步 IPC 调用，必须自带 `.catch` 吞掉上报链路异常并做单分钟频控，否则在通道断开时会导致无限递归上报。
+
+### 遗留债 / 下一步
+
+- 此时错误信封仍命名/耦合在 `ipc.ts` 中，且 IPC 尚未强制 Zod 入参校验（已于 Stage 2 收口）。
+
+### 关联提交
+
+- `9cfc8fd` (`2026-12-07`) `fix(desktop): emit CommonJS preload bundle for sandboxed Electron window`
+- `cec79fb` (`2026-12-07`) `feat: add unified error envelope, redacting logger, and crash boundaries`
+- `ea7494d` (`2026-12-07`) `fix: harden stack truncation, client error throttling, main startup handlers, and trace-id validation`
+
+---
+
+## Stage 0: Day 0 纯工程基建与外部 Agent 协作规范 (2026-12-07)
+
+### 目标与背景
+
+- 在明确产品功能细节前，先建立可运行的本地优先 + 可选云同步全栈 TypeScript Monorepo 骨架，用强工具链护栏防止后续快速迭代（包括多 AI 协作）把架构写乱。
+- 建立面向外部平台/Agent 的标准化任务交接模板，降低协作沟通成本与额度损耗。
+
+### 关键变更
+
+- **全栈 TypeScript Monorepo 与四层边界护栏**：
+  - 搭建 `pnpm` workspace + `Turborepo` 工程：`packages/shared`、`packages/core`、`apps/desktop`（Electron + Vite + React + TS）、`apps/server`（Day 0 最小 HTTP 占位）。
+  - 配置严格 `tsconfig.base.json`、ESLint Flat Config（`eslint-plugin-boundaries` 跨层隔离 + 单文件 350 非空行上限 + 禁止零散直读 `process.env`）、Prettier、Vitest。
+  - 配置 Git hooks（Husky `pre-commit` / `pre-push` + `lint-staged` + `scripts/pre-commit-guard.mjs`）、GitHub Actions CI（`.github/workflows/ci.yml`）与核心约束文档 `AGENTS.md`。
+- **渲染层边界收紧与二进制准备**：
+  - 收紧 `apps/desktop` 渲染层导入限制（禁止直接导入 `@clipopo/core`、`electron`、`node:*`、`main`），引入 Zod 校验并准备 Electron 二进制构建配置。
+- **外部 Agent 协作规范**：
+  - 新增 `docs/tasks/TEMPLATE.md` 与 `docs/tasks/README.md`（采用英文 starter prompt），固化 Goal / Non-goals / Allowed files / Acceptance Criteria / Stop Conditions 交接规范。
+
+### 受影响模块矩阵
+
+| 模块                   | 变更状态 | 主要改动                                                                                  |
+| :--------------------- | :------- | :---------------------------------------------------------------------------------------- |
+| `packages/shared`      | 初始骨架 | 搭建 `blob.ts`、`errors.ts`、`ipc.ts`、`sync.ts` 基础契约与测试                           |
+| `packages/clip-engine` | 尚未创建 | -                                                                                         |
+| `packages/core`        | 初始骨架 | 搭建纯 TS 领域入口与 `ports.ts`（`BlobPort` 等端口骨架）                                  |
+| `apps/desktop`         | 初始骨架 | Electron + Vite + React + TS 三进程目录与基础安全配置                                     |
+| `apps/server`          | 初始占位 | 最小 `node:http` 健康检查占位服务与 `env.ts`                                              |
+| `docs · infra`         | 全面落地 | `eslint.config.mjs`、`turbo.json`、Husky、CI、`AGENTS.md`、`docs/spec.md`、`docs/tasks/*` |
+
+### 关键决策与踩坑
+
+- **工具链版本兼容锁**：`lint-staged@17.x` 要求 Node `>= 22.22.1`（当前环境 `v22.17.1`），锁定 `lint-staged@^16.4.0`；`typescript@7.x` 与 `typescript-eslint@8.x` 不兼容，锁定 `typescript@^5.9.3`。
+- **`eslint-plugin-boundaries` v7 适配**：将已弃用的 `mode: 'full'` 替换为 `partialMatch: false`，确保包级/目录级路径边界规则生效。
+
+### 遗留债 / 下一步
+
+- 解决 Electron 沙箱模式下 preload 加载报错，并补充统一错误处理与日志脱敏体系（已于 Stage 1 完成）。
+
+### 关联提交
+
+- `0b60402` (`2026-12-07`) `chore: bootstrap day 0 pure engineering guardrails`
+- `c343b58` (`2026-12-07`) `chore: tighten renderer boundary, add zod validation, and prepare electron binary`
+- `a205375` (`2026-12-07`) `docs: add task handoff template for external agent execution`
+- `3078045` (`2026-12-07`) `docs: use English starter prompt in task handoff guide`
