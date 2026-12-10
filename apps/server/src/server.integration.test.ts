@@ -42,7 +42,7 @@ afterEach(async () => {
 });
 
 async function createTestApp(
-  overrides?: Partial<Pick<ServerAppDeps, 'authRateLimit'>>,
+  overrides?: Partial<Pick<ServerAppDeps, 'authRateLimit' | 'cors'>>,
 ): Promise<{ app: ServerApp; cleanup: () => void }> {
   const blobDir = await mkdtemp(join(tmpdir(), 'clipopo-server-test-'));
   tempDirs.push(blobDir);
@@ -633,6 +633,38 @@ describe('@clipopo/server v1 integration', () => {
       if (!thirdEnv.ok) {
         expect(thirdEnv.error.code).toBe('RATE_LIMITED');
       }
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('handles CORS preflight and allowlist headers cleanly', async () => {
+    const { app, cleanup } = await createTestApp({
+      cors: { allowedOrigins: ['https://web.clipopo.app'], nodeEnv: 'production' },
+    });
+    try {
+      const allowedPreflight = await app.request('/v1/auth/login', {
+        method: 'OPTIONS',
+        headers: {
+          origin: 'https://web.clipopo.app',
+          'access-control-request-method': 'POST',
+          'access-control-request-headers': 'content-type,authorization,x-trace-id',
+        },
+      });
+      expect(allowedPreflight.status).toBe(204);
+      expect(allowedPreflight.headers.get('access-control-allow-origin')).toBe(
+        'https://web.clipopo.app',
+      );
+      expect(allowedPreflight.headers.get('access-control-expose-headers')).toContain('X-Trace-Id');
+
+      const blockedPreflight = await app.request('/v1/auth/login', {
+        method: 'OPTIONS',
+        headers: {
+          origin: 'https://untrusted.example',
+          'access-control-request-method': 'POST',
+        },
+      });
+      expect(blockedPreflight.headers.get('access-control-allow-origin')).toBeNull();
     } finally {
       cleanup();
     }

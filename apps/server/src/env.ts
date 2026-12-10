@@ -14,6 +14,7 @@ const ServerEnvSchema = z.object({
   S3_REGION: z.string().min(1).default('auto'),
   S3_ACCESS_KEY_ID: z.string().min(1).optional(),
   S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+  CORS_ALLOWED_ORIGINS: z.string().optional(),
 });
 
 export type BlobStorageDriver = 'local' | 's3';
@@ -32,6 +33,7 @@ export interface ServerEnv {
   readonly s3Region: string;
   readonly s3AccessKeyId: string | undefined;
   readonly s3SecretAccessKey: string | undefined;
+  readonly corsAllowedOrigins: readonly string[];
 }
 
 function emptyToUndefined(value: string | undefined): string | undefined {
@@ -55,7 +57,14 @@ export function loadServerEnv(
     S3_REGION: emptyToUndefined(rawEnv['S3_REGION']),
     S3_ACCESS_KEY_ID: emptyToUndefined(rawEnv['S3_ACCESS_KEY_ID']),
     S3_SECRET_ACCESS_KEY: emptyToUndefined(rawEnv['S3_SECRET_ACCESS_KEY']),
+    CORS_ALLOWED_ORIGINS: emptyToUndefined(rawEnv['CORS_ALLOWED_ORIGINS']),
   });
+
+  const corsAllowedOrigins = parsed.CORS_ALLOWED_ORIGINS
+    ? parsed.CORS_ALLOWED_ORIGINS.split(',')
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0)
+    : [];
 
   return {
     host: parsed.CLIPOPO_SERVER_HOST,
@@ -71,5 +80,6 @@ export function loadServerEnv(
     s3Region: parsed.S3_REGION,
     s3AccessKeyId: parsed.S3_ACCESS_KEY_ID,
     s3SecretAccessKey: parsed.S3_SECRET_ACCESS_KEY,
+    corsAllowedOrigins,
   };
 }

@@ -41,6 +41,10 @@ async function main(): Promise<void> {
     repos,
     blobStorage,
     ruleRegistry,
+    cors: {
+      allowedOrigins: env.corsAllowedOrigins,
+      nodeEnv: env.nodeEnv,
+    },
   });
 
   const server = serve(

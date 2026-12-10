@@ -43,6 +43,7 @@ describe('@clipopo/server', () => {
       s3Region: 'auto',
       s3AccessKeyId: undefined,
       s3SecretAccessKey: undefined,
+      corsAllowedOrigins: [],
     });
 
     expect(
@@ -60,6 +61,7 @@ describe('@clipopo/server', () => {
         S3_REGION: '',
         S3_ACCESS_KEY_ID: '',
         S3_SECRET_ACCESS_KEY: '',
+        CORS_ALLOWED_ORIGINS: '',
       }),
     ).toEqual({
       host: '127.0.0.1',
@@ -75,6 +77,7 @@ describe('@clipopo/server', () => {
       s3Region: 'auto',
       s3AccessKeyId: undefined,
       s3SecretAccessKey: undefined,
+      corsAllowedOrigins: [],
     });
 
     expect(
@@ -92,6 +95,7 @@ describe('@clipopo/server', () => {
         S3_REGION: 'us-east-1',
         S3_ACCESS_KEY_ID: 'key-id',
         S3_SECRET_ACCESS_KEY: 'secret-key',
+        CORS_ALLOWED_ORIGINS: 'https://app.clipopo.com, https://web.clipopo.com',
       }),
     ).toEqual({
       host: '0.0.0.0',
@@ -107,6 +111,7 @@ describe('@clipopo/server', () => {
       s3Region: 'us-east-1',
       s3AccessKeyId: 'key-id',
       s3SecretAccessKey: 'secret-key',
+      corsAllowedOrigins: ['https://app.clipopo.com', 'https://web.clipopo.com'],
     });
   });
 

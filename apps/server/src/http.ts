@@ -11,6 +11,7 @@ import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { createAuthMiddleware } from './auth/middleware.js';
 import type { RuleRegistry } from './clip/rule-registry.js';
+import { createCorsMiddleware, type ServerCorsConfig } from './cors.js';
 import { getServerHealth } from './health.js';
 import type { ServerRepositories } from './repositories/types.js';
 import { createAuthRoutes, type AuthRateLimitConfig } from './routes/auth.js';
@@ -38,6 +39,7 @@ export interface ServerAppDeps {
   readonly blobStorage: CloudBlobStoragePort;
   readonly ruleRegistry: RuleRegistry;
   readonly authRateLimit?: AuthRateLimitConfig;
+  readonly cors?: ServerCorsConfig;
 }
 
 export type ServerApp = Hono<{ Variables: ServerAppVariables }>;
@@ -92,6 +94,8 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
       });
     }
   });
+
+  app.use('*', createCorsMiddleware(deps?.cors));
 
   app.get('/health', (c) => {
     const traceId = c.get('traceId');

@@ -1,0 +1,211 @@
+import { createAppError, err, ok, type CloudDocument } from '@clipopo/shared';
+import { describe, expect, it, vi } from 'vitest';
+import type { LoggerPort } from './ports.js';
+import { CoreSyncEngine } from './sync-engine.js';
+import type {
+  SyncBlobStorePort,
+  SyncCloudClientPort,
+  SyncLocalDocument,
+  SyncLocalStorePort,
+  SyncSession,
+} from './sync-ports.js';
+
+function createNoopLogger(): LoggerPort {
+  const noop = (): void => {};
+  return {
+    debug: noop,
+    info: noop,
+    warn: noop,
+    error: noop,
+    fatal: noop,
+    child: () => createNoopLogger(),
+  };
+}
+
+function createSampleSession(): SyncSession {
+  return {
+    serverUrl: 'http://127.0.0.1:8787',
+    accessToken: 'jwt-1',
+    user: { id: 'u1', email: 'u1@example.com', createdAt: '2026-12-10T00:00:00.000Z' },
+    device: {
+      id: 'd1',
+      userId: 'u1',
+      name: 'Win',
+      platform: 'desktop_win',
+      lastSeenAt: '2026-12-10T00:00:00.000Z',
+      createdAt: '2026-12-10T00:00:00.000Z',
+    },
+  };
+}
+
+function createPendingDoc(id = 'doc-1'): SyncLocalDocument {
+  return {
+    id,
+    ownerUserId: 'u1',
+    kind: 'note',
+    title: 'Note',
+    contentMd: 'hello',
+    tags: [],
+    sourceUrl: null,
+    author: null,
+    publishedAt: null,
+    clipRule: null,
+    wordCount: 5,
+    assetHashes: [],
+    syncPolicy: 'cloud_sync',
+    syncStatus: 'pending_upload',
+    baseVersion: 0,
+    localRev: 1,
+    conflictOf: null,
+    createdAt: '2026-12-10T00:00:00.000Z',
+    updatedAt: '2026-12-10T00:00:00.000Z',
+    deletedAt: null,
+  };
+}
+
+describe('CoreSyncEngine', () => {
+  it('pushes pending documents, pulls updates, and updates status snapshot', async () => {
+    let session: SyncSession | null = createSampleSession();
+    let pending = [createPendingDoc()];
+    let cursor = 0;
+
+    const localStore: SyncLocalStorePort = {
+      getAuthSession: () => session,
+      setAuthSession: (next) => {
+        session = next;
+      },
+      getCachedRules: () => ({ version: 'v1', rules: [] }),
+      setCachedRules: vi.fn(),
+      getPendingUploadDocs: () => pending,
+      getPendingRevokeDocs: () => [],
+      getDocument: (id) => pending.find((d) => d.id === id) ?? null,
+      markDocSynced: vi.fn((id) => {
+        pending = pending.filter((d) => d.id !== id);
+        return true;
+      }),
+      markDocRevoked: vi.fn(() => true),
+      recordConflictCopy: vi.fn(),
+      applyRemoteDocument: vi.fn((remote: CloudDocument) => ({
+        doc: {
+          ...createPendingDoc(remote.id),
+          syncStatus: 'synced' as const,
+          baseVersion: remote.version,
+        },
+      })),
+      getSyncCursor: () => cursor,
+      setSyncCursor: (next) => {
+        cursor = next;
+      },
+    };
+
+    const blobStore: SyncBlobStorePort = {
+      has: vi.fn(() => Promise.resolve(ok(true))),
+      getBlobSize: vi.fn(() => Promise.resolve(null)),
+      readBytes: vi.fn(() => Promise.resolve(null)),
+      ingestBytes: vi.fn(),
+    };
+
+    const cloudClient: SyncCloudClientPort = {
+      getClipRules: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, rules: [] }))),
+      checkBlobs: vi.fn(() => Promise.resolve(ok({ existing: [], missing: [] }))),
+      uploadBlob: vi.fn(() => Promise.resolve(ok(undefined))),
+      downloadBlob: vi.fn(),
+      pushSync: vi.fn(() =>
+        Promise.resolve(
+          ok({
+            synced: [
+              { id: 'doc-1', version: 1, syncSeq: 1, updatedAt: '2026-12-10T00:00:01.000Z' },
+            ],
+            conflicts: [],
+            revoked: [],
+          }),
+        ),
+      ),
+      pullSync: vi.fn(() =>
+        Promise.resolve(
+          ok({
+            docs: [],
+            nextCursor: 1,
+            hasMore: false,
+          }),
+        ),
+      ),
+    };
+
+    const engine = new CoreSyncEngine({
+      localStore,
+      blobStore,
+      cloudClient,
+      logger: createNoopLogger(),
+      clock: { nowIso: () => '2026-12-10T00:00:02.000Z', nowMs: () => 1000 },
+    });
+
+    const summary = await engine.syncNow('manual');
+    expect(summary).toEqual({
+      status: 'ok',
+      synced: 1,
+      pulled: 0,
+      conflicts: 0,
+      revoked: 0,
+    });
+    expect(engine.getStatus()).toEqual({
+      state: 'idle',
+      lastSyncedAt: '2026-12-10T00:00:02.000Z',
+      lastError: null,
+      pendingCount: 0,
+    });
+  });
+
+  it('clears expired auth session on UNAUTHORIZED', async () => {
+    let session: SyncSession | null = createSampleSession();
+    const setAuthSession = vi.fn((next: SyncSession | null) => {
+      session = next;
+    });
+
+    const localStore: SyncLocalStorePort = {
+      getAuthSession: () => session,
+      setAuthSession,
+      getCachedRules: () => null,
+      setCachedRules: vi.fn(),
+      getPendingUploadDocs: () => [],
+      getPendingRevokeDocs: () => [],
+      getDocument: () => null,
+      markDocSynced: () => true,
+      markDocRevoked: () => true,
+      recordConflictCopy: vi.fn(),
+      applyRemoteDocument: vi.fn(),
+      getSyncCursor: () => 0,
+      setSyncCursor: vi.fn(),
+    };
+
+    const blobStore: SyncBlobStorePort = {
+      has: vi.fn(() => Promise.resolve(ok(true))),
+      getBlobSize: vi.fn(() => Promise.resolve(null)),
+      readBytes: vi.fn(() => Promise.resolve(null)),
+      ingestBytes: vi.fn(),
+    };
+
+    const cloudClient: SyncCloudClientPort = {
+      getClipRules: vi.fn(() =>
+        Promise.resolve(err(createAppError('UNAUTHORIZED', 'Token expired', { retryable: false }))),
+      ),
+      checkBlobs: vi.fn(),
+      uploadBlob: vi.fn(),
+      downloadBlob: vi.fn(),
+      pushSync: vi.fn(),
+      pullSync: vi.fn(),
+    };
+
+    const engine = new CoreSyncEngine({
+      localStore,
+      blobStore,
+      cloudClient,
+      logger: createNoopLogger(),
+    });
+
+    const res = await engine.syncNow('poll');
+    expect(res.status).toBe('unauthenticated');
+    expect(setAuthSession).toHaveBeenCalledWith(null);
+    expect(session).toBeNull();
+  });
+});
