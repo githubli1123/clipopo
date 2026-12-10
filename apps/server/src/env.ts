@@ -1,10 +1,18 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { loadEnvFile } from 'node:process';
 import { z } from 'zod';
+
+export const DEFAULT_TEST_DATABASE_URL =
+  'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo_test';
+
+const TEST_DB_NAME_PATTERN = /^[a-zA-Z0-9_]+$/;
 
 const ServerEnvSchema = z.object({
   CLIPOPO_SERVER_HOST: z.string().min(1).default('127.0.0.1'),
   CLIPOPO_SERVER_PORT: z.coerce.number().int().min(1).max(65535).default(8787),
   NODE_ENV: z.string().min(1).default('development'),
-  DATABASE_URL: z.string().min(1).optional(),
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   JWT_SECRET: z.string().min(16).optional(),
   BLOB_STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   BLOB_LOCAL_DIR: z.string().min(1).default('./data/blobs'),
@@ -23,7 +31,7 @@ export interface ServerEnv {
   readonly host: string;
   readonly port: number;
   readonly nodeEnv: string;
-  readonly databaseUrl: string | undefined;
+  readonly databaseUrl: string;
   readonly jwtSecret: string | undefined;
   readonly blobStorageDriver: BlobStorageDriver;
   readonly blobLocalDir: string;
@@ -36,8 +44,53 @@ export interface ServerEnv {
   readonly corsAllowedOrigins: readonly string[];
 }
 
+export interface SafeTestDatabaseInfo {
+  readonly url: string;
+  readonly dbName: string;
+  readonly adminUrl: string;
+  readonly host: string;
+}
+
 function emptyToUndefined(value: string | undefined): string | undefined {
   return value === '' ? undefined : value;
+}
+
+export function loadDotEnvFiles(baseDir: string = import.meta.dirname): void {
+  const candidates = [resolve(baseDir, '..', '.env'), resolve(baseDir, '..', '..', '..', '.env')];
+  for (const filePath of candidates) {
+    if (existsSync(filePath)) {
+      loadEnvFile(filePath);
+    }
+  }
+}
+
+export function assertSafeTestDatabaseUrl(databaseUrl: string): SafeTestDatabaseInfo {
+  const parsed = new URL(databaseUrl);
+  const dbName = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
+
+  if (!TEST_DB_NAME_PATTERN.test(dbName) || !/test/i.test(dbName)) {
+    throw new Error(
+      `Refusing to use non-test database "${dbName}" for server integration tests; database name must match /^[a-zA-Z0-9_]+$/ and contain "test".`,
+    );
+  }
+
+  const adminUrlObj = new URL(parsed.toString());
+  adminUrlObj.pathname = '/postgres';
+
+  return {
+    url: databaseUrl,
+    dbName,
+    adminUrl: adminUrlObj.toString(),
+    host: parsed.host,
+  };
+}
+
+export function loadTestDatabaseUrl(
+  rawEnv: Readonly<Record<string, string | undefined>> = process.env,
+): string {
+  const url = emptyToUndefined(rawEnv['TEST_DATABASE_URL']) ?? DEFAULT_TEST_DATABASE_URL;
+  assertSafeTestDatabaseUrl(url);
+  return url;
 }
 
 export function loadServerEnv(

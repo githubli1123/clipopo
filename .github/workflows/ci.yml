@@ -12,13 +12,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        include: []
-    runs-on: ${{ matrix.os }}
+  verify-linux:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: clipopo
+          POSTGRES_PASSWORD: clipopo_dev
+          POSTGRES_DB: clipopo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U clipopo -d clipopo"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      TEST_DATABASE_URL: postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo_test
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -28,6 +39,22 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - run: pnpm build
+
+  verify-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm --filter '!@clipopo/server' test
       - run: pnpm build
 
   verify-macos:
@@ -41,5 +68,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm --filter '!@clipopo/server' test
       - run: pnpm build

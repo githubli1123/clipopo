@@ -1,7 +1,15 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { createAppError } from '@clipopo/shared';
 import { describe, expect, it } from 'vitest';
-import { loadServerEnv } from './env.js';
+import {
+  assertSafeTestDatabaseUrl,
+  DEFAULT_TEST_DATABASE_URL,
+  loadDotEnvFiles,
+  loadServerEnv,
+  loadTestDatabaseUrl,
+} from './env.js';
 import { getServerHealth } from './health.js';
 import { createServerApp } from './http.js';
 
@@ -28,12 +36,19 @@ describe('@clipopo/server', () => {
     expect(health.platform).toBe('server');
   });
 
-  it('parses server env defaults and overrides with Zod', () => {
-    expect(loadServerEnv({})).toEqual({
+  it('requires DATABASE_URL and parses server env defaults and overrides with Zod', () => {
+    expect(() => loadServerEnv({})).toThrow();
+    expect(() => loadServerEnv({ DATABASE_URL: '' })).toThrow();
+
+    expect(
+      loadServerEnv({
+        DATABASE_URL: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
+      }),
+    ).toEqual({
       host: '127.0.0.1',
       port: 8787,
       nodeEnv: 'development',
-      databaseUrl: undefined,
+      databaseUrl: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
       jwtSecret: undefined,
       blobStorageDriver: 'local',
       blobLocalDir: './data/blobs',
@@ -51,7 +66,7 @@ describe('@clipopo/server', () => {
         CLIPOPO_SERVER_HOST: '',
         CLIPOPO_SERVER_PORT: '',
         NODE_ENV: '',
-        DATABASE_URL: '',
+        DATABASE_URL: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
         JWT_SECRET: '',
         BLOB_STORAGE_DRIVER: '',
         BLOB_LOCAL_DIR: '',
@@ -67,7 +82,7 @@ describe('@clipopo/server', () => {
       host: '127.0.0.1',
       port: 8787,
       nodeEnv: 'development',
-      databaseUrl: undefined,
+      databaseUrl: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
       jwtSecret: undefined,
       blobStorageDriver: 'local',
       blobLocalDir: './data/blobs',
@@ -113,6 +128,33 @@ describe('@clipopo/server', () => {
       s3SecretAccessKey: 'secret-key',
       corsAllowedOrigins: ['https://app.clipopo.com', 'https://web.clipopo.com'],
     });
+  });
+
+  it('validates isolated test database URLs and tolerates missing .env directories', () => {
+    expect(loadTestDatabaseUrl({})).toBe(DEFAULT_TEST_DATABASE_URL);
+    expect(
+      loadTestDatabaseUrl({
+        TEST_DATABASE_URL: 'postgres://u:p@127.0.0.1:5432/my_test_db',
+      }),
+    ).toBe('postgres://u:p@127.0.0.1:5432/my_test_db');
+
+    expect(assertSafeTestDatabaseUrl('postgres://u:p@127.0.0.1:5432/clipopo_test')).toEqual({
+      url: 'postgres://u:p@127.0.0.1:5432/clipopo_test',
+      dbName: 'clipopo_test',
+      adminUrl: 'postgres://u:p@127.0.0.1:5432/postgres',
+      host: '127.0.0.1:5432',
+    });
+
+    expect(() =>
+      loadTestDatabaseUrl({
+        TEST_DATABASE_URL: 'postgres://u:p@127.0.0.1:5432/clipopo',
+      }),
+    ).toThrow(/non-test database/);
+    expect(() =>
+      assertSafeTestDatabaseUrl('postgres://u:p@127.0.0.1:5432/clipopo-test-bad'),
+    ).toThrow(/non-test database/);
+
+    expect(() => loadDotEnvFiles(join(tmpdir(), 'clipopo-missing-env-dir'))).not.toThrow();
   });
 
   it('returns unified envelope with echoed x-trace-id on /health and 404', async () => {

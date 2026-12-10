@@ -1,32 +1,25 @@
 import { randomBytes } from 'node:crypto';
 import { serve } from '@hono/node-server';
 import { createRuleRegistry } from './clip/rule-registry.js';
-import { createPgDb, type PgDbConnection } from './db/client.js';
-import { loadServerEnv } from './env.js';
+import { createPgDb } from './db/client.js';
+import { loadDotEnvFiles, loadServerEnv } from './env.js';
 import { createServerApp } from './http.js';
 import { createServerLogger } from './logger.js';
-import { createMemoryRepositories } from './repositories/memory-repositories.js';
 import { createPgRepositories } from './repositories/pg-repositories.js';
 import { createCloudBlobStorage } from './storage/factory.js';
 
 async function main(): Promise<void> {
+  loadDotEnvFiles();
   const env = loadServerEnv();
   const logger = createServerLogger('server');
 
-  if (env.nodeEnv === 'production' && (!env.databaseUrl || !env.jwtSecret)) {
-    throw new Error('Production startup requires DATABASE_URL and JWT_SECRET');
+  if (env.nodeEnv === 'production' && !env.jwtSecret) {
+    throw new Error('Production startup requires JWT_SECRET');
   }
 
-  let pgConn: PgDbConnection | null = null;
-  const repos = (() => {
-    if (env.databaseUrl) {
-      pgConn = createPgDb(env.databaseUrl);
-      logger.info('connected postgresql repository');
-      return createPgRepositories(pgConn.db);
-    }
-    logger.warn('DATABASE_URL not set; using ephemeral in-memory repositories for dev smoke mode');
-    return createMemoryRepositories();
-  })();
+  const pgConn = createPgDb(env.databaseUrl);
+  logger.info('connected postgresql repository');
+  const repos = createPgRepositories(pgConn.db);
 
   const jwtSecret = env.jwtSecret ?? randomBytes(32).toString('hex');
   if (!env.jwtSecret) {
@@ -81,11 +74,9 @@ async function main(): Promise<void> {
 
     server.close((closeError) => {
       void (async () => {
-        if (pgConn) {
-          await pgConn.close().catch((pgErr: unknown) => {
-            logger.error('error closing postgres pool', { error: pgErr });
-          });
-        }
+        await pgConn.close().catch((pgErr: unknown) => {
+          logger.error('error closing postgres pool', { error: pgErr });
+        });
         clearTimeout(forceTimer);
         if (closeError) {
           logger.error('error closing server', { error: closeError });

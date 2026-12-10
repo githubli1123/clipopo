@@ -1,3 +1,12 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+for (const candidate of [resolve('.env'), resolve('../../.env')]) {
+  if (existsSync(candidate)) {
+    process.loadEnvFile(candidate);
+  }
+}
+
 export default {
   schema: './src/db/schema.ts',
   out: './drizzle',

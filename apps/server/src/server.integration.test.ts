@@ -12,11 +12,14 @@ import type {
   SyncPullResponse,
   SyncPushResponse,
 } from '@clipopo/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createRuleRegistry } from './clip/rule-registry.js';
+import { createPgDb, type PgDbConnection } from './db/client.js';
+import { loadDotEnvFiles, loadTestDatabaseUrl } from './env.js';
 import { createServerApp, type ServerApp, type ServerAppDeps } from './http.js';
-import { createMemoryRepositories } from './repositories/memory-repositories.js';
+import { createPgRepositories } from './repositories/pg-repositories.js';
 import { LocalCloudBlobStorage } from './storage/local-blob-storage.js';
+import { resetTestDatabase } from './test/test-db.js';
 
 function createNoopLogger(): LoggerPort {
   const noop = (): void => {};
@@ -31,6 +34,16 @@ function createNoopLogger(): LoggerPort {
 }
 
 const tempDirs: string[] = [];
+let pgConn: PgDbConnection;
+
+beforeAll(() => {
+  loadDotEnvFiles();
+  pgConn = createPgDb(loadTestDatabaseUrl());
+});
+
+beforeEach(async () => {
+  await resetTestDatabase(pgConn.db);
+});
 
 afterEach(async () => {
   while (tempDirs.length > 0) {
@@ -39,6 +52,10 @@ afterEach(async () => {
       await rm(dir, { recursive: true, force: true });
     }
   }
+});
+
+afterAll(async () => {
+  await pgConn.close();
 });
 
 async function createTestApp(
@@ -50,7 +67,7 @@ async function createTestApp(
   const ruleRegistry = await createRuleRegistry(logger);
   const app = createServerApp(logger, {
     jwtSecret: 'test-jwt-secret-key-at-least-32-chars',
-    repos: createMemoryRepositories(),
+    repos: createPgRepositories(pgConn.db),
     blobStorage: new LocalCloudBlobStorage(blobDir),
     ruleRegistry,
     ...overrides,
@@ -288,6 +305,22 @@ describe('@clipopo/server v1 integration', () => {
       );
       expect(check2.ok && check2.value).toEqual({ existing: [hash], missing: [] });
 
+      const loginA2 = await jsonEnvelope<AuthSessionResponse>(
+        await app.request('/v1/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'usera@example.com',
+            password: 'password123',
+            deviceName: 'DevA2',
+            platform: 'desktop_win',
+          }),
+        }),
+      );
+      if (!loginA2.ok) {
+        throw new Error('second device login failed');
+      }
+
       const getARes = await app.request(`/v1/blobs/${hash}`, {
         headers: { authorization: `Bearer ${tokenA}` },
       });
@@ -295,6 +328,12 @@ describe('@clipopo/server v1 integration', () => {
       expect(getARes.headers.get('content-type')).toBe('image/png');
       const fetchedBytes = new Uint8Array(await getARes.arrayBuffer());
       expect(Array.from(fetchedBytes)).toEqual(Array.from(bytes));
+
+      const getA2Res = await app.request(`/v1/blobs/${hash}`, {
+        headers: { authorization: `Bearer ${loginA2.value.accessToken}` },
+      });
+      expect(getA2Res.status).toBe(200);
+      expect(Array.from(new Uint8Array(await getA2Res.arrayBuffer()))).toEqual(Array.from(bytes));
 
       const getBRes = await app.request(`/v1/blobs/${hash}`, {
         headers: { authorization: `Bearer ${tokenB}` },
@@ -369,14 +408,16 @@ describe('@clipopo/server v1 integration', () => {
       );
       expect(push1.ok && push1.value.synced).toHaveLength(1);
       expect(push1.ok && push1.value.synced[0]?.version).toBe(1);
+      const seq1 = push1.ok ? (push1.value.synced[0]?.syncSeq ?? 0) : 0;
+      expect(seq1).toBeGreaterThan(0);
 
       const pullB1 = await jsonEnvelope<SyncPullResponse>(
-        await app.request('/v1/sync/pull?cursor=0', {
+        await app.request(`/v1/sync/pull?cursor=${seq1 - 1}`, {
           headers: { authorization: `Bearer ${tokenB}` },
         }),
       );
       expect(pullB1.ok && pullB1.value.docs).toHaveLength(1);
-      expect(pullB1.ok && pullB1.value.nextCursor).toBe(1);
+      expect(pullB1.ok && pullB1.value.nextCursor).toBe(seq1);
 
       const pushA2 = await jsonEnvelope<SyncPushResponse>(
         await app.request('/v1/sync/push', {
@@ -403,6 +444,8 @@ describe('@clipopo/server v1 integration', () => {
         }),
       );
       expect(pushA2.ok && pushA2.value.synced[0]?.version).toBe(2);
+      const seq2 = pushA2.ok ? (pushA2.value.synced[0]?.syncSeq ?? 0) : 0;
+      expect(seq2).toBeGreaterThan(seq1);
 
       const stalePushB = await jsonEnvelope<SyncPushResponse>(
         await app.request('/v1/sync/push', {
@@ -445,9 +488,11 @@ describe('@clipopo/server v1 integration', () => {
         }),
       );
       expect(revokeA.ok && revokeA.value.revoked).toHaveLength(1);
+      const seq3 = revokeA.ok ? (revokeA.value.revoked[0]?.syncSeq ?? 0) : 0;
+      expect(seq3).toBeGreaterThan(seq2);
 
       const pullB2 = await jsonEnvelope<SyncPullResponse>(
-        await app.request('/v1/sync/pull?cursor=1', {
+        await app.request(`/v1/sync/pull?cursor=${seq2}`, {
           headers: { authorization: `Bearer ${tokenB}` },
         }),
       );

@@ -35,6 +35,10 @@
   - `CoreSyncEngine` 默认跳过大于 25MB（`DEFAULT_MAX_CLOUD_BLOB_BYTES`）的本地大视频 Blob 上传，保留笔记正文与小图跨端同步。
   - 新增跨全账号引用检查的本地安全 Blob GC（`apps/desktop/src/main/storage/blob-gc.ts`、`blob-gc.test.ts`），支持启动低频延迟清理（24h 宽限期）与设置页手动「立即清理」。
   - `apps/desktop/src/main/db/migrations.ts` 升级至 `v3` 并建立 `documents_fts`（`trigram`）外部内容表与同步触发器，`local-store-search.ts` 提供 `DesktopDocSummaryDto` 轻量列表与混合检索（3+ 字符走 FTS5，1–2 字符回退 `LIKE`），渲染层改为按需 `getDoc`。
+- **服务端强制 PostgreSQL 持久化与独立测试库迁移（`refactor:`）**：
+  - 删除 `apps/server/src/repositories/memory-repositories.ts` 内存回退实现，服务端在全部环境强制要求 `DATABASE_URL` 并通过 `apps/server/src/env.ts`（`loadDotEnvFiles`）与 `drizzle.config.js` 自动加载 `.env`。
+  - 新增 `apps/server/src/test/global-setup.ts`、`test-db.ts` 与 `vitest.config.mjs`，在独立测试库 `clipopo_test`（`TEST_DATABASE_URL`）自动同步 Drizzle schema 并在每条用例前 `TRUNCATE` 隔离状态，将 `server.integration.test.ts` 全量迁至真实 PostgreSQL（合并原 `pg.integration.test.ts` 用例）。
+  - 更新 `.env.example`、`turbo.json`（透传 `TEST_DATABASE_URL`）及 `.github/workflows/ci.yml`（为 Linux CI 接入 `postgres:16-alpine` 服务容器）。
 
 ### 受影响模块矩阵
 
