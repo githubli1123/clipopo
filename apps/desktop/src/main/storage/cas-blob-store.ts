@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, type ReadStream, type WriteStream } from 'node:fs';
 import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
-import { dirname, extname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { BlobPort, BlobReadRange } from '@clipopo/core';
 import {
   BlobHashHexSchema,
@@ -15,29 +15,7 @@ import {
   type Result,
 } from '@clipopo/shared';
 import type { LocalStore } from '../db/local-store.js';
-
-function guessMimeFromPath(filePath: string): string {
-  const ext = extname(filePath).toLowerCase();
-  switch (ext) {
-    case '.png':
-      return 'image/png';
-    case '.jpg':
-    case '.jpeg':
-      return 'image/jpeg';
-    case '.webp':
-      return 'image/webp';
-    case '.gif':
-      return 'image/gif';
-    case '.svg':
-      return 'image/svg+xml';
-    case '.mp4':
-      return 'video/mp4';
-    case '.mp3':
-      return 'audio/mpeg';
-    default:
-      return 'application/octet-stream';
-  }
-}
+import { guessMimeFromPath } from './mime.js';
 
 async function writeChunk(stream: NodeJS.WritableStream, chunk: Uint8Array): Promise<void> {
   if (stream.write(chunk)) {

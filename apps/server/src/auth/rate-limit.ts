@@ -1,4 +1,4 @@
-import { createAppError } from '@clipopo/shared';
+import { throwAppError } from '@clipopo/shared';
 import type { MiddlewareHandler } from 'hono';
 import type { ServerAppVariables } from '../http.js';
 
@@ -50,12 +50,9 @@ export function createRateLimitMiddleware(
     }
 
     if (existing.count >= options.maxRequests) {
-      throw Object.assign(
-        new Error('Too many authentication attempts, please try again later'),
-        createAppError('RATE_LIMITED', 'Too many authentication attempts, please try again later', {
-          retryable: true,
-        }),
-      );
+      throwAppError('RATE_LIMITED', 'Too many authentication attempts, please try again later', {
+        retryable: true,
+      });
     }
 
     existing.count += 1;

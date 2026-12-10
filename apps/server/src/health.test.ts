@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
-import { createAppError } from '@clipopo/shared';
+import { throwAppError } from '@clipopo/shared';
 import { describe, expect, it } from 'vitest';
 import {
   assertSafeTestDatabaseUrl,
@@ -195,10 +195,7 @@ describe('@clipopo/server', () => {
   it('formats unexpected errors and AppError instances through onError', async () => {
     const app = createServerApp(createNoopLogger());
     app.get('/boom-domain', () => {
-      throw Object.assign(
-        new Error('Bad payload'),
-        createAppError('INVALID_INPUT', 'Bad payload', { retryable: false }),
-      );
+      throwAppError('INVALID_INPUT', 'Bad payload', { retryable: false });
     });
     app.get('/boom-unknown', () => {
       throw new Error('sensitive internal detail');

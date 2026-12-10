@@ -1,5 +1,5 @@
 import type { LoggerPort } from '@clipopo/core';
-import { createAppError, type ResultEnvelope } from '@clipopo/shared';
+import { throwAppError, type ResultEnvelope } from '@clipopo/shared';
 import type { IpcMainInvokeEvent } from 'electron';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientErrorReportSchema, EmptyIpcInputSchema, IPC_CHANNELS } from '../shared/ipc.js';
@@ -131,13 +131,10 @@ describe('registerSafeIpcHandler', () => {
       logger,
       inputSchema: EmptyIpcInputSchema,
       handler: () => {
-        throw Object.assign(
-          new Error('missing resource'),
-          createAppError('NOT_FOUND', 'missing resource', {
-            retryable: false,
-            cause: new Error('internal sql secret'),
-          }),
-        );
+        throwAppError('NOT_FOUND', 'missing resource', {
+          retryable: false,
+          cause: new Error('internal sql secret'),
+        });
       },
     });
 

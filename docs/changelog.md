@@ -39,16 +39,19 @@
   - 删除 `apps/server/src/repositories/memory-repositories.ts` 内存回退实现，服务端在全部环境强制要求 `DATABASE_URL` 并通过 `apps/server/src/env.ts`（`loadDotEnvFiles`）与 `drizzle.config.js` 自动加载 `.env`。
   - 新增 `apps/server/src/test/global-setup.ts`、`test-db.ts` 与 `vitest.config.mjs`，在独立测试库 `clipopo_test`（`TEST_DATABASE_URL`）自动同步 Drizzle schema 并在每条用例前 `TRUNCATE` 隔离状态，将 `server.integration.test.ts` 全量迁至真实 PostgreSQL（合并原 `pg.integration.test.ts` 用例）。
   - 更新 `.env.example`、`turbo.json`（透传 `TEST_DATABASE_URL`）及 `.github/workflows/ci.yml`（为 Linux CI 接入 `postgres:16-alpine` 服务容器）。
+- **异常抛出统一与桌面 MIME 映射收敛（`refactor:`）**：
+  - `packages/shared/src/errors.ts` 新增 `AppException`、`toAppException` 与 `throwAppError`（及 `index.test.ts` 单测），全面替换 `packages/core`、`apps/server` 与 `apps/desktop` 中的 26 处 `throw Object.assign(new Error(...), ...)` 及 `SyncAppError`。
+  - 抽取 `apps/desktop/src/main/storage/mime.ts`（及 `mime.test.ts`）统一管理图片/音视频/PDF 扩展名与 MIME 双向映射，合并 `cas-blob-store.ts` 与 `md-mirror.ts` 重复映射逻辑，并修复 `md-mirror.ts` 中 `escapeYaml` 的反斜杠转义（补齐 `.mp4` 镜像单测）。
 
 ### 受影响模块矩阵
 
 | 模块                   | 变更状态 | 主要改动                                                                                              |
 | :--------------------- | :------- | :---------------------------------------------------------------------------------------------------- |
-| `packages/shared`      | 无变更   | -                                                                                                     |
+| `packages/shared`      | 契约扩展 | 新增 `AppException`、`toAppException`、`throwAppError`                                                |
 | `packages/clip-engine` | 无变更   | -                                                                                                     |
-| `packages/core`        | 领域上提 | `CoreSyncEngine`、`sync-ports.ts` 与 `>25MB` 大文件跳过策略                                           |
-| `apps/desktop`         | 重点升级 | CAS 句柄/并发修复、剪藏 SSRF 防护、Hash 校验、`safeStorage`、Range 流式、`blob-gc`、DocSummary + FTS5 |
-| `apps/server`          | 加固扩展 | JWT `alg` 校验、认证限流中间件、可配置 `cors.ts` 与 `CORS_ALLOWED_ORIGINS`                            |
+| `packages/core`        | 领域重构 | `CoreSyncEngine`、`sync-ports.ts`、`>25MB` 跳过策略，以及切换至 `AppException`                        |
+| `apps/desktop`         | 重点升级 | CAS/SSRF/Hash/`safeStorage`/Range/GC/FTS5，抽离 `storage/mime.ts` 与替换 IPC 处 `AppException`        |
+| `apps/server`          | 加固重构 | 认证限流、CORS、强制 PG、真实 PG 集成测试，以及路由/中间件统一使用 `throwAppError` / `toAppException` |
 | `docs · infra`         | 文档更新 | 记录 `Unreleased` 变更清单                                                                            |
 
 ---

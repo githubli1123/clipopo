@@ -7,6 +7,7 @@ import { extractBlobHashesFromMarkdown } from '../db/blob-refs.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
+import { extFromMime } from '../storage/mime.js';
 
 function safeSlug(raw: string, max = 60): string {
   return (
@@ -18,18 +19,11 @@ function safeSlug(raw: string, max = 60): string {
   );
 }
 
-function extFromMime(mimeType: string): string {
-  const lower = mimeType.toLowerCase();
-  if (lower.includes('jpeg') || lower.includes('jpg')) return 'jpg';
-  if (lower.includes('png')) return 'png';
-  if (lower.includes('webp')) return 'webp';
-  if (lower.includes('gif')) return 'gif';
-  if (lower.includes('svg')) return 'svg';
-  return 'bin';
-}
-
 function escapeYaml(raw: string): string {
-  return raw.replace(/"/g, "'").replace(/\n/g, ' ');
+  return raw
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/[\r\n]+/g, ' ');
 }
 
 function buildMirrorFrontmatter(doc: LocalDocument): string {

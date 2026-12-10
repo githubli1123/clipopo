@@ -25,6 +25,34 @@ export interface AppError extends PublicAppError {
   readonly cause?: unknown;
 }
 
+export class AppException extends Error implements AppError {
+  readonly code: AppErrorCode;
+  readonly retryable: boolean;
+  override readonly cause?: unknown;
+
+  constructor(error: AppError) {
+    super(error.message, error.cause !== undefined ? { cause: error.cause } : undefined);
+    this.name = 'AppException';
+    this.code = error.code;
+    this.retryable = error.retryable;
+    if (error.cause !== undefined) {
+      this.cause = error.cause;
+    }
+  }
+}
+
+export function toAppException(error: AppError): AppException {
+  return error instanceof AppException ? error : new AppException(error);
+}
+
+export function throwAppError(
+  code: AppErrorCode,
+  message: string,
+  options?: CreateAppErrorOptions,
+): never {
+  throw new AppException(createAppError(code, message, options));
+}
+
 export type Result<T, E = AppError> =
   { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
 

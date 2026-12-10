@@ -3,7 +3,8 @@ import type { CloudBlobStoragePort } from '@clipopo/core';
 import {
   BlobCheckRequestSchema,
   BlobHashHexSchema,
-  createAppError,
+  throwAppError,
+  toAppException,
   type BlobCheckResponse,
 } from '@clipopo/shared';
 import { Hono, type MiddlewareHandler } from 'hono';
@@ -16,10 +17,7 @@ const MAX_BLOB_BYTES = 25 * 1024 * 1024;
 function normalizeHashOrThrow(rawHash: string): string {
   const parsed = BlobHashHexSchema.safeParse(rawHash);
   if (!parsed.success) {
-    throw Object.assign(
-      new Error('Invalid sha256 blob hash'),
-      createAppError('INVALID_INPUT', 'Invalid sha256 blob hash', { retryable: false }),
-    );
+    throwAppError('INVALID_INPUT', 'Invalid sha256 blob hash', { retryable: false });
   }
   return parsed.data.toLowerCase();
 }
@@ -52,31 +50,22 @@ export function createBlobRoutes(deps: {
     if (contentLengthHeader) {
       const declared = Number.parseInt(contentLengthHeader, 10);
       if (Number.isFinite(declared) && declared > MAX_BLOB_BYTES) {
-        throw Object.assign(
-          new Error('Blob exceeds 25MB size limit'),
-          createAppError('INVALID_INPUT', 'Blob exceeds 25MB size limit', { retryable: false }),
-        );
+        throwAppError('INVALID_INPUT', 'Blob exceeds 25MB size limit', { retryable: false });
       }
     }
 
     const bytes = new Uint8Array(await c.req.arrayBuffer());
     if (bytes.byteLength === 0 || bytes.byteLength > MAX_BLOB_BYTES) {
-      throw Object.assign(
-        new Error('Blob size must be between 1 byte and 25MB'),
-        createAppError('INVALID_INPUT', 'Blob size must be between 1 byte and 25MB', {
-          retryable: false,
-        }),
-      );
+      throwAppError('INVALID_INPUT', 'Blob size must be between 1 byte and 25MB', {
+        retryable: false,
+      });
     }
 
     const actualHash = createHash('sha256').update(bytes).digest('hex');
     if (actualHash !== hash) {
-      throw Object.assign(
-        new Error('Blob sha256 mismatch'),
-        createAppError('INVALID_INPUT', 'Blob content does not match sha256 hash', {
-          retryable: false,
-        }),
-      );
+      throwAppError('INVALID_INPUT', 'Blob content does not match sha256 hash', {
+        retryable: false,
+      });
     }
 
     const existing = await deps.blobRepo.getBlob(authUser.userId, hash);
@@ -94,7 +83,7 @@ export function createBlobRoutes(deps: {
     const storageKey = `${authUser.userId}/${hash.slice(0, 2)}/${hash}`;
     const putResult = await deps.blobStorage.put(storageKey, bytes, mimeType);
     if (!putResult.ok) {
-      throw Object.assign(new Error(putResult.error.message), putResult.error);
+      throw toAppException(putResult.error);
     }
 
     const saved = await deps.blobRepo.upsertBlob({
@@ -118,15 +107,12 @@ export function createBlobRoutes(deps: {
     const hash = normalizeHashOrThrow(c.req.param('hash'));
     const meta = await deps.blobRepo.getBlob(authUser.userId, hash);
     if (!meta) {
-      throw Object.assign(
-        new Error('Blob not found'),
-        createAppError('NOT_FOUND', 'Blob not found', { retryable: false }),
-      );
+      throwAppError('NOT_FOUND', 'Blob not found', { retryable: false });
     }
 
     const fetched = await deps.blobStorage.get(meta.storageKey);
     if (!fetched.ok) {
-      throw Object.assign(new Error(fetched.error.message), fetched.error);
+      throw toAppException(fetched.error);
     }
 
     const traceId = c.get('traceId');

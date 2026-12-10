@@ -83,6 +83,28 @@ describe('MdMirrorService (Scheme A+)', () => {
       }
       await mirror.syncDocument(deleted);
       expect(existsSync(join(mirrorDir, 'Renamed-Title-12345678'))).toBe(false);
+
+      const videoIngest = await cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'video/mp4',
+        stream: toByteStream(new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])),
+      });
+      if (!videoIngest.ok) {
+        throw new Error('video ingest failed');
+      }
+      const vHash = videoIngest.value.hash;
+      const vDoc = store.createDocument({
+        id: 'abcdef12-0000-0000-0000-000000000000',
+        kind: 'video_note',
+        title: 'Quote "Video" \\ Note',
+        contentMd: `[video](blob://${vHash})`,
+        assetHashes: [vHash],
+      });
+      await mirror.syncDocument(vDoc);
+      const videoFolder = join(mirrorDir, 'Quote-Video-Note-abcdef12');
+      const videoMd = readFileSync(join(videoFolder, 'index.md'), 'utf8');
+      expect(videoMd).toContain('title: "Quote \\"Video\\" \\\\ Note"');
+      expect(existsSync(join(videoFolder, 'assets', `${vHash.slice(0, 12)}.mp4`))).toBe(true);
     } finally {
       store.close();
     }

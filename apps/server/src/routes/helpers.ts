@@ -1,4 +1,4 @@
-import { createAppError, type ResultEnvelope } from '@clipopo/shared';
+import { throwAppError, type ResultEnvelope } from '@clipopo/shared';
 import type { Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { z } from 'zod';
@@ -25,13 +25,10 @@ export async function parseJsonBody<T>(c: ServerContext, schema: z.ZodType<T>): 
   try {
     raw = await c.req.json();
   } catch (error: unknown) {
-    throw Object.assign(
-      new Error('Invalid JSON request body'),
-      createAppError('INVALID_INPUT', 'Invalid JSON request body', {
-        retryable: false,
-        cause: error,
-      }),
-    );
+    throwAppError('INVALID_INPUT', 'Invalid JSON request body', {
+      retryable: false,
+      cause: error,
+    });
   }
 
   const parsed = schema.safeParse(raw);
@@ -40,10 +37,7 @@ export async function parseJsonBody<T>(c: ServerContext, schema: z.ZodType<T>): 
     const detail = firstIssue
       ? `${firstIssue.path.join('.') || 'body'}: ${firstIssue.message}`
       : 'Validation failed';
-    throw Object.assign(
-      new Error(detail),
-      createAppError('INVALID_INPUT', detail, { retryable: false }),
-    );
+    throwAppError('INVALID_INPUT', detail, { retryable: false });
   }
   return parsed.data;
 }
@@ -51,10 +45,7 @@ export async function parseJsonBody<T>(c: ServerContext, schema: z.ZodType<T>): 
 export function requireAuthUser(c: ServerContext): AuthUserContext {
   const user = c.get('authUser');
   if (!user) {
-    throw Object.assign(
-      new Error('Authentication required'),
-      createAppError('UNAUTHORIZED', 'Authentication required', { retryable: false }),
-    );
+    throwAppError('UNAUTHORIZED', 'Authentication required', { retryable: false });
   }
   return user;
 }

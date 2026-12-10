@@ -1,5 +1,5 @@
 import type { LoggerPort } from '@clipopo/core';
-import type { DevicePlatform } from '@clipopo/shared';
+import { toAppException, type DevicePlatform } from '@clipopo/shared';
 import { dialog } from 'electron';
 import {
   AuthLoginInputSchema,
@@ -91,7 +91,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
         platform: currentDevicePlatform(),
       });
       if (!res.ok) {
-        throw Object.assign(new Error(res.error.message), res.error);
+        throw toAppException(res.error);
       }
       localStore.setDeviceIdForEmail(res.value.user.email, res.value.device.id);
       localStore.setAuthSession({
@@ -121,7 +121,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
         platform: currentDevicePlatform(),
       });
       if (!res.ok) {
-        throw Object.assign(new Error(res.error.message), res.error);
+        throw toAppException(res.error);
       }
       localStore.setDeviceIdForEmail(res.value.user.email, res.value.device.id);
       localStore.setAuthSession({

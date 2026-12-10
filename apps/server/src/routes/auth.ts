@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
-  createAppError,
   LoginRequestSchema,
   RegisterRequestSchema,
+  throwAppError,
   type AuthSessionResponse,
 } from '@clipopo/shared';
 import { Hono, type MiddlewareHandler } from 'hono';
@@ -50,10 +50,7 @@ export function createAuthRoutes(deps: {
 
     const existing = await deps.authRepo.findUserByEmail(email);
     if (existing) {
-      throw Object.assign(
-        new Error('Email already registered'),
-        createAppError('CONFLICT', 'Email already registered', { retryable: false }),
-      );
+      throwAppError('CONFLICT', 'Email already registered', { retryable: false });
     }
 
     const userId = randomUUID();
@@ -82,18 +79,12 @@ export function createAuthRoutes(deps: {
 
     const user = await deps.authRepo.findUserByEmail(email);
     if (!user) {
-      throw Object.assign(
-        new Error('Invalid email or password'),
-        createAppError('UNAUTHORIZED', 'Invalid email or password', { retryable: false }),
-      );
+      throwAppError('UNAUTHORIZED', 'Invalid email or password', { retryable: false });
     }
 
     const valid = await verifyPassword(input.password, user.passwordHash);
     if (!valid) {
-      throw Object.assign(
-        new Error('Invalid email or password'),
-        createAppError('UNAUTHORIZED', 'Invalid email or password', { retryable: false }),
-      );
+      throwAppError('UNAUTHORIZED', 'Invalid email or password', { retryable: false });
     }
 
     const deviceId = input.deviceId?.trim() || randomUUID();
@@ -124,10 +115,7 @@ export function createAuthRoutes(deps: {
     const authUser = requireAuthUser(c);
     const user = await deps.authRepo.findUserById(authUser.userId);
     if (!user) {
-      throw Object.assign(
-        new Error('User not found'),
-        createAppError('UNAUTHORIZED', 'User not found', { retryable: false }),
-      );
+      throwAppError('UNAUTHORIZED', 'User not found', { retryable: false });
     }
     return okEnvelope(c, {
       user: {

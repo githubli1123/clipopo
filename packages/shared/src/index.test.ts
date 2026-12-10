@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  AppException,
   createAppError,
   createResultEnvelopeSchema,
   err,
   httpStatusForErrorCode,
+  isAppError,
   ok,
   parseSystemHealth,
   parseSystemHealthEnvelope,
   resolveEffectiveSyncPolicy,
+  throwAppError,
+  toAppException,
   toPublicAppError,
 } from './index.js';
 
@@ -44,6 +48,37 @@ describe('@clipopo/shared', () => {
     });
     expect(httpStatusForErrorCode('CONFLICT')).toBe(409);
     expect(httpStatusForErrorCode('RATE_LIMITED')).toBe(429);
+
+    const appErr = createAppError('NOT_FOUND', 'missing doc', {
+      retryable: false,
+      cause: new Error('secret sql path'),
+    });
+    const ex = new AppException(appErr);
+    expect(ex).toBeInstanceOf(Error);
+    expect(ex).toBeInstanceOf(AppException);
+    expect(isAppError(ex)).toBe(true);
+    expect(toPublicAppError(ex)).toEqual({
+      code: 'NOT_FOUND',
+      message: 'missing doc',
+      retryable: false,
+    });
+    expect(toAppException(ex)).toBe(ex);
+    expect(toAppException(appErr)).toBeInstanceOf(AppException);
+
+    expect(() => throwAppError('FORBIDDEN', 'denied', { retryable: false })).toThrowError(
+      AppException,
+    );
+    try {
+      throwAppError('FORBIDDEN', 'denied', { retryable: false });
+    } catch (caught: unknown) {
+      expect(caught).toBeInstanceOf(AppException);
+      expect(isAppError(caught)).toBe(true);
+      expect(toPublicAppError(caught)).toEqual({
+        code: 'FORBIDDEN',
+        message: 'denied',
+        retryable: false,
+      });
+    }
   });
 
   it('validates SystemHealth payloads and ResultEnvelope at runtime with Zod', () => {

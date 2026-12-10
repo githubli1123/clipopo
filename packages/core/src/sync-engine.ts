@@ -1,9 +1,9 @@
-import type {
-  AppError,
-  BlobHash,
-  CloudDocument,
-  SyncPushDoc,
-  SyncRevokeItem,
+import {
+  AppException,
+  type BlobHash,
+  type CloudDocument,
+  type SyncPushDoc,
+  type SyncRevokeItem,
 } from '@clipopo/shared';
 import type { ClockPort, LoggerPort } from './ports.js';
 import {
@@ -24,13 +24,6 @@ const defaultClock: ClockPort = {
   nowIso: () => new Date().toISOString(),
   nowMs: () => Date.now(),
 };
-
-class SyncAppError extends Error {
-  constructor(readonly appError: AppError) {
-    super(appError.message);
-    this.name = 'SyncAppError';
-  }
-}
 
 export interface CoreSyncEngineDeps {
   readonly localStore: SyncLocalStorePort;
@@ -130,7 +123,7 @@ export class CoreSyncEngine {
         pulled: pullCounts.pulled,
       };
     } catch (error: unknown) {
-      if (error instanceof SyncAppError && error.appError.code === 'UNAUTHORIZED') {
+      if (error instanceof AppException && error.code === 'UNAUTHORIZED') {
         const current = this.localStore.getAuthSession();
         if (current?.accessToken === session.accessToken) {
           this.localStore.setAuthSession(null);
@@ -171,7 +164,7 @@ export class CoreSyncEngine {
     const res = await this.cloudClient.getClipRules(session);
     if (!res.ok) {
       if (res.error.code === 'UNAUTHORIZED') {
-        throw new SyncAppError(res.error);
+        throw new AppException(res.error);
       }
       return;
     }
@@ -215,7 +208,7 @@ export class CoreSyncEngine {
 
     const checkRes = await this.cloudClient.checkBlobs(session, eligibleHashes);
     if (!checkRes.ok) {
-      throw new SyncAppError(checkRes.error);
+      throw new AppException(checkRes.error);
     }
 
     for (const missingHash of checkRes.value.missing) {
@@ -230,7 +223,7 @@ export class CoreSyncEngine {
         localBlob.mimeType,
       );
       if (!upRes.ok) {
-        throw new SyncAppError(upRes.error);
+        throw new AppException(upRes.error);
       }
     }
   }
@@ -250,7 +243,7 @@ export class CoreSyncEngine {
       const dlRes = await this.cloudClient.downloadBlob(session, hash);
       if (!dlRes.ok) {
         if (dlRes.error.code === 'UNAUTHORIZED') {
-          throw new SyncAppError(dlRes.error);
+          throw new AppException(dlRes.error);
         }
         this.logger.warn('failed to download remote blob', { hash, message: dlRes.error.message });
         continue;
@@ -302,7 +295,7 @@ export class CoreSyncEngine {
       revokes,
     });
     if (!pushRes.ok) {
-      throw new SyncAppError(pushRes.error);
+      throw new AppException(pushRes.error);
     }
     if (this.localStore.getAuthSession()?.user.id !== session.user.id) {
       return { synced: 0, conflicts: 0, revoked: 0 };
@@ -353,7 +346,7 @@ export class CoreSyncEngine {
     while (hasMore) {
       const pullRes = await this.cloudClient.pullSync(session, cursor, 100);
       if (!pullRes.ok) {
-        throw new SyncAppError(pullRes.error);
+        throw new AppException(pullRes.error);
       }
       if (this.localStore.getAuthSession()?.user.id !== session.user.id) {
         break;

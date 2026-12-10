@@ -1,6 +1,6 @@
 import {
-  createAppError,
   SyncPushRequestSchema,
+  throwAppError,
   type SyncConflict,
   type SyncPushAck,
   type SyncPushResponse,
@@ -18,20 +18,14 @@ function parseCursorAndLimit(
   const cursor = rawCursor === undefined ? 0 : Number(rawCursor);
   const limit = rawLimit === undefined ? 100 : Number(rawLimit);
   if (!Number.isInteger(cursor) || cursor < 0) {
-    throw Object.assign(
-      new Error('Invalid sync cursor'),
-      createAppError('INVALID_INPUT', 'cursor must be a non-negative integer', {
-        retryable: false,
-      }),
-    );
+    throwAppError('INVALID_INPUT', 'cursor must be a non-negative integer', {
+      retryable: false,
+    });
   }
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
-    throw Object.assign(
-      new Error('Invalid sync limit'),
-      createAppError('INVALID_INPUT', 'limit must be an integer between 1 and 500', {
-        retryable: false,
-      }),
-    );
+    throwAppError('INVALID_INPUT', 'limit must be an integer between 1 and 500', {
+      retryable: false,
+    });
   }
   return { cursor, limit };
 }

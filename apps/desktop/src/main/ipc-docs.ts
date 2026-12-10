@@ -1,5 +1,5 @@
 import type { LoggerPort } from '@clipopo/core';
-import { createAppError } from '@clipopo/shared';
+import { throwAppError, toAppException } from '@clipopo/shared';
 import {
   ClipStartInputSchema,
   DocsCreateNoteInputSchema,
@@ -111,10 +111,7 @@ export function registerDocAndClipHandlers(deps: {
         tags: input.tags,
       });
       if (!updated) {
-        throw Object.assign(
-          new Error('Document not found'),
-          createAppError('NOT_FOUND', 'Document not found', { retryable: false }),
-        );
+        throwAppError('NOT_FOUND', 'Document not found', { retryable: false });
       }
       await mdMirror.syncDocument(updated);
       if (updated.syncStatus === 'pending_upload') {
@@ -131,10 +128,7 @@ export function registerDocAndClipHandlers(deps: {
     handler: async ({ input }) => {
       const updated = localStore.setDocumentSyncPolicy(input.id, input.syncPolicy);
       if (!updated) {
-        throw Object.assign(
-          new Error('Document not found'),
-          createAppError('NOT_FOUND', 'Document not found', { retryable: false }),
-        );
+        throwAppError('NOT_FOUND', 'Document not found', { retryable: false });
       }
       await mdMirror.syncDocument(updated);
       if (
@@ -154,10 +148,7 @@ export function registerDocAndClipHandlers(deps: {
     handler: async ({ input }): Promise<Ack> => {
       const deleted = localStore.softDeleteDocument(input.id);
       if (!deleted) {
-        throw Object.assign(
-          new Error('Document not found'),
-          createAppError('NOT_FOUND', 'Document not found', { retryable: false }),
-        );
+        throwAppError('NOT_FOUND', 'Document not found', { retryable: false });
       }
       await mdMirror.syncDocument(deleted);
       if (deleted.syncStatus === 'pending_upload') {
@@ -177,7 +168,7 @@ export function registerDocAndClipHandlers(deps: {
         syncPolicy: input.syncPolicy,
       });
       if (!res.ok) {
-        throw Object.assign(new Error(res.error.message), res.error);
+        throw toAppException(res.error);
       }
       return toDocDto(res.value);
     },
