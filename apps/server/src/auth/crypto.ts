@@ -87,6 +87,11 @@ export function verifyAccessToken(
   }
 
   try {
+    const header = JSON.parse(base64UrlDecode(headerB64)) as { alg?: unknown; typ?: unknown };
+    if (header.alg !== 'HS256' || (header.typ !== undefined && header.typ !== 'JWT')) {
+      return null;
+    }
+
     const parsed = JSON.parse(base64UrlDecode(payloadB64)) as Partial<AccessTokenPayload>;
     if (
       typeof parsed.sub !== 'string' ||

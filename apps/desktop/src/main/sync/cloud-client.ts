@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import {
   AuthSessionResponseSchema,
   BlobCheckResponseSchema,
@@ -25,25 +26,51 @@ import {
 import type { z } from 'zod';
 import type { DesktopAuthSession } from '../db/types.js';
 
-const BlobUploadAckSchema = BlobCheckResponseSchema.or(AuthSessionResponseSchema).optional();
-void BlobUploadAckSchema;
-
-export type FetchLike = typeof fetch;
-
 function normalizeBaseUrl(serverUrl: string): string {
   return serverUrl.replace(/\/+$/, '');
 }
 
+function withTraceHeaders(
+  headers: Record<string, string> = {},
+  traceId?: string,
+): Record<string, string> {
+  const hasTrace = Object.keys(headers).some((k) => k.toLowerCase() === 'x-trace-id');
+  return hasTrace ? headers : { 'x-trace-id': traceId ?? randomUUID(), ...headers };
+}
+
+function mapBlobHttpError(status: number, action: 'upload' | 'download'): AppError {
+  if (status === 401) {
+    return createAppError('UNAUTHORIZED', 'Authentication expired or invalid', {
+      retryable: false,
+    });
+  }
+  if (status === 403) {
+    return createAppError('FORBIDDEN', `Blob ${action} forbidden`, { retryable: false });
+  }
+  if (status === 404) {
+    return createAppError('NOT_FOUND', 'Remote blob not found', { retryable: false });
+  }
+  if (status === 429) {
+    return createAppError('RATE_LIMITED', `Blob ${action} rate limited`, { retryable: true });
+  }
+  return createAppError('STORAGE_IO_ERROR', `Blob ${action} returned ${status}`, {
+    retryable: status >= 500,
+  });
+}
+
+export type FetchLike = typeof fetch;
+
 async function requestEnvelope<T>(
   fetchImpl: FetchLike,
   url: string,
-  init: RequestInit,
+  init: Omit<RequestInit, 'headers'> & { readonly headers?: Record<string, string> },
   valueSchema: z.ZodType<T>,
 ): Promise<Result<T, AppError>> {
   let response: Response;
   try {
     response = await fetchImpl(url, {
       ...init,
+      headers: withTraceHeaders(init.headers),
       signal: init.signal ?? AbortSignal.timeout(20_000),
     });
   } catch (error: unknown) {
@@ -175,10 +202,10 @@ export class CloudApiClient {
     try {
       response = await this.fetchImpl(`${normalizeBaseUrl(session.serverUrl)}/v1/blobs/${hash}`, {
         method: 'PUT',
-        headers: {
+        headers: withTraceHeaders({
           'content-type': mimeType,
           authorization: `Bearer ${session.accessToken}`,
-        },
+        }),
         body: Buffer.from(data),
         signal: AbortSignal.timeout(30_000),
       });
@@ -189,11 +216,7 @@ export class CloudApiClient {
     }
 
     if (!response.ok) {
-      return err(
-        createAppError('STORAGE_IO_ERROR', `Blob upload returned ${response.status}`, {
-          retryable: response.status >= 500,
-        }),
-      );
+      return err(mapBlobHttpError(response.status, 'upload'));
     }
     return ok(undefined);
   }
@@ -206,9 +229,9 @@ export class CloudApiClient {
     try {
       response = await this.fetchImpl(`${normalizeBaseUrl(session.serverUrl)}/v1/blobs/${hash}`, {
         method: 'GET',
-        headers: {
+        headers: withTraceHeaders({
           authorization: `Bearer ${session.accessToken}`,
-        },
+        }),
         signal: AbortSignal.timeout(30_000),
       });
     } catch (error: unknown) {
@@ -217,18 +240,19 @@ export class CloudApiClient {
       );
     }
 
-    if (response.status === 404) {
-      return err(createAppError('NOT_FOUND', 'Remote blob not found', { retryable: false }));
-    }
     if (!response.ok) {
-      return err(
-        createAppError('STORAGE_IO_ERROR', `Blob download returned ${response.status}`, {
-          retryable: response.status >= 500,
-        }),
-      );
+      return err(mapBlobHttpError(response.status, 'download'));
     }
 
     const bytes = new Uint8Array(await response.arrayBuffer());
+    const actualHash = createHash('sha256').update(bytes).digest('hex');
+    if (actualHash !== hash.toLowerCase()) {
+      return err(
+        createAppError('STORAGE_IO_ERROR', `Downloaded blob integrity mismatch for ${hash}`, {
+          retryable: true,
+        }),
+      );
+    }
     const mimeType =
       response.headers.get('content-type')?.split(';')[0]?.trim() || 'application/octet-stream';
     return ok({ data: bytes, mimeType });

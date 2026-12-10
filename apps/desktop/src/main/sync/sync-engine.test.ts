@@ -28,6 +28,8 @@ function createNoopLogger(): LoggerPort {
 interface MockServerHandle {
   readonly baseUrl: string;
   readonly setBeforePushHook: (hook: ((body: SyncPushRequest) => void) | null) => void;
+  readonly setRejectUnauthorized: (enabled: boolean) => void;
+  readonly getRequestCount: () => number;
   readonly getPushedDocIdsForUser: (token: string) => string[];
   readonly close: () => Promise<void>;
 }
@@ -37,6 +39,8 @@ async function startMockCloudServer(): Promise<MockServerHandle> {
   const blobs = new Map<string, { data: Uint8Array; mimeType: string }>();
   const pushedByToken = new Map<string, string[]>();
   let beforePushHook: ((body: SyncPushRequest) => void) | null = null;
+  let rejectUnauthorized = false;
+  let requestCount = 0;
   let seq = 1;
 
   const docKey = (userId: string, docId: string): string => `${userId}:${docId}`;
@@ -60,6 +64,18 @@ async function startMockCloudServer(): Promise<MockServerHandle> {
 
   const server = createServer((req, res) => {
     void (async () => {
+      requestCount += 1;
+      if (rejectUnauthorized) {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            ok: false,
+            traceId: 'test-trace',
+            error: { code: 'UNAUTHORIZED', message: 'Token expired', retryable: false },
+          }),
+        );
+        return;
+      }
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       if (req.method === 'GET' && url.pathname === '/v1/clip/rules') {
         sendJson(res, 200, { version: 'v1', count: 0, rules: [] });
@@ -191,6 +207,10 @@ async function startMockCloudServer(): Promise<MockServerHandle> {
     setBeforePushHook: (hook) => {
       beforePushHook = hook;
     },
+    setRejectUnauthorized: (enabled) => {
+      rejectUnauthorized = enabled;
+    },
+    getRequestCount: () => requestCount,
     getPushedDocIdsForUser: (token) => pushedByToken.get(token) ?? [],
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
@@ -407,6 +427,28 @@ describe('SyncEngine (Device A <-> Device B)', () => {
       expect(resB.status).toBe('ok');
       expect(resB.synced).toBe(0);
       expect(mock.getPushedDocIdsForUser('user-b')).toEqual([]);
+    } finally {
+      node.engine.stop();
+      node.store.close();
+      await mock.close();
+    }
+  });
+
+  it('clears expired auth session on 401 UNAUTHORIZED and stops retrying on subsequent syncs', async () => {
+    const mock = await startMockCloudServer();
+    const node = createDeviceNode(mock.baseUrl, 'dev-expired', 'user-exp');
+
+    try {
+      mock.setRejectUnauthorized(true);
+      const first = await node.engine.syncNow('poll');
+      expect(first.status).toBe('unauthenticated');
+      expect(first.error).toContain('重新登录');
+      expect(node.store.getAuthSession()).toBeNull();
+
+      const countAfterExpiry = mock.getRequestCount();
+      const second = await node.engine.syncNow('poll');
+      expect(second.status).toBe('unauthenticated');
+      expect(mock.getRequestCount()).toBe(countAfterExpiry);
     } finally {
       node.engine.stop();
       node.store.close();

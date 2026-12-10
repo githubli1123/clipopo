@@ -8,40 +8,36 @@
 
 ## Unreleased
 
-> 新任务收尾时按以下骨架追加改动；尚无未归档变更。
-
-```markdown
 ### 目标与背景
 
-- ...
+- 完成 P1 稳定性、安全边界与可观测性批量加固，并补齐核心回归单元测试。
 
 ### 关键变更
 
-- ...
+- **CAS 存储 Windows 句柄与并发竞态修复**：
+  - `apps/desktop/src/main/storage/cas-blob-store.ts` 在流式写入失败时显式销毁并等待读写流关闭后再删除 `.tmp-*`，同时处理并发相同 hash `rename` 碰撞，补齐 `cas-blob-store.test.ts` 中途断流清理与并发去重单测。
+- **剪藏窗口与外链 SSRF 防护**：
+  - 新增 `apps/desktop/src/main/clip/capturer-security.ts`（及 `capturer-security.test.ts`），校验仅允许公网 `http:`/`https:` URL，拦截 `localhost`/`.local`/`.internal`/回环/内网/Link-Local/IPv4-mapped IPv6 地址。
+  - `apps/desktop/src/main/clip/electron-capturer.ts` 禁用弹窗（`setWindowOpenHandler`）、拦截 `will-download` 与不安全 `will-navigate`、在 `loadURL` 失败时跳过无效等待，并在 `finally` 恢复 `system` 代理。
+- **云同步完整性、Trace 透传与 401 过期处理**：
+  - `apps/desktop/src/main/sync/cloud-client.ts`（及新增 `cloud-client.test.ts`）移除死代码，为全部请求注入 `x-trace-id`，下载 Blob 时校验 `sha256`，并将 HTTP 401 映射为 `UNAUTHORIZED`。
+  - `apps/desktop/src/main/sync/sync-engine.ts`（及 `sync-engine.test.ts`）遇到 `UNAUTHORIZED` 时安全清理过期本地会话并停止无效重试。
+- **渲染层 Hook 状态同步与 IPC 异常兜底**：
+  - 拆分 `apps/desktop/src/renderer/src/hooks/clipopoAppActions.ts`（及 `clipopoAppActions.test.ts`），修复 `setDefaultSyncPolicy` 后未刷新列表、`logout` 忽略返回状态，以及 `useClipopoApp.ts` 缺少 IPC `try/catch` 兜底的问题。
+- **本地 Token 加密与服务端认证加固**：
+  - 新增 `apps/desktop/src/main/db/secret-codec.ts`（及 `secret-codec.test.ts`），桌面主进程使用 Electron `safeStorage` 对 `kv_state.auth_session.accessToken` 加密落盘并兼容历史明文记录。
+  - `apps/server/src/auth/crypto.ts`（及 `crypto.test.ts`）显式校验 JWT header `alg === 'HS256'`；新增 `apps/server/src/auth/rate-limit.ts`（及 `rate-limit.test.ts`）对 `/v1/auth/login` 与 `/v1/auth/register` 增加速率限制并在 `server.integration.test.ts` 验证。
 
 ### 受影响模块矩阵
 
-| 模块                   | 变更状态 | 主要改动 |
-| :--------------------- | :------- | :------- |
-| `packages/shared`      | 无变更   | -        |
-| `packages/clip-engine` | 无变更   | -        |
-| `packages/core`        | 无变更   | -        |
-| `apps/desktop`         | 无变更   | -        |
-| `apps/server`          | 无变更   | -        |
-| `docs · infra`         | 无变更   | -        |
-
-### 关键决策与踩坑
-
-- ...
-
-### 遗留债 / 下一步
-
-- ...
-
-### 关联提交
-
-- `<hash>` (`YYYY-MM-DD`) `<commit message>`
-```
+| 模块                   | 变更状态 | 主要改动                                                                                   |
+| :--------------------- | :------- | :----------------------------------------------------------------------------------------- |
+| `packages/shared`      | 无变更   | -                                                                                          |
+| `packages/clip-engine` | 无变更   | -                                                                                          |
+| `packages/core`        | 无变更   | -                                                                                          |
+| `apps/desktop`         | 安全加固 | CAS 句柄与并发竞态、剪藏 SSRF/下载拦截、`downloadBlob` hash 校验、`safeStorage`、Hook 兜底 |
+| `apps/server`          | 认证加固 | JWT `alg` 强制校验、`/v1/auth/login` 与 `/v1/auth/register` 限流中间件与集成测试           |
+| `docs · infra`         | 文档更新 | 记录 `Unreleased` 变更清单                                                                 |
 
 ---
 

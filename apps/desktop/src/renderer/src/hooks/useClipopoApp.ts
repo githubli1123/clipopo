@@ -1,5 +1,12 @@
 import type { DocumentKind, EffectiveSyncPolicy, SyncPolicy } from '@clipopo/shared';
 import { useCallback, useEffect, useState } from 'react';
+import {
+  executeLogout,
+  executeSetDefaultSyncPolicy,
+  formatSyncSummaryToast,
+  runEnvelopeBoolAction,
+  runGuarded,
+} from './clipopoAppActions.js';
 import type {
   AuthLoginInput,
   AuthRegisterInput,
@@ -112,7 +119,7 @@ export function useClipopoApp(): ClipopoAppState {
       return undefined;
     }
     const timer = window.setInterval(() => {
-      void refreshAll();
+      void refreshAll().catch(() => undefined);
     }, 10_000);
     return () => window.clearInterval(timer);
   }, [authState?.authenticated, refreshAll]);
@@ -129,15 +136,15 @@ export function useClipopoApp(): ClipopoAppState {
     async (input: ClipStartInput): Promise<boolean> => {
       setClipping(true);
       try {
-        const res = await requireBridge().clipUrl(input);
-        if (!res.ok) {
-          showToast(res.error.message);
-          return false;
-        }
-        await refreshAll();
-        setActiveId(res.value.id);
-        showToast(`剪藏完成：「${res.value.title}」`);
-        return true;
+        return await runEnvelopeBoolAction(
+          () => requireBridge().clipUrl(input),
+          async (doc) => {
+            await refreshAll();
+            setActiveId(doc.id);
+            showToast(`剪藏完成：「${doc.title}」`);
+          },
+          showToast,
+        );
       } finally {
         setClipping(false);
       }
@@ -146,159 +153,180 @@ export function useClipopoApp(): ClipopoAppState {
   );
 
   const createNote = useCallback(
-    async (input: DocsCreateNoteInput): Promise<boolean> => {
-      const res = await requireBridge().createNote(input);
-      if (!res.ok) {
-        showToast(res.error.message);
-        return false;
-      }
-      await refreshAll();
-      setActiveId(res.value.id);
-      showToast(`已创建笔记「${res.value.title}」`);
-      return true;
-    },
+    (input: DocsCreateNoteInput): Promise<boolean> =>
+      runEnvelopeBoolAction(
+        () => requireBridge().createNote(input),
+        async (doc) => {
+          await refreshAll();
+          setActiveId(doc.id);
+          showToast(`已创建笔记「${doc.title}」`);
+        },
+        showToast,
+      ),
     [refreshAll, showToast],
   );
 
   const updateDoc = useCallback(
-    async (input: DocsUpdateInput): Promise<boolean> => {
-      const res = await requireBridge().updateDoc(input);
-      if (!res.ok) {
-        showToast(res.error.message);
-        return false;
-      }
-      await refreshAll();
-      showToast('已保存更改');
-      return true;
-    },
+    (input: DocsUpdateInput): Promise<boolean> =>
+      runEnvelopeBoolAction(
+        () => requireBridge().updateDoc(input),
+        async () => {
+          await refreshAll();
+          showToast('已保存更改');
+        },
+        showToast,
+      ),
     [refreshAll, showToast],
   );
 
   const setDocSyncPolicy = useCallback(
-    async (id: string, syncPolicy: SyncPolicy): Promise<boolean> => {
-      const res = await requireBridge().setDocSyncPolicy({ id, syncPolicy });
-      if (!res.ok) {
-        showToast(res.error.message);
-        return false;
-      }
-      await refreshAll();
-      showToast(syncPolicy === 'local_only' ? '已设为仅本地 (local_only)' : '已设为云同步');
-      return true;
-    },
+    (id: string, syncPolicy: SyncPolicy): Promise<boolean> =>
+      runEnvelopeBoolAction(
+        () => requireBridge().setDocSyncPolicy({ id, syncPolicy }),
+        async () => {
+          await refreshAll();
+          showToast(syncPolicy === 'local_only' ? '已设为仅本地 (local_only)' : '已设为云同步');
+        },
+        showToast,
+      ),
     [refreshAll, showToast],
   );
 
   const deleteDoc = useCallback(
-    async (id: string): Promise<boolean> => {
-      const res = await requireBridge().deleteDoc(id);
-      if (!res.ok) {
-        showToast(res.error.message);
-        return false;
-      }
-      await refreshAll();
-      showToast('已删除条目');
-      return true;
-    },
+    (id: string): Promise<boolean> =>
+      runEnvelopeBoolAction(
+        () => requireBridge().deleteDoc(id),
+        async () => {
+          await refreshAll();
+          showToast('已删除条目');
+        },
+        showToast,
+      ),
     [refreshAll, showToast],
   );
 
   const register = useCallback(
-    async (input: AuthRegisterInput): Promise<boolean> => {
-      const res = await requireBridge().register(input);
-      if (!res.ok) {
-        showToast(res.error.message);
-        return false;
-      }
-      setAuthState(res.value);
-      await refreshAll();
-      showToast(`已注册并登录：${res.value.user?.email ?? ''}`);
-      return true;
-    },
+    (input: AuthRegisterInput): Promise<boolean> =>
+      runEnvelopeBoolAction(
+        () => requireBridge().register(input),
+        async (state) => {
+          setAuthState(state);
+          await refreshAll();
+          showToast(`已注册并登录：${state.user?.email ?? ''}`);
+        },
+        showToast,
+      ),
     [refreshAll, showToast],
   );
 
   const login = useCallback(
-    async (input: AuthLoginInput): Promise<boolean> => {
-      const res = await requireBridge().login(input);
-      if (!res.ok) {
-        showToast(res.error.message);
-        return false;
-      }
-      setAuthState(res.value);
-      await refreshAll();
-      showToast(`已登录：${res.value.user?.email ?? ''}`);
-      return true;
-    },
+    (input: AuthLoginInput): Promise<boolean> =>
+      runEnvelopeBoolAction(
+        () => requireBridge().login(input),
+        async (state) => {
+          setAuthState(state);
+          await refreshAll();
+          showToast(`已登录：${state.user?.email ?? ''}`);
+        },
+        showToast,
+      ),
     [refreshAll, showToast],
   );
 
-  const logout = useCallback(async () => {
-    await requireBridge().logout();
-    await refreshAll();
-    showToast('已退出云端账号');
-  }, [refreshAll, showToast]);
+  const logout = useCallback(
+    () =>
+      runGuarded(
+        () => executeLogout({ bridge: requireBridge(), refreshAll, showToast }),
+        showToast,
+        undefined,
+      ),
+    [refreshAll, showToast],
+  );
 
   const syncNow = useCallback(async () => {
     setSyncing(true);
     try {
-      const res = await requireBridge().syncNow();
-      await refreshAll();
-      if (!res.ok) {
-        showToast(res.error.message);
-        return;
-      }
-      if (res.value.status === 'unauthenticated') {
-        showToast('请先登录云端账号再同步');
-      } else if (res.value.status === 'error') {
-        showToast(`同步失败：${res.value.error ?? '未知错误'}`);
-      } else {
-        showToast(
-          `同步完成：上传 ${res.value.synced}，拉取 ${res.value.pulled}，冲突 ${res.value.conflicts}`,
-        );
-      }
+      await runGuarded(
+        async () => {
+          const res = await requireBridge().syncNow();
+          await refreshAll();
+          showToast(res.ok ? formatSyncSummaryToast(res.value) : res.error.message);
+        },
+        showToast,
+        undefined,
+      );
     } finally {
       setSyncing(false);
     }
   }, [refreshAll, showToast]);
 
   const setDefaultSyncPolicy = useCallback(
-    async (policy: EffectiveSyncPolicy) => {
-      const res = await requireBridge().setDefaultSyncPolicy(policy);
-      if (res.ok) {
-        setSettings(res.value);
-        showToast(`默认同步策略已更新为 ${policy}`);
-      }
-    },
-    [showToast],
+    (policy: EffectiveSyncPolicy) =>
+      runGuarded(
+        () =>
+          executeSetDefaultSyncPolicy({
+            bridge: requireBridge(),
+            policy,
+            setSettings,
+            refreshAll,
+            showToast,
+          }),
+        showToast,
+        undefined,
+      ),
+    [refreshAll, showToast],
   );
 
   const setMirrorConfig = useCallback(
-    async (input: SettingsSetMirrorConfigInput) => {
-      const res = await requireBridge().setMirrorConfig(input);
-      if (res.ok) {
-        setSettings(res.value);
-        showToast('Obsidian 单向镜像配置已保存');
-      }
-    },
+    (input: SettingsSetMirrorConfigInput): Promise<void> =>
+      runGuarded(
+        async () => {
+          const res = await requireBridge().setMirrorConfig(input);
+          if (res.ok) {
+            setSettings(res.value);
+            showToast('Obsidian 单向镜像配置已保存');
+          } else {
+            showToast(res.error.message);
+          }
+        },
+        showToast,
+        undefined,
+      ),
     [showToast],
   );
 
-  const pickMirrorDir = useCallback(async (): Promise<string | null> => {
-    const res = await requireBridge().pickMirrorDir();
-    if (res.ok && !res.value.canceled && res.value.path) {
-      return res.value.path;
-    }
-    return null;
-  }, []);
+  const pickMirrorDir = useCallback(
+    (): Promise<string | null> =>
+      runGuarded(
+        async () => {
+          const res = await requireBridge().pickMirrorDir();
+          if (res.ok && !res.value.canceled && res.value.path) {
+            return res.value.path;
+          }
+          return null;
+        },
+        showToast,
+        null,
+      ),
+    [showToast],
+  );
 
-  const mirrorAll = useCallback(async () => {
-    const res = await requireBridge().mirrorAll();
-    if (res.ok) {
-      showToast(`已全量镜像 ${res.value.mirrored} 篇文档`);
-    } else {
-      showToast(res.error.message);
-    }
-  }, [showToast]);
+  const mirrorAll = useCallback(
+    (): Promise<void> =>
+      runGuarded(
+        async () => {
+          const res = await requireBridge().mirrorAll();
+          if (res.ok) {
+            showToast(`已全量镜像 ${res.value.mirrored} 篇文档`);
+          } else {
+            showToast(res.error.message);
+          }
+        },
+        showToast,
+        undefined,
+      ),
+    [showToast],
+  );
 
   const activeDoc = docs.find((d) => d.id === activeId) ?? null;
 

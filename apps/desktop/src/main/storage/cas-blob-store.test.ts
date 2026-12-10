@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BlobHash } from '@clipopo/shared';
@@ -91,6 +91,69 @@ describe('CasBlobStore', () => {
 
       const badHas = await cas.has('bad-hash' as BlobHash);
       expect(badHas.ok).toBe(false);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('closes file handles and cleans up tmp files when stream ingest fails mid-way', async () => {
+    const { store, cas, dir } = createTestCas();
+    try {
+      async function* failingStream(): AsyncIterable<Uint8Array> {
+        await Promise.resolve();
+        yield new Uint8Array([1, 2, 3]);
+        throw new Error('stream aborted');
+      }
+
+      const res = await cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'image/png',
+        stream: failingStream(),
+      });
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.error.code).toBe('STORAGE_IO_ERROR');
+      }
+
+      const entries = readdirSync(join(dir, 'blobs'));
+      expect(entries.filter((name) => name.startsWith('.tmp-'))).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('handles concurrent identical blob ingests without race failure or leftover tmp files', async () => {
+    const { store, cas, dir } = createTestCas();
+    try {
+      const payload = new Uint8Array([10, 20, 30, 40, 50, 60, 70, 80]);
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          cas.ingest({
+            kind: 'byte_stream',
+            mimeType: 'image/png',
+            stream: toByteStream(payload),
+          }),
+        ),
+      );
+
+      const hashes = new Set<string>();
+      for (const res of results) {
+        expect(res.ok).toBe(true);
+        if (res.ok) {
+          hashes.add(res.value.hash);
+        }
+      }
+      expect(hashes.size).toBe(1);
+
+      const [onlyHash] = [...hashes];
+      expect(onlyHash).toBeDefined();
+      if (onlyHash) {
+        const read = await cas.readBytes(onlyHash);
+        expect(read?.data).toEqual(payload);
+      }
+
+      const entries = readdirSync(join(dir, 'blobs'));
+      expect(entries.filter((name) => name.startsWith('.tmp-'))).toEqual([]);
     } finally {
       store.close();
     }

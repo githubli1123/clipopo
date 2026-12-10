@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import type { EffectiveSyncPolicy } from '@clipopo/shared';
+import { createPlainSecretCodec, type SecretCodec } from './secret-codec.js';
 import type { CachedRulesState, DesktopAuthSession, LocalBlobMeta, MirrorConfig } from './types.js';
 
 export function asString(val: SQLOutputValue | undefined, fallback = ''): string {
@@ -30,7 +31,10 @@ export function asStringArray(val: SQLOutputValue | undefined): string[] {
 }
 
 export class LocalStoreKvAndBlobs {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly secretCodec: SecretCodec = createPlainSecretCodec(),
+  ) {}
 
   getKv(key: string): string | null {
     const row = this.db.prepare('SELECT value FROM kv_state WHERE key = ?').get(key);
@@ -57,7 +61,15 @@ export class LocalStoreKvAndBlobs {
       return null;
     }
     try {
-      return JSON.parse(raw) as DesktopAuthSession;
+      const parsed = JSON.parse(raw) as DesktopAuthSession;
+      if (typeof parsed.accessToken !== 'string') {
+        return null;
+      }
+      const decrypted = this.secretCodec.decrypt(parsed.accessToken);
+      if (!decrypted) {
+        return null;
+      }
+      return { ...parsed, accessToken: decrypted };
     } catch {
       return null;
     }
@@ -68,7 +80,11 @@ export class LocalStoreKvAndBlobs {
       this.deleteKv('auth_session');
       return;
     }
-    this.setKv('auth_session', JSON.stringify(session));
+    const stored: DesktopAuthSession = {
+      ...session,
+      accessToken: this.secretCodec.encrypt(session.accessToken),
+    };
+    this.setKv('auth_session', JSON.stringify(stored));
   }
 
   getSyncCursor(userId?: string): number {

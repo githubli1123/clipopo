@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, type ReadStream, type WriteStream } from 'node:fs';
 import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import type { BlobPort, BlobReadRange } from '@clipopo/core';
@@ -69,6 +69,42 @@ async function finishStream(stream: NodeJS.WritableStream): Promise<void> {
   });
 }
 
+interface ClosableStream {
+  readonly closed: boolean;
+  readonly destroyed: boolean;
+  once(event: 'close' | 'error', listener: () => void): this;
+  off(event: 'close' | 'error', listener: () => void): this;
+  destroy(): unknown;
+}
+
+async function closeStreamQuietly(stream: ClosableStream | null): Promise<void> {
+  if (!stream || stream.closed) {
+    return;
+  }
+  await new Promise<void>((resolveClose) => {
+    const onClose = (): void => {
+      resolveClose();
+    };
+    stream.once('error', () => {
+      // Ignore secondary errors while tearing down an aborted stream
+    });
+    stream.once('close', onClose);
+    stream.destroy();
+    if (stream.destroyed && stream.closed) {
+      stream.off('close', onClose);
+      resolveClose();
+    }
+  });
+}
+
+function isRenameCollisionError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'EEXIST' || code === 'EPERM' || code === 'EACCES';
+}
+
 export function toByteStream(data: Uint8Array): AsyncIterable<Uint8Array> {
   return {
     [Symbol.asyncIterator](): AsyncIterator<Uint8Array> {
@@ -112,16 +148,22 @@ export class CasBlobStore implements BlobPort {
         ? source.mimeType
         : (source.mimeType ?? guessMimeFromPath(source.path));
 
+    let writer: WriteStream | null = null;
+    let fileReader: ReadStream | null = null;
+
     try {
       await mkdir(this.rootDir, { recursive: true });
       const hasher = createHash('sha256');
       let byteSize = 0;
-      const writer = createWriteStream(tmpPath);
+      writer = createWriteStream(tmpPath);
 
-      const byteSource: AsyncIterable<Uint8Array> =
-        source.kind === 'byte_stream'
-          ? source.stream
-          : (createReadStream(source.path) as AsyncIterable<Uint8Array>);
+      let byteSource: AsyncIterable<Uint8Array>;
+      if (source.kind === 'byte_stream') {
+        byteSource = source.stream;
+      } else {
+        fileReader = createReadStream(source.path);
+        byteSource = fileReader as AsyncIterable<Uint8Array>;
+      }
 
       for await (const chunk of byteSource) {
         const buf = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
@@ -130,6 +172,8 @@ export class CasBlobStore implements BlobPort {
         await writeChunk(writer, buf);
       }
       await finishStream(writer);
+      writer = null;
+      fileReader = null;
 
       const hash = hasher.digest('hex') as BlobHash;
       const finalPath = join(this.rootDir, hash.slice(0, 2), hash);
@@ -141,7 +185,19 @@ export class CasBlobStore implements BlobPort {
       if (alreadyOnDisk) {
         await rm(tmpPath, { force: true });
       } else {
-        await rename(tmpPath, finalPath);
+        try {
+          await rename(tmpPath, finalPath);
+        } catch (renameErr: unknown) {
+          const racedExists =
+            isRenameCollisionError(renameErr) &&
+            (await stat(finalPath)
+              .then((s) => s.isFile())
+              .catch(() => false));
+          if (!racedExists) {
+            throw renameErr;
+          }
+          await rm(tmpPath, { force: true }).catch(() => undefined);
+        }
       }
 
       this.localStore.recordBlob({
@@ -153,6 +209,8 @@ export class CasBlobStore implements BlobPort {
 
       return ok({ hash, byteSize, mimeType });
     } catch (error: unknown) {
+      await closeStreamQuietly(writer);
+      await closeStreamQuietly(fileReader);
       await rm(tmpPath, { force: true }).catch(() => undefined);
       return err(
         createAppError('STORAGE_IO_ERROR', 'Failed to ingest blob into CAS store', {

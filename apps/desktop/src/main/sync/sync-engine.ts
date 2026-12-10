@@ -1,5 +1,11 @@
 import type { LoggerPort } from '@clipopo/core';
-import type { BlobHash, CloudDocument, SyncPushDoc, SyncRevokeItem } from '@clipopo/shared';
+import type {
+  AppError,
+  BlobHash,
+  CloudDocument,
+  SyncPushDoc,
+  SyncRevokeItem,
+} from '@clipopo/shared';
 import type { LocalStore } from '../db/local-store.js';
 import type { DesktopAuthSession, LocalDocument } from '../db/types.js';
 import type { MdMirrorService } from '../mirror/md-mirror.js';
@@ -23,6 +29,13 @@ export interface SyncRunSummary {
 }
 
 const RULES_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
+
+class SyncAppError extends Error {
+  constructor(readonly appError: AppError) {
+    super(appError.message);
+    this.name = 'SyncAppError';
+  }
+}
 
 export class SyncEngine {
   private activePromise: Promise<SyncRunSummary> | null = null;
@@ -130,6 +143,24 @@ export class SyncEngine {
         pulled: pullCounts.pulled,
       };
     } catch (error: unknown) {
+      if (error instanceof SyncAppError && error.appError.code === 'UNAUTHORIZED') {
+        const current = this.localStore.getAuthSession();
+        if (current?.accessToken === session.accessToken) {
+          this.localStore.setAuthSession(null);
+        }
+        const expiredMessage = '登录已过期，请重新登录';
+        this.statusState = 'error';
+        this.lastError = expiredMessage;
+        this.logger.warn('sync unauthorized; cleared expired session', { reason });
+        return {
+          status: 'unauthenticated',
+          synced: 0,
+          pulled: 0,
+          conflicts: 0,
+          revoked: 0,
+          error: expiredMessage,
+        };
+      }
       const message = error instanceof Error ? error.message : String(error);
       this.statusState = 'error';
       this.lastError = message;
@@ -151,13 +182,17 @@ export class SyncEngine {
       return;
     }
     const res = await this.cloudClient.getClipRules(session);
-    if (res.ok) {
-      this.localStore.setCachedRules({
-        version: res.value.version,
-        rules: res.value.rules,
-      });
-      this.lastRulesRefreshMs = Date.now();
+    if (!res.ok) {
+      if (res.error.code === 'UNAUTHORIZED') {
+        throw new SyncAppError(res.error);
+      }
+      return;
     }
+    this.localStore.setCachedRules({
+      version: res.value.version,
+      rules: res.value.rules,
+    });
+    this.lastRulesRefreshMs = Date.now();
   }
 
   private async uploadMissingAssets(
@@ -176,7 +211,7 @@ export class SyncEngine {
 
     const checkRes = await this.cloudClient.checkBlobs(session, [...hashes]);
     if (!checkRes.ok) {
-      throw new Error(checkRes.error.message);
+      throw new SyncAppError(checkRes.error);
     }
 
     for (const missingHash of checkRes.value.missing) {
@@ -191,7 +226,7 @@ export class SyncEngine {
         localBlob.mimeType,
       );
       if (!upRes.ok) {
-        throw new Error(upRes.error.message);
+        throw new SyncAppError(upRes.error);
       }
     }
   }
@@ -210,6 +245,9 @@ export class SyncEngine {
       }
       const dlRes = await this.cloudClient.downloadBlob(session, hash);
       if (!dlRes.ok) {
+        if (dlRes.error.code === 'UNAUTHORIZED') {
+          throw new SyncAppError(dlRes.error);
+        }
         this.logger.warn('failed to download remote blob', { hash, message: dlRes.error.message });
         continue;
       }
@@ -265,7 +303,7 @@ export class SyncEngine {
       revokes,
     });
     if (!pushRes.ok) {
-      throw new Error(pushRes.error.message);
+      throw new SyncAppError(pushRes.error);
     }
     if (this.localStore.getAuthSession()?.user.id !== session.user.id) {
       return { synced: 0, conflicts: 0, revoked: 0 };
@@ -316,7 +354,7 @@ export class SyncEngine {
     while (hasMore) {
       const pullRes = await this.cloudClient.pullSync(session, cursor, 100);
       if (!pullRes.ok) {
-        throw new Error(pullRes.error.message);
+        throw new SyncAppError(pullRes.error);
       }
       if (this.localStore.getAuthSession()?.user.id !== session.user.id) {
         break;

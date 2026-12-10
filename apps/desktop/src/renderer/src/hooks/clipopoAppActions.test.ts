@@ -1,0 +1,128 @@
+import type { ResultEnvelope } from '@clipopo/shared';
+import { describe, expect, it, vi } from 'vitest';
+import type { ClipopoDesktopBridge, DesktopSettingsDto } from '../../../shared/ipc.js';
+import {
+  executeLogout,
+  executeSetDefaultSyncPolicy,
+  formatSyncSummaryToast,
+  runGuarded,
+} from './clipopoAppActions.js';
+
+function okEnv<T>(value: T): ResultEnvelope<T> {
+  return { ok: true, traceId: 't1', value };
+}
+
+function errEnv(message: string): ResultEnvelope<never> {
+  return { ok: false, traceId: 't1', error: { code: 'INTERNAL_ERROR', message, retryable: false } };
+}
+
+describe('clipopoAppActions', () => {
+  it('executeSetDefaultSyncPolicy refreshes docs and sync counts after updating default policy', async () => {
+    const nextSettings: DesktopSettingsDto = {
+      defaultSyncPolicy: 'local_only',
+      mirrorEnabled: false,
+      mirrorTargetDir: '',
+      serverUrl: 'http://127.0.0.1:8787',
+    };
+    const setSettings = vi.fn();
+    const refreshAll = vi.fn(() => Promise.resolve());
+    const showToast = vi.fn();
+    const bridge = {
+      setDefaultSyncPolicy: vi.fn(() => Promise.resolve(okEnv(nextSettings))),
+    } as unknown as ClipopoDesktopBridge;
+
+    await executeSetDefaultSyncPolicy({
+      bridge,
+      policy: 'local_only',
+      setSettings,
+      refreshAll,
+      showToast,
+    });
+
+    expect(setSettings).toHaveBeenCalledWith(nextSettings);
+    expect(refreshAll).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith('默认同步策略已更新为 local_only');
+  });
+
+  it('executeSetDefaultSyncPolicy skips refresh and surfaces error on failed envelope or rejection', async () => {
+    const setSettings = vi.fn();
+    const refreshAll = vi.fn(() => Promise.resolve());
+    const showToast = vi.fn();
+
+    const failBridge = {
+      setDefaultSyncPolicy: vi.fn(() => Promise.resolve(errEnv('policy failed'))),
+    } as unknown as ClipopoDesktopBridge;
+
+    await executeSetDefaultSyncPolicy({
+      bridge: failBridge,
+      policy: 'cloud_sync',
+      setSettings,
+      refreshAll,
+      showToast,
+    });
+    expect(refreshAll).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith('policy failed');
+
+    const rejectBridge = {
+      setDefaultSyncPolicy: vi.fn(() => Promise.reject(new Error('ipc timeout'))),
+    } as unknown as ClipopoDesktopBridge;
+
+    await executeSetDefaultSyncPolicy({
+      bridge: rejectBridge,
+      policy: 'cloud_sync',
+      setSettings,
+      refreshAll,
+      showToast,
+    });
+    expect(showToast).toHaveBeenCalledWith('ipc timeout');
+  });
+
+  it('executeLogout checks envelope ok and only refreshes when logout succeeds', async () => {
+    const refreshAll = vi.fn(() => Promise.resolve());
+    const showToast = vi.fn();
+
+    const failBridge = {
+      logout: vi.fn(() => Promise.resolve(errEnv('logout failed'))),
+    } as unknown as ClipopoDesktopBridge;
+    await executeLogout({ bridge: failBridge, refreshAll, showToast });
+    expect(refreshAll).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith('logout failed');
+
+    const okBridge = {
+      logout: vi.fn(() => Promise.resolve(okEnv({ accepted: true as const }))),
+    } as unknown as ClipopoDesktopBridge;
+    await executeLogout({ bridge: okBridge, refreshAll, showToast });
+    expect(refreshAll).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith('已退出云端账号');
+  });
+
+  it('runGuarded returns fallback value when callback rejects', async () => {
+    const onError = vi.fn();
+    const out = await runGuarded(() => Promise.reject(new Error('bridge dead')), onError, false);
+    expect(out).toBe(false);
+    expect(onError).toHaveBeenCalledWith('bridge dead');
+  });
+
+  it('formatSyncSummaryToast surfaces expired-session prompt when unauthenticated has error', () => {
+    expect(
+      formatSyncSummaryToast({
+        status: 'unauthenticated',
+        synced: 0,
+        pulled: 0,
+        conflicts: 0,
+        revoked: 0,
+        error: '登录已过期，请重新登录',
+      }),
+    ).toBe('登录已过期，请重新登录');
+
+    expect(
+      formatSyncSummaryToast({
+        status: 'unauthenticated',
+        synced: 0,
+        pulled: 0,
+        conflicts: 0,
+        revoked: 0,
+      }),
+    ).toBe('请先登录云端账号再同步');
+  });
+});

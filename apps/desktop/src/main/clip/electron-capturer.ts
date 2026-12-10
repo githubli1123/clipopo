@@ -1,6 +1,20 @@
 import type { LoggerPort } from '@clipopo/core';
-import { BrowserWindow, session } from 'electron';
+import { BrowserWindow, session, type Session } from 'electron';
+import { isSafeExternalUrl } from './capturer-security.js';
 import { CAPTURE_PAGE_SCRIPT } from './capture-script.js';
+
+const guardedSessions = new WeakSet<Session>();
+
+function ensureClipSessionDownloadGuard(clipSes: Session, logger: LoggerPort): void {
+  if (guardedSessions.has(clipSes)) {
+    return;
+  }
+  guardedSessions.add(clipSes);
+  clipSes.on('will-download', (_event, item) => {
+    logger.warn('blocked download in clip session', { url: item.getURL() });
+    item.cancel();
+  });
+}
 
 const CLIP_PARTITION = 'persist:webclip';
 const DESKTOP_UA =
@@ -106,10 +120,18 @@ async function loadWithProxyFallback(
     } catch {
       // Proxy override unsupported in current environment
     }
+    let loadFailed = false;
     try {
       await win.loadURL(pageUrl);
     } catch (error: unknown) {
+      loadFailed = true;
       logger.warn('clip window loadURL warning', { mode, error });
+    }
+    if (win.isDestroyed()) {
+      return;
+    }
+    if (loadFailed) {
+      continue;
     }
     await waitForReady(win, 15_000);
     await sleep(1_500);
@@ -130,8 +152,12 @@ export function createElectronCapturer(logger: LoggerPort): {
 } {
   const capturer: PageCapturer = {
     async capture(pageUrl: string): Promise<CapturedPage> {
+      if (!isSafeExternalUrl(pageUrl)) {
+        throw new Error('Blocked unsafe clip URL');
+      }
       const clipSes = session.fromPartition(CLIP_PARTITION);
       clipSes.setUserAgent(DESKTOP_UA);
+      ensureClipSessionDownloadGuard(clipSes, logger);
 
       const win = new BrowserWindow({
         width: 1280,
@@ -148,6 +174,13 @@ export function createElectronCapturer(logger: LoggerPort): {
         },
       });
       win.webContents.setUserAgent(DESKTOP_UA);
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      win.webContents.on('will-navigate', (event, navUrl) => {
+        if (!isSafeExternalUrl(navUrl)) {
+          logger.warn('blocked unsafe clip navigation', { navUrl });
+          event.preventDefault();
+        }
+      });
 
       try {
         await loadWithProxyFallback(win, pageUrl, logger);
@@ -190,12 +223,17 @@ export function createElectronCapturer(logger: LoggerPort): {
         if (!win.isDestroyed()) {
           win.destroy();
         }
+        await clipSes.setProxy({ mode: 'system' }).catch(() => undefined);
       }
     },
   };
 
   const imageFetcher: ImageFetcher = {
     async fetchImage(imageUrl: string): Promise<FetchedImageBytes | null> {
+      if (!isSafeExternalUrl(imageUrl)) {
+        logger.warn('blocked unsafe image url', { imageUrl });
+        return null;
+      }
       const clipSes = session.fromPartition(CLIP_PARTITION);
       clipSes.setUserAgent(DESKTOP_UA);
 

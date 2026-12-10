@@ -1,9 +1,10 @@
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, safeStorage } from 'electron';
 import { ClipService } from './clip/clip-service.js';
 import { createElectronCapturer } from './clip/electron-capturer.js';
 import { LocalStore } from './db/local-store.js';
+import { createElectronSafeStorageCodec } from './db/secret-codec.js';
 import { loadDesktopEnv } from './env.js';
 import { registerIpcHandlers } from './ipc.js';
 import { createFileLogger } from './logger.js';
@@ -91,7 +92,9 @@ void app
   .whenReady()
   .then(() => {
     const userDataDir = app.getPath('userData');
-    const localStore = new LocalStore(join(userDataDir, 'clipopo.db'));
+    const localStore = new LocalStore(join(userDataDir, 'clipopo.db'), {
+      secretCodec: createElectronSafeStorageCodec(safeStorage, logger),
+    });
     const casStore = new CasBlobStore(join(userDataDir, 'blobs'), localStore);
     const mdMirror = new MdMirrorService(localStore, casStore, logger);
     const cloudClient = new CloudApiClient();

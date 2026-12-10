@@ -19,6 +19,7 @@ import {
 } from './local-store-policy.js';
 import { LocalStoreSyncOps, mapDocumentRow } from './local-store-sync.js';
 import { runLocalStoreMigrations } from './migrations.js';
+import type { SecretCodec } from './secret-codec.js';
 import type {
   CachedRulesState,
   CreateLocalDocumentInput,
@@ -45,14 +46,14 @@ export class LocalStore {
   private readonly kv: LocalStoreKvAndBlobs;
   private readonly syncOps: LocalStoreSyncOps;
 
-  constructor(dbPath: string) {
+  constructor(dbPath: string, options?: { readonly secretCodec?: SecretCodec }) {
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     runLocalStoreMigrations(this.db);
-    this.kv = new LocalStoreKvAndBlobs(this.db);
+    this.kv = new LocalStoreKvAndBlobs(this.db, options?.secretCodec);
     this.syncOps = new LocalStoreSyncOps(this.db);
   }
 

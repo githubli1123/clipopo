@@ -13,7 +13,7 @@ import { createAuthMiddleware } from './auth/middleware.js';
 import type { RuleRegistry } from './clip/rule-registry.js';
 import { getServerHealth } from './health.js';
 import type { ServerRepositories } from './repositories/types.js';
-import { createAuthRoutes } from './routes/auth.js';
+import { createAuthRoutes, type AuthRateLimitConfig } from './routes/auth.js';
 import { createBlobRoutes } from './routes/blobs.js';
 import { createClipRoutes } from './routes/clip.js';
 import { createSyncRoutes } from './routes/sync.js';
@@ -37,6 +37,7 @@ export interface ServerAppDeps {
   readonly repos: ServerRepositories;
   readonly blobStorage: CloudBlobStoragePort;
   readonly ruleRegistry: RuleRegistry;
+  readonly authRateLimit?: AuthRateLimitConfig;
 }
 
 export type ServerApp = Hono<{ Variables: ServerAppVariables }>;
@@ -111,6 +112,7 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
         authRepo: deps.repos.auth,
         jwtSecret: deps.jwtSecret,
         authMiddleware,
+        rateLimit: deps.authRateLimit,
       }),
     );
     app.route(

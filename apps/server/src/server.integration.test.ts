@@ -14,7 +14,7 @@ import type {
 } from '@clipopo/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRuleRegistry } from './clip/rule-registry.js';
-import { createServerApp, type ServerApp } from './http.js';
+import { createServerApp, type ServerApp, type ServerAppDeps } from './http.js';
 import { createMemoryRepositories } from './repositories/memory-repositories.js';
 import { LocalCloudBlobStorage } from './storage/local-blob-storage.js';
 
@@ -41,7 +41,9 @@ afterEach(async () => {
   }
 });
 
-async function createTestApp(): Promise<{ app: ServerApp; cleanup: () => void }> {
+async function createTestApp(
+  overrides?: Partial<Pick<ServerAppDeps, 'authRateLimit'>>,
+): Promise<{ app: ServerApp; cleanup: () => void }> {
   const blobDir = await mkdtemp(join(tmpdir(), 'clipopo-server-test-'));
   tempDirs.push(blobDir);
   const logger = createNoopLogger();
@@ -51,6 +53,7 @@ async function createTestApp(): Promise<{ app: ServerApp; cleanup: () => void }>
     repos: createMemoryRepositories(),
     blobStorage: new LocalCloudBlobStorage(blobDir),
     ruleRegistry,
+    ...overrides,
   });
   return { app, cleanup: () => ruleRegistry.close() };
 }
@@ -589,6 +592,47 @@ describe('@clipopo/server v1 integration', () => {
       expect(pullB.ok && pullB.value.docs).toHaveLength(1);
       expect(pullB.ok && pullB.value.docs[0]?.title).toBe('User B Doc');
       expect(pullB.ok && pullB.value.docs[0]?.deletedAt).toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('rate-limits repeated /v1/auth/login attempts with 429 RATE_LIMITED', async () => {
+    const { app, cleanup } = await createTestApp({
+      authRateLimit: { loginMax: 2, registerMax: 2, windowMs: 60_000 },
+    });
+    try {
+      const loginPayload = JSON.stringify({
+        email: 'nobody@example.com',
+        password: 'wrong-password',
+        deviceName: 'Win',
+        platform: 'desktop_win',
+      });
+
+      const first = await app.request('/v1/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.10' },
+        body: loginPayload,
+      });
+      const second = await app.request('/v1/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.10' },
+        body: loginPayload,
+      });
+      const third = await app.request('/v1/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.10' },
+        body: loginPayload,
+      });
+
+      expect(first.status).toBe(401);
+      expect(second.status).toBe(401);
+      expect(third.status).toBe(429);
+      const thirdEnv = await jsonEnvelope<never>(third);
+      expect(thirdEnv.ok).toBe(false);
+      if (!thirdEnv.ok) {
+        expect(thirdEnv.error.code).toBe('RATE_LIMITED');
+      }
     } finally {
       cleanup();
     }
