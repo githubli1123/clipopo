@@ -36,20 +36,38 @@ describe('@clipopo/server', () => {
     expect(health.platform).toBe('server');
   });
 
-  it('requires DATABASE_URL and parses server env defaults and overrides with Zod', () => {
+  it('requires DATABASE_URL and JWT_SECRET and parses server env defaults and overrides with Zod', () => {
     expect(() => loadServerEnv({})).toThrow();
     expect(() => loadServerEnv({ DATABASE_URL: '' })).toThrow();
+    expect(() =>
+      loadServerEnv({
+        DATABASE_URL: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
+      }),
+    ).toThrow();
+    expect(() =>
+      loadServerEnv({
+        DATABASE_URL: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
+        JWT_SECRET: '',
+      }),
+    ).toThrow();
+    expect(() =>
+      loadServerEnv({
+        DATABASE_URL: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
+        JWT_SECRET: 'too-short',
+      }),
+    ).toThrow();
 
     expect(
       loadServerEnv({
         DATABASE_URL: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
+        JWT_SECRET: 'super-secret-jwt-token-value',
       }),
     ).toEqual({
       host: '127.0.0.1',
       port: 8787,
       nodeEnv: 'development',
       databaseUrl: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
-      jwtSecret: undefined,
+      jwtSecret: 'super-secret-jwt-token-value',
       blobStorageDriver: 'local',
       blobLocalDir: './data/blobs',
       clipRulesDir: undefined,
@@ -67,7 +85,7 @@ describe('@clipopo/server', () => {
         CLIPOPO_SERVER_PORT: '',
         NODE_ENV: '',
         DATABASE_URL: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
-        JWT_SECRET: '',
+        JWT_SECRET: 'super-secret-jwt-token-value',
         BLOB_STORAGE_DRIVER: '',
         BLOB_LOCAL_DIR: '',
         CLIP_RULES_DIR: '',
@@ -83,7 +101,7 @@ describe('@clipopo/server', () => {
       port: 8787,
       nodeEnv: 'development',
       databaseUrl: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
-      jwtSecret: undefined,
+      jwtSecret: 'super-secret-jwt-token-value',
       blobStorageDriver: 'local',
       blobLocalDir: './data/blobs',
       clipRulesDir: undefined,

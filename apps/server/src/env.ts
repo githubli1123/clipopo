@@ -13,7 +13,7 @@ const ServerEnvSchema = z.object({
   CLIPOPO_SERVER_PORT: z.coerce.number().int().min(1).max(65535).default(8787),
   NODE_ENV: z.string().min(1).default('development'),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
-  JWT_SECRET: z.string().min(16).optional(),
+  JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
   BLOB_STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   BLOB_LOCAL_DIR: z.string().min(1).default('./data/blobs'),
   CLIP_RULES_DIR: z.string().min(1).optional(),
@@ -32,7 +32,7 @@ export interface ServerEnv {
   readonly port: number;
   readonly nodeEnv: string;
   readonly databaseUrl: string;
-  readonly jwtSecret: string | undefined;
+  readonly jwtSecret: string;
   readonly blobStorageDriver: BlobStorageDriver;
   readonly blobLocalDir: string;
   readonly clipRulesDir: string | undefined;

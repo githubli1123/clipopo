@@ -22,17 +22,19 @@
   - `packages/core` 新增 `sync-batch.ts` 与 `sync-assets.ts`，`CoreSyncEngine` 按 `50` 篇分批推送文档、按 `200` 个分片调用 `/v1/blobs/check`，每篇携带 `clientMutationId` 并在遇到 `UNAUTHORIZED` 时通过结构化 `errorCode` 上报。
   - `apps/server/src/routes/body-limit.ts` 接入 `hono/body-limit`（认证与查重 `1MiB`、清洗 `12MiB`、同步推送 `20MiB`、Blob 上传 `25MiB`），超限时返回带 `x-trace-id` 的 `413 ResultEnvelope`。
   - `apps/desktop/src/main/db/local-store-kv.ts` 将 `sync_cursor` 与 `device_id` 缓存键按规范化 `serverUrl` + 用户隔离并自动迁移历史键；`local-store-sync.ts` 移除 `[冲突副本] ` 标题前缀改由 `Sidebar.tsx` 展示，`clipopoAppActions.ts` 根据 `errorCode` 渲染登录过期提示。
+- **服务端全环境强制校验 `JWT_SECRET`（`apps/server`）**：
+  - `apps/server/src/env.ts` 将 `JWT_SECRET`（至少 16 位）设为全环境必填，`apps/server/src/index.ts` 移除开发态随机生成临时签名密钥的兜底逻辑（避免热重启后旧 Token 失效），同步更新 `apps/server/src/health.test.ts`。
 
 ### 受影响模块矩阵
 
-| 模块                   | 变更状态 | 主要改动                                                                                     |
-| :--------------------- | :------- | :------------------------------------------------------------------------------------------- |
-| `packages/shared`      | 契约扩展 | 导出批次上限常量、新增 `clientMutationId` / `rejected[]`、允许可选 `deviceId`                |
-| `packages/clip-engine` | 无变更   | -                                                                                            |
-| `packages/core`        | 修复拆分 | 新增 `sync-batch.ts` / `sync-assets.ts`，实现分批推送/查重、幂等键与 `errorCode` 结构化      |
-| `apps/desktop`         | 隔离解耦 | `serverUrl` 级 `sync_cursor`/`device_id` 隔离、去数据层中文文案、渲染层承接过期与冲突展示    |
-| `apps/server`          | 加固修复 | 每用户串行 `sync_seq`、推送幂等与 `rejected[]`、`bodyLimit` 中间件、使用 `authUser.deviceId` |
-| `docs · infra`         | 文档更新 | 记录 `Unreleased` 修复清单                                                                   |
+| 模块                   | 变更状态 | 主要改动                                                                                                                  |
+| :--------------------- | :------- | :------------------------------------------------------------------------------------------------------------------------ |
+| `packages/shared`      | 契约扩展 | 导出批次上限常量、新增 `clientMutationId` / `rejected[]`、允许可选 `deviceId`                                             |
+| `packages/clip-engine` | 无变更   | -                                                                                                                         |
+| `packages/core`        | 修复拆分 | 新增 `sync-batch.ts` / `sync-assets.ts`，实现分批推送/查重、幂等键与 `errorCode` 结构化                                   |
+| `apps/desktop`         | 隔离解耦 | `serverUrl` 级 `sync_cursor`/`device_id` 隔离、去数据层中文文案、渲染层承接过期与冲突展示                                 |
+| `apps/server`          | 加固修复 | 每用户串行 `sync_seq`、推送幂等与 `rejected[]`、`bodyLimit` 中间件、使用 `authUser.deviceId`、全环境强制校验 `JWT_SECRET` |
+| `docs · infra`         | 文档更新 | 记录 `Unreleased` 修复清单                                                                                                |
 
 ---
 

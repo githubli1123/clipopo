@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import { serve } from '@hono/node-server';
 import { createRuleRegistry } from './clip/rule-registry.js';
 import { createPgDb } from './db/client.js';
@@ -13,24 +12,15 @@ async function main(): Promise<void> {
   const env = loadServerEnv();
   const logger = createServerLogger('server');
 
-  if (env.nodeEnv === 'production' && !env.jwtSecret) {
-    throw new Error('Production startup requires JWT_SECRET');
-  }
-
   const pgConn = createPgDb(env.databaseUrl);
   logger.info('connected postgresql repository');
   const repos = createPgRepositories(pgConn.db);
-
-  const jwtSecret = env.jwtSecret ?? randomBytes(32).toString('hex');
-  if (!env.jwtSecret) {
-    logger.warn('JWT_SECRET not set; generated ephemeral dev signing key');
-  }
 
   const blobStorage = createCloudBlobStorage(env);
   const ruleRegistry = await createRuleRegistry(logger, env.clipRulesDir);
 
   const app = createServerApp(logger, {
-    jwtSecret,
+    jwtSecret: env.jwtSecret,
     repos,
     blobStorage,
     ruleRegistry,
