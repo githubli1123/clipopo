@@ -24,17 +24,21 @@
   - `apps/desktop/src/main/db/local-store-kv.ts` 将 `sync_cursor` 与 `device_id` 缓存键按规范化 `serverUrl` + 用户隔离并自动迁移历史键；`local-store-sync.ts` 移除 `[冲突副本] ` 标题前缀改由 `Sidebar.tsx` 展示，`clipopoAppActions.ts` 根据 `errorCode` 渲染登录过期提示。
 - **服务端全环境强制校验 `JWT_SECRET`（`apps/server`）**：
   - `apps/server/src/env.ts` 将 `JWT_SECRET`（至少 16 位）设为全环境必填，`apps/server/src/index.ts` 移除开发态随机生成临时签名密钥的兜底逻辑（避免热重启后旧 Token 失效），同步更新 `apps/server/src/health.test.ts`。
+- **工程工具链与基础设施升级（`chore` · `infra`）**：
+  - 新增根目录 `.nvmrc`（`26`），将 `package.json` `engines.node` 升至 `>=24.0.0`、`engines.pnpm` 升至 `>=12.0.0`、`packageManager` 升至 `pnpm@12.29.0`，并将原 `.npmrc`（`auto-install-peers`、`engine-strict`）与 `onlyBuiltDependencies` 迁移至 `pnpm-workspace.yaml`（移除 `.npmrc`）。
+  - 全仓 `typescript` 升级至 `^6.0.3`，`apps/desktop` 与 `apps/server` 的 `@types/node` 升级至 `^24.19.5`，`tsconfig.base.json` 及各子包 `tsconfig*.json` 编译目标与 `lib` 升级至 `ES2025`。
+  - `docker-compose.yml` 与 `.github/workflows/ci.yml` 的 PostgreSQL 镜像升级至 `postgres:18-alpine`（挂载点更新为 `/var/lib/postgresql`），CI Actions 升级至 `actions/checkout@v7`、`pnpm/action-setup@v6`、`actions/setup-node@v7`（改用 `node-version-file: '.nvmrc'`）。
 
 ### 受影响模块矩阵
 
-| 模块                   | 变更状态 | 主要改动                                                                                                                  |
-| :--------------------- | :------- | :------------------------------------------------------------------------------------------------------------------------ |
-| `packages/shared`      | 契约扩展 | 导出批次上限常量、新增 `clientMutationId` / `rejected[]`、允许可选 `deviceId`                                             |
-| `packages/clip-engine` | 无变更   | -                                                                                                                         |
-| `packages/core`        | 修复拆分 | 新增 `sync-batch.ts` / `sync-assets.ts`，实现分批推送/查重、幂等键与 `errorCode` 结构化                                   |
-| `apps/desktop`         | 隔离解耦 | `serverUrl` 级 `sync_cursor`/`device_id` 隔离、去数据层中文文案、渲染层承接过期与冲突展示                                 |
-| `apps/server`          | 加固修复 | 每用户串行 `sync_seq`、推送幂等与 `rejected[]`、`bodyLimit` 中间件、使用 `authUser.deviceId`、全环境强制校验 `JWT_SECRET` |
-| `docs · infra`         | 文档更新 | 记录 `Unreleased` 修复清单                                                                                                |
+| 模块                   | 变更状态   | 主要改动                                                                                                                  |
+| :--------------------- | :--------- | :------------------------------------------------------------------------------------------------------------------------ |
+| `packages/shared`      | 契约扩展   | 导出批次上限常量、新增 `clientMutationId` / `rejected[]`、允许可选 `deviceId`                                             |
+| `packages/clip-engine` | 无变更     | -                                                                                                                         |
+| `packages/core`        | 修复拆分   | 新增 `sync-batch.ts` / `sync-assets.ts`，实现分批推送/查重、幂等键与 `errorCode` 结构化                                   |
+| `apps/desktop`         | 隔离解耦   | `serverUrl` 级 `sync_cursor`/`device_id` 隔离、去数据层中文文案、渲染层承接过期与冲突展示                                 |
+| `apps/server`          | 加固修复   | 每用户串行 `sync_seq`、推送幂等与 `rejected[]`、`bodyLimit` 中间件、使用 `authUser.deviceId`、全环境强制校验 `JWT_SECRET` |
+| `docs · infra`         | 文档与基建 | 记录 `Unreleased` 修复清单；升级 Node/pnpm 12/TS 6.0/ES2025/PG 18/CI Actions                                              |
 
 ---
 
