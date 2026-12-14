@@ -1,7 +1,7 @@
 import { cleanContent, parseDoc, selectContent } from './clean.js';
 import { extractMetadata } from './metadata.js';
 import { normalizeContent } from './normalize.js';
-import { genericExtract } from './readability.js';
+import { genericExtract } from './defuddle.js';
 import { frontmatter, renderBlocks } from './render-md.js';
 import { selectRule } from './router.js';
 import type {
@@ -100,11 +100,11 @@ export function clipDocument(
         return {
           status: 'no_rule',
           domain: host,
-          message: `No matching rule for ${host} and Readability extraction failed`,
+          message: `No matching rule for ${host} and Defuddle extraction failed`,
         };
       }
       const blocks = normalizeContent(gen.blocksSource);
-      return finalizeResult(blocks, gen.meta, req.url, 'readability', req, options);
+      return finalizeResult(blocks, gen.meta, req.url, 'defuddle', req, options);
     }
 
     const content = selectContent(doc, rule);

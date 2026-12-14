@@ -102,7 +102,7 @@ describe('@clipopo/clip-engine', () => {
     expect(rewritten).toContain(`![架构图](blob://${'a'.repeat(64)})`);
   });
 
-  it('falls back to Readability for unknown domains and absolutizes relative images', () => {
+  it('falls back to Defuddle for unknown domains and absolutizes relative images', () => {
     const longText =
       'Local-first software keeps primary state on the user device so reading and editing stay instant even when offline. '.repeat(
         3,
@@ -132,9 +132,57 @@ describe('@clipopo/clip-engine', () => {
     if (result.status !== 'ok') {
       return;
     }
-    expect(result.rule).toBe('readability');
+    expect(result.rule).toBe('defuddle');
     expect(result.usedImages).toEqual([
       { url: 'https://blog.example.org/assets/diagram.png', alt: 'Diagram' },
+    ]);
+  });
+
+  it('extracts lazy data-src images, code blocks, and strips footer noise via Defuddle', () => {
+    const bodyText =
+      'Modern web clipping extracts clean article structure while ignoring navigation chrome, comment sections, and promotional sidebars. '.repeat(
+        3,
+      );
+    const html = `<!doctype html>
+      <html>
+        <head>
+          <title>Clean Clipping Architecture</title>
+          <meta name="author" content="Alice" />
+        </head>
+        <body>
+          <header><nav><a href="/home">Home</a><a href="/about">About</a></nav></header>
+          <main>
+            <article>
+              <h1>Clean Clipping Architecture</h1>
+              <h2>Extraction Pipeline</h2>
+              <p>${bodyText}</p>
+              <pre><code class="language-ts">export const answer = 42;</code></pre>
+              <img data-src="/media/pipeline.webp" alt="Pipeline" />
+            </article>
+          </main>
+          <footer>Copyright 2026 Example Corp</footer>
+        </body>
+      </html>`;
+
+    const result = clipDocument(
+      {
+        url: 'https://engineering.example.com/posts/clipping',
+        html,
+      },
+      getDefaultRules(),
+    );
+
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') {
+      return;
+    }
+    expect(result.rule).toBe('defuddle');
+    expect(result.doc.author).toBe('Alice');
+    expect(result.markdown).toContain('## Extraction Pipeline');
+    expect(result.markdown).toContain('```ts\nexport const answer = 42;\n```');
+    expect(result.markdown).not.toContain('Copyright 2026');
+    expect(result.usedImages).toEqual([
+      { url: 'https://engineering.example.com/media/pipeline.webp', alt: 'Pipeline' },
     ]);
   });
 

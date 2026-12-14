@@ -32,6 +32,8 @@
   - `apps/server/src/auth/rate-limit.ts` 默认忽略未授权 `X-Forwarded-For` / `X-Real-IP`，仅在 `TRUST_PROXY=true` 时信任反代头；`apps/server/src/db/client.ts` 绑定 `pg.Pool` 空闲异常监听与 `ping()`；`apps/server/src/http.ts` 新增 `/ready` PostgreSQL 探针；`env.ts` 兼容 `PORT` 回退与 `S3_FORCE_PATH_STYLE`。
   - 通过 `drizzle-kit generate` 在 `apps/server/drizzle/` 生成正式 SQL 基线迁移并新增 `db:migrate` 与 `AUTO_RUN_MIGRATIONS` 自动迁移（测试夹具 `test-db.ts` 同步改用正式 SQL 迁移）。
   - 新增根目录 `Dockerfile`、`.dockerignore`、`docker-compose.prod.yml`、`deploy/prod.env.example`、`deploy/nginx/clipopo.conf.example`、`deploy/scripts/backup.sh` 与部署指南 `docs/deploy-vps.md`。
+- **通用 DOM 正文提取器迁移至 `defuddle`（`packages/clip-engine`）**：
+  - 将 `packages/clip-engine` 的通用兜底正文提取依赖从 `@mozilla/readability` 替换为 `defuddle`，移除 `readability.ts` 并新增同步离线包装器 `packages/clip-engine/src/defuddle.ts`（显式禁用 `useAsync`，提取前后运行 `imgSrcFallback` 保留懒加载图片，并更新回退规则名为 `defuddle`）。
 - **多实例快捷启动与本机跨实例共享的登录档案记忆（`scripts` · `apps/desktop`）**：
   - 新增 `scripts/dev-desktop-instance.mjs` 与根目录快捷脚本 `dev:desktop:local`、`dev:desktop:cloud`、`dev:desktop:instance`，通过 `CLIPOPO_DEBUG_INSTANCE` 物理隔离本地库、CAS 缓存与日志，并在主窗口标题与侧边栏/设置弹窗顶部显示实例标识徽标。
   - 新增 `apps/desktop/src/main/storage/auth-profile-store.ts` 将 `(serverUrl, email, deviceName)` 及可选加密密码（复用 `safeStorage` `SecretCodec`，绝不向前端回传密码明文）持久化到 `%APPDATA%/clipopo-shared/auth-profiles.json` 实现本机多实例共享；扩展 IPC 通道与 `AuthSettingsModal` / `SavedAuthProfilesList`，支持记住密码、一键切换云端/本地账号、填入回填与删除记忆。

@@ -5,7 +5,7 @@ export * from './clean.js';
 export * from './clip.js';
 export * from './metadata.js';
 export * from './normalize.js';
-export * from './readability.js';
+export * from './defuddle.js';
 export * from './render-md.js';
 export * from './router.js';
 export * from './srcset.js';
