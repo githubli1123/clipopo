@@ -12,6 +12,7 @@ import {
   parseAckEnvelope,
   parseTypedEnvelope,
   PickMirrorDirResultSchema,
+  SavedAuthProfileDtoSchema,
   SyncRunSummarySchema,
   SyncStatusDtoSchema,
   type ClipopoDesktopBridge,
@@ -70,6 +71,18 @@ const bridge: ClipopoDesktopBridge = {
       await ipcRenderer.invoke(IPC_CHANNELS.AUTH_LOGIN, input),
     ),
   logout: async () => parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.AUTH_LOGOUT)),
+  listAuthProfiles: async () =>
+    parseTypedEnvelope(
+      z.array(SavedAuthProfileDtoSchema),
+      await ipcRenderer.invoke(IPC_CHANNELS.AUTH_LIST_PROFILES),
+    ),
+  loginWithProfile: async (profileId) =>
+    parseTypedEnvelope(
+      DesktopAuthStateSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.AUTH_LOGIN_PROFILE, { profileId }),
+    ),
+  deleteAuthProfile: async (profileId) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.AUTH_DELETE_PROFILE, { profileId })),
   syncNow: async () =>
     parseTypedEnvelope(SyncRunSummarySchema, await ipcRenderer.invoke(IPC_CHANNELS.SYNC_NOW)),
   getSyncStatus: async () =>

@@ -21,6 +21,7 @@ import type {
   DocsUpdateInput,
   MirrorAllResult,
   PickMirrorDirResult,
+  SavedAuthProfileDto,
   SettingsSetMirrorConfigInput,
   SyncRunSummaryDto,
   SyncStatusDto,
@@ -42,6 +43,9 @@ export const IPC_CHANNELS = {
   AUTH_REGISTER: 'clipopo:auth:register',
   AUTH_LOGIN: 'clipopo:auth:login',
   AUTH_LOGOUT: 'clipopo:auth:logout',
+  AUTH_LIST_PROFILES: 'clipopo:auth:list-profiles',
+  AUTH_LOGIN_PROFILE: 'clipopo:auth:login-profile',
+  AUTH_DELETE_PROFILE: 'clipopo:auth:delete-profile',
   SYNC_NOW: 'clipopo:sync:now',
   SYNC_GET_STATUS: 'clipopo:sync:get-status',
   SETTINGS_GET: 'clipopo:settings:get',
@@ -93,6 +97,9 @@ export interface ClipopoDesktopBridge {
   register(input: AuthRegisterInput): Promise<ResultEnvelope<DesktopAuthState>>;
   login(input: AuthLoginInput): Promise<ResultEnvelope<DesktopAuthState>>;
   logout(): Promise<ResultEnvelope<Ack>>;
+  listAuthProfiles(): Promise<ResultEnvelope<SavedAuthProfileDto[]>>;
+  loginWithProfile(profileId: string): Promise<ResultEnvelope<DesktopAuthState>>;
+  deleteAuthProfile(profileId: string): Promise<ResultEnvelope<Ack>>;
   syncNow(): Promise<ResultEnvelope<SyncRunSummaryDto>>;
   getSyncStatus(): Promise<ResultEnvelope<SyncStatusDto>>;
   getSettings(): Promise<ResultEnvelope<DesktopSettingsDto>>;

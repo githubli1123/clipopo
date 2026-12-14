@@ -10,11 +10,13 @@ import type {
   DesktopSettingsDto,
   DocsCreateNoteInput,
   DocsUpdateInput,
+  SavedAuthProfileDto,
   SettingsSetMirrorConfigInput,
   SyncStatusDto,
 } from '../../../shared/ipc.js';
 import {
   executeCleanupOrphanBlobs,
+  executeDeleteAuthProfile,
   executeLogout,
   executeMirrorAll,
   executePickMirrorDir,
@@ -24,6 +26,8 @@ import {
   formatSyncSummaryToast,
   preserveIfUnchanged,
   requireBridge,
+  runAuthEnvelopeAction,
+  runDocEnvelopeAction,
   runEnvelopeBoolAction,
   runGuarded,
   type ClipopoAppState,
@@ -41,6 +45,7 @@ export function useClipopoApp(): ClipopoAppState {
   const [authState, setAuthState] = useState<DesktopAuthState | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatusDto | null>(null);
   const [settings, setSettings] = useState<DesktopSettingsDto | null>(null);
+  const [authProfiles, setAuthProfiles] = useState<SavedAuthProfileDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [clipping, setClipping] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -73,6 +78,7 @@ export function useClipopoApp(): ClipopoAppState {
         setAuthState: (next) => setAuthState((prev) => preserveIfUnchanged(prev, next)),
         setSyncStatus: (next) => setSyncStatus((prev) => preserveIfUnchanged(prev, next)),
         setSettings: (next) => setSettings((prev) => preserveIfUnchanged(prev, next)),
+        setAuthProfiles: (next) => setAuthProfiles((prev) => preserveIfUnchanged(prev, next)),
       }),
     [],
   );
@@ -134,6 +140,10 @@ export function useClipopoApp(): ClipopoAppState {
   }, [authState?.authenticated, refreshAll]);
 
   useEffect(() => {
+    document.title = settings?.instanceName ? `Clipopo [${settings.instanceName}]` : 'Clipopo';
+  }, [settings?.instanceName]);
+
+  useEffect(() => {
     if (!toastMessage) return undefined;
     const timer = window.setTimeout(() => setToastMessage(null), 3_000);
     return () => window.clearTimeout(timer);
@@ -143,16 +153,14 @@ export function useClipopoApp(): ClipopoAppState {
     async (input: ClipStartInput): Promise<boolean> => {
       setClipping(true);
       try {
-        return await runEnvelopeBoolAction(
-          () => requireBridge().clipUrl(input),
-          async (doc) => {
-            setActiveDoc(doc);
-            setActiveId(doc.id);
-            await refreshAll();
-            showToast(`剪藏完成：「${doc.title}」`);
-          },
+        return await runDocEnvelopeAction({
+          action: () => requireBridge().clipUrl(input),
+          setActiveDoc,
+          setActiveId,
+          refreshAll,
           showToast,
-        );
+          formatMessage: (doc) => `剪藏完成：「${doc.title}」`,
+        });
       } finally {
         setClipping(false);
       }
@@ -162,44 +170,39 @@ export function useClipopoApp(): ClipopoAppState {
 
   const createNote = useCallback(
     (input: DocsCreateNoteInput): Promise<boolean> =>
-      runEnvelopeBoolAction(
-        () => requireBridge().createNote(input),
-        async (doc) => {
-          setActiveDoc(doc);
-          setActiveId(doc.id);
-          await refreshAll();
-          showToast(`已创建笔记「${doc.title}」`);
-        },
+      runDocEnvelopeAction({
+        action: () => requireBridge().createNote(input),
+        setActiveDoc,
+        setActiveId,
+        refreshAll,
         showToast,
-      ),
+        formatMessage: (doc) => `已创建笔记「${doc.title}」`,
+      }),
     [refreshAll, showToast],
   );
 
   const updateDoc = useCallback(
     (input: DocsUpdateInput): Promise<boolean> =>
-      runEnvelopeBoolAction(
-        () => requireBridge().updateDoc(input),
-        async (doc) => {
-          setActiveDoc(doc);
-          await refreshAll();
-          showToast('已保存更改');
-        },
+      runDocEnvelopeAction({
+        action: () => requireBridge().updateDoc(input),
+        setActiveDoc,
+        refreshAll,
         showToast,
-      ),
+        formatMessage: () => '已保存更改',
+      }),
     [refreshAll, showToast],
   );
 
   const setDocSyncPolicy = useCallback(
     (id: string, syncPolicy: SyncPolicy): Promise<boolean> =>
-      runEnvelopeBoolAction(
-        () => requireBridge().setDocSyncPolicy({ id, syncPolicy }),
-        async (doc) => {
-          setActiveDoc(doc);
-          await refreshAll();
-          showToast(syncPolicy === 'local_only' ? '已设为仅本地 (local_only)' : '已设为云同步');
-        },
+      runDocEnvelopeAction({
+        action: () => requireBridge().setDocSyncPolicy({ id, syncPolicy }),
+        setActiveDoc,
+        refreshAll,
         showToast,
-      ),
+        formatMessage: () =>
+          syncPolicy === 'local_only' ? '已设为仅本地 (local_only)' : '已设为云同步',
+      }),
     [refreshAll, showToast],
   );
 
@@ -218,39 +221,48 @@ export function useClipopoApp(): ClipopoAppState {
 
   const register = useCallback(
     (input: AuthRegisterInput): Promise<boolean> =>
-      runEnvelopeBoolAction(
-        () => requireBridge().register(input),
-        async (state) => {
-          setAuthState(state);
-          await refreshAll();
-          showToast(`已注册并登录：${state.user?.email ?? ''}`);
-        },
+      runAuthEnvelopeAction({
+        action: () => requireBridge().register(input),
+        setAuthState,
+        refreshAll,
         showToast,
-      ),
+        successPrefix: '已注册并登录：',
+      }),
     [refreshAll, showToast],
   );
 
   const login = useCallback(
     (input: AuthLoginInput): Promise<boolean> =>
-      runEnvelopeBoolAction(
-        () => requireBridge().login(input),
-        async (state) => {
-          setAuthState(state);
-          await refreshAll();
-          showToast(`已登录：${state.user?.email ?? ''}`);
-        },
+      runAuthEnvelopeAction({
+        action: () => requireBridge().login(input),
+        setAuthState,
+        refreshAll,
         showToast,
-      ),
+        successPrefix: '已登录：',
+      }),
+    [refreshAll, showToast],
+  );
+
+  const loginWithProfile = useCallback(
+    (profileId: string): Promise<boolean> =>
+      runAuthEnvelopeAction({
+        action: () => requireBridge().loginWithProfile(profileId),
+        setAuthState,
+        refreshAll,
+        showToast,
+        successPrefix: '已切换账号：',
+      }),
+    [refreshAll, showToast],
+  );
+
+  const deleteAuthProfile = useCallback(
+    (profileId: string) =>
+      executeDeleteAuthProfile({ bridge: requireBridge(), profileId, refreshAll, showToast }),
     [refreshAll, showToast],
   );
 
   const logout = useCallback(
-    () =>
-      runGuarded(
-        () => executeLogout({ bridge: requireBridge(), refreshAll, showToast }),
-        showToast,
-        undefined,
-      ),
+    () => executeLogout({ bridge: requireBridge(), refreshAll, showToast }),
     [refreshAll, showToast],
   );
 
@@ -273,18 +285,13 @@ export function useClipopoApp(): ClipopoAppState {
 
   const setDefaultSyncPolicy = useCallback(
     (policy: EffectiveSyncPolicy) =>
-      runGuarded(
-        () =>
-          executeSetDefaultSyncPolicy({
-            bridge: requireBridge(),
-            policy,
-            setSettings,
-            refreshAll,
-            showToast,
-          }),
+      executeSetDefaultSyncPolicy({
+        bridge: requireBridge(),
+        policy,
+        setSettings,
+        refreshAll,
         showToast,
-        undefined,
-      ),
+      }),
     [refreshAll, showToast],
   );
 
@@ -321,12 +328,7 @@ export function useClipopoApp(): ClipopoAppState {
   );
 
   const cleanupOrphanBlobs = useCallback(
-    () =>
-      runGuarded(
-        () => executeCleanupOrphanBlobs({ bridge: requireBridge(), showToast }),
-        showToast,
-        undefined,
-      ),
+    () => executeCleanupOrphanBlobs({ bridge: requireBridge(), showToast }),
     [showToast],
   );
 
@@ -338,6 +340,7 @@ export function useClipopoApp(): ClipopoAppState {
     authState,
     syncStatus,
     settings,
+    authProfiles,
     loading,
     clipping,
     syncing,
@@ -355,6 +358,8 @@ export function useClipopoApp(): ClipopoAppState {
     deleteDoc,
     register,
     login,
+    loginWithProfile,
+    deleteAuthProfile,
     logout,
     syncNow,
     setDefaultSyncPolicy,

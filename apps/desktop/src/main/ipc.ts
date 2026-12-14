@@ -11,6 +11,7 @@ import { registerDocAndClipHandlers } from './ipc-docs.js';
 import { registerAuthSyncAndSettingsHandlers } from './ipc-sync.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 import type { MdMirrorService } from './mirror/md-mirror.js';
+import type { AuthProfileStore } from './storage/auth-profile-store.js';
 import type { CasBlobStore } from './storage/cas-blob-store.js';
 import type { CloudApiClient } from './sync/cloud-client.js';
 import type { SyncEngine } from './sync/sync-engine.js';
@@ -27,7 +28,9 @@ export interface DesktopIpcServices {
   readonly clipService: ClipService;
   readonly cloudClient: CloudApiClient;
   readonly syncEngine: SyncEngine;
+  readonly authProfileStore: AuthProfileStore;
   readonly defaultServerUrl: string;
+  readonly instanceName: string | null;
 }
 
 export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServices): void {
@@ -68,6 +71,8 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
     mdMirror: services.mdMirror,
     cloudClient: services.cloudClient,
     syncEngine: services.syncEngine,
+    authProfileStore: services.authProfileStore,
     defaultServerUrl: services.defaultServerUrl,
+    instanceName: services.instanceName,
   });
 }

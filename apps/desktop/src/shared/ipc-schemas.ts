@@ -100,6 +100,7 @@ export const AuthRegisterInputSchema = z.object({
   password: z.string().min(8).max(128),
   deviceName: z.string().min(1).max(100),
   inviteCode: z.string().min(1).max(128).optional(),
+  rememberPassword: z.boolean().optional(),
 });
 
 export type AuthRegisterInput = z.infer<typeof AuthRegisterInputSchema>;
@@ -109,9 +110,27 @@ export const AuthLoginInputSchema = z.object({
   email: z.email(),
   password: z.string().min(1).max(128),
   deviceName: z.string().min(1).max(100),
+  rememberPassword: z.boolean().optional(),
 });
 
 export type AuthLoginInput = z.infer<typeof AuthLoginInputSchema>;
+
+export const AuthProfileIdInputSchema = z.object({
+  profileId: z.string().min(1).max(512),
+});
+
+export type AuthProfileIdInput = z.infer<typeof AuthProfileIdInputSchema>;
+
+export const SavedAuthProfileDtoSchema = z.object({
+  id: z.string().min(1),
+  serverUrl: z.string().min(1),
+  email: z.string().min(1),
+  deviceName: z.string().min(1),
+  hasSavedPassword: z.boolean(),
+  lastUsedAt: z.string().min(1),
+});
+
+export type SavedAuthProfileDto = z.infer<typeof SavedAuthProfileDtoSchema>;
 
 export const DesktopAuthStateSchema = z.object({
   authenticated: z.boolean(),
@@ -150,6 +169,7 @@ export const DesktopSettingsDtoSchema = z.object({
   mirrorEnabled: z.boolean(),
   mirrorTargetDir: z.string(),
   serverUrl: z.string(),
+  instanceName: z.string().nullable(),
 });
 
 export type DesktopSettingsDto = z.infer<typeof DesktopSettingsDtoSchema>;

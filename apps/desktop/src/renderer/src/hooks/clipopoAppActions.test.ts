@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ClipopoDesktopBridge, DesktopSettingsDto } from '../../../shared/ipc.js';
 import {
   executeCleanupOrphanBlobs,
+  executeDeleteAuthProfile,
   executeLogout,
   executeSetDefaultSyncPolicy,
   formatSyncSummaryToast,
@@ -25,6 +26,7 @@ describe('clipopoAppActions', () => {
       mirrorEnabled: false,
       mirrorTargetDir: '',
       serverUrl: 'http://127.0.0.1:8787',
+      instanceName: null,
     };
     const setSettings = vi.fn();
     const refreshAll = vi.fn(() => Promise.resolve());
@@ -159,5 +161,17 @@ describe('clipopoAppActions', () => {
 
     expect(preserveIfUnchanged(prev, same)).toBe(prev);
     expect(preserveIfUnchanged(prev, changed)).toBe(changed);
+  });
+
+  it('executeDeleteAuthProfile calls bridge and refreshes workspace on ack', async () => {
+    const refreshAll = vi.fn(() => Promise.resolve());
+    const showToast = vi.fn();
+    const deleteAuthProfile = vi.fn(() => Promise.resolve(okEnv({ accepted: true as const })));
+    const bridge = { deleteAuthProfile } as unknown as ClipopoDesktopBridge;
+
+    await executeDeleteAuthProfile({ bridge, profileId: 'p1', refreshAll, showToast });
+    expect(deleteAuthProfile).toHaveBeenCalledWith('p1');
+    expect(refreshAll).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith('已删除已保存的登录记忆');
   });
 });

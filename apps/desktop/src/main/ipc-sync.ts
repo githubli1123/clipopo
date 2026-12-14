@@ -1,8 +1,14 @@
 import type { LoggerPort } from '@clipopo/core';
-import { toAppException, type DevicePlatform } from '@clipopo/shared';
+import {
+  throwAppError,
+  toAppException,
+  type AuthSessionResponse,
+  type DevicePlatform,
+} from '@clipopo/shared';
 import { dialog } from 'electron';
 import {
   AuthLoginInputSchema,
+  AuthProfileIdInputSchema,
   AuthRegisterInputSchema,
   EmptyIpcInputSchema,
   IPC_CHANNELS,
@@ -15,6 +21,7 @@ import {
 import type { LocalStore } from './db/local-store.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 import type { MdMirrorService } from './mirror/md-mirror.js';
+import type { AuthProfileStore } from './storage/auth-profile-store.js';
 import { runLocalBlobGc } from './storage/blob-gc.js';
 import type { CasBlobStore } from './storage/cas-blob-store.js';
 import type { CloudApiClient } from './sync/cloud-client.js';
@@ -48,7 +55,11 @@ function buildAuthState(localStore: LocalStore, defaultServerUrl: string): Deskt
   };
 }
 
-function buildSettingsDto(localStore: LocalStore, defaultServerUrl: string): DesktopSettingsDto {
+function buildSettingsDto(
+  localStore: LocalStore,
+  defaultServerUrl: string,
+  instanceName: string | null,
+): DesktopSettingsDto {
   const mirror = localStore.getMirrorConfig();
   const session = localStore.getAuthSession();
   return {
@@ -56,7 +67,43 @@ function buildSettingsDto(localStore: LocalStore, defaultServerUrl: string): Des
     mirrorEnabled: mirror.enabled,
     mirrorTargetDir: mirror.targetDir,
     serverUrl: session?.serverUrl ?? defaultServerUrl,
+    instanceName,
   };
+}
+
+function finalizeAuthSuccess(deps: {
+  readonly localStore: LocalStore;
+  readonly authProfileStore: AuthProfileStore;
+  readonly syncEngine: SyncEngine;
+  readonly defaultServerUrl: string;
+  readonly serverUrl: string;
+  readonly authValue: AuthSessionResponse;
+  readonly deviceName: string;
+  readonly password: string;
+  readonly rememberPassword: boolean;
+  readonly syncReason: string;
+}): DesktopAuthState {
+  deps.localStore.setDeviceIdForEmail(
+    deps.authValue.user.email,
+    deps.authValue.device.id,
+    deps.serverUrl,
+  );
+  deps.localStore.setAuthSession({
+    serverUrl: deps.serverUrl,
+    accessToken: deps.authValue.accessToken,
+    user: deps.authValue.user,
+    device: deps.authValue.device,
+  });
+  deps.authProfileStore.save({
+    serverUrl: deps.serverUrl,
+    email: deps.authValue.user.email,
+    deviceName: deps.deviceName,
+    password: deps.password,
+    rememberPassword: deps.rememberPassword,
+  });
+  deps.localStore.claimUnownedDocuments(deps.authValue.user.id);
+  void deps.syncEngine.syncNow(deps.syncReason);
+  return buildAuthState(deps.localStore, deps.defaultServerUrl);
 }
 
 export function registerAuthSyncAndSettingsHandlers(deps: {
@@ -66,10 +113,21 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
   readonly mdMirror: MdMirrorService;
   readonly cloudClient: CloudApiClient;
   readonly syncEngine: SyncEngine;
+  readonly authProfileStore: AuthProfileStore;
   readonly defaultServerUrl: string;
+  readonly instanceName: string | null;
 }): void {
-  const { logger, localStore, casStore, mdMirror, cloudClient, syncEngine, defaultServerUrl } =
-    deps;
+  const {
+    logger,
+    localStore,
+    casStore,
+    mdMirror,
+    cloudClient,
+    syncEngine,
+    authProfileStore,
+    defaultServerUrl,
+    instanceName,
+  } = deps;
 
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.AUTH_GET_SESSION,
@@ -94,16 +152,18 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
       if (!res.ok) {
         throw toAppException(res.error);
       }
-      localStore.setDeviceIdForEmail(res.value.user.email, res.value.device.id, serverUrl);
-      localStore.setAuthSession({
+      return finalizeAuthSuccess({
+        localStore,
+        authProfileStore,
+        syncEngine,
+        defaultServerUrl,
         serverUrl,
-        accessToken: res.value.accessToken,
-        user: res.value.user,
-        device: res.value.device,
+        authValue: res.value,
+        deviceName: input.deviceName,
+        password: input.password,
+        rememberPassword: input.rememberPassword ?? true,
+        syncReason: 'auth_register',
       });
-      localStore.claimUnownedDocuments(res.value.user.id);
-      void syncEngine.syncNow('auth_register');
-      return buildAuthState(localStore, defaultServerUrl);
     },
   });
 
@@ -124,16 +184,18 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
       if (!res.ok) {
         throw toAppException(res.error);
       }
-      localStore.setDeviceIdForEmail(res.value.user.email, res.value.device.id, serverUrl);
-      localStore.setAuthSession({
+      return finalizeAuthSuccess({
+        localStore,
+        authProfileStore,
+        syncEngine,
+        defaultServerUrl,
         serverUrl,
-        accessToken: res.value.accessToken,
-        user: res.value.user,
-        device: res.value.device,
+        authValue: res.value,
+        deviceName: input.deviceName,
+        password: input.password,
+        rememberPassword: input.rememberPassword ?? true,
+        syncReason: 'auth_login',
       });
-      localStore.claimUnownedDocuments(res.value.user.id);
-      void syncEngine.syncNow('auth_login');
-      return buildAuthState(localStore, defaultServerUrl);
     },
   });
 
@@ -143,6 +205,64 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
     inputSchema: EmptyIpcInputSchema,
     handler: (): Ack => {
       localStore.setAuthSession(null);
+      return { accepted: true };
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.AUTH_LIST_PROFILES,
+    logger,
+    inputSchema: EmptyIpcInputSchema,
+    handler: () => authProfileStore.list(),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.AUTH_LOGIN_PROFILE,
+    logger,
+    inputSchema: AuthProfileIdInputSchema,
+    handler: async ({ input }) => {
+      const creds = authProfileStore.getCredentials(input.profileId);
+      if (!creds) {
+        throwAppError('NOT_FOUND', 'Saved auth profile not found', { retryable: false });
+      }
+      if (!creds.password) {
+        throwAppError('INVALID_INPUT', '该账号未记住密码，请手动输入密码登录', {
+          retryable: false,
+        });
+      }
+      const existingDeviceId =
+        localStore.getDeviceIdForEmail(creds.email, creds.serverUrl) ?? undefined;
+      const res = await cloudClient.login(creds.serverUrl, {
+        email: creds.email,
+        password: creds.password,
+        deviceId: existingDeviceId,
+        deviceName: creds.deviceName,
+        platform: currentDevicePlatform(),
+      });
+      if (!res.ok) {
+        throw toAppException(res.error);
+      }
+      return finalizeAuthSuccess({
+        localStore,
+        authProfileStore,
+        syncEngine,
+        defaultServerUrl,
+        serverUrl: creds.serverUrl,
+        authValue: res.value,
+        deviceName: creds.deviceName,
+        password: creds.password,
+        rememberPassword: true,
+        syncReason: 'auth_login_profile',
+      });
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.AUTH_DELETE_PROFILE,
+    logger,
+    inputSchema: AuthProfileIdInputSchema,
+    handler: ({ input }): Ack => {
+      authProfileStore.remove(input.profileId);
       return { accepted: true };
     },
   });
@@ -165,7 +285,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
     channel: IPC_CHANNELS.SETTINGS_GET,
     logger,
     inputSchema: EmptyIpcInputSchema,
-    handler: () => buildSettingsDto(localStore, defaultServerUrl),
+    handler: () => buildSettingsDto(localStore, defaultServerUrl, instanceName),
   });
 
   registerSafeIpcHandler({
@@ -177,7 +297,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
       if (affected > 0) {
         syncEngine.schedulePush();
       }
-      return buildSettingsDto(localStore, defaultServerUrl);
+      return buildSettingsDto(localStore, defaultServerUrl, instanceName);
     },
   });
 
@@ -190,7 +310,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
         enabled: input.enabled,
         targetDir: input.targetDir.trim(),
       });
-      return buildSettingsDto(localStore, defaultServerUrl);
+      return buildSettingsDto(localStore, defaultServerUrl, instanceName);
     },
   });
 

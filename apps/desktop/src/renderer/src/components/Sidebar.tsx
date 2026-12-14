@@ -83,6 +83,9 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             <Layers size={14} />
           </span>
           <span style={{ fontSize: 13, fontWeight: 700 }}>clipopo</span>
+          {settings?.instanceName && (
+            <span className="instance-badge">{settings.instanceName}</span>
+          )}
         </div>
         <button type="button" className="icon-btn" onClick={onCollapse} title="收起侧边栏">
           <PanelLeftClose size={16} />

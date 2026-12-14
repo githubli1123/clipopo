@@ -16,6 +16,7 @@ import type {
   DesktopSettingsDto,
   DocsCreateNoteInput,
   DocsUpdateInput,
+  SavedAuthProfileDto,
   SettingsSetMirrorConfigInput,
   SyncRunSummaryDto,
   SyncStatusDto,
@@ -48,6 +49,7 @@ export interface ClipopoAppState {
   readonly authState: DesktopAuthState | null;
   readonly syncStatus: SyncStatusDto | null;
   readonly settings: DesktopSettingsDto | null;
+  readonly authProfiles: SavedAuthProfileDto[];
   readonly loading: boolean;
   readonly clipping: boolean;
   readonly syncing: boolean;
@@ -65,6 +67,8 @@ export interface ClipopoAppState {
   deleteDoc: (id: string) => Promise<boolean>;
   register: (input: AuthRegisterInput) => Promise<boolean>;
   login: (input: AuthLoginInput) => Promise<boolean>;
+  loginWithProfile: (profileId: string) => Promise<boolean>;
+  deleteAuthProfile: (profileId: string) => Promise<void>;
   logout: () => Promise<void>;
   syncNow: () => Promise<void>;
   setDefaultSyncPolicy: (policy: EffectiveSyncPolicy) => Promise<void>;
@@ -213,6 +217,65 @@ export async function executePickMirrorDir(bridge: ClipopoDesktopBridge): Promis
   return res.ok && !res.value.canceled ? res.value.path : null;
 }
 
+export function runDocEnvelopeAction(deps: {
+  readonly action: () => Promise<ResultEnvelope<DesktopDocDto>>;
+  readonly setActiveDoc: (doc: DesktopDocDto) => void;
+  readonly setActiveId?: (id: string) => void;
+  readonly refreshAll: () => Promise<void>;
+  readonly showToast: (message: string) => void;
+  readonly formatMessage: (doc: DesktopDocDto) => string;
+}): Promise<boolean> {
+  return runEnvelopeBoolAction(
+    deps.action,
+    async (doc) => {
+      deps.setActiveDoc(doc);
+      deps.setActiveId?.(doc.id);
+      await deps.refreshAll();
+      deps.showToast(deps.formatMessage(doc));
+    },
+    deps.showToast,
+  );
+}
+
+export function runAuthEnvelopeAction(deps: {
+  readonly action: () => Promise<ResultEnvelope<DesktopAuthState>>;
+  readonly setAuthState: (state: DesktopAuthState) => void;
+  readonly refreshAll: () => Promise<void>;
+  readonly showToast: (message: string) => void;
+  readonly successPrefix: string;
+}): Promise<boolean> {
+  return runEnvelopeBoolAction(
+    deps.action,
+    async (state) => {
+      deps.setAuthState(state);
+      await deps.refreshAll();
+      deps.showToast(`${deps.successPrefix}${state.user?.email ?? ''}`);
+    },
+    deps.showToast,
+  );
+}
+
+export async function executeDeleteAuthProfile(deps: {
+  readonly bridge: ClipopoDesktopBridge;
+  readonly profileId: string;
+  readonly refreshAll: () => Promise<void>;
+  readonly showToast: (message: string) => void;
+}): Promise<void> {
+  await runGuarded(
+    async () => {
+      const res = await deps.bridge.deleteAuthProfile(deps.profileId);
+      if (!res.ok) {
+        deps.showToast(res.error.message);
+        return;
+      }
+      await deps.refreshAll();
+      deps.showToast('已删除已保存的登录记忆');
+    },
+    deps.showToast,
+    undefined,
+  );
+}
+
 export async function executeRefreshWorkspace(deps: {
   readonly bridge: ClipopoDesktopBridge;
   readonly query: string;
@@ -223,13 +286,15 @@ export async function executeRefreshWorkspace(deps: {
   readonly setAuthState: (state: DesktopAuthState) => void;
   readonly setSyncStatus: (status: SyncStatusDto) => void;
   readonly setSettings: (settings: DesktopSettingsDto) => void;
+  readonly setAuthProfiles: (profiles: SavedAuthProfileDto[]) => void;
 }): Promise<void> {
   const q = deps.query.trim();
-  const [docsEnv, authEnv, syncEnv, settingsEnv] = await Promise.all([
+  const [docsEnv, authEnv, syncEnv, settingsEnv, profilesEnv] = await Promise.all([
     deps.bridge.listDocs(q ? { query: q } : undefined),
     deps.bridge.getAuthState(),
     deps.bridge.getSyncStatus(),
     deps.bridge.getSettings(),
+    deps.bridge.listAuthProfiles(),
   ]);
   if (docsEnv.ok) {
     deps.setDocs(docsEnv.value);
@@ -249,6 +314,7 @@ export async function executeRefreshWorkspace(deps: {
   if (authEnv.ok) deps.setAuthState(authEnv.value);
   if (syncEnv.ok) deps.setSyncStatus(syncEnv.value);
   if (settingsEnv.ok) deps.setSettings(settingsEnv.value);
+  if (profilesEnv.ok) deps.setAuthProfiles(profilesEnv.value);
 }
 
 export async function executeMirrorAll(deps: {

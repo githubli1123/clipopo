@@ -140,9 +140,12 @@ export function App(): JSX.Element {
           initialTab={authModalTab}
           authState={app.authState}
           settings={app.settings}
+          authProfiles={app.authProfiles}
           onClose={() => setAuthModalTab(null)}
           onRegister={app.register}
           onLogin={app.login}
+          onLoginWithProfile={app.loginWithProfile}
+          onDeleteAuthProfile={app.deleteAuthProfile}
           onLogout={app.logout}
           onSyncNow={app.syncNow}
           onSetDefaultPolicy={app.setDefaultSyncPolicy}

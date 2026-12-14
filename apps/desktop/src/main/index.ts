@@ -15,6 +15,7 @@ import {
   registerBlobSchemePrivileges,
 } from './storage/blob-protocol.js';
 import { DEFAULT_BLOB_GC_GRACE_MS, runLocalBlobGc } from './storage/blob-gc.js';
+import { AuthProfileStore } from './storage/auth-profile-store.js';
 import { CasBlobStore } from './storage/cas-blob-store.js';
 import { CloudBlobResolver } from './storage/cloud-blob-resolver.js';
 import { CloudApiClient } from './sync/cloud-client.js';
@@ -27,10 +28,15 @@ if (env.debugInstance) {
 
 registerBlobSchemePrivileges();
 
-function createMainWindow(logger: LoggerPort, onFocus: () => void): BrowserWindow {
+function createMainWindow(
+  logger: LoggerPort,
+  onFocus: () => void,
+  instanceName: string | null,
+): BrowserWindow {
   const win = new BrowserWindow({
     width: 1200,
     height: 780,
+    title: instanceName ? `Clipopo [${instanceName}]` : 'Clipopo',
     show: false,
     webPreferences: createSecureWebPreferences(join(__dirname, '../preload/index.cjs')),
   });
@@ -94,10 +100,15 @@ let startupGcTimer: NodeJS.Timeout | null = null;
 void app
   .whenReady()
   .then(() => {
+    const appDataDir = app.getPath('appData');
     const userDataDir = app.getPath('userData');
-    const localStore = new LocalStore(join(userDataDir, 'clipopo.db'), {
-      secretCodec: createElectronSafeStorageCodec(safeStorage, logger),
-    });
+    const instanceName = env.debugInstance ?? null;
+    const secretCodec = createElectronSafeStorageCodec(safeStorage, logger);
+    const localStore = new LocalStore(join(userDataDir, 'clipopo.db'), { secretCodec });
+    const authProfileStore = new AuthProfileStore(
+      join(appDataDir, 'clipopo-shared', 'auth-profiles.json'),
+      secretCodec,
+    );
     const casStore = new CasBlobStore(join(userDataDir, 'blobs'), localStore);
     const mdMirror = new MdMirrorService(localStore, casStore, logger);
     const cloudClient = new CloudApiClient();
@@ -133,14 +144,16 @@ void app
       clipService,
       cloudClient,
       syncEngine,
+      authProfileStore,
       defaultServerUrl: env.serverUrl,
+      instanceName,
     });
 
     const triggerFocusSync = (): void => {
       void syncEngine.syncNow('focus');
     };
 
-    createMainWindow(logger, triggerFocusSync);
+    createMainWindow(logger, triggerFocusSync, instanceName);
     syncEngine.startPolling(30_000);
     void syncEngine.syncNow('startup');
     startupGcTimer = setTimeout(() => {
@@ -158,7 +171,7 @@ void app
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
-        createMainWindow(logger, triggerFocusSync);
+        createMainWindow(logger, triggerFocusSync, instanceName);
       }
     });
   })
