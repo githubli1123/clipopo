@@ -39,6 +39,7 @@ async function downloadUsedImages(
   usedImages: readonly CleanUsedImage[],
   imageFetcher: ImageFetcher,
   casStore: CasBlobStore,
+  refererUrl?: string,
 ): Promise<{ readonly replacements: Map<string, string>; readonly assetHashes: string[] }> {
   const replacements = new Map<string, string>();
   const assetHashes = new Set<string>();
@@ -51,7 +52,7 @@ async function downloadUsedImages(
       if (!img) {
         continue;
       }
-      const fetched = await imageFetcher.fetchImage(img.url);
+      const fetched = await imageFetcher.fetchImage(img.url, refererUrl);
       if (!fetched) {
         continue;
       }
@@ -124,6 +125,7 @@ export class ClipService {
         cleanResult.usedImages,
         this.deps.imageFetcher,
         this.deps.casStore,
+        captured.finalUrl,
       );
 
       const contentMd = rewriteImageUrls(cleanResult.markdown, replacements);

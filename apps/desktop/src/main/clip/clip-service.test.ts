@@ -89,7 +89,7 @@ describe('ClipService', () => {
       ),
     );
 
-    const { localStore, service, onDocumentChanged } = setupHarness({
+    const { localStore, service, imageFetcher, onDocumentChanged } = setupHarness({
       clean: cloudClean,
     } as unknown as CloudApiClient);
 
@@ -118,6 +118,10 @@ describe('ClipService', () => {
       }
 
       expect(cloudClean).toHaveBeenCalledTimes(1);
+      expect(imageFetcher.fetchImage).toHaveBeenCalledWith(
+        'https://img.example.com/pic.png',
+        'https://mp.weixin.qq.com/s/test',
+      );
       expect(onDocumentChanged).toHaveBeenCalledTimes(1);
       expect(res.value.title).toBe('Cloud Title');
       expect(res.value.assetHashes).toHaveLength(1);

@@ -1,4 +1,5 @@
 import type { DocumentKind } from '@clipopo/shared';
+import { defaultUrlTransform } from 'react-markdown';
 
 export interface MarkdownHeading {
   readonly id: string;
@@ -7,6 +8,7 @@ export interface MarkdownHeading {
 }
 
 const BLOB_URL_RE = /^blob:\/\/([0-9a-f]{64})$/i;
+const CLIPOPO_BLOB_URL_RE = /^clipopo-blob:\/\/(?:blob\/)?([0-9a-f]{64})\/?$/i;
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,/i;
 
 export function resolveBlobImageSrc(rawSrc: string | undefined): string {
@@ -14,14 +16,40 @@ export function resolveBlobImageSrc(rawSrc: string | undefined): string {
     return '';
   }
   const trimmed = rawSrc.trim();
-  const blobMatch = BLOB_URL_RE.exec(trimmed);
+  const blobMatch = BLOB_URL_RE.exec(trimmed) ?? CLIPOPO_BLOB_URL_RE.exec(trimmed);
   if (blobMatch?.[1]) {
-    return `clipopo-blob://${blobMatch[1].toLowerCase()}`;
+    return `clipopo-blob://blob/${blobMatch[1].toLowerCase()}`;
   }
   if (/^https?:\/\//i.test(trimmed) || SAFE_DATA_IMAGE_RE.test(trimmed)) {
     return trimmed;
   }
   return '';
+}
+
+export function isExternalImageSrc(src: string): boolean {
+  return /^https?:\/\//i.test(src);
+}
+
+export function isLocalBlobImageSrc(src: string): boolean {
+  return /^clipopo-blob:\/\//i.test(src);
+}
+
+export function buildImageRequestSrc(safeSrc: string, retryCount: number): string {
+  if (retryCount <= 0 || !isLocalBlobImageSrc(safeSrc)) {
+    return safeSrc;
+  }
+  return `${safeSrc}?retry=${String(retryCount)}`;
+}
+
+export function transformMarkdownUrl(
+  url: string,
+  key: string,
+  node?: { readonly tagName?: string },
+): string {
+  if (key === 'src' && (!node || node.tagName === 'img')) {
+    return resolveBlobImageSrc(url);
+  }
+  return defaultUrlTransform(url);
 }
 
 export function extractMarkdownHeadings(markdown: string): MarkdownHeading[] {

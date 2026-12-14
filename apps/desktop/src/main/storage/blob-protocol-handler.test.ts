@@ -5,6 +5,8 @@ import type { BlobHash } from '@clipopo/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalStore } from '../db/local-store.js';
 import {
+  BLOB_REASON_HEADER,
+  extractHashFromBlobUrl,
   handleBlobProtocolRequest,
   parseByteRange,
   type BlobProtocolStore,
@@ -69,7 +71,7 @@ describe('blob-protocol-handler', () => {
       if (!ingested.ok) {
         throw new Error('ingest failed');
       }
-      const url = `clipopo-blob://${ingested.value.hash}`;
+      const url = `clipopo-blob://blob/${ingested.value.hash}`;
 
       const fullRes = await handleBlobProtocolRequest(cas, new Request(url));
       expect(fullRes.status).toBe(200);
@@ -77,6 +79,13 @@ describe('blob-protocol-handler', () => {
       expect(fullRes.headers.get('content-type')).toBe('video/mp4');
       expect(fullRes.headers.get('content-length')).toBe('10');
       expect(new Uint8Array(await fullRes.arrayBuffer())).toEqual(payload);
+
+      const legacyRes = await handleBlobProtocolRequest(
+        cas,
+        new Request(`clipopo-blob://${ingested.value.hash}`),
+      );
+      expect(legacyRes.status).toBe(200);
+      expect(new Uint8Array(await legacyRes.arrayBuffer())).toEqual(payload);
 
       const headRes = await handleBlobProtocolRequest(cas, new Request(url, { method: 'HEAD' }));
       expect(headRes.status).toBe(200);
@@ -108,13 +117,19 @@ describe('blob-protocol-handler', () => {
 
       const invalidHashRes = await handleBlobProtocolRequest(
         cas,
-        new Request('clipopo-blob://not-a-hash'),
+        new Request('clipopo-blob://blob/not-a-hash'),
       );
       expect(invalidHashRes.status).toBe(400);
 
+      expect(extractHashFromBlobUrl('clipopo-blob://blob/')).toBeNull();
+      expect(extractHashFromBlobUrl(`clipopo-blob://blob/extra/${ingested.value.hash}`)).toBeNull();
+      expect(extractHashFromBlobUrl(`clipopo-blob://blob/${ingested.value.hash}?v=1`)).toBe(
+        ingested.value.hash,
+      );
+
       const missingRes = await handleBlobProtocolRequest(
         cas,
-        new Request(`clipopo-blob://${'0'.repeat(64)}`),
+        new Request(`clipopo-blob://blob/${'0'.repeat(64)}`),
       );
       expect(missingRes.status).toBe(404);
     } finally {
@@ -143,7 +158,7 @@ describe('blob-protocol-handler', () => {
 
     const res = await handleBlobProtocolRequest(
       mockStore,
-      new Request(`clipopo-blob://${'a'.repeat(64)}` as `clipopo-blob://${BlobHash}`),
+      new Request(`clipopo-blob://blob/${'a'.repeat(64)}` as `clipopo-blob://blob/${BlobHash}`),
     );
     const reader = res.body?.getReader();
     expect(reader).toBeDefined();
@@ -152,5 +167,84 @@ describe('blob-protocol-handler', () => {
       await reader.cancel();
     }
     expect(returnSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('pulls missing blobs on GET via resolver, passes forceRetry on ?retry=, and sets x-clipopo-blob-reason on errors', async () => {
+    const { store, cas } = createTestStore();
+    try {
+      const payload = new Uint8Array([42, 43, 44, 45]);
+      const ingested = await cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'image/png',
+        stream: toByteStream(payload),
+      });
+      if (!ingested.ok) {
+        throw new Error('ingest failed');
+      }
+      const hash = ingested.value.hash;
+      await cas.remove(hash);
+
+      // HEAD miss must not trigger resolver
+      const headResolver = { ensureLocal: vi.fn() };
+      const headRes = await handleBlobProtocolRequest(
+        cas,
+        new Request(`clipopo-blob://blob/${hash}`, { method: 'HEAD' }),
+        { resolver: headResolver },
+      );
+      expect(headRes.status).toBe(404);
+      expect(headRes.headers.get(BLOB_REASON_HEADER)).toBe('local_not_found');
+      expect(headResolver.ensureLocal).not.toHaveBeenCalled();
+
+      // GET miss failure returns resolver status, reason header, and no-store
+      const failResolver = {
+        ensureLocal: vi.fn(() =>
+          Promise.resolve({
+            ok: false as const,
+            reason: 'network_error' as const,
+            retryable: true,
+            status: 503 as const,
+            message: 'Upstream timeout',
+          }),
+        ),
+      };
+      const failRes = await handleBlobProtocolRequest(
+        cas,
+        new Request(`clipopo-blob://blob/${hash}`),
+        { resolver: failResolver },
+      );
+      expect(failRes.status).toBe(503);
+      expect(failRes.headers.get(BLOB_REASON_HEADER)).toBe('network_error');
+      expect(failRes.headers.get('cache-control')).toBe('no-store');
+      expect(await failRes.text()).toBe('Upstream timeout');
+      expect(failResolver.ensureLocal).toHaveBeenCalledWith(hash, {
+        source: 'protocol',
+        forceRetry: false,
+      });
+
+      // GET with ?retry=1 sets forceRetry: true and serves 200 after resolver populates CAS
+      const recoverResolver = {
+        ensureLocal: vi.fn(async () => {
+          await cas.ingest({
+            kind: 'byte_stream',
+            mimeType: 'image/png',
+            stream: toByteStream(payload),
+          });
+          return { ok: true as const, source: 'cloud' as const, deduplicated: false };
+        }),
+      };
+      const okRes = await handleBlobProtocolRequest(
+        cas,
+        new Request(`clipopo-blob://blob/${hash}?retry=1`),
+        { resolver: recoverResolver },
+      );
+      expect(okRes.status).toBe(200);
+      expect(new Uint8Array(await okRes.arrayBuffer())).toEqual(payload);
+      expect(recoverResolver.ensureLocal).toHaveBeenCalledWith(hash, {
+        source: 'protocol',
+        forceRetry: true,
+      });
+    } finally {
+      store.close();
+    }
   });
 });

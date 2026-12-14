@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +10,7 @@ import { LocalStore } from '../db/local-store.js';
 import type { DesktopAuthSession } from '../db/types.js';
 import { MdMirrorService } from '../mirror/md-mirror.js';
 import { CasBlobStore, toByteStream } from '../storage/cas-blob-store.js';
+import { CloudBlobResolver } from '../storage/cloud-blob-resolver.js';
 import { CloudApiClient } from './cloud-client.js';
 import { SyncEngine } from './sync-engine.js';
 
@@ -252,7 +253,7 @@ function createDeviceNode(
   serverUrl: string,
   deviceId: string,
   userId = 'u1',
-  options?: { readonly maxCloudBlobBytes?: number },
+  options?: { readonly maxCloudBlobBytes?: number; readonly withBlobResolver?: boolean },
 ) {
   const dir = mkdtempSync(join(tmpdir(), `clipopo-${deviceId}-`));
   tempDirs.push(dir);
@@ -261,10 +262,16 @@ function createDeviceNode(
   const cas = new CasBlobStore(join(dir, 'blobs'), store);
   const mirror = new MdMirrorService(store, cas, logger);
   const client = new CloudApiClient();
-  const engine = new SyncEngine(store, cas, mirror, client, logger, options);
+  const blobResolver = options?.withBlobResolver
+    ? new CloudBlobResolver({ localStore: store, casStore: cas, cloudClient: client, logger })
+    : undefined;
+  const engine = new SyncEngine(store, cas, mirror, client, logger, {
+    maxCloudBlobBytes: options?.maxCloudBlobBytes,
+    blobResolver,
+  });
 
   store.setAuthSession(createSessionForUser(userId, 'sync@example.com', serverUrl, deviceId));
-  return { store, cas, engine };
+  return { store, cas, mirror, dir, engine };
 }
 
 describe('SyncEngine (Device A <-> Device B)', () => {
@@ -508,6 +515,60 @@ describe('SyncEngine (Device A <-> Device B)', () => {
       expect(pulled?.title).toBe('Local Video Note');
       expect(await devB.cas.readBytes(thumbRes.value.hash)).not.toBeNull();
       expect(await devB.cas.readBytes(videoRes.value.hash)).toBeNull();
+    } finally {
+      devA.engine.stop();
+      devB.engine.stop();
+      devA.store.close();
+      devB.store.close();
+      await mock.close();
+    }
+  });
+
+  it('backfills missing local CAS blobs for previously synced documents and refreshes markdown mirror', async () => {
+    const mock = await startMockCloudServer();
+    const devA = createDeviceNode(mock.baseUrl, 'devA-backfill', 'u1');
+    const devB = createDeviceNode(mock.baseUrl, 'devB-backfill', 'u1', { withBlobResolver: true });
+
+    try {
+      const mirrorDir = join(devB.dir, 'mirror');
+      devB.store.setMirrorConfig({ enabled: true, targetDir: mirrorDir });
+
+      const imgBytes = new Uint8Array([137, 80, 78, 71, 42, 99]);
+      const ingested = await devA.cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'image/png',
+        stream: toByteStream(imgBytes),
+      });
+      if (!ingested.ok) {
+        throw new Error('ingest failed');
+      }
+      const hash = ingested.value.hash;
+
+      devA.store.createDocument({
+        id: 'backfill-doc-1',
+        kind: 'article_clip',
+        title: 'Backfill Target',
+        contentMd: `Body ![pic](blob://${hash})`,
+        assetHashes: [hash],
+      });
+      await devA.engine.syncNow('push-from-a');
+
+      const syncB1 = await devB.engine.syncNow('pull-to-b');
+      expect(syncB1.status).toBe('ok');
+      expect(await devB.cas.readBytes(hash)).toEqual({ data: imgBytes, mimeType: 'image/png' });
+
+      // Simulate missing local blob after cursor has already advanced
+      await devB.cas.remove(hash);
+      expect(await devB.cas.readBytes(hash)).toBeNull();
+
+      const syncB2 = await devB.engine.syncNow('poll-backfill');
+      expect(syncB2.status).toBe('ok');
+      expect(await devB.cas.readBytes(hash)).toEqual({ data: imgBytes, mimeType: 'image/png' });
+      expect(
+        existsSync(
+          join(mirrorDir, 'Backfill-Target-backfill', 'assets', `${hash.slice(0, 12)}.png`),
+        ),
+      ).toBe(true);
     } finally {
       devA.engine.stop();
       devB.engine.stop();

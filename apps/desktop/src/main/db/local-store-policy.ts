@@ -2,9 +2,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   resolveEffectiveSyncPolicy,
   type EffectiveSyncPolicy,
+  type SyncPolicy,
   type SyncStatus,
 } from '@clipopo/shared';
+import { extractBlobHashesFromMarkdown } from './blob-refs.js';
+import { asString, asStringArray } from './local-store-kv.js';
 import { mapDocumentRow } from './local-store-sync.js';
+import type { LocalDocument } from './types.js';
 
 export function claimUnownedDocumentsInDb(
   db: DatabaseSync,
@@ -75,4 +79,68 @@ export function reconcileInheritSyncPoliciesInDb(
     }
   }
   return updatedCount;
+}
+
+export function isBlobReferencedByCloudSyncDocInDb(
+  db: DatabaseSync,
+  ownerId: string | null,
+  defaultPolicy: EffectiveSyncPolicy,
+  hash: string,
+): boolean {
+  if (ownerId === null) {
+    return false;
+  }
+  const target = hash.toLowerCase();
+  const rows = db
+    .prepare(
+      "SELECT sync_policy, asset_hashes_json, content_md FROM documents WHERE owner_user_id = ? AND deleted_at IS NULL AND sync_status != 'conflict'",
+    )
+    .all(ownerId);
+
+  for (const row of rows) {
+    const policy = resolveEffectiveSyncPolicy(
+      asString(row['sync_policy']) as SyncPolicy,
+      defaultPolicy,
+    );
+    if (policy !== 'cloud_sync') {
+      continue;
+    }
+    const hasAsset = asStringArray(row['asset_hashes_json']).some(
+      (item) => item.toLowerCase() === target,
+    );
+    if (hasAsset) {
+      return true;
+    }
+    if (extractBlobHashesFromMarkdown(asString(row['content_md'])).includes(target)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function listCloudSyncDocsWithAssetsInDb(
+  db: DatabaseSync,
+  ownerId: string | null,
+  defaultPolicy: EffectiveSyncPolicy,
+): LocalDocument[] {
+  if (ownerId === null) {
+    return [];
+  }
+  const rows = db
+    .prepare(
+      "SELECT * FROM documents WHERE owner_user_id = ? AND deleted_at IS NULL AND sync_status != 'conflict' ORDER BY updated_at DESC",
+    )
+    .all(ownerId);
+
+  const docs: LocalDocument[] = [];
+  for (const row of rows) {
+    const doc = mapDocumentRow(row);
+    if (resolveEffectiveSyncPolicy(doc.syncPolicy, defaultPolicy) !== 'cloud_sync') {
+      continue;
+    }
+    if (doc.assetHashes.length > 0 || extractBlobHashesFromMarkdown(doc.contentMd).length > 0) {
+      docs.push(doc);
+    }
+  }
+  return docs;
 }

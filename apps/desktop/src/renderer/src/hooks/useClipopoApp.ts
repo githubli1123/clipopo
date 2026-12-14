@@ -22,6 +22,7 @@ import {
   executeSetDefaultSyncPolicy,
   executeSetMirrorConfig,
   formatSyncSummaryToast,
+  preserveIfUnchanged,
   requireBridge,
   runEnvelopeBoolAction,
   runGuarded,
@@ -66,12 +67,12 @@ export function useClipopoApp(): ClipopoAppState {
         bridge: requireBridge(),
         query: searchQueryRef.current,
         activeId: activeIdRef.current,
-        setDocs,
+        setDocs: (next) => setDocs((prev) => preserveIfUnchanged(prev, next)),
         setActiveId,
-        setActiveDoc,
-        setAuthState,
-        setSyncStatus,
-        setSettings,
+        setActiveDoc: (next) => setActiveDoc((prev) => preserveIfUnchanged(prev, next)),
+        setAuthState: (next) => setAuthState((prev) => preserveIfUnchanged(prev, next)),
+        setSyncStatus: (next) => setSyncStatus((prev) => preserveIfUnchanged(prev, next)),
+        setSettings: (next) => setSettings((prev) => preserveIfUnchanged(prev, next)),
       }),
     [],
   );
@@ -93,7 +94,9 @@ export function useClipopoApp(): ClipopoAppState {
     void requireBridge()
       .getDoc(activeId)
       .then((res) => {
-        if (!cancelled && res.ok) setActiveDoc(res.value);
+        if (!cancelled && res.ok) {
+          setActiveDoc((prev) => preserveIfUnchanged(prev, res.value));
+        }
       })
       .catch(() => undefined);
     return () => {

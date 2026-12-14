@@ -15,6 +15,8 @@ import { extractBlobHashesFromMarkdown } from './blob-refs.js';
 import { LocalStoreKvAndBlobs, asString, asStringArray } from './local-store-kv.js';
 import {
   claimUnownedDocumentsInDb,
+  isBlobReferencedByCloudSyncDocInDb,
+  listCloudSyncDocsWithAssetsInDb,
   reconcileInheritSyncPoliciesInDb,
 } from './local-store-policy.js';
 import { listDocumentSummariesInDb, type DocumentSearchFilter } from './local-store-search.js';
@@ -307,6 +309,21 @@ export class LocalStore {
       }
     }
     return refs;
+  }
+  isBlobReferencedByCloudSyncDoc(hash: string): boolean {
+    return isBlobReferencedByCloudSyncDocInDb(
+      this.db,
+      this.getActiveUserId(),
+      this.getDefaultSyncPolicy(),
+      hash,
+    );
+  }
+  listCloudSyncDocsWithAssets(): LocalDocument[] {
+    return listCloudSyncDocsWithAssetsInDb(
+      this.db,
+      this.getActiveUserId(),
+      this.getDefaultSyncPolicy(),
+    );
   }
   getAuthSession(): DesktopAuthSession | null {
     return this.kv.getAuthSession();

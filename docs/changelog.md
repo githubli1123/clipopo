@@ -32,6 +32,16 @@
   - `apps/server/src/auth/rate-limit.ts` 默认忽略未授权 `X-Forwarded-For` / `X-Real-IP`，仅在 `TRUST_PROXY=true` 时信任反代头；`apps/server/src/db/client.ts` 绑定 `pg.Pool` 空闲异常监听与 `ping()`；`apps/server/src/http.ts` 新增 `/ready` PostgreSQL 探针；`env.ts` 兼容 `PORT` 回退与 `S3_FORCE_PATH_STYLE`。
   - 通过 `drizzle-kit generate` 在 `apps/server/drizzle/` 生成正式 SQL 基线迁移并新增 `db:migrate` 与 `AUTO_RUN_MIGRATIONS` 自动迁移（测试夹具 `test-db.ts` 同步改用正式 SQL 迁移）。
   - 新增根目录 `Dockerfile`、`.dockerignore`、`docker-compose.prod.yml`、`deploy/prod.env.example`、`deploy/nginx/clipopo.conf.example`、`deploy/scripts/backup.sh` 与部署指南 `docs/deploy-vps.md`。
+- **桌面端缺图云端按需回源、后台补洞与诊断日志（`apps/desktop`）**：
+  - 新增 `CloudBlobResolver`（`apps/desktop/src/main/storage/cloud-blob-resolver.ts`、`cloud-blob-policy.ts`、`cloud-blob-backfill.ts`）统一协调按需回源与后台补洞：提供 Single-Flight 并发去重与限流（默认 4 并发）、按 `userId + serverUrl` 隔离的失败冷却表，并严格校验仅在已登录且被当前账号有效 `cloud_sync` 文档引用时才请求 `/v1/blobs/:hash`（`local_only` 与未引用 hash 绝不触网）。
+  - `apps/desktop/src/main/storage/blob-protocol-handler.ts` 在 `GET` 本地 CAS 未命中时触发按需回源（支持 `?retry=` 绕过冷却），失败时附带 `cache-control: no-store` 与 `x-clipopo-blob-reason` 响应头，并在主进程 `logger` 记录结构化跳过/拉取/失败原因。
+  - `SyncEngine.syncNow` 在同步后运行有限额的后台缺图补洞并刷新受影响文档镜像；`MdMirrorService.syncDocument` 按文档 ID 串行化写入以防并发覆盖；`MarkdownImage` 点击重试为 `clipopo-blob://` 附加 `?retry=<n>` 绕过缓存与冷却。
+  - 在 `DocumentCanvas.tsx` 抽取 `memo` 化的 `ArticleMarkdownBody` 并直接传入稳定的 `MarkdownImage` 组件引用，配合 `useClipopoApp.ts` 的 `preserveIfUnchanged` 轮询去重，消除每 10 秒轮询导致的白屏闪烁与重复拉图请求。
+- **桌面端图片渲染、`clipopo-blob://` 协议路径与防盗链抓图修复（`apps/desktop`）**：
+  - 修复 `apps/desktop/src/renderer/src/components/DocumentCanvas.tsx` 中 `<ReactMarkdown>` 缺少 `urlTransform` 导致 `blob://` 与 `data:image/*` 被默认清洗置空的问题，在 `apps/desktop/src/renderer/src/utils/markdown.ts` 集中导出 `transformMarkdownUrl`（按 `img.src` 与链接 `href` 分类校验，继续拦截 `javascript:` 等危险协议）。
+  - 将运行时自定义协议 URL 规范为 `clipopo-blob://blob/<sha256>` 以规避 Chromium `standard: true` 协议 63 字符 DNS hostname 限制，并在 `apps/desktop/src/main/storage/blob-protocol-handler.ts`（及 `blob-refs.ts`）同时兼容新旧路径与历史 host 形式。
+  - 新增 `MarkdownImage` 组件与裂图占位样式，为外链 `https://` 图片默认启用 `referrerPolicy="no-referrer"` 并提供加载失败重试提示。
+  - 新增 `apps/desktop/src/main/clip/image-fetch-policy.ts` 并在 `electron-capturer.ts` / `clip-service.ts` 透传文章 `finalUrl` 作为 `Referer`（经 `webRequest.onBeforeSendHeaders` 按需注入/剥离），提升知乎/微信等防盗链站点图片抓取成功率；补充组件渲染与策略单元测试。
 - **工程工具链与基础设施升级（`chore` · `infra`）**：
   - 新增根目录 `.nvmrc`（`26`），将 `package.json` `engines.node` 升至 `>=24.0.0`、`engines.pnpm` 升至 `>=12.0.0`、`packageManager` 升至 `pnpm@12.29.0`，并将原 `.npmrc`（`auto-install-peers`、`engine-strict`）与 `onlyBuiltDependencies` 迁移至 `pnpm-workspace.yaml`（移除 `.npmrc`）。
   - 全仓 `typescript` 升级至 `^6.0.3`，`apps/desktop` 与 `apps/server` 的 `@types/node` 升级至 `^24.19.5`，`tsconfig.base.json` 及各子包 `tsconfig*.json` 编译目标与 `lib` 升级至 `ES2025`。

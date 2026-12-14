@@ -30,6 +30,16 @@ export function requireBridge(): ClipopoDesktopBridge {
   return window.clipopoBridge;
 }
 
+export function preserveIfUnchanged<T>(prev: T, next: T): T {
+  if (Object.is(prev, next)) {
+    return prev;
+  }
+  if (JSON.stringify(prev) === JSON.stringify(next)) {
+    return prev;
+  }
+  return next;
+}
+
 export interface ClipopoAppState {
   readonly docs: DesktopDocSummaryDto[];
   readonly activeDoc: DesktopDocDto | null;

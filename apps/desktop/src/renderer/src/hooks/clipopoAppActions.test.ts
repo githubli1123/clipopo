@@ -6,6 +6,7 @@ import {
   executeLogout,
   executeSetDefaultSyncPolicy,
   formatSyncSummaryToast,
+  preserveIfUnchanged,
   runGuarded,
 } from './clipopoAppActions.js';
 
@@ -149,5 +150,14 @@ describe('clipopoAppActions', () => {
 
     await executeCleanupOrphanBlobs({ bridge: freedBridge, showToast });
     expect(showToast).toHaveBeenCalledWith('已清理 2 个未引用缓存（释放 3.00 MB）');
+  });
+
+  it('preserveIfUnchanged keeps previous reference when deeply equal and returns next on change', () => {
+    const prev = [{ id: 'doc-1', title: 'Hello', tags: ['a'] }];
+    const same = [{ id: 'doc-1', title: 'Hello', tags: ['a'] }];
+    const changed = [{ id: 'doc-1', title: 'Updated', tags: ['a'] }];
+
+    expect(preserveIfUnchanged(prev, same)).toBe(prev);
+    expect(preserveIfUnchanged(prev, changed)).toBe(changed);
   });
 });

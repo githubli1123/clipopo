@@ -47,13 +47,26 @@ function buildMirrorFrontmatter(doc: LocalDocument): string {
 }
 
 export class MdMirrorService {
+  private readonly pendingByDoc = new Map<string, Promise<void>>();
+
   constructor(
     private readonly localStore: LocalStore,
     private readonly casStore: CasBlobStore,
     private readonly logger: LoggerPort,
   ) {}
 
-  async syncDocument(doc: LocalDocument): Promise<void> {
+  syncDocument(doc: LocalDocument): Promise<void> {
+    const previous = this.pendingByDoc.get(doc.id) ?? Promise.resolve();
+    const run = previous.catch(() => undefined).then(() => this.syncDocumentInternal(doc));
+    this.pendingByDoc.set(doc.id, run);
+    return run.finally(() => {
+      if (this.pendingByDoc.get(doc.id) === run) {
+        this.pendingByDoc.delete(doc.id);
+      }
+    });
+  }
+
+  private async syncDocumentInternal(doc: LocalDocument): Promise<void> {
     const config = this.localStore.getMirrorConfig();
     if (!config.enabled || !config.targetDir.trim()) {
       return;

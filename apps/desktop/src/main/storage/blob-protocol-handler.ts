@@ -1,7 +1,15 @@
-import type { BlobReadRange } from '@clipopo/core';
+import type { BlobReadRange, LoggerPort } from '@clipopo/core';
 import { BlobHashHexSchema, type AppError, type BlobHash, type Result } from '@clipopo/shared';
+import type { CloudBlobResolver } from './cloud-blob-resolver.js';
 
 export const CLIPOPO_BLOB_SCHEME = 'clipopo-blob';
+export const CLIPOPO_BLOB_HOST = 'blob';
+export const BLOB_REASON_HEADER = 'x-clipopo-blob-reason';
+
+export interface BlobProtocolHandlerOptions {
+  readonly resolver?: Pick<CloudBlobResolver, 'ensureLocal'>;
+  readonly logger?: LoggerPort;
+}
 
 export interface BlobProtocolStore {
   getBlobStat(
@@ -24,7 +32,11 @@ export function extractHashFromBlobUrl(rawUrl: string): BlobHash | null {
     if (parsed.protocol !== `${CLIPOPO_BLOB_SCHEME}:`) {
       return null;
     }
-    const candidate = parsed.hostname || parsed.pathname.replace(/^\/+/, '');
+    const pathSegment = parsed.pathname.replace(/^\/+|\/+$/g, '');
+    const candidate =
+      parsed.hostname.toLowerCase() === CLIPOPO_BLOB_HOST
+        ? pathSegment
+        : parsed.hostname || pathSegment;
     const validated = BlobHashHexSchema.safeParse(candidate);
     return validated.success ? (validated.data.toLowerCase() as BlobHash) : null;
   } catch {
@@ -106,18 +118,51 @@ function asyncIterableToReadableStream(
   });
 }
 
+function createErrorResponse(status: number, reason: string, message: string): Response {
+  return new Response(message, {
+    status,
+    headers: {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store',
+      [BLOB_REASON_HEADER]: reason,
+    },
+  });
+}
+
+function isRetryRequest(rawUrl: string): boolean {
+  try {
+    return new URL(rawUrl).searchParams.has('retry');
+  } catch {
+    return false;
+  }
+}
+
 export async function handleBlobProtocolRequest(
   store: BlobProtocolStore,
   request: Request,
+  options?: BlobProtocolHandlerOptions,
 ): Promise<Response> {
   const hash = extractHashFromBlobUrl(request.url);
   if (!hash) {
-    return new Response('Invalid blob hash', { status: 400 });
+    return createErrorResponse(400, 'invalid_hash', 'Invalid blob hash');
   }
 
-  const info = await store.getBlobStat(hash);
+  let info = await store.getBlobStat(hash);
   if (!info) {
-    return new Response('Blob not found', { status: 404 });
+    if (request.method === 'GET' && options?.resolver) {
+      const outcome = await options.resolver.ensureLocal(hash, {
+        source: 'protocol',
+        forceRetry: isRetryRequest(request.url),
+      });
+      if (!outcome.ok) {
+        return createErrorResponse(outcome.status, outcome.reason, outcome.message);
+      }
+      info = await store.getBlobStat(hash);
+    }
+    if (!info) {
+      options?.logger?.debug('blob not found locally', { hash, method: request.method });
+      return createErrorResponse(404, 'local_not_found', 'Blob not found');
+    }
   }
 
   const baseHeaders: Record<string, string> = {
@@ -155,7 +200,11 @@ export async function handleBlobProtocolRequest(
     });
     if (!streamRes.ok) {
       const status = streamRes.error.code === 'NOT_FOUND' ? 404 : 500;
-      return new Response(streamRes.error.message, { status });
+      return createErrorResponse(
+        status,
+        status === 404 ? 'local_not_found' : 'storage_error',
+        streamRes.error.message,
+      );
     }
     return new Response(asyncIterableToReadableStream(streamRes.value), {
       status: 206,
@@ -176,7 +225,11 @@ export async function handleBlobProtocolRequest(
   const streamRes = await store.openStream(hash);
   if (!streamRes.ok) {
     const status = streamRes.error.code === 'NOT_FOUND' ? 404 : 500;
-    return new Response(streamRes.error.message, { status });
+    return createErrorResponse(
+      status,
+      status === 404 ? 'local_not_found' : 'storage_error',
+      streamRes.error.message,
+    );
   }
   return new Response(asyncIterableToReadableStream(streamRes.value), {
     status: 200,

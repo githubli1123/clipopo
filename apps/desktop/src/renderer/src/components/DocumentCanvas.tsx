@@ -1,14 +1,16 @@
 import { AlertTriangle, Plus } from 'lucide-react';
-import { isValidElement, useState, type JSX, type ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { isValidElement, memo, useMemo, useState, type JSX, type ReactNode } from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
 import {
   domainLabelFromUrl,
   extractMarkdownHeadings,
-  resolveBlobImageSrc,
+  transformMarkdownUrl,
+  type MarkdownHeading,
 } from '../utils/markdown.js';
 import { DocumentPropertiesCard } from './DocumentPropertiesCard.js';
+import { MarkdownImage } from './MarkdownImage.js';
 
 interface DocumentCanvasProps {
   readonly doc: DesktopDocDto | null;
@@ -41,6 +43,45 @@ function scrollToHeading(id: string): void {
   }
 }
 
+function findHeadingId(
+  headings: readonly MarkdownHeading[],
+  level: number,
+  children: ReactNode,
+): string | undefined {
+  const text = nodeText(children).trim();
+  return headings.find((h) => h.level === level && h.text === text)?.id;
+}
+
+const ArticleMarkdownBody = memo(function ArticleMarkdownBody({
+  contentMd,
+  headings,
+}: {
+  readonly contentMd: string;
+  readonly headings: readonly MarkdownHeading[];
+}): JSX.Element {
+  const components = useMemo<Components>(
+    () => ({
+      img: MarkdownImage,
+      h1: ({ children }) => <h1 id={findHeadingId(headings, 1, children)}>{children}</h1>,
+      h2: ({ children }) => <h2 id={findHeadingId(headings, 2, children)}>{children}</h2>,
+      h3: ({ children }) => <h3 id={findHeadingId(headings, 3, children)}>{children}</h3>,
+    }),
+    [headings],
+  );
+
+  return (
+    <article className="prose">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        urlTransform={transformMarkdownUrl}
+        components={components}
+      >
+        {contentMd}
+      </ReactMarkdown>
+    </article>
+  );
+});
+
 export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
   const {
     doc,
@@ -55,6 +96,8 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
 
   const [draftTitle, setDraftTitle] = useState(doc?.title ?? '');
   const [draftContent, setDraftContent] = useState(doc?.contentMd ?? '');
+  const contentMd = doc?.contentMd ?? '';
+  const headings = useMemo(() => extractMarkdownHeadings(contentMd), [contentMd]);
 
   if (!doc) {
     return (
@@ -76,13 +119,7 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
     );
   }
 
-  const headings = extractMarkdownHeadings(doc.contentMd);
   const domain = domainLabelFromUrl(doc.sourceUrl, doc.kind);
-
-  function findHeadingId(level: number, children: ReactNode): string | undefined {
-    const text = nodeText(children).trim();
-    return headings.find((h) => h.level === level && h.text === text)?.id;
-  }
 
   return (
     <div className="canvas-scroll">
@@ -222,25 +259,7 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
             />
           </div>
         ) : (
-          <article className="prose">
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              components={{
-                img: ({ src, alt }) => {
-                  const safeSrc = resolveBlobImageSrc(src);
-                  if (!safeSrc) {
-                    return null;
-                  }
-                  return <img src={safeSrc} alt={alt ?? ''} loading="lazy" />;
-                },
-                h1: ({ children }) => <h1 id={findHeadingId(1, children)}>{children}</h1>,
-                h2: ({ children }) => <h2 id={findHeadingId(2, children)}>{children}</h2>,
-                h3: ({ children }) => <h3 id={findHeadingId(3, children)}>{children}</h3>,
-              }}
-            >
-              {doc.contentMd}
-            </ReactMarkdown>
-          </article>
+          <ArticleMarkdownBody contentMd={doc.contentMd} headings={headings} />
         )}
       </div>
     </div>

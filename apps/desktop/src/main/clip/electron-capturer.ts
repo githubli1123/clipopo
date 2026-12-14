@@ -2,10 +2,15 @@ import type { LoggerPort } from '@clipopo/core';
 import { BrowserWindow, session, type Session } from 'electron';
 import { isSafeExternalUrl } from './capturer-security.js';
 import { CAPTURE_PAGE_SCRIPT } from './capture-script.js';
+import {
+  buildImageFetchAttempts,
+  CLIPOPO_REFERER_HEADER,
+  rewriteClipRefererHeaders,
+} from './image-fetch-policy.js';
 
 const guardedSessions = new WeakSet<Session>();
 
-function ensureClipSessionDownloadGuard(clipSes: Session, logger: LoggerPort): void {
+function ensureClipSessionGuards(clipSes: Session, logger: LoggerPort): void {
   if (guardedSessions.has(clipSes)) {
     return;
   }
@@ -13,6 +18,9 @@ function ensureClipSessionDownloadGuard(clipSes: Session, logger: LoggerPort): v
   clipSes.on('will-download', (_event, item) => {
     logger.warn('blocked download in clip session', { url: item.getURL() });
     item.cancel();
+  });
+  clipSes.webRequest.onBeforeSendHeaders((details, callback) => {
+    callback({ requestHeaders: rewriteClipRefererHeaders(details.requestHeaders) });
   });
 }
 
@@ -37,7 +45,7 @@ export interface PageCapturer {
 }
 
 export interface ImageFetcher {
-  fetchImage(url: string): Promise<FetchedImageBytes | null>;
+  fetchImage(url: string, refererUrl?: string): Promise<FetchedImageBytes | null>;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -157,7 +165,7 @@ export function createElectronCapturer(logger: LoggerPort): {
       }
       const clipSes = session.fromPartition(CLIP_PARTITION);
       clipSes.setUserAgent(DESKTOP_UA);
-      ensureClipSessionDownloadGuard(clipSes, logger);
+      ensureClipSessionGuards(clipSes, logger);
 
       const win = new BrowserWindow({
         width: 1280,
@@ -229,18 +237,22 @@ export function createElectronCapturer(logger: LoggerPort): {
   };
 
   const imageFetcher: ImageFetcher = {
-    async fetchImage(imageUrl: string): Promise<FetchedImageBytes | null> {
+    async fetchImage(imageUrl: string, refererUrl?: string): Promise<FetchedImageBytes | null> {
       if (!isSafeExternalUrl(imageUrl)) {
         logger.warn('blocked unsafe image url', { imageUrl });
         return null;
       }
       const clipSes = session.fromPartition(CLIP_PARTITION);
       clipSes.setUserAgent(DESKTOP_UA);
+      ensureClipSessionGuards(clipSes, logger);
 
-      for (const credentials of ['omit', 'include'] as const) {
+      for (const attempt of buildImageFetchAttempts(refererUrl)) {
         try {
           const resp = await clipSes.fetch(imageUrl, {
-            credentials,
+            credentials: attempt.credentials,
+            headers: {
+              [CLIPOPO_REFERER_HEADER]: attempt.referer,
+            },
             signal: AbortSignal.timeout(20_000),
           });
           if (!resp.ok) {
@@ -256,7 +268,7 @@ export function createElectronCapturer(logger: LoggerPort): {
           }
           return { data, mimeType };
         } catch {
-          // Retry with include credentials on next iteration
+          // Retry with next referer/credentials attempt on next iteration
         }
       }
       return null;

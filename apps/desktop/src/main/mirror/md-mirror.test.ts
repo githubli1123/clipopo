@@ -105,6 +105,18 @@ describe('MdMirrorService (Scheme A+)', () => {
       const videoMd = readFileSync(join(videoFolder, 'index.md'), 'utf8');
       expect(videoMd).toContain('title: "Quote \\"Video\\" \\\\ Note"');
       expect(existsSync(join(videoFolder, 'assets', `${vHash.slice(0, 12)}.mp4`))).toBe(true);
+
+      // Concurrent syncDocument calls for the same document serialize cleanly
+      const rev1 = store.updateDocument(doc.id === vDoc.id ? vDoc.id : vDoc.id, {
+        title: 'Concurrent One',
+      });
+      const rev2 = store.updateDocument(vDoc.id, { title: 'Concurrent Final' });
+      if (!rev1 || !rev2) {
+        throw new Error('concurrent update failed');
+      }
+      await Promise.all([mirror.syncDocument(rev1), mirror.syncDocument(rev2)]);
+      expect(existsSync(join(mirrorDir, 'Concurrent-Final-abcdef12', 'index.md'))).toBe(true);
+      expect(existsSync(join(mirrorDir, 'Concurrent-One-abcdef12'))).toBe(false);
     } finally {
       store.close();
     }

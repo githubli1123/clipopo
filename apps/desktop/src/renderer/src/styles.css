@@ -504,6 +504,38 @@ button {
   display: block;
 }
 
+.prose-img-fallback {
+  display: inline-flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  margin: 12px 0;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  background: var(--sidebar);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.prose-img-retry {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.prose-img-retry:hover {
+  background: var(--surface-hover);
+}
+
 .prose a {
   color: var(--accent);
   text-decoration: none;

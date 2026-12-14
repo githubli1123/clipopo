@@ -8,23 +8,29 @@ import {
 import type { LocalStore } from '../db/local-store.js';
 import type { MdMirrorService } from '../mirror/md-mirror.js';
 import { toByteStream, type CasBlobStore } from '../storage/cas-blob-store.js';
+import type { CloudBlobResolver } from '../storage/cloud-blob-resolver.js';
 import type { CloudApiClient } from './cloud-client.js';
 
 export type { SyncRunSummary, SyncStatusSnapshot };
 
 export class SyncEngine {
   private readonly coreEngine: CoreSyncEngine;
+  private readonly blobResolver?: CloudBlobResolver;
   private debounceTimer: NodeJS.Timeout | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
 
   constructor(
-    localStore: LocalStore,
+    private readonly localStore: LocalStore,
     casStore: CasBlobStore,
-    mdMirror: MdMirrorService,
+    private readonly mdMirror: MdMirrorService,
     cloudClient: CloudApiClient,
-    logger: LoggerPort,
-    options?: { readonly maxCloudBlobBytes?: number },
+    private readonly logger: LoggerPort,
+    options?: {
+      readonly maxCloudBlobBytes?: number;
+      readonly blobResolver?: CloudBlobResolver;
+    },
   ) {
+    this.blobResolver = options?.blobResolver;
     const blobStore: SyncBlobStorePort = {
       has: (hash) => casStore.has(hash),
       getBlobSize: (hash) => casStore.getBlobSize(hash),
@@ -81,7 +87,21 @@ export class SyncEngine {
     }
   }
 
-  syncNow(reason: string): Promise<SyncRunSummary> {
-    return this.coreEngine.syncNow(reason);
+  async syncNow(reason: string): Promise<SyncRunSummary> {
+    const summary = await this.coreEngine.syncNow(reason);
+    if (
+      this.blobResolver &&
+      summary.errorCode !== 'UNAUTHORIZED' &&
+      this.localStore.getAuthSession() !== null
+    ) {
+      try {
+        await this.blobResolver.backfillMissingBlobs({
+          onDocRecovered: (doc) => this.mdMirror.syncDocument(doc),
+        });
+      } catch (error: unknown) {
+        this.logger.warn('missing blob backfill failed', { error });
+      }
+    }
+    return summary;
   }
 }

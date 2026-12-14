@@ -16,6 +16,7 @@ import {
 } from './storage/blob-protocol.js';
 import { DEFAULT_BLOB_GC_GRACE_MS, runLocalBlobGc } from './storage/blob-gc.js';
 import { CasBlobStore } from './storage/cas-blob-store.js';
+import { CloudBlobResolver } from './storage/cloud-blob-resolver.js';
 import { CloudApiClient } from './sync/cloud-client.js';
 import { SyncEngine } from './sync/sync-engine.js';
 
@@ -100,7 +101,15 @@ void app
     const casStore = new CasBlobStore(join(userDataDir, 'blobs'), localStore);
     const mdMirror = new MdMirrorService(localStore, casStore, logger);
     const cloudClient = new CloudApiClient();
-    const syncEngine = new SyncEngine(localStore, casStore, mdMirror, cloudClient, logger);
+    const cloudBlobResolver = new CloudBlobResolver({
+      localStore,
+      casStore,
+      cloudClient,
+      logger,
+    });
+    const syncEngine = new SyncEngine(localStore, casStore, mdMirror, cloudClient, logger, {
+      blobResolver: cloudBlobResolver,
+    });
     const { capturer, imageFetcher } = createElectronCapturer(logger);
     const clipService = new ClipService({
       localStore,
@@ -116,7 +125,7 @@ void app
     activeLocalStore = localStore;
     activeSyncEngine = syncEngine;
 
-    registerBlobProtocolHandler(casStore);
+    registerBlobProtocolHandler(casStore, { resolver: cloudBlobResolver, logger });
     registerIpcHandlers(logger, {
       localStore,
       casStore,
