@@ -149,66 +149,49 @@ describe('LocalStore (node:sqlite)', () => {
     }
   });
 
-  it('migrates legacy v0 database to v2 and preserves existing rows', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'clipopo-migrate-'));
+  it('initializes clean v1 baseline schema idempotently with FTS5 triggers and claiming', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clipopo-v1-schema-'));
     tempDirs.push(dir);
-    const dbPath = join(dir, 'legacy.db');
+    const dbPath = join(dir, 'clipopo-v1.db');
 
-    const rawDb = new DatabaseSync(dbPath);
-    rawDb.exec(`
-      CREATE TABLE documents (
-        id TEXT PRIMARY KEY,
-        kind TEXT NOT NULL,
-        title TEXT NOT NULL,
-        content_md TEXT NOT NULL,
-        tags_json TEXT NOT NULL DEFAULT '[]',
-        source_url TEXT,
-        author TEXT,
-        published_at TEXT,
-        clip_rule TEXT,
-        word_count INTEGER NOT NULL DEFAULT 0,
-        asset_hashes_json TEXT NOT NULL DEFAULT '[]',
-        sync_policy TEXT NOT NULL DEFAULT 'inherit',
-        sync_status TEXT NOT NULL DEFAULT 'local',
-        base_version INTEGER NOT NULL DEFAULT 0,
-        conflict_of TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        deleted_at TEXT
-      );
-      CREATE TABLE blobs (hash TEXT PRIMARY KEY, byte_size INTEGER NOT NULL, mime_type TEXT NOT NULL, created_at TEXT NOT NULL);
-      CREATE TABLE kv_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
-      INSERT INTO documents (id, kind, title, content_md, created_at, updated_at)
-      VALUES ('legacy-1', 'note', 'Legacy Note', 'Old body', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z');
-      INSERT INTO kv_state (key, value, updated_at) VALUES ('sync_cursor', '17', '2026-12-01T00:00:00.000Z');
-    `);
-    rawDb.close();
-
-    const store = new LocalStore(dbPath);
+    const store1 = new LocalStore(dbPath);
     try {
-      const legacyDoc = store.getDocument('legacy-1');
-      expect(legacyDoc?.title).toBe('Legacy Note');
-      expect(legacyDoc?.ownerUserId).toBeNull();
-      expect(legacyDoc?.localRev).toBe(1);
+      const created = store1.createDocument({
+        id: 'anon-before-login',
+        kind: 'note',
+        title: 'Offline Note',
+        contentMd: 'Searchable offline body',
+      });
+      expect(created.ownerUserId).toBeNull();
+      expect(created.localRev).toBe(1);
 
-      store.setAuthSession(makeSession('u-a', 'a@example.com'));
-      const claimed = store.claimUnownedDocuments('u-a');
+      store1.setSyncCursor(17);
+      store1.setAuthSession(makeSession('u-a', 'a@example.com'));
+      const claimed = store1.claimUnownedDocuments('u-a');
       expect(claimed).toBe(1);
-      expect(store.getSyncCursor()).toBe(17);
-      expect(store.getDocument('legacy-1')?.syncStatus).toBe('pending_upload');
+      expect(store1.getSyncCursor()).toBe(17);
+      expect(store1.getDocument('anon-before-login')?.syncStatus).toBe('pending_upload');
 
-      // Migrated row must be indexed in FTS5 as well
-      const ftsHits = store.listDocumentSummaries({ query: 'Old' });
+      const ftsHits = store1.listDocumentSummaries({ query: 'offline' });
       expect(ftsHits).toHaveLength(1);
-      expect(ftsHits[0]?.id).toBe('legacy-1');
+      expect(ftsHits[0]?.id).toBe('anon-before-login');
     } finally {
-      store.close();
+      store1.close();
+    }
+
+    // Re-opening must be idempotent and keep PRAGMA user_version = 1
+    const store2 = new LocalStore(dbPath);
+    try {
+      store2.setAuthSession(makeSession('u-a', 'a@example.com'));
+      expect(store2.getDocument('anon-before-login')?.title).toBe('Offline Note');
+    } finally {
+      store2.close();
     }
 
     const checkDb = new DatabaseSync(dbPath);
     const uv = checkDb.prepare('PRAGMA user_version').get();
     checkDb.close();
-    expect(uv?.['user_version']).toBe(3);
+    expect(uv?.['user_version']).toBe(1);
   });
 
   it('isolates documents and cursors across accounts and reconciles inherit policies', () => {

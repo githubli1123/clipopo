@@ -1,23 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 1;
 
 function readUserVersion(db: DatabaseSync): number {
   const row = db.prepare('PRAGMA user_version').get();
   const raw = row ? row['user_version'] : 0;
   return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
-}
-
-function getColumnNames(db: DatabaseSync, tableName: string): Set<string> {
-  const rows = db.prepare(`PRAGMA table_info(${tableName})`).all();
-  const names = new Set<string>();
-  for (const row of rows) {
-    const colName = row['name'];
-    if (typeof colName === 'string') {
-      names.add(colName);
-    }
-  }
-  return names;
 }
 
 function runMigration(db: DatabaseSync, targetVersion: number, apply: () => void): void {
@@ -36,6 +24,7 @@ function applyV1(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS documents (
       id TEXT PRIMARY KEY,
+      owner_user_id TEXT,
       kind TEXT NOT NULL,
       title TEXT NOT NULL,
       content_md TEXT NOT NULL,
@@ -49,6 +38,7 @@ function applyV1(db: DatabaseSync): void {
       sync_policy TEXT NOT NULL DEFAULT 'inherit',
       sync_status TEXT NOT NULL DEFAULT 'local',
       base_version INTEGER NOT NULL DEFAULT 0,
+      local_rev INTEGER NOT NULL DEFAULT 1,
       conflict_of TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
@@ -57,6 +47,7 @@ function applyV1(db: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_documents_updated ON documents(updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_documents_sync_status ON documents(sync_status);
+    CREATE INDEX IF NOT EXISTS idx_documents_owner_updated ON documents(owner_user_id, updated_at DESC);
 
     CREATE TABLE IF NOT EXISTS blobs (
       hash TEXT PRIMARY KEY,
@@ -70,24 +61,7 @@ function applyV1(db: DatabaseSync): void {
       value TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
-  `);
-}
 
-function applyV2(db: DatabaseSync): void {
-  const cols = getColumnNames(db, 'documents');
-  if (!cols.has('owner_user_id')) {
-    db.exec('ALTER TABLE documents ADD COLUMN owner_user_id TEXT');
-  }
-  if (!cols.has('local_rev')) {
-    db.exec('ALTER TABLE documents ADD COLUMN local_rev INTEGER NOT NULL DEFAULT 1');
-  }
-  db.exec(
-    'CREATE INDEX IF NOT EXISTS idx_documents_owner_updated ON documents(owner_user_id, updated_at DESC)',
-  );
-}
-
-function applyV3(db: DatabaseSync): void {
-  db.exec(`
     CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
       title,
       content_md,
@@ -115,22 +89,12 @@ function applyV3(db: DatabaseSync): void {
       INSERT INTO documents_fts(rowid, title, content_md, tags_json, source_url)
       VALUES (new.rowid, new.title, new.content_md, new.tags_json, new.source_url);
     END;
-
-    INSERT INTO documents_fts(documents_fts) VALUES('rebuild');
   `);
 }
 
 export function runLocalStoreMigrations(db: DatabaseSync): void {
-  let version = readUserVersion(db);
-  if (version < 1) {
-    runMigration(db, 1, () => applyV1(db));
-    version = 1;
-  }
-  if (version < 2) {
-    runMigration(db, 2, () => applyV2(db));
-    version = 2;
-  }
-  if (version < 3) {
-    runMigration(db, 3, () => applyV3(db));
+  const version = readUserVersion(db);
+  if (version < CURRENT_SCHEMA_VERSION) {
+    runMigration(db, CURRENT_SCHEMA_VERSION, () => applyV1(db));
   }
 }
