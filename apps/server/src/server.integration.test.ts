@@ -59,7 +59,17 @@ afterAll(async () => {
 });
 
 async function createTestApp(
-  overrides?: Partial<Pick<ServerAppDeps, 'authRateLimit' | 'cors'>>,
+  overrides?: Partial<
+    Pick<
+      ServerAppDeps,
+      | 'authRateLimit'
+      | 'cors'
+      | 'checkDatabaseReady'
+      | 'trustProxy'
+      | 'allowRegistration'
+      | 'registrationInviteCode'
+    >
+  >,
 ): Promise<{ app: ServerApp; cleanup: () => void }> {
   const blobDir = await mkdtemp(join(tmpdir(), 'clipopo-server-test-'));
   tempDirs.push(blobDir);
@@ -70,6 +80,7 @@ async function createTestApp(
     repos: createPgRepositories(pgConn.db),
     blobStorage: new LocalCloudBlobStorage(blobDir),
     ruleRegistry,
+    checkDatabaseReady: () => pgConn.ping(),
     ...overrides,
   });
   return { app, cleanup: () => ruleRegistry.close() };
@@ -645,6 +656,7 @@ describe('@clipopo/server v1 integration', () => {
   it('rate-limits repeated /v1/auth/login attempts with 429 RATE_LIMITED', async () => {
     const { app, cleanup } = await createTestApp({
       authRateLimit: { loginMax: 2, registerMax: 2, windowMs: 60_000 },
+      trustProxy: true,
     });
     try {
       const loginPayload = JSON.stringify({
@@ -1028,6 +1040,79 @@ describe('@clipopo/server v1 integration', () => {
       }
     } finally {
       cleanup();
+    }
+  });
+
+  it('enforces registration toggle, invite code check, and /ready database readiness probe', async () => {
+    const disabledStack = await createTestApp({ allowRegistration: false });
+    try {
+      const disabledRes = await disabledStack.app.request('/v1/auth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'closed@example.com',
+          password: 'password123',
+          deviceName: 'DevA',
+          platform: 'desktop_win',
+        }),
+      });
+      expect(disabledRes.status).toBe(403);
+      const disabledEnv = await jsonEnvelope<never>(disabledRes);
+      expect(disabledEnv.ok).toBe(false);
+      if (!disabledEnv.ok) {
+        expect(disabledEnv.error.code).toBe('FORBIDDEN');
+      }
+    } finally {
+      disabledStack.cleanup();
+    }
+
+    const inviteStack = await createTestApp({ registrationInviteCode: 'secret-invite-2026' });
+    try {
+      const missingInviteRes = await inviteStack.app.request('/v1/auth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'invite1@example.com',
+          password: 'password123',
+          deviceName: 'DevA',
+          platform: 'desktop_win',
+        }),
+      });
+      expect(missingInviteRes.status).toBe(403);
+
+      const wrongInviteRes = await inviteStack.app.request('/v1/auth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'invite1@example.com',
+          password: 'password123',
+          deviceName: 'DevA',
+          platform: 'desktop_win',
+          inviteCode: 'wrong-code',
+        }),
+      });
+      expect(wrongInviteRes.status).toBe(403);
+
+      const validInviteRes = await inviteStack.app.request('/v1/auth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'invite1@example.com',
+          password: 'password123',
+          deviceName: 'DevA',
+          platform: 'desktop_win',
+          inviteCode: 'secret-invite-2026',
+        }),
+      });
+      expect(validInviteRes.status).toBe(201);
+
+      const readyRes = await inviteStack.app.request('/ready');
+      expect(readyRes.status).toBe(200);
+      const readyEnv = await jsonEnvelope<{ status: string; database: string }>(readyRes);
+      expect(readyEnv.ok && readyEnv.value.status).toBe('ready');
+      expect(readyEnv.ok && readyEnv.value.database).toBe('ok');
+    } finally {
+      inviteStack.cleanup();
     }
   });
 });

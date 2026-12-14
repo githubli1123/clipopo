@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   LoginRequestSchema,
   RegisterRequestSchema,
@@ -29,6 +29,9 @@ export function createAuthRoutes(deps: {
   readonly jwtSecret: string;
   readonly authMiddleware: MiddlewareHandler<{ Variables: ServerAppVariables }>;
   readonly rateLimit?: AuthRateLimitConfig;
+  readonly trustProxy?: boolean;
+  readonly allowRegistration?: boolean;
+  readonly registrationInviteCode?: string;
 }): Hono<{ Variables: ServerAppVariables }> {
   const router = new Hono<{ Variables: ServerAppVariables }>();
   const windowMs = deps.rateLimit?.windowMs ?? DEFAULT_AUTH_WINDOW_MS;
@@ -36,19 +39,39 @@ export function createAuthRoutes(deps: {
     scope: 'auth-register',
     windowMs,
     maxRequests: deps.rateLimit?.registerMax ?? DEFAULT_REGISTER_MAX,
+    trustProxy: deps.trustProxy,
     now: deps.rateLimit?.now,
   });
   const loginLimiter = createRateLimitMiddleware({
     scope: 'auth-login',
     windowMs,
     maxRequests: deps.rateLimit?.loginMax ?? DEFAULT_LOGIN_MAX,
+    trustProxy: deps.trustProxy,
     now: deps.rateLimit?.now,
   });
 
   const authBodyLimit = createBodyLimitMiddleware(BODY_LIMITS.auth);
 
+  function matchesInviteCode(provided: string | undefined, expected: string): boolean {
+    if (!provided) {
+      return false;
+    }
+    const expectedDigest = createHash('sha256').update(expected, 'utf8').digest();
+    const providedDigest = createHash('sha256').update(provided.trim(), 'utf8').digest();
+    return timingSafeEqual(expectedDigest, providedDigest);
+  }
+
   router.post('/register', authBodyLimit, registerLimiter, async (c) => {
+    if (deps.allowRegistration === false) {
+      throwAppError('FORBIDDEN', 'Registration is disabled', { retryable: false });
+    }
     const input = await parseJsonBody(c, RegisterRequestSchema);
+    if (
+      deps.registrationInviteCode &&
+      !matchesInviteCode(input.inviteCode, deps.registrationInviteCode)
+    ) {
+      throwAppError('FORBIDDEN', 'Invalid registration invite code', { retryable: false });
+    }
     const email = input.email.trim().toLowerCase();
 
     const existing = await deps.authRepo.findUserByEmail(email);

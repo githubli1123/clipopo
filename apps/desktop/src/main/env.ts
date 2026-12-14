@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 const DesktopEnvSchema = z.object({
   ELECTRON_RENDERER_URL: z.string().min(1).optional(),
-  CLIPOPO_SERVER_URL: z.string().min(1).default('http://127.0.0.1:8787'),
+  CLIPOPO_SERVER_URL: z.string().min(1).default('http://127.0.0.1:8788'),
   CLIPOPO_DEBUG_INSTANCE: z.string().min(1).optional(),
 });
 

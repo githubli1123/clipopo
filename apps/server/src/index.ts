@@ -1,6 +1,7 @@
 import { serve } from '@hono/node-server';
 import { createRuleRegistry } from './clip/rule-registry.js';
 import { createPgDb } from './db/client.js';
+import { runServerMigrations } from './db/migrate.js';
 import { loadDotEnvFiles, loadServerEnv } from './env.js';
 import { createServerApp } from './http.js';
 import { createServerLogger } from './logger.js';
@@ -12,8 +13,16 @@ async function main(): Promise<void> {
   const env = loadServerEnv();
   const logger = createServerLogger('server');
 
-  const pgConn = createPgDb(env.databaseUrl);
+  const pgConn = createPgDb(env.databaseUrl, {
+    onPoolError: (error) => logger.error('unexpected idle postgres pool error', { error }),
+  });
   logger.info('connected postgresql repository');
+
+  if (env.autoRunMigrations) {
+    await runServerMigrations(pgConn.db);
+    logger.info('database migrations applied');
+  }
+
   const repos = createPgRepositories(pgConn.db);
 
   const blobStorage = createCloudBlobStorage(env);
@@ -24,6 +33,10 @@ async function main(): Promise<void> {
     repos,
     blobStorage,
     ruleRegistry,
+    checkDatabaseReady: () => pgConn.ping(),
+    trustProxy: env.trustProxy,
+    allowRegistration: env.allowRegistration,
+    registrationInviteCode: env.registrationInviteCode,
     cors: {
       allowedOrigins: env.corsAllowedOrigins,
       nodeEnv: env.nodeEnv,

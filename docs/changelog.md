@@ -11,6 +11,7 @@
 ### 目标与背景
 
 - 修复架构评审识别的第一批同步协议与服务端稳定性 Bug，并剥离领域层与数据层中的硬编码 UI 文案。
+- 完成上线前 SQLite/PostgreSQL 基线迁移收口与单台云服务器（Docker Compose + Nginx HTTPS + 同机 Postgres 18 / 本地 Blob 卷）生产部署基础设施。
 
 ### 关键变更
 
@@ -24,6 +25,13 @@
   - `apps/desktop/src/main/db/local-store-kv.ts` 将 `sync_cursor` 与 `device_id` 缓存键按规范化 `serverUrl` + 用户隔离并自动迁移历史键；`local-store-sync.ts` 移除 `[冲突副本] ` 标题前缀改由 `Sidebar.tsx` 展示，`clipopoAppActions.ts` 根据 `errorCode` 渲染登录过期提示。
 - **服务端全环境强制校验 `JWT_SECRET`（`apps/server`）**：
   - `apps/server/src/env.ts` 将 `JWT_SECRET`（至少 16 位）设为全环境必填，`apps/server/src/index.ts` 移除开发态随机生成临时签名密钥的兜底逻辑（避免热重启后旧 Token 失效），同步更新 `apps/server/src/health.test.ts`。
+- **桌面端 SQLite 迁移合并为 `v1` 基线（`apps/desktop`）**：
+  - 将 `apps/desktop/src/main/db/migrations.ts` 中开发期渐进的 `v1`/`v2`/`v3` 合并为统一 `v1` 基线建表（直接包含 `owner_user_id`、`local_rev` 与 `documents_fts` 触发器），同步精简 `local-store.test.ts` 验证。
+- **云服务器生产部署加固与编排（`packages/shared` · `apps/server` · `apps/desktop` · `deploy` · `docs`）**：
+  - `packages/shared/src/auth.ts` 与桌面端注册表单新增可选 `inviteCode`；`apps/server/src/routes/auth.ts` 落地 `ALLOW_REGISTRATION` 开关与恒定时间比对 `REGISTRATION_INVITE_CODE`。
+  - `apps/server/src/auth/rate-limit.ts` 默认忽略未授权 `X-Forwarded-For` / `X-Real-IP`，仅在 `TRUST_PROXY=true` 时信任反代头；`apps/server/src/db/client.ts` 绑定 `pg.Pool` 空闲异常监听与 `ping()`；`apps/server/src/http.ts` 新增 `/ready` PostgreSQL 探针；`env.ts` 兼容 `PORT` 回退与 `S3_FORCE_PATH_STYLE`。
+  - 通过 `drizzle-kit generate` 在 `apps/server/drizzle/` 生成正式 SQL 基线迁移并新增 `db:migrate` 与 `AUTO_RUN_MIGRATIONS` 自动迁移（测试夹具 `test-db.ts` 同步改用正式 SQL 迁移）。
+  - 新增根目录 `Dockerfile`、`.dockerignore`、`docker-compose.prod.yml`、`deploy/prod.env.example`、`deploy/nginx/clipopo.conf.example`、`deploy/scripts/backup.sh` 与部署指南 `docs/deploy-vps.md`。
 - **工程工具链与基础设施升级（`chore` · `infra`）**：
   - 新增根目录 `.nvmrc`（`26`），将 `package.json` `engines.node` 升至 `>=24.0.0`、`engines.pnpm` 升至 `>=12.0.0`、`packageManager` 升至 `pnpm@12.29.0`，并将原 `.npmrc`（`auto-install-peers`、`engine-strict`）与 `onlyBuiltDependencies` 迁移至 `pnpm-workspace.yaml`（移除 `.npmrc`）。
   - 全仓 `typescript` 升级至 `^6.0.3`，`apps/desktop` 与 `apps/server` 的 `@types/node` 升级至 `^24.19.5`，`tsconfig.base.json` 及各子包 `tsconfig*.json` 编译目标与 `lib` 升级至 `ES2025`。
@@ -31,14 +39,14 @@
 
 ### 受影响模块矩阵
 
-| 模块                   | 变更状态   | 主要改动                                                                                                                  |
-| :--------------------- | :--------- | :------------------------------------------------------------------------------------------------------------------------ |
-| `packages/shared`      | 契约扩展   | 导出批次上限常量、新增 `clientMutationId` / `rejected[]`、允许可选 `deviceId`                                             |
-| `packages/clip-engine` | 无变更     | -                                                                                                                         |
-| `packages/core`        | 修复拆分   | 新增 `sync-batch.ts` / `sync-assets.ts`，实现分批推送/查重、幂等键与 `errorCode` 结构化                                   |
-| `apps/desktop`         | 隔离解耦   | `serverUrl` 级 `sync_cursor`/`device_id` 隔离、去数据层中文文案、渲染层承接过期与冲突展示                                 |
-| `apps/server`          | 加固修复   | 每用户串行 `sync_seq`、推送幂等与 `rejected[]`、`bodyLimit` 中间件、使用 `authUser.deviceId`、全环境强制校验 `JWT_SECRET` |
-| `docs · infra`         | 文档与基建 | 记录 `Unreleased` 修复清单；升级 Node/pnpm 12/TS 6.0/ES2025/PG 18/CI Actions                                              |
+| 模块                   | 变更状态 | 主要改动                                                                                                                 |
+| :--------------------- | :------- | :----------------------------------------------------------------------------------------------------------------------- |
+| `packages/shared`      | 契约扩展 | 导出批次上限常量、新增 `clientMutationId` / `rejected[]` / `inviteCode`、允许可选 `deviceId`                             |
+| `packages/clip-engine` | 无变更   | -                                                                                                                        |
+| `packages/core`        | 修复拆分 | 新增 `sync-batch.ts` / `sync-assets.ts`，实现分批推送/查重、幂等键与 `errorCode` 结构化                                  |
+| `apps/desktop`         | 隔离解耦 | `serverUrl` 级 `sync_cursor`/`device_id` 隔离、去数据层中文文案、合并 SQLite `v1` 基线、注册页可选邀请码                 |
+| `apps/server`          | 加固上线 | 串行 `sync_seq`、推送幂等、`bodyLimit`、`/ready` 探针、`TRUST_PROXY` 限流、注册控制与 `drizzle/` 正式 SQL 迁移           |
+| `docs · infra`         | 部署上线 | 升级 Node/pnpm 12/TS 6.0/PG 18；新增 `Dockerfile`、`docker-compose.prod.yml`、Nginx 模板、`backup.sh` 与 `deploy-vps.md` |
 
 ---
 

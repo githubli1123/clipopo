@@ -25,6 +25,13 @@ interface AuthSettingsModalProps {
   readonly onCleanupOrphanBlobs: () => Promise<void>;
 }
 
+const inputStyle = {
+  padding: '7px 10px',
+  borderRadius: 8,
+  border: '1px solid var(--border)',
+  background: 'var(--bg)',
+} as const;
+
 export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
   const {
     initialTab,
@@ -45,11 +52,12 @@ export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
   const [tab, setTab] = useState<'auth' | 'mirror'>(initialTab);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [serverUrl, setServerUrl] = useState(
-    authState?.serverUrl ?? settings?.serverUrl ?? 'http://127.0.0.1:8787',
+    authState?.serverUrl ?? settings?.serverUrl ?? 'http://127.0.0.1:8788',
   );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [deviceName, setDeviceName] = useState('Desktop Device');
+  const [inviteCode, setInviteCode] = useState('');
   const [mirrorEnabled, setMirrorEnabled] = useState(settings?.mirrorEnabled ?? false);
   const [mirrorTargetDir, setMirrorTargetDir] = useState(settings?.mirrorTargetDir ?? '');
 
@@ -57,7 +65,13 @@ export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
     e.preventDefault();
     const ok =
       authMode === 'register'
-        ? await onRegister({ serverUrl, email, password, deviceName })
+        ? await onRegister({
+            serverUrl,
+            email,
+            password,
+            deviceName,
+            inviteCode: inviteCode.trim() || undefined,
+          })
         : await onLogin({ serverUrl, email, password, deviceName });
     if (ok) {
       onClose();
@@ -163,13 +177,8 @@ export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
                   required
                   value={serverUrl}
                   onChange={(e) => setServerUrl(e.target.value)}
-                  placeholder="http://127.0.0.1:8787"
-                  style={{
-                    padding: '7px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg)',
-                  }}
+                  placeholder="http://127.0.0.1:8788"
+                  style={inputStyle}
                 />
                 <input
                   type="email"
@@ -177,12 +186,7 @@ export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="邮箱"
-                  style={{
-                    padding: '7px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg)',
-                  }}
+                  style={inputStyle}
                 />
                 <input
                   type="password"
@@ -191,12 +195,7 @@ export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={authMode === 'register' ? '密码（至少 8 位）' : '密码'}
-                  style={{
-                    padding: '7px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg)',
-                  }}
+                  style={inputStyle}
                 />
                 <input
                   type="text"
@@ -204,13 +203,17 @@ export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
                   value={deviceName}
                   onChange={(e) => setDeviceName(e.target.value)}
                   placeholder="设备名称"
-                  style={{
-                    padding: '7px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg)',
-                  }}
+                  style={inputStyle}
                 />
+                {authMode === 'register' && (
+                  <input
+                    type="text"
+                    value={inviteCode}
+                    onChange={(e) => setInviteCode(e.target.value)}
+                    placeholder="邀请码（如服务端开启）"
+                    style={inputStyle}
+                  />
+                )}
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                   <button type="button" className="pill-btn" onClick={onClose}>

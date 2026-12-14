@@ -40,6 +40,10 @@ export interface ServerAppDeps {
   readonly ruleRegistry: RuleRegistry;
   readonly authRateLimit?: AuthRateLimitConfig;
   readonly cors?: ServerCorsConfig;
+  readonly checkDatabaseReady?: () => Promise<boolean>;
+  readonly trustProxy?: boolean;
+  readonly allowRegistration?: boolean;
+  readonly registrationInviteCode?: string;
 }
 
 export type ServerApp = Hono<{ Variables: ServerAppVariables }>;
@@ -63,6 +67,7 @@ function toContentfulStatus(status: number): ContentfulStatusCode {
     case 409:
     case 429:
     case 500:
+    case 503:
       return status;
     default:
       return 500;
@@ -108,6 +113,34 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
     return c.json(payload, 200, { 'x-trace-id': traceId });
   });
 
+  app.get('/ready', async (c) => {
+    const traceId = c.get('traceId');
+    const dbReady = deps?.checkDatabaseReady ? await deps.checkDatabaseReady() : true;
+    if (!dbReady) {
+      const dbError = createAppError('INTERNAL_ERROR', 'Database unavailable', { retryable: true });
+      const payload: ResultEnvelope<never> = {
+        ok: false,
+        traceId,
+        error: toPublicAppError(dbError),
+      };
+      return c.json(payload, 503, { 'x-trace-id': traceId });
+    }
+    const payload: ResultEnvelope<{
+      readonly status: 'ready';
+      readonly database: 'ok';
+      readonly checkedAt: string;
+    }> = {
+      ok: true,
+      traceId,
+      value: {
+        status: 'ready',
+        database: 'ok',
+        checkedAt: new Date().toISOString(),
+      },
+    };
+    return c.json(payload, 200, { 'x-trace-id': traceId });
+  });
+
   if (deps) {
     const authMiddleware = createAuthMiddleware(deps.jwtSecret);
     app.route(
@@ -117,6 +150,9 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
         jwtSecret: deps.jwtSecret,
         authMiddleware,
         rateLimit: deps.authRateLimit,
+        trustProxy: deps.trustProxy,
+        allowRegistration: deps.allowRegistration,
+        registrationInviteCode: deps.registrationInviteCode,
       }),
     );
     app.route(

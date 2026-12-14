@@ -14,6 +14,7 @@ export interface S3StorageConfig {
   readonly region: string;
   readonly accessKeyId: string;
   readonly secretAccessKey: string;
+  readonly forcePathStyle?: boolean;
 }
 
 function isNotFoundS3Error(error: unknown): boolean {
@@ -37,7 +38,7 @@ export class S3CloudBlobStorage implements CloudBlobStoragePort {
     this.client = new S3Client({
       region: config.region,
       endpoint: config.endpoint,
-      forcePathStyle: Boolean(config.endpoint),
+      forcePathStyle: config.forcePathStyle ?? Boolean(config.endpoint),
       credentials: {
         accessKeyId: config.accessKeyId,
         secretAccessKey: config.secretAccessKey,

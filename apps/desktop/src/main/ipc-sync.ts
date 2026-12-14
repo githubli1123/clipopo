@@ -89,6 +89,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
         password: input.password,
         deviceName: input.deviceName,
         platform: currentDevicePlatform(),
+        inviteCode: input.inviteCode?.trim() || undefined,
       });
       if (!res.ok) {
         throw toAppException(res.error);

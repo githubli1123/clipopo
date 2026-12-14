@@ -8,9 +8,31 @@ export const DEFAULT_TEST_DATABASE_URL =
 
 const TEST_DB_NAME_PATTERN = /^[a-zA-Z0-9_]+$/;
 
+function envBooleanSchema(defaultValue: boolean) {
+  return z
+    .enum(['true', '1', 'yes', 'false', '0', 'no'])
+    .optional()
+    .transform((val) => {
+      if (val === undefined) {
+        return defaultValue;
+      }
+      return val === 'true' || val === '1' || val === 'yes';
+    });
+}
+
+const optionalEnvBooleanSchema = z
+  .enum(['true', '1', 'yes', 'false', '0', 'no'])
+  .optional()
+  .transform((val) => {
+    if (val === undefined) {
+      return undefined;
+    }
+    return val === 'true' || val === '1' || val === 'yes';
+  });
+
 const ServerEnvSchema = z.object({
   CLIPOPO_SERVER_HOST: z.string().min(1).default('127.0.0.1'),
-  CLIPOPO_SERVER_PORT: z.coerce.number().int().min(1).max(65535).default(8787),
+  CLIPOPO_SERVER_PORT: z.coerce.number().int().min(1).max(65535).default(8788),
   NODE_ENV: z.string().min(1).default('development'),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
@@ -22,7 +44,12 @@ const ServerEnvSchema = z.object({
   S3_REGION: z.string().min(1).default('auto'),
   S3_ACCESS_KEY_ID: z.string().min(1).optional(),
   S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+  S3_FORCE_PATH_STYLE: optionalEnvBooleanSchema,
   CORS_ALLOWED_ORIGINS: z.string().optional(),
+  TRUST_PROXY: envBooleanSchema(false),
+  ALLOW_REGISTRATION: envBooleanSchema(true),
+  REGISTRATION_INVITE_CODE: z.string().min(1).optional(),
+  AUTO_RUN_MIGRATIONS: envBooleanSchema(false),
 });
 
 export type BlobStorageDriver = 'local' | 's3';
@@ -41,7 +68,12 @@ export interface ServerEnv {
   readonly s3Region: string;
   readonly s3AccessKeyId: string | undefined;
   readonly s3SecretAccessKey: string | undefined;
+  readonly s3ForcePathStyle: boolean | undefined;
   readonly corsAllowedOrigins: readonly string[];
+  readonly trustProxy: boolean;
+  readonly allowRegistration: boolean;
+  readonly registrationInviteCode: string | undefined;
+  readonly autoRunMigrations: boolean;
 }
 
 export interface SafeTestDatabaseInfo {
@@ -52,7 +84,12 @@ export interface SafeTestDatabaseInfo {
 }
 
 function emptyToUndefined(value: string | undefined): string | undefined {
-  return value === '' ? undefined : value;
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function normalizeLowerBoolean(value: string | undefined): string | undefined {
+  return emptyToUndefined(value)?.toLowerCase();
 }
 
 export function loadDotEnvFiles(baseDir: string = import.meta.dirname): void {
@@ -98,7 +135,8 @@ export function loadServerEnv(
 ): ServerEnv {
   const parsed = ServerEnvSchema.parse({
     CLIPOPO_SERVER_HOST: emptyToUndefined(rawEnv['CLIPOPO_SERVER_HOST']),
-    CLIPOPO_SERVER_PORT: emptyToUndefined(rawEnv['CLIPOPO_SERVER_PORT']),
+    CLIPOPO_SERVER_PORT:
+      emptyToUndefined(rawEnv['CLIPOPO_SERVER_PORT']) ?? emptyToUndefined(rawEnv['PORT']),
     NODE_ENV: emptyToUndefined(rawEnv['NODE_ENV']),
     DATABASE_URL: emptyToUndefined(rawEnv['DATABASE_URL']),
     JWT_SECRET: emptyToUndefined(rawEnv['JWT_SECRET']),
@@ -110,7 +148,12 @@ export function loadServerEnv(
     S3_REGION: emptyToUndefined(rawEnv['S3_REGION']),
     S3_ACCESS_KEY_ID: emptyToUndefined(rawEnv['S3_ACCESS_KEY_ID']),
     S3_SECRET_ACCESS_KEY: emptyToUndefined(rawEnv['S3_SECRET_ACCESS_KEY']),
+    S3_FORCE_PATH_STYLE: normalizeLowerBoolean(rawEnv['S3_FORCE_PATH_STYLE']),
     CORS_ALLOWED_ORIGINS: emptyToUndefined(rawEnv['CORS_ALLOWED_ORIGINS']),
+    TRUST_PROXY: normalizeLowerBoolean(rawEnv['TRUST_PROXY']),
+    ALLOW_REGISTRATION: normalizeLowerBoolean(rawEnv['ALLOW_REGISTRATION']),
+    REGISTRATION_INVITE_CODE: emptyToUndefined(rawEnv['REGISTRATION_INVITE_CODE']),
+    AUTO_RUN_MIGRATIONS: normalizeLowerBoolean(rawEnv['AUTO_RUN_MIGRATIONS']),
   });
 
   const corsAllowedOrigins = parsed.CORS_ALLOWED_ORIGINS
@@ -133,6 +176,11 @@ export function loadServerEnv(
     s3Region: parsed.S3_REGION,
     s3AccessKeyId: parsed.S3_ACCESS_KEY_ID,
     s3SecretAccessKey: parsed.S3_SECRET_ACCESS_KEY,
+    s3ForcePathStyle: parsed.S3_FORCE_PATH_STYLE,
     corsAllowedOrigins,
+    trustProxy: parsed.TRUST_PROXY,
+    allowRegistration: parsed.ALLOW_REGISTRATION,
+    registrationInviteCode: parsed.REGISTRATION_INVITE_CODE,
+    autoRunMigrations: parsed.AUTO_RUN_MIGRATIONS,
   };
 }

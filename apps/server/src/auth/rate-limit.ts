@@ -1,11 +1,13 @@
 import { throwAppError } from '@clipopo/shared';
-import type { MiddlewareHandler } from 'hono';
+import { getConnInfo } from '@hono/node-server/conninfo';
+import type { Context, MiddlewareHandler } from 'hono';
 import type { ServerAppVariables } from '../http.js';
 
 export interface RateLimitOptions {
   readonly windowMs: number;
   readonly maxRequests: number;
   readonly scope: string;
+  readonly trustProxy?: boolean;
   readonly now?: () => number;
 }
 
@@ -14,13 +16,31 @@ interface BucketEntry {
   resetAt: number;
 }
 
-function resolveClientKey(forwardedFor: string | undefined, realIp: string | undefined): string {
-  const firstForwarded = forwardedFor?.split(',')[0]?.trim();
-  if (firstForwarded) {
-    return firstForwarded;
+function readSocketRemoteAddress(c: Context<{ Variables: ServerAppVariables }>): string | null {
+  try {
+    const info = getConnInfo(c);
+    const addr = info.remote.address?.trim();
+    return addr || null;
+  } catch {
+    return null;
   }
-  const trimmedReal = realIp?.trim();
-  return trimmedReal || 'unknown';
+}
+
+function resolveClientKey(
+  c: Context<{ Variables: ServerAppVariables }>,
+  trustProxy: boolean,
+): string {
+  if (trustProxy) {
+    const realIp = c.req.header('x-real-ip')?.trim();
+    if (realIp) {
+      return realIp;
+    }
+    const firstForwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
+    if (firstForwarded) {
+      return firstForwarded;
+    }
+  }
+  return readSocketRemoteAddress(c) ?? 'unknown';
 }
 
 export function createRateLimitMiddleware(
@@ -28,6 +48,7 @@ export function createRateLimitMiddleware(
 ): MiddlewareHandler<{ Variables: ServerAppVariables }> {
   const buckets = new Map<string, BucketEntry>();
   const nowFn = options.now ?? (() => Date.now());
+  const trustProxy = options.trustProxy ?? false;
 
   return async (c, next) => {
     const nowMs = nowFn();
@@ -39,7 +60,7 @@ export function createRateLimitMiddleware(
       }
     }
 
-    const clientIp = resolveClientKey(c.req.header('x-forwarded-for'), c.req.header('x-real-ip'));
+    const clientIp = resolveClientKey(c, trustProxy);
     const bucketKey = `${options.scope}:${clientIp}`;
     const existing = buckets.get(bucketKey);
 

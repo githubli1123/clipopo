@@ -16,6 +16,7 @@ export const RegisterRequestSchema = z.object({
   password: z.string().min(8).max(128),
   deviceName: z.string().min(1).max(100),
   platform: DevicePlatformSchema,
+  inviteCode: z.string().min(1).max(128).optional(),
 });
 
 export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;

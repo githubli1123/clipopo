@@ -1,8 +1,7 @@
 import { sql } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
-import { type ServerDb } from '../db/client.js';
-import * as schema from '../db/schema.js';
+import { createPgDb, type ServerDb } from '../db/client.js';
+import { runServerMigrations } from '../db/migrate.js';
 import { assertSafeTestDatabaseUrl } from '../env.js';
 
 export async function ensureTestDatabaseAndSchema(databaseUrl: string): Promise<void> {
@@ -29,15 +28,21 @@ export async function ensureTestDatabaseAndSchema(databaseUrl: string): Promise<
     await adminClient.end();
   }
 
-  const pool = new pg.Pool({ connectionString: databaseUrl });
+  const resetPool = new pg.Pool({ connectionString: databaseUrl });
   try {
-    // Reset test schema so drizzle-kit/api pushSchema does not hit its composite-PK $1/$2 introspection bug
-    await pool.query('DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;');
-    const { pushSchema } = await import('drizzle-kit/api');
-    const { apply } = await pushSchema(schema, drizzle(pool));
-    await apply();
+    // Reset both public and drizzle schemas so SQL migrations apply cleanly on every run
+    await resetPool.query(
+      'DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS drizzle CASCADE; CREATE SCHEMA public;',
+    );
   } finally {
-    await pool.end();
+    await resetPool.end();
+  }
+
+  const pgConn = createPgDb(databaseUrl);
+  try {
+    await runServerMigrations(pgConn.db);
+  } finally {
+    await pgConn.close();
   }
 }
 

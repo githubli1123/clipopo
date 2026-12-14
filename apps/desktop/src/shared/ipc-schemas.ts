@@ -99,6 +99,7 @@ export const AuthRegisterInputSchema = z.object({
   email: z.email(),
   password: z.string().min(8).max(128),
   deviceName: z.string().min(1).max(100),
+  inviteCode: z.string().min(1).max(128).optional(),
 });
 
 export type AuthRegisterInput = z.infer<typeof AuthRegisterInputSchema>;

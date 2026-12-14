@@ -21,6 +21,16 @@ describe('@clipopo/shared contracts', () => {
       platform: 'desktop_win',
     });
     expect(reg.email).toBe('user@example.com');
+    expect(reg.inviteCode).toBeUndefined();
+
+    const regWithInvite = RegisterRequestSchema.parse({
+      email: 'user2@example.com',
+      password: 'password123',
+      deviceName: 'My Laptop',
+      platform: 'desktop_win',
+      inviteCode: 'vip-2026',
+    });
+    expect(regWithInvite.inviteCode).toBe('vip-2026');
 
     expect(() =>
       RegisterRequestSchema.parse({

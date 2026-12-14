@@ -64,7 +64,7 @@ describe('@clipopo/server', () => {
       }),
     ).toEqual({
       host: '127.0.0.1',
-      port: 8787,
+      port: 8788,
       nodeEnv: 'development',
       databaseUrl: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
       jwtSecret: 'super-secret-jwt-token-value',
@@ -76,13 +76,19 @@ describe('@clipopo/server', () => {
       s3Region: 'auto',
       s3AccessKeyId: undefined,
       s3SecretAccessKey: undefined,
+      s3ForcePathStyle: undefined,
       corsAllowedOrigins: [],
+      trustProxy: false,
+      allowRegistration: true,
+      registrationInviteCode: undefined,
+      autoRunMigrations: false,
     });
 
     expect(
       loadServerEnv({
         CLIPOPO_SERVER_HOST: '',
         CLIPOPO_SERVER_PORT: '',
+        PORT: '',
         NODE_ENV: '',
         DATABASE_URL: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
         JWT_SECRET: 'super-secret-jwt-token-value',
@@ -94,11 +100,16 @@ describe('@clipopo/server', () => {
         S3_REGION: '',
         S3_ACCESS_KEY_ID: '',
         S3_SECRET_ACCESS_KEY: '',
+        S3_FORCE_PATH_STYLE: '',
         CORS_ALLOWED_ORIGINS: '',
+        TRUST_PROXY: '',
+        ALLOW_REGISTRATION: '',
+        REGISTRATION_INVITE_CODE: '',
+        AUTO_RUN_MIGRATIONS: '',
       }),
     ).toEqual({
       host: '127.0.0.1',
-      port: 8787,
+      port: 8788,
       nodeEnv: 'development',
       databaseUrl: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
       jwtSecret: 'super-secret-jwt-token-value',
@@ -110,13 +121,18 @@ describe('@clipopo/server', () => {
       s3Region: 'auto',
       s3AccessKeyId: undefined,
       s3SecretAccessKey: undefined,
+      s3ForcePathStyle: undefined,
       corsAllowedOrigins: [],
+      trustProxy: false,
+      allowRegistration: true,
+      registrationInviteCode: undefined,
+      autoRunMigrations: false,
     });
 
     expect(
       loadServerEnv({
         CLIPOPO_SERVER_HOST: '0.0.0.0',
-        CLIPOPO_SERVER_PORT: '9000',
+        PORT: '9000',
         NODE_ENV: 'production',
         DATABASE_URL: 'postgres://clipopo:pass@db:5432/clipopo',
         JWT_SECRET: 'super-secret-jwt-token-value',
@@ -128,7 +144,12 @@ describe('@clipopo/server', () => {
         S3_REGION: 'us-east-1',
         S3_ACCESS_KEY_ID: 'key-id',
         S3_SECRET_ACCESS_KEY: 'secret-key',
+        S3_FORCE_PATH_STYLE: 'false',
         CORS_ALLOWED_ORIGINS: 'https://app.clipopo.com, https://web.clipopo.com',
+        TRUST_PROXY: '1',
+        ALLOW_REGISTRATION: 'false',
+        REGISTRATION_INVITE_CODE: 'invite-99',
+        AUTO_RUN_MIGRATIONS: 'yes',
       }),
     ).toEqual({
       host: '0.0.0.0',
@@ -144,8 +165,21 @@ describe('@clipopo/server', () => {
       s3Region: 'us-east-1',
       s3AccessKeyId: 'key-id',
       s3SecretAccessKey: 'secret-key',
+      s3ForcePathStyle: false,
       corsAllowedOrigins: ['https://app.clipopo.com', 'https://web.clipopo.com'],
+      trustProxy: true,
+      allowRegistration: false,
+      registrationInviteCode: 'invite-99',
+      autoRunMigrations: true,
     });
+
+    expect(() =>
+      loadServerEnv({
+        DATABASE_URL: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
+        JWT_SECRET: 'super-secret-jwt-token-value',
+        TRUST_PROXY: 'maybe',
+      }),
+    ).toThrow();
   });
 
   it('validates isolated test database URLs and tolerates missing .env directories', () => {
@@ -246,6 +280,46 @@ describe('@clipopo/server', () => {
         code: 'INTERNAL_ERROR',
         message: 'Internal error',
         retryable: false,
+      },
+    });
+  });
+
+  it('reports /ready 200 when database ping passes and 503 when database is unavailable', async () => {
+    let healthy = true;
+    const app = createServerApp(createNoopLogger(), {
+      jwtSecret: 'ready-probe-secret-at-least-16',
+      repos: {
+        auth: {} as never,
+        documents: {} as never,
+        blobs: {} as never,
+      },
+      blobStorage: {} as never,
+      ruleRegistry: { getRules: () => [], getVersion: () => 'v1', close: () => {} } as never,
+      checkDatabaseReady: () => Promise.resolve(healthy),
+    });
+
+    const okRes = await app.request('/ready', { headers: { 'x-trace-id': 'ready-ok-1' } });
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get('x-trace-id')).toBe('ready-ok-1');
+    const okJson = (await okRes.json()) as {
+      ok: boolean;
+      value?: { status: string; database: string };
+    };
+    expect(okJson.ok).toBe(true);
+    expect(okJson.value?.status).toBe('ready');
+    expect(okJson.value?.database).toBe('ok');
+
+    healthy = false;
+    const failRes = await app.request('/ready', { headers: { 'x-trace-id': 'ready-fail-1' } });
+    expect(failRes.status).toBe(503);
+    expect(failRes.headers.get('x-trace-id')).toBe('ready-fail-1');
+    expect(await failRes.json()).toEqual({
+      ok: false,
+      traceId: 'ready-fail-1',
+      error: {
+        code: 'INTERNAL_ERROR',
+        message: 'Database unavailable',
+        retryable: true,
       },
     });
   });

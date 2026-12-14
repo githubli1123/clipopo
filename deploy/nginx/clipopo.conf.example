@@ -1,0 +1,38 @@
+# Example Nginx site configuration for clipopo-server on a single VPS.
+# Copy to /etc/nginx/sites-available/clipopo.conf, replace clipopo.example.com and cert paths,
+# symlink into /etc/nginx/sites-enabled/, verify with `nginx -t`, and reload Nginx.
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name clipopo.example.com;
+
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name clipopo.example.com;
+
+    ssl_certificate /etc/letsencrypt/live/clipopo.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/clipopo.example.com/privkey.pem;
+
+    # Allow 25MB blobs and 20MB sync push payloads with envelope/header headroom
+    client_max_body_size 30m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8788;
+        proxy_http_version 1.1;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_request_buffering off;
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 60s;
+    }
+}

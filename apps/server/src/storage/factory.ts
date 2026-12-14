@@ -16,6 +16,7 @@ export function createCloudBlobStorage(env: ServerEnv): CloudBlobStoragePort {
       region: env.s3Region,
       accessKeyId: env.s3AccessKeyId,
       secretAccessKey: env.s3SecretAccessKey,
+      forcePathStyle: env.s3ForcePathStyle,
     });
   }
 
