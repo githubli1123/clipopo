@@ -5,6 +5,7 @@ import {
   extractMarkdownHeadings,
   isExternalImageSrc,
   isLocalBlobImageSrc,
+  parseMediaRefId,
   resolveBlobImageSrc,
   transformMarkdownUrl,
 } from './markdown.js';
@@ -45,6 +46,9 @@ describe('renderer markdown utils', () => {
       'data:image/png;base64,AAAA',
     );
     expect(transformMarkdownUrl('javascript:alert(1)', 'src', { tagName: 'img' })).toBe('');
+    expect(parseMediaRefId('media://m1')).toBe('m1');
+    expect(parseMediaRefId('media://../bad')).toBeNull();
+    expect(transformMarkdownUrl('media://m2', 'src', { tagName: 'img' })).toBe('media://m2');
 
     expect(transformMarkdownUrl(`blob://${hash}`, 'href', { tagName: 'a' })).toBe('');
     expect(transformMarkdownUrl('javascript:alert(1)', 'href', { tagName: 'a' })).toBe('');

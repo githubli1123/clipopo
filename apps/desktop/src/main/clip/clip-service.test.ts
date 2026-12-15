@@ -178,4 +178,82 @@ describe('ClipService', () => {
       localStore.close();
     }
   });
+
+  it('archives image and video poster into CAS and persists mediaManifest with media:// refs', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clipopo-clipmedia-'));
+    tempDirs.push(dir);
+    const logger = createNoopLogger();
+    const localStore = new LocalStore(join(dir, 'clipopo.db'));
+    const casStore = new CasBlobStore(join(dir, 'blobs'), localStore);
+    const mdMirror = new MdMirrorService(localStore, casStore, logger);
+    const onDocumentChanged = vi.fn();
+
+    const capturer = {
+      capture: vi.fn((url: string) =>
+        Promise.resolve({
+          finalUrl: url,
+          captureProfile: 'desktop' as const,
+          html: `<!doctype html><html><head><title>Rich Blog</title></head><body><article>
+            <h1>Rich Blog</h1>
+            <p>${'Rich technical article body with video and embed support. '.repeat(3)}</p>
+            <img src="https://cdn.example.com/diagram.png" alt="Diagram" />
+            <video poster="https://cdn.example.com/poster.jpg" title="Demo Video">
+              <source src="https://cdn.example.com/demo.mp4" type="video/mp4" />
+            </video>
+            <iframe src="https://player.bilibili.com/player.html?bvid=BV1xx" title="B站视频"></iframe>
+          </article></body></html>`,
+        }),
+      ),
+    };
+
+    const imageFetcher = {
+      fetchImage: vi.fn((url: string) =>
+        Promise.resolve({
+          data: new Uint8Array(url.includes('poster') ? [255, 216, 255] : [137, 80, 78, 71]),
+          mimeType: url.includes('poster') ? 'image/jpeg' : 'image/png',
+        }),
+      ),
+    };
+
+    const service = new ClipService({
+      localStore,
+      casStore,
+      mdMirror,
+      cloudClient: {} as CloudApiClient,
+      capturer,
+      imageFetcher,
+      logger,
+      onDocumentChanged,
+    });
+
+    try {
+      const res = await service.clipUrl({
+        url: 'https://blog.example.com/posts/rich',
+        syncPolicy: 'local_only',
+      });
+      expect(res.ok).toBe(true);
+      if (!res.ok) {
+        return;
+      }
+
+      expect(res.value.mediaManifest).toHaveLength(3);
+      expect(res.value.assetHashes).toHaveLength(2);
+      const imgAsset = res.value.mediaManifest.find((m) => m.kind === 'image');
+      const videoAsset = res.value.mediaManifest.find((m) => m.kind === 'video');
+      const embedAsset = res.value.mediaManifest.find((m) => m.kind === 'embed');
+
+      expect(imgAsset?.status).toBe('local');
+      expect(imgAsset?.blobHash).toBeTruthy();
+      expect(videoAsset?.status).toBe('remote_only');
+      expect(videoAsset?.posterBlobHash).toBeTruthy();
+      expect(videoAsset?.blobHash).toBeNull();
+      expect(embedAsset?.provider).toBe('bilibili');
+
+      expect(res.value.contentMd).toContain(`blob://${imgAsset?.blobHash}`);
+      expect(res.value.contentMd).toContain(`media://${videoAsset?.id}`);
+      expect(res.value.contentMd).toContain(`media://${embedAsset?.id}`);
+    } finally {
+      localStore.close();
+    }
+  });
 });

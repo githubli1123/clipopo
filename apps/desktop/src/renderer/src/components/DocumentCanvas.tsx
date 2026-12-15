@@ -1,3 +1,4 @@
+import type { MediaAsset } from '@clipopo/shared';
 import { AlertTriangle, Plus } from 'lucide-react';
 import { isValidElement, memo, useMemo, useState, type JSX, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
@@ -10,7 +11,7 @@ import {
   type MarkdownHeading,
 } from '../utils/markdown.js';
 import { DocumentPropertiesCard } from './DocumentPropertiesCard.js';
-import { MarkdownImage } from './MarkdownImage.js';
+import { MarkdownMedia } from './MarkdownMedia.js';
 
 interface DocumentCanvasProps {
   readonly doc: DesktopDocDto | null;
@@ -52,21 +53,30 @@ function findHeadingId(
   return headings.find((h) => h.level === level && h.text === text)?.id;
 }
 
+const EMPTY_MEDIA: readonly MediaAsset[] = [];
+
 const ArticleMarkdownBody = memo(function ArticleMarkdownBody({
   contentMd,
   headings,
+  mediaManifest,
 }: {
   readonly contentMd: string;
   readonly headings: readonly MarkdownHeading[];
+  readonly mediaManifest: readonly MediaAsset[];
 }): JSX.Element {
+  const mediaById = useMemo(
+    () => new Map(mediaManifest.map((item) => [item.id, item])),
+    [mediaManifest],
+  );
+
   const components = useMemo<Components>(
     () => ({
-      img: MarkdownImage,
+      img: ({ src, alt }) => <MarkdownMedia src={src} alt={alt} mediaById={mediaById} />,
       h1: ({ children }) => <h1 id={findHeadingId(headings, 1, children)}>{children}</h1>,
       h2: ({ children }) => <h2 id={findHeadingId(headings, 2, children)}>{children}</h2>,
       h3: ({ children }) => <h3 id={findHeadingId(headings, 3, children)}>{children}</h3>,
     }),
-    [headings],
+    [headings, mediaById],
   );
 
   return (
@@ -259,7 +269,11 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
             />
           </div>
         ) : (
-          <ArticleMarkdownBody contentMd={doc.contentMd} headings={headings} />
+          <ArticleMarkdownBody
+            contentMd={doc.contentMd}
+            headings={headings}
+            mediaManifest={doc.mediaManifest ?? EMPTY_MEDIA}
+          />
         )}
       </div>
     </div>

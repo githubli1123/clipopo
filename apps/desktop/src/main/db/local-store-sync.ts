@@ -7,6 +7,7 @@ import {
   type SyncPolicy,
   type SyncStatus,
 } from '@clipopo/shared';
+import { parseMediaManifestJson } from './blob-refs.js';
 import { asNullableString, asNumber, asString, asStringArray } from './local-store-kv.js';
 import type { LocalDocument } from './types.js';
 
@@ -50,6 +51,7 @@ export function mapDocumentRow(row: Record<string, SQLOutputValue>): LocalDocume
     clipRule: asNullableString(row['clip_rule']),
     wordCount: asNumber(row['word_count']),
     assetHashes: asStringArray(row['asset_hashes_json']),
+    mediaManifest: parseMediaManifestJson(row['media_manifest_json']),
     syncPolicy: toSyncPolicy(asString(row['sync_policy'], 'inherit')),
     syncStatus: toSyncStatus(asString(row['sync_status'], 'local')),
     baseVersion: asNumber(row['base_version']),
@@ -161,9 +163,9 @@ export class LocalStoreSyncOps {
       .prepare(
         `INSERT INTO documents (
           id, owner_user_id, kind, title, content_md, tags_json, source_url, author, published_at,
-          clip_rule, word_count, asset_hashes_json, sync_policy, sync_status,
+          clip_rule, word_count, asset_hashes_json, media_manifest_json, sync_policy, sync_status,
           base_version, local_rev, conflict_of, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local_only', 'conflict', 0, 1, ?, ?, ?, NULL)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local_only', 'conflict', 0, 1, ?, ?, ?, NULL)`,
       )
       .run(
         conflictId,
@@ -178,6 +180,7 @@ export class LocalStoreSyncOps {
         localDoc.clipRule,
         localDoc.wordCount,
         JSON.stringify(localDoc.assetHashes),
+        JSON.stringify(localDoc.mediaManifest),
         localDoc.id,
         now,
         now,
@@ -254,9 +257,9 @@ export class LocalStoreSyncOps {
       .prepare(
         `INSERT INTO documents (
           id, owner_user_id, kind, title, content_md, tags_json, source_url, author, published_at,
-          clip_rule, word_count, asset_hashes_json, sync_policy, sync_status,
+          clip_rule, word_count, asset_hashes_json, media_manifest_json, sync_policy, sync_status,
           base_version, local_rev, conflict_of, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cloud_sync', ?, ?, 1, NULL, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cloud_sync', ?, ?, 1, NULL, ?, ?, ?)`,
       )
       .run(
         remote.id,
@@ -271,6 +274,7 @@ export class LocalStoreSyncOps {
         remote.clipRule,
         remote.wordCount,
         JSON.stringify(remote.assetHashes),
+        JSON.stringify(remote.mediaManifest ?? []),
         syncStatus,
         remote.version,
         remote.createdAt,
@@ -286,7 +290,7 @@ export class LocalStoreSyncOps {
         `UPDATE documents
          SET owner_user_id = ?, kind = ?, title = ?, content_md = ?, tags_json = ?,
              source_url = ?, author = ?, published_at = ?, clip_rule = ?, word_count = ?,
-             asset_hashes_json = ?, sync_policy = 'cloud_sync', sync_status = ?,
+             asset_hashes_json = ?, media_manifest_json = ?, sync_policy = 'cloud_sync', sync_status = ?,
              base_version = ?, local_rev = local_rev + 1, updated_at = ?, deleted_at = ?
          WHERE id = ?`,
       )
@@ -302,6 +306,7 @@ export class LocalStoreSyncOps {
         remote.clipRule,
         remote.wordCount,
         JSON.stringify(remote.assetHashes),
+        JSON.stringify(remote.mediaManifest ?? []),
         syncStatus,
         remote.version,
         remote.updatedAt,

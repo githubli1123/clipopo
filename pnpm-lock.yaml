@@ -230,6 +230,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@clipopo/capture-engine':
+        specifier: workspace:*
+        version: link:../../packages/capture-engine
       '@clipopo/clip-engine':
         specifier: workspace:*
         version: link:../../packages/clip-engine

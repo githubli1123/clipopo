@@ -179,7 +179,7 @@ describe('LocalStore (node:sqlite)', () => {
       store1.close();
     }
 
-    // Re-opening must be idempotent and keep PRAGMA user_version = 1
+    // Re-opening must be idempotent and keep PRAGMA user_version = 2
     const store2 = new LocalStore(dbPath);
     try {
       store2.setAuthSession(makeSession('u-a', 'a@example.com'));
@@ -191,7 +191,7 @@ describe('LocalStore (node:sqlite)', () => {
     const checkDb = new DatabaseSync(dbPath);
     const uv = checkDb.prepare('PRAGMA user_version').get();
     checkDb.close();
-    expect(uv?.['user_version']).toBe(1);
+    expect(uv?.['user_version']).toBe(2);
   });
 
   it('isolates documents and cursors across accounts and reconciles inherit policies', () => {
@@ -340,6 +340,82 @@ describe('LocalStore (node:sqlite)', () => {
       expect(store.listDocumentSummaries({ query: 'TypeScript' }).map((d) => d.id)).toEqual([
         'doc-fts-2',
       ]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('migrates v1 SQLite schema to v2 with media_manifest_json and protects manifest hashes from GC', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clipopo-v1-to-v2-'));
+    tempDirs.push(dir);
+    const dbPath = join(dir, 'legacy-v1.db');
+
+    const legacyDb = new DatabaseSync(dbPath);
+    legacyDb.exec(`
+      CREATE TABLE documents (
+        id TEXT PRIMARY KEY,
+        owner_user_id TEXT,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content_md TEXT NOT NULL,
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        source_url TEXT,
+        author TEXT,
+        published_at TEXT,
+        clip_rule TEXT,
+        word_count INTEGER NOT NULL DEFAULT 0,
+        asset_hashes_json TEXT NOT NULL DEFAULT '[]',
+        sync_policy TEXT NOT NULL DEFAULT 'inherit',
+        sync_status TEXT NOT NULL DEFAULT 'local',
+        base_version INTEGER NOT NULL DEFAULT 0,
+        local_rev INTEGER NOT NULL DEFAULT 1,
+        conflict_of TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      );
+      CREATE TABLE blobs (hash TEXT PRIMARY KEY, byte_size INTEGER NOT NULL, mime_type TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE kv_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE VIRTUAL TABLE documents_fts USING fts5(title, content_md, tags_json, source_url, content='documents', content_rowid='rowid', tokenize='trigram');
+      CREATE TRIGGER documents_fts_ai AFTER INSERT ON documents BEGIN
+        INSERT INTO documents_fts(rowid, title, content_md, tags_json, source_url)
+        VALUES (new.rowid, new.title, new.content_md, new.tags_json, new.source_url);
+      END;
+      INSERT INTO documents (id, kind, title, content_md, created_at, updated_at)
+      VALUES ('legacy-1', 'article_clip', 'Legacy Doc', 'hello', '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z');
+      PRAGMA user_version = 1;
+    `);
+    legacyDb.close();
+
+    const store = new LocalStore(dbPath);
+    try {
+      const legacy = store.getDocument('legacy-1');
+      expect(legacy?.mediaManifest).toEqual([]);
+
+      const posterHash = 'd'.repeat(64);
+      const videoDoc = store.createDocument({
+        id: 'rich-1',
+        kind: 'article_clip',
+        title: 'Rich Video Doc',
+        contentMd: '![Video](media://m1)',
+        mediaManifest: [
+          {
+            id: 'm1',
+            kind: 'video',
+            sourceUrl: 'https://cdn.example.com/v.mp4',
+            posterUrl: 'https://cdn.example.com/p.jpg',
+            posterBlobHash: posterHash,
+            blobHash: null,
+            status: 'remote_only',
+          },
+        ],
+      });
+      expect(videoDoc.mediaManifest).toHaveLength(1);
+      expect(store.getReferencedBlobHashesAllAccounts().has(posterHash)).toBe(true);
+
+      const summary = store.listDocumentSummaries({ query: 'Rich' })[0];
+      expect(summary?.id).toBe('rich-1');
+      expect('mediaManifest' in (summary as Record<string, unknown>)).toBe(false);
     } finally {
       store.close();
     }

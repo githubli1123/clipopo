@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { MediaAssetSchema } from './clip.js';
+import { BlobHashHexSchema, type BlobHashHex } from './primitives.js';
+
+export { BlobHashHexSchema, type BlobHashHex };
 
 export const SYNC_PUSH_MAX_DOCS = 100;
 export const SYNC_PUSH_MAX_REVOKES = 100;
@@ -7,10 +11,6 @@ export const BLOB_CHECK_MAX_HASHES = 200;
 export const DocumentKindSchema = z.enum(['article_clip', 'note', 'video_note']);
 
 export type DocumentKind = z.infer<typeof DocumentKindSchema>;
-
-export const BlobHashHexSchema = z.string().regex(/^[0-9a-f]{64}$/i, 'Invalid sha256 hex hash');
-
-export type BlobHashHex = z.infer<typeof BlobHashHexSchema>;
 
 export const CloudDocumentSchema = z.object({
   id: z.string().min(1).max(128),
@@ -25,6 +25,7 @@ export const CloudDocumentSchema = z.object({
   clipRule: z.string().nullable(),
   wordCount: z.number().int().nonnegative(),
   assetHashes: z.array(BlobHashHexSchema),
+  mediaManifest: z.array(MediaAssetSchema).optional(),
   version: z.number().int().positive(),
   syncSeq: z.number().int().nonnegative(),
   createdAt: z.string().min(1),
@@ -46,6 +47,7 @@ export const SyncPushDocSchema = z.object({
   clipRule: z.string().nullable().optional(),
   wordCount: z.number().int().nonnegative(),
   assetHashes: z.array(BlobHashHexSchema),
+  mediaManifest: z.array(MediaAssetSchema).optional(),
   baseVersion: z.number().int().nonnegative(),
   deleted: z.boolean().default(false),
   clientMutationId: z.string().min(1).max(128).optional(),

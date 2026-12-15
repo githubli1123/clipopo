@@ -1,7 +1,18 @@
+import {
+  DESKTOP_CAPTURE_OPTIONS,
+  buildLazyScrollScript,
+  buildSnapshotScript,
+} from '@clipopo/capture-engine';
 import type { LoggerPort } from '@clipopo/core';
+import {
+  CaptureMediaHintSchema,
+  CaptureMetaHintsSchema,
+  type CaptureMediaHint,
+  type CaptureMetaHints,
+  type CaptureProfile,
+} from '@clipopo/shared';
 import { BrowserWindow, session, type Session } from 'electron';
 import { isSafeExternalUrl } from './capturer-security.js';
-import { CAPTURE_PAGE_SCRIPT } from './capture-script.js';
 import {
   buildImageFetchAttempts,
   CLIPOPO_REFERER_HEADER,
@@ -33,6 +44,9 @@ const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 export interface CapturedPage {
   readonly html: string;
   readonly finalUrl: string;
+  readonly captureProfile?: CaptureProfile;
+  readonly metaHints?: CaptureMetaHints;
+  readonly mediaHints?: readonly CaptureMediaHint[];
 }
 
 export interface FetchedImageBytes {
@@ -154,10 +168,46 @@ async function loadWithProxyFallback(
   }
 }
 
+function parseCollectedSnapshot(collected: unknown, finalUrl: string): CapturedPage {
+  if (
+    !collected ||
+    typeof collected !== 'object' ||
+    typeof (collected as { html?: unknown }).html !== 'string'
+  ) {
+    throw new Error('Failed to capture DOM from target page');
+  }
+  const obj = collected as {
+    html: string;
+    metaHints?: unknown;
+    mediaHints?: unknown;
+  };
+  const metaParsed = CaptureMetaHintsSchema.safeParse(obj.metaHints);
+  const mediaHints: CaptureMediaHint[] = [];
+  if (Array.isArray(obj.mediaHints)) {
+    for (const item of obj.mediaHints) {
+      const parsed = CaptureMediaHintSchema.safeParse(item);
+      if (parsed.success) {
+        mediaHints.push(parsed.data);
+      }
+    }
+  }
+
+  return {
+    html: obj.html,
+    finalUrl,
+    captureProfile: 'desktop',
+    metaHints: metaParsed.success ? metaParsed.data : undefined,
+    mediaHints: mediaHints.length > 0 ? mediaHints : undefined,
+  };
+}
+
 export function createElectronCapturer(logger: LoggerPort): {
   readonly capturer: PageCapturer;
   readonly imageFetcher: ImageFetcher;
 } {
+  const lazyScrollScript = buildLazyScrollScript(DESKTOP_CAPTURE_OPTIONS);
+  const snapshotScript = buildSnapshotScript(DESKTOP_CAPTURE_OPTIONS);
+
   const capturer: PageCapturer = {
     async capture(pageUrl: string): Promise<CapturedPage> {
       if (!isSafeExternalUrl(pageUrl)) {
@@ -200,33 +250,10 @@ export function createElectronCapturer(logger: LoggerPort): {
           }
         }
 
-        await win.webContents
-          .executeJavaScript(
-            `(async () => {
-              for (let y = 0; y < document.body.scrollHeight; y += 800) {
-                window.scrollTo(0, y);
-                await new Promise(r => setTimeout(r, 100));
-              }
-              window.scrollTo(0, 0);
-              return true;
-            })()`,
-          )
-          .catch(() => false);
-        await sleep(800);
-
-        const collected = (await win.webContents.executeJavaScript(CAPTURE_PAGE_SCRIPT)) as unknown;
-        if (
-          !collected ||
-          typeof collected !== 'object' ||
-          typeof (collected as { html?: unknown }).html !== 'string'
-        ) {
-          throw new Error('Failed to capture DOM from target page');
-        }
+        await win.webContents.executeJavaScript(lazyScrollScript).catch(() => false);
+        const collected = (await win.webContents.executeJavaScript(snapshotScript)) as unknown;
         const finalUrl = win.webContents.getURL() || pageUrl;
-        return {
-          html: (collected as { html: string }).html,
-          finalUrl,
-        };
+        return parseCollectedSnapshot(collected, finalUrl);
       } finally {
         if (!win.isDestroyed()) {
           win.destroy();

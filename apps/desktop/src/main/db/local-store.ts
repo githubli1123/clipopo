@@ -11,10 +11,11 @@ import {
   type SyncPolicy,
   type SyncStatus,
 } from '@clipopo/shared';
-import { extractBlobHashesFromMarkdown } from './blob-refs.js';
-import { LocalStoreKvAndBlobs, asString, asStringArray } from './local-store-kv.js';
+import { mergeDocumentAssetHashes } from './blob-refs.js';
+import { LocalStoreKvAndBlobs } from './local-store-kv.js';
 import {
   claimUnownedDocumentsInDb,
+  getReferencedBlobHashesAllAccountsInDb,
   isBlobReferencedByCloudSyncDocInDb,
   listCloudSyncDocsWithAssetsInDb,
   reconcileInheritSyncPoliciesInDb,
@@ -34,15 +35,8 @@ import type {
   UpdateLocalDocumentPatch,
 } from './types.js';
 
-function mergeAssetHashes(
-  explicit: readonly string[] | undefined,
-  markdown: string,
-): readonly string[] {
-  const fromMd = extractBlobHashesFromMarkdown(markdown);
-  if (!explicit || explicit.length === 0) {
-    return fromMd;
-  }
-  return [...new Set([...explicit.map((h) => h.toLowerCase()), ...fromMd])];
+function buildCreateAssets(input: CreateLocalDocumentInput): readonly string[] {
+  return mergeDocumentAssetHashes(input.assetHashes, input.contentMd, input.mediaManifest);
 }
 
 export class LocalStore {
@@ -128,15 +122,16 @@ export class LocalStore {
     const effective = resolveEffectiveSyncPolicy(policy, this.getDefaultSyncPolicy());
     const syncStatus: SyncStatus = effective === 'cloud_sync' ? 'pending_upload' : 'local';
     const wordCount = input.wordCount ?? input.contentMd.replace(/\s+/g, '').length;
-    const assetHashes = mergeAssetHashes(input.assetHashes, input.contentMd);
+    const mediaManifest = input.mediaManifest ?? [];
+    const assetHashes = buildCreateAssets(input);
 
     this.db
       .prepare(
         `INSERT INTO documents (
           id, owner_user_id, kind, title, content_md, tags_json, source_url, author, published_at,
-          clip_rule, word_count, asset_hashes_json, sync_policy, sync_status,
+          clip_rule, word_count, asset_hashes_json, media_manifest_json, sync_policy, sync_status,
           base_version, local_rev, conflict_of, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, NULL, ?, ?, NULL)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, NULL, ?, ?, NULL)`,
       )
       .run(
         id,
@@ -151,6 +146,7 @@ export class LocalStore {
         input.clipRule ?? null,
         wordCount,
         JSON.stringify(assetHashes),
+        JSON.stringify(mediaManifest),
         policy,
         syncStatus,
         now,
@@ -173,11 +169,12 @@ export class LocalStore {
     const nextTitle = patch.title ?? existing.title;
     const nextContent = patch.contentMd ?? existing.contentMd;
     const nextTags = patch.tags ?? existing.tags;
+    const nextManifest = patch.mediaManifest ?? existing.mediaManifest;
     const nextAssets =
       patch.assetHashes !== undefined
         ? [...patch.assetHashes]
-        : patch.contentMd !== undefined
-          ? extractBlobHashesFromMarkdown(nextContent)
+        : patch.contentMd !== undefined || patch.mediaManifest !== undefined
+          ? mergeDocumentAssetHashes(undefined, nextContent, nextManifest)
           : [...existing.assetHashes];
     const nextWords = patch.wordCount ?? nextContent.replace(/\s+/g, '').length;
 
@@ -189,7 +186,8 @@ export class LocalStore {
       .prepare(
         `UPDATE documents
          SET title = ?, content_md = ?, tags_json = ?, word_count = ?,
-             asset_hashes_json = ?, sync_status = ?, local_rev = local_rev + 1, updated_at = ?
+             asset_hashes_json = ?, media_manifest_json = ?, sync_status = ?,
+             local_rev = local_rev + 1, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -198,6 +196,7 @@ export class LocalStore {
         JSON.stringify(nextTags),
         nextWords,
         JSON.stringify(nextAssets),
+        JSON.stringify(nextManifest),
         nextStatus,
         now,
         id,
@@ -296,19 +295,7 @@ export class LocalStore {
     return this.kv.listAllBlobs();
   }
   getReferencedBlobHashesAllAccounts(): Set<string> {
-    const rows = this.db
-      .prepare('SELECT asset_hashes_json, content_md FROM documents WHERE deleted_at IS NULL')
-      .all();
-    const refs = new Set<string>();
-    for (const row of rows) {
-      for (const h of asStringArray(row['asset_hashes_json'])) {
-        refs.add(h.toLowerCase());
-      }
-      for (const h of extractBlobHashesFromMarkdown(asString(row['content_md']))) {
-        refs.add(h.toLowerCase());
-      }
-    }
-    return refs;
+    return getReferencedBlobHashesAllAccountsInDb(this.db);
   }
   isBlobReferencedByCloudSyncDoc(hash: string): boolean {
     return isBlobReferencedByCloudSyncDocInDb(

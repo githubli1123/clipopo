@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@clipopo/capture-engine": "workspace:*",
     "@clipopo/clip-engine": "workspace:*",
     "@clipopo/core": "workspace:*",
     "@clipopo/shared": "workspace:*",

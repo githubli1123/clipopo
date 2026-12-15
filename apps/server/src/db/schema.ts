@@ -1,3 +1,4 @@
+import type { MediaAsset } from '@clipopo/shared';
 import {
   bigint,
   index,
@@ -49,6 +50,7 @@ export const documents = pgTable(
     clipRule: text('clip_rule'),
     wordCount: integer('word_count').notNull().default(0),
     assetHashes: jsonb('asset_hashes').$type<string[]>().notNull().default([]),
+    mediaManifest: jsonb('media_manifest').$type<MediaAsset[]>().notNull().default([]),
     version: integer('version').notNull().default(1),
     syncSeq: bigint('sync_seq', { mode: 'number' }).notNull(),
     lastMutationId: text('last_mutation_id'),

@@ -45,6 +45,7 @@ function toDocDto(doc: LocalDocument): DesktopDocDto {
   return {
     ...toDocSummaryDto(doc),
     contentMd: doc.contentMd,
+    mediaManifest: [...doc.mediaManifest],
   };
 }
 

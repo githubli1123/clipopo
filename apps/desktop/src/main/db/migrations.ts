@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 function readUserVersion(db: DatabaseSync): number {
   const row = db.prepare('PRAGMA user_version').get();
@@ -92,9 +92,22 @@ function applyV1(db: DatabaseSync): void {
   `);
 }
 
+function applyV2(db: DatabaseSync): void {
+  const columns = db.prepare('PRAGMA table_info(documents)').all() as Array<{
+    readonly name?: unknown;
+  }>;
+  const hasMediaManifest = columns.some((c) => c.name === 'media_manifest_json');
+  if (!hasMediaManifest) {
+    db.exec("ALTER TABLE documents ADD COLUMN media_manifest_json TEXT NOT NULL DEFAULT '[]'");
+  }
+}
+
 export function runLocalStoreMigrations(db: DatabaseSync): void {
   const version = readUserVersion(db);
+  if (version < 1) {
+    runMigration(db, 1, () => applyV1(db));
+  }
   if (version < CURRENT_SCHEMA_VERSION) {
-    runMigration(db, CURRENT_SCHEMA_VERSION, () => applyV1(db));
+    runMigration(db, CURRENT_SCHEMA_VERSION, () => applyV2(db));
   }
 }

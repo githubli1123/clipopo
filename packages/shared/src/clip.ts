@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BlobHashHexSchema } from './document.js';
+import { BlobHashHexSchema } from './primitives.js';
 
 export const CAPTURE_DOM_ATTRS = {
   hidden: 'data-clipopo-hidden',

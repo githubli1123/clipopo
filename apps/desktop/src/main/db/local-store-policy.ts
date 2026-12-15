@@ -5,7 +5,11 @@ import {
   type SyncPolicy,
   type SyncStatus,
 } from '@clipopo/shared';
-import { extractBlobHashesFromMarkdown } from './blob-refs.js';
+import {
+  extractBlobHashesFromMarkdown,
+  extractBlobHashesFromMediaManifest,
+  parseMediaManifestJson,
+} from './blob-refs.js';
 import { asString, asStringArray } from './local-store-kv.js';
 import { mapDocumentRow } from './local-store-sync.js';
 import type { LocalDocument } from './types.js';
@@ -93,7 +97,7 @@ export function isBlobReferencedByCloudSyncDocInDb(
   const target = hash.toLowerCase();
   const rows = db
     .prepare(
-      "SELECT sync_policy, asset_hashes_json, content_md FROM documents WHERE owner_user_id = ? AND deleted_at IS NULL AND sync_status != 'conflict'",
+      "SELECT sync_policy, asset_hashes_json, content_md, media_manifest_json FROM documents WHERE owner_user_id = ? AND deleted_at IS NULL AND sync_status != 'conflict'",
     )
     .all(ownerId);
 
@@ -112,6 +116,12 @@ export function isBlobReferencedByCloudSyncDocInDb(
       return true;
     }
     if (extractBlobHashesFromMarkdown(asString(row['content_md'])).includes(target)) {
+      return true;
+    }
+    const manifestHashes = extractBlobHashesFromMediaManifest(
+      parseMediaManifestJson(row['media_manifest_json']),
+    );
+    if (manifestHashes.includes(target)) {
       return true;
     }
   }
@@ -138,9 +148,36 @@ export function listCloudSyncDocsWithAssetsInDb(
     if (resolveEffectiveSyncPolicy(doc.syncPolicy, defaultPolicy) !== 'cloud_sync') {
       continue;
     }
-    if (doc.assetHashes.length > 0 || extractBlobHashesFromMarkdown(doc.contentMd).length > 0) {
+    if (
+      doc.assetHashes.length > 0 ||
+      doc.mediaManifest.length > 0 ||
+      extractBlobHashesFromMarkdown(doc.contentMd).length > 0
+    ) {
       docs.push(doc);
     }
   }
   return docs;
+}
+
+export function getReferencedBlobHashesAllAccountsInDb(db: DatabaseSync): Set<string> {
+  const rows = db
+    .prepare(
+      'SELECT asset_hashes_json, content_md, media_manifest_json FROM documents WHERE deleted_at IS NULL',
+    )
+    .all();
+  const refs = new Set<string>();
+  for (const row of rows) {
+    for (const h of asStringArray(row['asset_hashes_json'])) {
+      refs.add(h.toLowerCase());
+    }
+    for (const h of extractBlobHashesFromMarkdown(asString(row['content_md']))) {
+      refs.add(h.toLowerCase());
+    }
+    for (const h of extractBlobHashesFromMediaManifest(
+      parseMediaManifestJson(row['media_manifest_json']),
+    )) {
+      refs.add(h.toLowerCase());
+    }
+  }
+  return refs;
 }

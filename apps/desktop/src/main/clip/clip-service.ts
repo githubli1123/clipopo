@@ -8,16 +8,16 @@ import {
   type AppError,
   type CleanRequest,
   type CleanResult,
-  type CleanUsedImage,
   type Result,
   type SyncPolicy,
 } from '@clipopo/shared';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
 import type { MdMirrorService } from '../mirror/md-mirror.js';
-import { toByteStream, type CasBlobStore } from '../storage/cas-blob-store.js';
+import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { CloudApiClient } from '../sync/cloud-client.js';
 import type { ImageFetcher, PageCapturer } from './electron-capturer.js';
+import { archiveMediaAssets } from './media-archiver.js';
 
 export interface ClipUrlInput {
   readonly url: string;
@@ -33,46 +33,6 @@ export interface ClipServiceDeps {
   readonly imageFetcher: ImageFetcher;
   readonly logger: LoggerPort;
   readonly onDocumentChanged?: () => void;
-}
-
-async function downloadUsedImages(
-  usedImages: readonly CleanUsedImage[],
-  imageFetcher: ImageFetcher,
-  casStore: CasBlobStore,
-  refererUrl?: string,
-): Promise<{ readonly replacements: Map<string, string>; readonly assetHashes: string[] }> {
-  const replacements = new Map<string, string>();
-  const assetHashes = new Set<string>();
-  let cursor = 0;
-
-  async function worker(): Promise<void> {
-    while (cursor < usedImages.length) {
-      const idx = cursor++;
-      const img = usedImages[idx];
-      if (!img) {
-        continue;
-      }
-      const fetched = await imageFetcher.fetchImage(img.url, refererUrl);
-      if (!fetched) {
-        continue;
-      }
-      const ingested = await casStore.ingest({
-        kind: 'byte_stream',
-        mimeType: fetched.mimeType,
-        stream: toByteStream(fetched.data),
-      });
-      if (!ingested.ok) {
-        continue;
-      }
-      replacements.set(img.url, `blob://${ingested.value.hash}`);
-      assetHashes.add(ingested.value.hash);
-    }
-  }
-
-  const workersCount = Math.min(4, Math.max(1, usedImages.length));
-  await Promise.all(Array.from({ length: workersCount }, () => worker()));
-
-  return { replacements, assetHashes: [...assetHashes] };
 }
 
 export class ClipService {
@@ -114,6 +74,9 @@ export class ClipService {
         url: captured.finalUrl,
         html: captured.html,
         capturedAt: new Date().toISOString(),
+        ...(captured.captureProfile ? { captureProfile: captured.captureProfile } : {}),
+        ...(captured.metaHints ? { metaHints: captured.metaHints } : {}),
+        ...(captured.mediaHints ? { mediaHints: [...captured.mediaHints] } : {}),
       };
 
       const cleanResult = await this.cleanWithPolicy(cleanReq, effective);
@@ -121,8 +84,8 @@ export class ClipService {
         return err(createAppError('INVALID_INPUT', cleanResult.message, { retryable: false }));
       }
 
-      const { replacements, assetHashes } = await downloadUsedImages(
-        cleanResult.usedImages,
+      const { replacements, assetHashes, mediaManifest } = await archiveMediaAssets(
+        cleanResult,
         this.deps.imageFetcher,
         this.deps.casStore,
         captured.finalUrl,
@@ -140,6 +103,7 @@ export class ClipService {
         clipRule: cleanResult.rule,
         wordCount: cleanResult.wordCount,
         assetHashes,
+        mediaManifest,
         syncPolicy: requestedPolicy,
       });
 

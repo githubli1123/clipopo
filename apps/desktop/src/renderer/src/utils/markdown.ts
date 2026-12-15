@@ -9,7 +9,23 @@ export interface MarkdownHeading {
 
 const BLOB_URL_RE = /^blob:\/\/([0-9a-f]{64})$/i;
 const CLIPOPO_BLOB_URL_RE = /^clipopo-blob:\/\/(?:blob\/)?([0-9a-f]{64})\/?$/i;
+const MEDIA_REF_URL_RE = /^media:\/\/([a-z0-9_-]+)$/i;
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,/i;
+
+export function parseMediaRefId(rawSrc: string | undefined): string | null {
+  if (!rawSrc) {
+    return null;
+  }
+  const match = MEDIA_REF_URL_RE.exec(rawSrc.trim());
+  return match?.[1] ?? null;
+}
+
+export function isSafeHttpUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) {
+    return false;
+  }
+  return /^https?:\/\//i.test(rawUrl.trim());
+}
 
 export function resolveBlobImageSrc(rawSrc: string | undefined): string {
   if (!rawSrc) {
@@ -47,6 +63,10 @@ export function transformMarkdownUrl(
   node?: { readonly tagName?: string },
 ): string {
   if (key === 'src' && (!node || node.tagName === 'img')) {
+    const mediaId = parseMediaRefId(url);
+    if (mediaId) {
+      return `media://${mediaId}`;
+    }
     return resolveBlobImageSrc(url);
   }
   return defaultUrlTransform(url);

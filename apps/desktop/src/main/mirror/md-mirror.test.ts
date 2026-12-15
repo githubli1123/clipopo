@@ -117,6 +117,63 @@ describe('MdMirrorService (Scheme A+)', () => {
       await Promise.all([mirror.syncDocument(rev1), mirror.syncDocument(rev2)]);
       expect(existsSync(join(mirrorDir, 'Concurrent-Final-abcdef12', 'index.md'))).toBe(true);
       expect(existsSync(join(mirrorDir, 'Concurrent-One-abcdef12'))).toBe(false);
+
+      // Exports media:// refs with Obsidian-friendly degradation (local video, poster fallback, embed link)
+      const posterIngest = await cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'image/jpeg',
+        stream: toByteStream(new Uint8Array([255, 216, 255])),
+      });
+      if (!posterIngest.ok) {
+        throw new Error('poster ingest failed');
+      }
+      const pHash = posterIngest.value.hash;
+      const richDoc = store.createDocument({
+        id: '99887766-0000-0000-0000-000000000000',
+        kind: 'article_clip',
+        title: 'Rich Mirror Doc',
+        contentMd: [
+          '![Local](media://m1)',
+          '',
+          '![Remote](media://m2)',
+          '',
+          '![Bili](media://m3)',
+        ].join('\n'),
+        mediaManifest: [
+          {
+            id: 'm1',
+            kind: 'video',
+            sourceUrl: 'https://cdn.example.com/local.mp4',
+            blobHash: vHash,
+            status: 'local',
+          },
+          {
+            id: 'm2',
+            kind: 'video',
+            sourceUrl: 'https://cdn.example.com/remote.mp4',
+            posterUrl: 'https://cdn.example.com/poster.jpg',
+            posterBlobHash: pHash,
+            blobHash: null,
+            status: 'remote_only',
+          },
+          {
+            id: 'm3',
+            kind: 'embed',
+            provider: 'bilibili',
+            sourceUrl: 'https://player.bilibili.com/player.html?bvid=BV1xx',
+            title: 'B站演示',
+            status: 'remote_only',
+          },
+        ],
+      });
+      await mirror.syncDocument(richDoc);
+      const richFolder = join(mirrorDir, 'Rich-Mirror-Doc-99887766');
+      const richMd = readFileSync(join(richFolder, 'index.md'), 'utf8');
+      expect(richMd).toContain(`![[assets/${vHash.slice(0, 12)}.mp4]]`);
+      expect(richMd).toContain(
+        `[![Remote](assets/${pHash.slice(0, 12)}.jpg)](https://cdn.example.com/remote.mp4)`,
+      );
+      expect(richMd).toContain('[▶ Bili](https://player.bilibili.com/player.html?bvid=BV1xx)');
     } finally {
       store.close();
     }

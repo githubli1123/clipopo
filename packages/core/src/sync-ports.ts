@@ -10,6 +10,7 @@ import type {
   CloudDocument,
   DeviceInfo,
   DocumentKind,
+  MediaAsset,
   Result,
   SyncPolicy,
   SyncPullResponse,
@@ -41,6 +42,7 @@ export interface SyncLocalDocument {
   readonly clipRule: string | null;
   readonly wordCount: number;
   readonly assetHashes: readonly string[];
+  readonly mediaManifest?: readonly MediaAsset[];
   readonly syncPolicy: SyncPolicy;
   readonly syncStatus: SyncStatus;
   readonly baseVersion: number;

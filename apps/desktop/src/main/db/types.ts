@@ -3,6 +3,7 @@ import type {
   DeviceInfo,
   DocumentKind,
   EffectiveSyncPolicy,
+  MediaAsset,
   SyncPolicy,
   SyncStatus,
   UserProfile,
@@ -21,6 +22,7 @@ export interface LocalDocument {
   readonly clipRule: string | null;
   readonly wordCount: number;
   readonly assetHashes: readonly string[];
+  readonly mediaManifest: readonly MediaAsset[];
   readonly syncPolicy: SyncPolicy;
   readonly syncStatus: SyncStatus;
   readonly baseVersion: number;
@@ -31,7 +33,7 @@ export interface LocalDocument {
   readonly deletedAt: string | null;
 }
 
-export type LocalDocumentSummary = Omit<LocalDocument, 'contentMd'>;
+export type LocalDocumentSummary = Omit<LocalDocument, 'contentMd' | 'mediaManifest'>;
 
 export interface CreateLocalDocumentInput {
   readonly id?: string;
@@ -45,6 +47,7 @@ export interface CreateLocalDocumentInput {
   readonly clipRule?: string | null;
   readonly wordCount?: number;
   readonly assetHashes?: readonly string[];
+  readonly mediaManifest?: readonly MediaAsset[];
   readonly syncPolicy?: SyncPolicy;
 }
 
@@ -54,6 +57,7 @@ export interface UpdateLocalDocumentPatch {
   readonly tags?: readonly string[];
   readonly wordCount?: number;
   readonly assetHashes?: readonly string[];
+  readonly mediaManifest?: readonly MediaAsset[];
 }
 
 export interface LocalBlobMeta {

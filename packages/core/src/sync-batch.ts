@@ -65,6 +65,7 @@ export function toSyncPushDocs(
     clipRule: d.clipRule,
     wordCount: d.wordCount,
     assetHashes: [...d.assetHashes],
+    mediaManifest: d.mediaManifest ? [...d.mediaManifest] : [],
     baseVersion: d.baseVersion,
     deleted: d.deletedAt !== null,
     clientMutationId: buildClientMutationId(deviceId, d.id, d.localRev),
@@ -80,6 +81,13 @@ export function collectUniqueDocHashes(docs: readonly SyncLocalDocument[]): stri
   for (const doc of docs) {
     for (const h of doc.assetHashes) {
       uniqueHashes.add(h.toLowerCase());
+    }
+    for (const item of doc.mediaManifest ?? []) {
+      for (const h of [item.blobHash, item.posterBlobHash, item.motionBlobHash]) {
+        if (h) {
+          uniqueHashes.add(h.toLowerCase());
+        }
+      }
     }
   }
   return [...uniqueHashes];

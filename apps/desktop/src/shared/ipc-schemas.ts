@@ -4,6 +4,7 @@ import {
   createResultEnvelopeSchema,
   DeviceInfoSchema,
   DocumentKindSchema,
+  MediaAssetSchema,
   type ResultEnvelope,
   type SyncPolicy,
   type SyncStatus,
@@ -38,6 +39,7 @@ export const DesktopDocDtoSchema = z.object({
   clipRule: z.string().nullable(),
   wordCount: z.number().int().nonnegative(),
   assetHashes: z.array(BlobHashHexSchema),
+  mediaManifest: z.array(MediaAssetSchema).optional(),
   syncPolicy: DesktopSyncPolicySchema,
   syncStatus: DesktopSyncStatusSchema,
   baseVersion: z.number().int().nonnegative(),
@@ -206,7 +208,10 @@ export const CleanupBlobsResultSchema = z.object({
 
 export type CleanupBlobsResult = z.infer<typeof CleanupBlobsResultSchema>;
 
-export const DesktopDocSummaryDtoSchema = DesktopDocDtoSchema.omit({ contentMd: true });
+export const DesktopDocSummaryDtoSchema = DesktopDocDtoSchema.omit({
+  contentMd: true,
+  mediaManifest: true,
+});
 
 export type DesktopDocSummaryDto = z.infer<typeof DesktopDocSummaryDtoSchema>;
 

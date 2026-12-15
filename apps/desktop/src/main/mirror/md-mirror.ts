@@ -3,7 +3,11 @@ import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { rewriteImageUrls } from '@clipopo/clip-engine';
 import type { LoggerPort } from '@clipopo/core';
-import { extractBlobHashesFromMarkdown } from '../db/blob-refs.js';
+import type { MediaAsset } from '@clipopo/shared';
+import {
+  extractBlobHashesFromMarkdown,
+  extractBlobHashesFromMediaManifest,
+} from '../db/blob-refs.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
@@ -44,6 +48,62 @@ function buildMirrorFrontmatter(doc: LocalDocument): string {
   }
   lines.push(`updated: "${escapeYaml(doc.updatedAt)}"`, '---', '');
   return lines.join('\n');
+}
+
+function renderMirrorMediaPlaceholder(
+  asset: MediaAsset,
+  alt: string,
+  blobRelByHash: ReadonlyMap<string, string>,
+): string {
+  const label = (alt || asset.title || asset.alt || asset.kind).replace(/[\r\n[\]]+/g, ' ').trim();
+  const mainRel = asset.blobHash ? blobRelByHash.get(asset.blobHash.toLowerCase()) : undefined;
+  const posterRel = asset.posterBlobHash
+    ? blobRelByHash.get(asset.posterBlobHash.toLowerCase())
+    : undefined;
+
+  if (asset.kind === 'video') {
+    if (mainRel) {
+      return `![[${mainRel}]]`;
+    }
+    if (posterRel) {
+      return `[![${label}](${posterRel})](${asset.sourceUrl})`;
+    }
+    return `[▶ ${label}](${asset.sourceUrl})`;
+  }
+
+  if (asset.kind === 'audio') {
+    return mainRel ? `![[${mainRel}]]` : `[🔊 ${label}](${asset.sourceUrl})`;
+  }
+
+  if (asset.kind === 'embed') {
+    return `[▶ ${label}](${asset.sourceUrl})`;
+  }
+
+  if (mainRel) {
+    return `![${label}](${mainRel})`;
+  }
+  return `![${label}](${asset.sourceUrl})`;
+}
+
+function rewriteMirrorMediaRefs(
+  markdown: string,
+  mediaManifest: readonly MediaAsset[],
+  blobRelByHash: ReadonlyMap<string, string>,
+): string {
+  if (mediaManifest.length === 0) {
+    return markdown;
+  }
+  const byId = new Map(mediaManifest.map((m) => [m.id, m]));
+  return markdown.replace(
+    /!\[([^\]]*)\]\(media:\/\/([^)\s]+)\)/g,
+    (match, alt: string, mediaId: string) => {
+      const asset = byId.get(mediaId);
+      if (!asset) {
+        return match;
+      }
+      return renderMirrorMediaPlaceholder(asset, alt, blobRelByHash);
+    },
+  );
 }
 
 export class MdMirrorService {
@@ -91,8 +151,15 @@ export class MdMirrorService {
     const assetsDir = join(docDir, 'assets');
     await mkdir(assetsDir, { recursive: true });
 
+    const allHashes = new Set([
+      ...extractBlobHashesFromMarkdown(doc.contentMd),
+      ...extractBlobHashesFromMediaManifest(doc.mediaManifest),
+    ]);
     const replacements = new Map<string, string>();
-    for (const hash of extractBlobHashesFromMarkdown(doc.contentMd)) {
+    const blobRelByHash = new Map<string, string>();
+
+    for (const rawHash of allHashes) {
+      const hash = rawHash.toLowerCase();
       const blob = await this.casStore.readBytes(hash);
       if (!blob) {
         continue;
@@ -100,9 +167,11 @@ export class MdMirrorService {
       const relPath = `assets/${hash.slice(0, 12)}.${extFromMime(blob.mimeType)}`;
       await writeFile(join(docDir, relPath), blob.data);
       replacements.set(`blob://${hash}`, relPath);
+      blobRelByHash.set(hash, relPath);
     }
 
-    const bodyMd = rewriteImageUrls(doc.contentMd, replacements);
+    let bodyMd = rewriteImageUrls(doc.contentMd, replacements);
+    bodyMd = rewriteMirrorMediaRefs(bodyMd, doc.mediaManifest, blobRelByHash);
     const fullMd = `${buildMirrorFrontmatter(doc)}\n${bodyMd}\n`;
     const tmpFile = join(docDir, `.tmp-${randomUUID()}.md`);
     await writeFile(tmpFile, fullMd, 'utf8');

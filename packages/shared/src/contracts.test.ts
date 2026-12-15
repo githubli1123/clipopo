@@ -5,6 +5,7 @@ import {
   CAPTURE_DOM_ATTRS,
   CleanRequestSchema,
   CleanResultSchema,
+  CloudDocumentSchema,
   LoginRequestSchema,
   MediaAssetSchema,
   RegisterRequestSchema,
@@ -155,6 +156,57 @@ describe('@clipopo/shared contracts', () => {
     });
     expect(push.revokes).toEqual([]);
     expect(push.docs[0]?.deleted).toBe(false);
+    expect(push.docs[0]?.mediaManifest).toBeUndefined();
+
+    const posterHash = 'b'.repeat(64);
+    const pushWithMedia = SyncPushRequestSchema.parse({
+      docs: [
+        {
+          id: 'doc-2',
+          kind: 'article_clip',
+          title: 'Media Article',
+          contentMd: '![Demo](media://m1)',
+          tags: [],
+          wordCount: 5,
+          assetHashes: [posterHash],
+          mediaManifest: [
+            {
+              id: 'm1',
+              kind: 'video',
+              sourceUrl: 'https://cdn.example.com/demo.mp4',
+              posterUrl: 'https://cdn.example.com/poster.jpg',
+              posterBlobHash: posterHash,
+              blobHash: null,
+              status: 'remote_only',
+            },
+          ],
+          baseVersion: 0,
+        },
+      ],
+    });
+    expect(pushWithMedia.docs[0]?.mediaManifest).toHaveLength(1);
+
+    const cloudWithMedia = CloudDocumentSchema.parse({
+      id: 'doc-2',
+      userId: 'u1',
+      kind: 'article_clip',
+      title: 'Media Article',
+      contentMd: '![Demo](media://m1)',
+      tags: [],
+      sourceUrl: 'https://example.com',
+      author: null,
+      publishedAt: null,
+      clipRule: 'defuddle',
+      wordCount: 5,
+      assetHashes: [posterHash],
+      mediaManifest: pushWithMedia.docs[0]?.mediaManifest,
+      version: 1,
+      syncSeq: 1,
+      createdAt: '2026-12-15T00:00:00.000Z',
+      updatedAt: '2026-12-15T00:00:00.000Z',
+      deletedAt: null,
+    });
+    expect(cloudWithMedia.mediaManifest?.[0]?.posterBlobHash).toBe(posterHash);
 
     expect(() =>
       SyncPushRequestSchema.parse({

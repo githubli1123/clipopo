@@ -1,0 +1,1 @@
+ALTER TABLE "documents" ADD COLUMN "media_manifest" jsonb DEFAULT '[]'::jsonb NOT NULL;

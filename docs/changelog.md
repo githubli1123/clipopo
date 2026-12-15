@@ -15,6 +15,10 @@
 
 ### 关键变更
 
+- **桌面端/云端富媒体清单全链路接入与 UI/镜像落地（Phase 2：`packages/shared` · `packages/core` · `apps/desktop` · `apps/server`）**：
+  - 在 `packages/shared/src/document.ts`、`packages/core`（`sync-ports.ts`、`sync-batch.ts`）、`apps/desktop`（SQLite `v2` 迁移 `media_manifest_json` + IPC DTO）与 `apps/server`（Drizzle `0001_add_document_media_manifest.sql` + `PgDocumentRepository`）全链路打通 `mediaManifest` 持久化、增量同步与 Blob GC/补洞引用保护。
+  - `apps/desktop/src/main/clip/electron-capturer.ts` 切换至 `@clipopo/capture-engine`（移除旧 `capture-script.ts`），新增 `media-archiver.ts` 将正文图片及视频封面图拉取入 CAS 并持久化 `mediaManifest`。
+  - `apps/desktop/src/main/mirror/md-mirror.ts` 支持 `media://` 引用在 Obsidian 导出中的分层降级（本地视频嵌入 / 远程视频封面跳转 / 嵌入视频链接）；渲染层新增 `MarkdownMedia.tsx` 渲染本地视频 `206` 流式播放器及远端视频/嵌入卡片。
 - **洁净室抓取引擎与四段式清洗管线重构（Phase 1：`docs` · `packages/shared` · `packages/capture-engine` · `packages/clip-engine`）**：
   - 新增 `docs/adr/0003-capture-clean-engine-and-media-manifest.md` 并更新 `docs/flows/article-clip-two-phase.mmd`、`AGENTS.md` 与 `eslint.config.mjs` 边界规则。
   - 在 `packages/shared/src/clip.ts` 向后兼容扩展 `CAPTURE_DOM_ATTRS`、`CaptureProfileSchema`、`MediaAssetSchema`、`CleanDiagnosticsSchema` 及 `CleanRequest`/`CleanResult` 可选字段。

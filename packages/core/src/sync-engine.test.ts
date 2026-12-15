@@ -417,4 +417,98 @@ describe('CoreSyncEngine', () => {
     expect(mutationIds).toHaveLength(totalDocs);
     expect(mutationIds[0]).toBe('d1:doc-0:1');
   });
+
+  it('pushes mediaManifest and includes manifest blob hashes in blob check/upload', async () => {
+    const session = createSampleSession();
+    const posterHash = 'c'.repeat(64);
+    let pending: SyncLocalDocument[] = [
+      {
+        ...createPendingDoc('doc-rich'),
+        kind: 'article_clip',
+        assetHashes: [],
+        mediaManifest: [
+          {
+            id: 'm1',
+            kind: 'video',
+            sourceUrl: 'https://cdn.example.com/demo.mp4',
+            posterUrl: 'https://cdn.example.com/poster.jpg',
+            posterBlobHash: posterHash,
+            blobHash: null,
+            status: 'remote_only',
+          },
+        ],
+        contentMd: '![Demo](media://m1)',
+      },
+    ];
+
+    const localStore: SyncLocalStorePort = {
+      getAuthSession: () => session,
+      setAuthSession: vi.fn(),
+      getCachedRules: () => ({ version: 'v1', rules: [] }),
+      setCachedRules: vi.fn(),
+      getPendingUploadDocs: () => pending,
+      getPendingRevokeDocs: () => [],
+      getDocument: (id) => pending.find((d) => d.id === id) ?? null,
+      markDocSynced: vi.fn((id) => {
+        pending = pending.filter((d) => d.id !== id);
+        return true;
+      }),
+      markDocRevoked: vi.fn(() => true),
+      recordConflictCopy: vi.fn(),
+      applyRemoteDocument: vi.fn(),
+      getSyncCursor: () => 0,
+      setSyncCursor: vi.fn(),
+    };
+
+    const blobStore: SyncBlobStorePort = {
+      has: vi.fn(() => Promise.resolve(ok(true))),
+      getBlobSize: vi.fn(() => Promise.resolve(4)),
+      readBytes: vi.fn(() =>
+        Promise.resolve({ data: new Uint8Array([1, 2, 3, 4]), mimeType: 'image/jpeg' }),
+      ),
+      ingestBytes: vi.fn(),
+    };
+
+    const checkBlobs = vi.fn((_s: SyncSession, hashes: readonly string[]) =>
+      Promise.resolve(ok({ existing: [], missing: [...hashes] })),
+    );
+    const uploadBlob = vi.fn(() => Promise.resolve(ok(undefined)));
+    const pushedPayloads: SyncPushRequest[] = [];
+    const cloudClient: SyncCloudClientPort = {
+      getClipRules: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, rules: [] }))),
+      checkBlobs,
+      uploadBlob,
+      downloadBlob: vi.fn(),
+      pushSync: vi.fn((_s: SyncSession, body: SyncPushRequest) => {
+        pushedPayloads.push(body);
+        return Promise.resolve(
+          ok({
+            synced: [{ id: 'doc-rich', version: 1, syncSeq: 1, updatedAt: '2026-12-15T00:00:01Z' }],
+            conflicts: [],
+            revoked: [],
+            rejected: [],
+          }),
+        );
+      }),
+      pullSync: vi.fn(() => Promise.resolve(ok({ docs: [], nextCursor: 1, hasMore: false }))),
+    };
+
+    const engine = new CoreSyncEngine({
+      localStore,
+      blobStore,
+      cloudClient,
+      logger: createNoopLogger(),
+    });
+
+    const summary = await engine.syncNow('rich-media');
+    expect(summary.synced).toBe(1);
+    expect(checkBlobs).toHaveBeenCalledWith(session, [posterHash]);
+    expect(uploadBlob).toHaveBeenCalledWith(
+      session,
+      posterHash,
+      new Uint8Array([1, 2, 3, 4]),
+      'image/jpeg',
+    );
+    expect(pushedPayloads[0]?.docs[0]?.mediaManifest?.[0]?.posterBlobHash).toBe(posterHash);
+  });
 });
