@@ -190,4 +190,58 @@ describe('@clipopo/capture-engine', () => {
     expect(snapScript).toContain(CAPTURE_DOM_ATTRS.hidden);
     expect(snapScript).toContain('player.bilibili.com');
   });
+
+  it('preserves WeChat lazy images with 1x1 SVG placeholder, visibility/opacity styles, and SVG photos', () => {
+    const html = `<!doctype html>
+      <html>
+        <head><title>WeChat SVG Lazy Test</title></head>
+        <body>
+          <div id="js_content" style="visibility: hidden; opacity: 0;">
+            <section style="opacity: 0;">
+              <img id="wx-unloaded" src="data:image/svg+xml,%3Csvg width='1px' height='1px'/%3E" data-src="https://mmbiz.qpic.cn/mmbiz_png/unloaded/640?wx_fmt=png" data-w="1080" />
+            </section>
+            <svg style="background-image: url('https://mmbiz.qpic.cn/mmbiz_png/svg-photo/640?wx_fmt=png')"></svg>
+            <svg><image href="https://mmbiz.qpic.cn/mmbiz_png/svg-child/640?wx_fmt=png" /></svg>
+            <svg width="16" height="16" style="background-image: url('https://mmbiz.qpic.cn/tiny-icon.png')"></svg>
+          </div>
+        </body>
+      </html>`;
+    const { document } = parseHTML(html);
+    Object.defineProperty(document, 'URL', {
+      value: 'https://mp.weixin.qq.com/s/test',
+      configurable: true,
+    });
+
+    const unloaded = document.getElementById('wx-unloaded') as unknown as Record<string, unknown>;
+    unloaded.currentSrc = "data:image/svg+xml,%3Csvg width='1px' height='1px'/%3E";
+    unloaded.naturalWidth = 1;
+    unloaded.naturalHeight = 1;
+
+    const snap = runSnapshotCollector(
+      document,
+      {
+        getComputedStyle(el: Element) {
+          if (el.id === 'js_content') {
+            return { display: 'block', visibility: 'hidden', opacity: '0' };
+          }
+          if (el.tagName.toUpperCase() === 'SECTION') {
+            return { display: 'block', visibility: 'visible', opacity: '0' };
+          }
+          return { display: 'block', visibility: 'visible', opacity: '1' };
+        },
+      },
+      createConfig(),
+    );
+
+    expect(snap.html).toContain('https://mmbiz.qpic.cn/mmbiz_png/unloaded/640?wx_fmt=png');
+    expect(snap.html).not.toContain(`${CAPTURE_DOM_ATTRS.width}="1"`);
+    expect(snap.html).toContain('https://mmbiz.qpic.cn/mmbiz_png/svg-photo/640?wx_fmt=png');
+    expect(snap.html).toContain('https://mmbiz.qpic.cn/mmbiz_png/svg-child/640?wx_fmt=png');
+    expect(snap.html).not.toContain('tiny-icon.png');
+    expect(snap.mediaHints.map((m) => m.url)).toEqual([
+      'https://mmbiz.qpic.cn/mmbiz_png/unloaded/640?wx_fmt=png',
+      'https://mmbiz.qpic.cn/mmbiz_png/svg-photo/640?wx_fmt=png',
+      'https://mmbiz.qpic.cn/mmbiz_png/svg-child/640?wx_fmt=png',
+    ]);
+  });
 });

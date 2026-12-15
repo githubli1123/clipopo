@@ -8,7 +8,13 @@ import { resolveUrl } from '../clean.js';
 import { pickImgUrl } from '../srcset.js';
 import type { PreprocessedHints } from './preprocess.js';
 
-const LAZY_ATTRS = ['data-src', 'data-original', 'data-actualsrc', 'data-original-src'] as const;
+const LAZY_ATTRS = [
+  'data-src',
+  'data-original',
+  'data-actualsrc',
+  'data-original-src',
+  'data-backsrc',
+] as const;
 
 const EMBED_PROVIDER_RULES: ReadonlyArray<{ readonly pattern: RegExp; readonly provider: string }> =
   [
@@ -23,8 +29,21 @@ function parsePositiveInt(raw: string | null | undefined): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
-function isTrackingPixel(width?: number, height?: number): boolean {
-  return width !== undefined && height !== undefined && width <= 2 && height <= 2;
+function isTrackingPixel(el: Element, width?: number, height?: number): boolean {
+  if (width === undefined || height === undefined || width > 2 || height > 2) {
+    return false;
+  }
+  const dataW = parsePositiveInt(el.getAttribute('data-w'));
+  if (dataW !== undefined && dataW > 2) {
+    return false;
+  }
+  for (const attr of [CAPTURE_DOM_ATTRS.src, ...LAZY_ATTRS]) {
+    const val = el.getAttribute(attr)?.trim();
+    if (val && !/^(data:|blob:)/i.test(val)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function resolveEmbedProvider(src: string): string | null {
@@ -130,7 +149,7 @@ export function extractAndNormalizeMedia(
       const height = parsePositiveInt(
         el.getAttribute(CAPTURE_DOM_ATTRS.height) ?? el.getAttribute('height'),
       );
-      if (isTrackingPixel(width, height)) {
+      if (isTrackingPixel(el, width, height)) {
         el.remove();
         continue;
       }

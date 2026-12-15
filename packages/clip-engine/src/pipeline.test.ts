@@ -206,4 +206,47 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
       { url: 'https://mmbiz.qpic.cn/mmbiz_png/abc/0', alt: '封面' },
     ]);
   });
+
+  it('preserves all WeChat images across 1x1 SVG placeholders, frozen dimensions, hidden #js_content, and SVG/background images', async () => {
+    const svgPlaceholder =
+      "data:image/svg+xml,%3C%3Fxml version='1.0' encoding='UTF-8'%3F%3E%3Csvg width='1px' height='1px' viewBox='0 0 1 1' xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E";
+    const html = `<!doctype html>
+      <html>
+        <head><title>Nano Banana 3 实测</title></head>
+        <body>
+          <h1 id="activity-name">Nano Banana 3 实测</h1>
+          <span id="js_name">自己动动手</span>
+          <div id="js_content" style="visibility: hidden; opacity: 0;">
+            <p>第一段正文说明图片分割效果。</p>
+            <img src="${svgPlaceholder}" data-src="https://mmbiz.qpic.cn/mmbiz_png/img1/640?wx_fmt=png" width="1" height="1" data-w="1080" ${CAPTURE_DOM_ATTRS.width}="1" ${CAPTURE_DOM_ATTRS.height}="1" alt="图1" />
+            <img src="${svgPlaceholder}" ${CAPTURE_DOM_ATTRS.src}="https://mmbiz.qpic.cn/mmbiz_png/img2/640?wx_fmt=jpeg" alt="图2" />
+            <section style="background-image: url('https://mmbiz.qpic.cn/mmbiz_png/bg-photo/640?wx_fmt=png'); height: 400px;"></section>
+            <svg style="background-image: url('https://mmbiz.qpic.cn/mmbiz_png/svg-bg/640?wx_fmt=png')"></svg>
+          </div>
+        </body>
+      </html>`;
+
+    const result = await clipDocument(
+      { url: 'https://mp.weixin.qq.com/s/NabEwFkOxHhRyYOk0ZgkSg', html, captureProfile: 'desktop' },
+      getDefaultRules(),
+    );
+
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') {
+      return;
+    }
+
+    expect(result.usedImages.map((i) => i.url)).toEqual([
+      'https://mmbiz.qpic.cn/mmbiz_png/img1/640?wx_fmt=png',
+      'https://mmbiz.qpic.cn/mmbiz_png/img2/640?wx_fmt=jpeg',
+      'https://mmbiz.qpic.cn/mmbiz_png/bg-photo/640?wx_fmt=png',
+      'https://mmbiz.qpic.cn/mmbiz_png/svg-bg/640?wx_fmt=png',
+    ]);
+    expect(result.media).toHaveLength(4);
+    expect(result.markdown).not.toContain('data:image/svg+xml');
+    expect(result.markdown).toContain('https://mmbiz.qpic.cn/mmbiz_png/img1/640?wx_fmt=png');
+    expect(result.markdown).toContain('https://mmbiz.qpic.cn/mmbiz_png/img2/640?wx_fmt=jpeg');
+    expect(result.markdown).toContain('https://mmbiz.qpic.cn/mmbiz_png/bg-photo/640?wx_fmt=png');
+    expect(result.markdown).toContain('https://mmbiz.qpic.cn/mmbiz_png/svg-bg/640?wx_fmt=png');
+  });
 });

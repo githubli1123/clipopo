@@ -81,6 +81,19 @@ export function runSnapshotCollector(
 
   let clone: Element;
   try {
+    const isHiddenStyle = (el: Element, tag: string): boolean => {
+      const style = win.getComputedStyle?.(el);
+      if (!style) return false;
+      if (style.display === 'none') return true;
+      if (style.visibility !== 'hidden') return false;
+      if (el.id === 'js_content' || tag === 'IMG' || tag === 'PICTURE' || tag === 'VIDEO') {
+        return false;
+      }
+      return !el.querySelector(
+        'img[data-src], img[data-original], img[data-actualsrc], img[data-backsrc]',
+      );
+    };
+
     if (config.markHiddenElements && typeof win.getComputedStyle === 'function') {
       for (const el of Array.from(rootEl.querySelectorAll('*'))) {
         const tag = el.tagName.toUpperCase();
@@ -93,11 +106,7 @@ export function runSnapshotCollector(
         ) {
           continue;
         }
-        const style = win.getComputedStyle(el);
-        if (
-          style &&
-          (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')
-        ) {
+        if (isHiddenStyle(el, tag)) {
           el.setAttribute(attrs.hidden, '1');
           markedLiveElements.push({ el, attr: attrs.hidden });
         }
@@ -115,13 +124,15 @@ export function runSnapshotCollector(
         img.setAttribute(attrs.src, frozenSrc);
         markedLiveElements.push({ el: img, attr: attrs.src });
       }
-      if (typeof imgProp.naturalWidth === 'number' && imgProp.naturalWidth > 0) {
-        img.setAttribute(attrs.width, String(imgProp.naturalWidth));
-        markedLiveElements.push({ el: img, attr: attrs.width });
-      }
-      if (typeof imgProp.naturalHeight === 'number' && imgProp.naturalHeight > 0) {
-        img.setAttribute(attrs.height, String(imgProp.naturalHeight));
-        markedLiveElements.push({ el: img, attr: attrs.height });
+      if (frozenSrc) {
+        if (typeof imgProp.naturalWidth === 'number' && imgProp.naturalWidth > 0) {
+          img.setAttribute(attrs.width, String(imgProp.naturalWidth));
+          markedLiveElements.push({ el: img, attr: attrs.width });
+        }
+        if (typeof imgProp.naturalHeight === 'number' && imgProp.naturalHeight > 0) {
+          img.setAttribute(attrs.height, String(imgProp.naturalHeight));
+          markedLiveElements.push({ el: img, attr: attrs.height });
+        }
       }
     }
 
@@ -159,6 +170,56 @@ export function runSnapshotCollector(
   } finally {
     for (const item of markedLiveElements) {
       item.el.removeAttribute(item.attr);
+    }
+  }
+
+  const extractBgUrls = (rawStyle: string | null): string[] => {
+    if (!rawStyle) return [];
+    const found: string[] = [];
+    const re = /url\(\s*['"]?(https?:\/\/[^'")\s]+)['"]?\s*\)/gi;
+    let m: RegExpExecArray | null = re.exec(rawStyle);
+    while (m) {
+      const url = isHttpUrl(m[1]);
+      if (url) found.push(url);
+      m = re.exec(rawStyle);
+    }
+    return found;
+  };
+
+  for (const svg of Array.from(clone.querySelectorAll('svg'))) {
+    const svgW = Number.parseFloat(svg.getAttribute('width') || '');
+    const svgH = Number.parseFloat(svg.getAttribute('height') || '');
+    if (
+      Number.isFinite(svgW) &&
+      Number.isFinite(svgH) &&
+      svgW > 0 &&
+      svgH > 0 &&
+      svgW <= 32 &&
+      svgH <= 32
+    ) {
+      continue;
+    }
+    const rescuedUrls = new Set<string>();
+    for (const bgUrl of extractBgUrls(svg.getAttribute('style'))) {
+      rescuedUrls.add(bgUrl);
+    }
+    for (const imgChild of Array.from(svg.querySelectorAll('image'))) {
+      const href =
+        imgChild.getAttribute('href') ||
+        imgChild.getAttribute('xlink:href') ||
+        imgChild.getAttribute('data-src');
+      const resolved = isHttpUrl(href);
+      if (resolved) rescuedUrls.add(resolved);
+    }
+    if (rescuedUrls.size > 0) {
+      const container = doc.createElement('p');
+      for (const u of rescuedUrls) {
+        const imgEl = doc.createElement('img');
+        imgEl.setAttribute('src', u);
+        imgEl.setAttribute(attrs.src, u);
+        container.appendChild(imgEl);
+      }
+      svg.replaceWith(container);
     }
   }
 
@@ -222,7 +283,13 @@ export function runSnapshotCollector(
   for (const el of Array.from(clone.querySelectorAll('img, video, audio, iframe'))) {
     const tag = el.tagName.toUpperCase();
     if (tag === 'IMG') {
-      const url = isHttpUrl(el.getAttribute(attrs.src) || el.getAttribute('src'));
+      const url =
+        isHttpUrl(el.getAttribute(attrs.src)) ||
+        isHttpUrl(el.getAttribute('src')) ||
+        isHttpUrl(el.getAttribute('data-src')) ||
+        isHttpUrl(el.getAttribute('data-original')) ||
+        isHttpUrl(el.getAttribute('data-actualsrc')) ||
+        isHttpUrl(el.getAttribute('data-backsrc'));
       if (!url) continue;
       pushHint({
         kind: 'image',

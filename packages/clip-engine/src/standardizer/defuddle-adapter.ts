@@ -28,7 +28,7 @@ export class DefuddleStandardizer implements StandardizerEngine {
         removePartialSelectors: !strict,
         removeLowScoring: !strict,
         removeSmallImages: !strict,
-        removeHiddenElements: true,
+        removeHiddenElements: !strict,
         removeContentPatterns: !strict,
       });
 

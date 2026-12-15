@@ -15,6 +15,9 @@
 
 ### 关键变更
 
+- **微信公众号 (`mp.weixin.qq.com`) 剪藏漏图与 1×1 SVG 占位图修复（`packages/capture-engine` · `packages/clip-engine`）**：
+  - 修复 `snapshot-collector.ts` 将未加载微信 `<img>`（`src="data:image/svg+xml,..."`、`naturalWidth=1`）冻结为 `1×1` 尺寸、以及 `preprocess.ts` / `media-pass.ts` 将其当作追踪像素误删的问题；同步提高桌面端懒加载滚动上限 `maxScrollSteps` 至 `60`。
+  - 修复 `imgSrcFallback` 遇到 `data:`/`blob:` 占位 `src` 时不回退推广 `data-src`/`data-backsrc` 的缺陷；保护 `#js_content` 及懒加载图片上的 `visibility: hidden`/`opacity: 0` 不被抓拍层和 `Defuddle` 误删，并在 `snapshot-collector.ts` 与 `weixinAdapter` 中抢救 `<svg>`/空容器 `background-image` 内容图。
 - **桌面端/云端富媒体清单全链路接入与 UI/镜像落地（Phase 2：`packages/shared` · `packages/core` · `apps/desktop` · `apps/server`）**：
   - 在 `packages/shared/src/document.ts`、`packages/core`（`sync-ports.ts`、`sync-batch.ts`）、`apps/desktop`（SQLite `v2` 迁移 `media_manifest_json` + IPC DTO）与 `apps/server`（Drizzle `0001_add_document_media_manifest.sql` + `PgDocumentRepository`）全链路打通 `mediaManifest` 持久化、增量同步与 Blob GC/补洞引用保护。
   - `apps/desktop/src/main/clip/electron-capturer.ts` 切换至 `@clipopo/capture-engine`（移除旧 `capture-script.ts`），新增 `media-archiver.ts` 将正文图片及视频封面图拉取入 CAS 并持久化 `mediaManifest`。

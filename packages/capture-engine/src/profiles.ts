@@ -18,7 +18,7 @@ export const DESKTOP_CAPTURE_OPTIONS: CaptureOptions = {
   lazyScroll: true,
   scrollStepPx: 800,
   scrollDelayMs: 120,
-  maxScrollSteps: 20,
+  maxScrollSteps: 60,
   settleMs: 600,
   markHiddenElements: true,
   flattenShadowDom: true,

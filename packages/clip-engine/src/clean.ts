@@ -8,6 +8,7 @@ const LAZY_IMG_ATTRS = [
   'data-original',
   'data-actualsrc',
   'data-original-src',
+  'data-backsrc',
 ] as const;
 
 export function parseDoc(html: string): Document {
@@ -95,8 +96,9 @@ function findLazySrc(img: Element): string | null {
 export function imgSrcFallback(root: Element): number {
   let count = 0;
   for (const img of Array.from(root.querySelectorAll('img'))) {
-    const src = img.getAttribute('src');
-    if (src && src.trim()) {
+    const src = img.getAttribute('src')?.trim() ?? '';
+    const isPlaceholder = !src || /^(data:|blob:)/i.test(src);
+    if (!isPlaceholder) {
       continue;
     }
     const lazy = findLazySrc(img);
