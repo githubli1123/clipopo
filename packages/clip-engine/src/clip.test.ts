@@ -4,6 +4,7 @@ import {
   getDefaultRules,
   parseRulesJson,
   rewriteImageUrls,
+  rewriteMediaRefs,
   selectRule,
   validateRule,
 } from './index.js';
@@ -52,7 +53,7 @@ describe('@clipopo/clip-engine', () => {
     expect(zhihu?.name).toBe('zhihu');
   });
 
-  it('cleans zhihu article, strips noise, extracts lazy images and rewrites to blob://', () => {
+  it('cleans zhihu article via site adapter, strips noise, extracts lazy images and rewrites to blob://', async () => {
     const html = `<!doctype html>
       <html>
         <head>
@@ -71,7 +72,7 @@ describe('@clipopo/clip-engine', () => {
         </body>
       </html>`;
 
-    const result = clipDocument(
+    const result = await clipDocument(
       {
         url: 'https://zhuanlan.zhihu.com/p/123456',
         html,
@@ -85,6 +86,7 @@ describe('@clipopo/clip-engine', () => {
     }
 
     expect(result.rule).toBe('zhihu');
+    expect(result.diagnostics?.strategy).toBe('site_adapter');
     expect(result.doc.title).toBe('WebRTC有前途吗？');
     expect(result.doc.author).toBe('bmpi');
     expect(result.markdown).toContain('## 为什么要做这件事');
@@ -94,15 +96,28 @@ describe('@clipopo/clip-engine', () => {
     expect(result.usedImages).toEqual([
       { url: 'https://picx.zhimg.com/v2-abc.png', alt: '架构图' },
     ]);
+    expect(result.media?.[0]).toMatchObject({
+      id: 'm1',
+      kind: 'image',
+      sourceUrl: 'https://picx.zhimg.com/v2-abc.png',
+      alt: '架构图',
+      status: 'pending',
+    });
 
     const rewritten = rewriteImageUrls(
       result.markdown,
       new Map([['https://picx.zhimg.com/v2-abc.png', `blob://${'a'.repeat(64)}`]]),
     );
     expect(rewritten).toContain(`![架构图](blob://${'a'.repeat(64)})`);
+
+    const mediaRewritten = rewriteMediaRefs(
+      '![Demo](media://m2)',
+      new Map([['m2', 'assets/m2.mp4']]),
+    );
+    expect(mediaRewritten).toBe('![Demo](assets/m2.mp4)');
   });
 
-  it('falls back to Defuddle for unknown domains and absolutizes relative images', () => {
+  it('falls back to Defuddle for unknown domains and absolutizes relative images', async () => {
     const longText =
       'Local-first software keeps primary state on the user device so reading and editing stay instant even when offline. '.repeat(
         3,
@@ -120,7 +135,7 @@ describe('@clipopo/clip-engine', () => {
         </body>
       </html>`;
 
-    const result = clipDocument(
+    const result = await clipDocument(
       {
         url: 'https://blog.example.org/posts/local-first',
         html,
@@ -138,7 +153,7 @@ describe('@clipopo/clip-engine', () => {
     ]);
   });
 
-  it('extracts lazy data-src images, code blocks, and strips footer noise via Defuddle', () => {
+  it('extracts lazy data-src images, code blocks, and strips footer noise via Defuddle', async () => {
     const bodyText =
       'Modern web clipping extracts clean article structure while ignoring navigation chrome, comment sections, and promotional sidebars. '.repeat(
         3,
@@ -164,7 +179,7 @@ describe('@clipopo/clip-engine', () => {
         </body>
       </html>`;
 
-    const result = clipDocument(
+    const result = await clipDocument(
       {
         url: 'https://engineering.example.com/posts/clipping',
         html,
@@ -186,14 +201,14 @@ describe('@clipopo/clip-engine', () => {
     ]);
   });
 
-  it('returns error on invalid URL or empty HTML and no_rule when content is empty', () => {
-    const badUrl = clipDocument({ url: 'ftp://example.com', html: '<p>hi</p>' }, []);
+  it('returns error on invalid URL or empty HTML and no_rule when content is empty', async () => {
+    const badUrl = await clipDocument({ url: 'ftp://example.com', html: '<p>hi</p>' }, []);
     expect(badUrl.status).toBe('error');
 
-    const emptyHtml = clipDocument({ url: 'https://example.com', html: '   ' }, []);
+    const emptyHtml = await clipDocument({ url: 'https://example.com', html: '   ' }, []);
     expect(emptyHtml.status).toBe('error');
 
-    const emptyMatch = clipDocument(
+    const emptyMatch = await clipDocument(
       {
         url: 'https://zhuanlan.zhihu.com/p/1',
         html: '<html><body><div class="Post-RichTextContainer"></div></body></html>',

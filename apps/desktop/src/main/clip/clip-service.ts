@@ -179,6 +179,6 @@ export class ClipService {
 
     const cached = this.deps.localStore.getCachedRulesList();
     const rules = cached.length > 0 ? cached : getDefaultRules();
-    return clipDocument(cleanReq, rules);
+    return await clipDocument(cleanReq, rules);
   }
 }

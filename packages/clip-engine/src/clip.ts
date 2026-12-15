@@ -1,81 +1,151 @@
-import { cleanContent, parseDoc, selectContent } from './clean.js';
+import { BUILTIN_RULES } from './builtin-rules.js';
+import { applyRemove, parseDoc, selectContent } from './clean.js';
 import { extractMetadata } from './metadata.js';
-import { normalizeContent } from './normalize.js';
-import { genericExtract } from './defuddle.js';
-import { frontmatter, renderBlocks } from './render-md.js';
-import { selectRule } from './router.js';
+import { clampNestingDepth } from './pipeline/depth-guard.js';
+import { extractAndNormalizeMedia } from './pipeline/media-pass.js';
+import { preprocessDocument, type PreprocessedHints } from './pipeline/preprocess.js';
+import { frontmatter, rewriteImageUrls, rewriteMediaRefs } from './render-md.js';
+import { ruleMatches, selectRule } from './router.js';
+import { BUILTIN_SITE_ADAPTERS } from './adapters/builtin-adapters.js';
+import { selectSiteAdapter } from './adapters/registry.js';
+import { defaultStandardizer } from './standardizer/defuddle-adapter.js';
 import type {
-  Block,
+  CleanDiagnostics,
   CleanRequest,
   CleanResult,
   CleanRule,
-  ClipDocumentOptions,
+  CleanStrategy,
   ClipDocMeta,
+  ClipDocumentOptions,
+  MediaAsset,
+  SiteAdapter,
+  StandardizerEngine,
 } from './types.js';
 
-function stripDuplicateLeadingTitle(blocks: Block[], title: string): void {
-  const first = blocks[0];
-  if (
-    first &&
-    (first.type === 'paragraph' || first.type === 'heading') &&
-    first.text.trim() === title.trim()
-  ) {
-    blocks.shift();
-  }
+const BUILTIN_MATCHES = new Set(BUILTIN_RULES.map((r) => r.match));
+
+function hasDisabledRuleMatch(url: string, rules: readonly CleanRule[]): boolean {
+  return rules.some((r) => r.enabled === false && ruleMatches(r, url));
 }
 
-function hasUsableContent(blocks: readonly Block[]): boolean {
-  const textLength = blocks
-    .map((b) =>
-      b.type === 'paragraph' || b.type === 'heading' || b.type === 'quote' ? b.text : '',
-    )
-    .join('')
-    .replace(/\s+/g, '').length;
-  if (textLength > 0) {
-    return true;
+function isOverrideRule(rule: CleanRule): boolean {
+  const builtin = BUILTIN_RULES.find((b) => b.match === rule.match);
+  if (!builtin) {
+    return !BUILTIN_MATCHES.has(rule.match);
   }
-  return blocks.some((b) => b.type === 'image' || b.type === 'table' || b.type === 'code');
+  return JSON.stringify(builtin) !== JSON.stringify(rule);
 }
 
-function finalizeResult(
-  blocks: Block[],
-  meta: ClipDocMeta,
-  url: string,
-  ruleName: string,
-  req: CleanRequest,
-  options?: ClipDocumentOptions,
-): CleanResult {
-  stripDuplicateLeadingTitle(blocks, meta.title);
-  if (!hasUsableContent(blocks)) {
-    return {
-      status: 'no_rule',
-      domain: new URL(url).hostname,
-      message: `Rule ${ruleName} produced empty content`,
-    };
-  }
-
-  const { body, usedImages } = renderBlocks(blocks, options?.imageMap);
-  const clippedAt = req.capturedAt ?? new Date().toISOString();
-  const markdown = options?.includeFrontmatter
-    ? frontmatter({ ...meta, source: url, clippedAt }) + body
-    : body;
-  const wordCount = body.replace(/\s+/g, '').length;
-
+function mergeMeta(
+  primary: Partial<ClipDocMeta> | undefined,
+  secondary: ClipDocMeta,
+  hints?: CleanRequest['metaHints'],
+  fallbackHost?: string,
+): ClipDocMeta {
   return {
-    status: 'ok',
-    markdown,
-    doc: meta,
-    usedImages,
-    rule: ruleName,
-    wordCount,
+    title: primary?.title?.trim() || secondary.title || hints?.title?.trim() || fallbackHost || '',
+    author: primary?.author?.trim() || secondary.author,
+    published: primary?.published?.trim() || secondary.published,
   };
 }
 
-export function clipDocument(
+function hasUsableContent(root: Element, media: readonly MediaAsset[]): boolean {
+  const textLen = (root.textContent ?? '').replace(/\s+/g, '').length;
+  if (textLen > 0) {
+    return true;
+  }
+  if (media.length > 0) {
+    return true;
+  }
+  return Boolean(root.querySelector('pre, code, table, math'));
+}
+
+function stripDuplicateTitle(markdown: string, title: string): string {
+  const normalizedTitle = title.trim();
+  if (!normalizedTitle) return markdown;
+  const lines = markdown.split('\n');
+  const firstLine = (lines[0] ?? '').trim();
+  if (firstLine === normalizedTitle || firstLine === `# ${normalizedTitle}`) {
+    return lines.slice(1).join('\n').trimStart();
+  }
+  return markdown;
+}
+
+async function tryRuleOrAdapter(params: {
+  readonly doc: Document;
+  readonly req: CleanRequest;
+  readonly rule: CleanRule | null;
+  readonly adapter: SiteAdapter | null;
+  readonly standardizer: StandardizerEngine;
+  readonly host: string;
+}): Promise<{
+  readonly container: Element;
+  readonly meta: ClipDocMeta;
+  readonly ruleName: string;
+  readonly strategy: CleanStrategy;
+} | null> {
+  const { doc, req, rule, adapter, standardizer, host } = params;
+  const contentSelector = rule?.content ?? adapter?.contentSelector;
+  if (!contentSelector) {
+    return null;
+  }
+
+  adapter?.preprocess?.(doc, req);
+  const selected = rule ? selectContent(doc, rule) : doc.querySelector(contentSelector);
+  if (!selected) {
+    return null;
+  }
+
+  const ruleMeta = extractMetadata(doc, rule, req.url);
+  const adapterMeta = adapter?.extractMetadata?.(doc, req);
+  const meta = mergeMeta(adapterMeta, ruleMeta, req.metaHints, host);
+
+  const removeList = rule?.remove ?? adapter?.removeSelectors ?? [];
+  const keepList = rule?.keep ?? adapter?.keepSelectors ?? [];
+  applyRemove(selected, removeList, keepList);
+  selected
+    .querySelectorAll(
+      'script, noscript, template, style, link, form, input, button, select, textarea',
+    )
+    .forEach((el) => el.remove());
+
+  adapter?.postprocess?.(selected, req);
+
+  const standardized = await standardizer.standardize(doc, {
+    url: req.url,
+    contentSelector,
+    strictContentSelector: true,
+  });
+
+  if (!standardized) {
+    return null;
+  }
+
+  const contentDoc = parseDoc(standardized.contentHtml);
+  const container = contentDoc.body ?? contentDoc.documentElement;
+  if (!container) {
+    return null;
+  }
+
+  const strategy: CleanStrategy = rule
+    ? isOverrideRule(rule)
+      ? 'override_rule'
+      : 'builtin_rule'
+    : 'site_adapter';
+
+  return {
+    container,
+    meta: mergeMeta(meta, standardized.meta, req.metaHints, host),
+    ruleName: rule ? (rule.name ?? rule.match) : adapter!.name,
+    strategy,
+  };
+}
+
+export async function clipDocument(
   req: CleanRequest,
   rules: readonly CleanRule[],
   options?: ClipDocumentOptions,
-): CleanResult {
+): Promise<CleanResult> {
   try {
     let parsedUrl: URL;
     try {
@@ -91,35 +161,132 @@ export function clipDocument(
     }
 
     const host = parsedUrl.hostname;
-    const doc = parseDoc(req.html);
-    const rule = selectRule(req.url, rules);
+    const standardizer = options?.standardizer ?? defaultStandardizer;
+    const adapters = options?.adapters ?? BUILTIN_SITE_ADAPTERS;
 
-    if (!rule) {
-      const gen = genericExtract(req.html, req.url);
-      if (!gen) {
+    const matchedRule = selectRule(req.url, rules);
+    const disabledByRule = !matchedRule && hasDisabledRuleMatch(req.url, rules);
+    const matchedAdapter = disabledByRule ? null : selectSiteAdapter(req.url, adapters);
+
+    const preferOverride = matchedRule !== null && isOverrideRule(matchedRule);
+    const primaryRule = preferOverride ? matchedRule : matchedAdapter ? null : matchedRule;
+    const primaryAdapter = preferOverride ? null : matchedAdapter;
+
+    let resolved: {
+      readonly container: Element;
+      readonly meta: ClipDocMeta;
+      readonly ruleName: string;
+      readonly strategy: CleanStrategy;
+      readonly fallbackFrom?: string;
+      readonly preHints: PreprocessedHints;
+    } | null = null;
+
+    let fallbackFrom: string | undefined;
+
+    if (primaryRule || primaryAdapter) {
+      const workDoc = parseDoc(req.html);
+      const preHints = preprocessDocument(workDoc, req);
+      const attempt = await tryRuleOrAdapter({
+        doc: workDoc,
+        req,
+        rule: primaryRule,
+        adapter: primaryAdapter,
+        standardizer,
+        host,
+      });
+      if (attempt) {
+        resolved = { ...attempt, preHints };
+      } else {
+        fallbackFrom = primaryRule ? (primaryRule.name ?? primaryRule.match) : primaryAdapter?.name;
+      }
+    }
+
+    if (!resolved) {
+      const genericDoc = parseDoc(req.html);
+      const preHints = preprocessDocument(genericDoc, req);
+      const generic = await standardizer.standardize(genericDoc, {
+        url: req.url,
+        strictContentSelector: false,
+      });
+      if (!generic) {
         return {
           status: 'no_rule',
           domain: host,
-          message: `No matching rule for ${host} and Defuddle extraction failed`,
+          message: `No matching rule for ${host} and generic extraction failed`,
         };
       }
-      const blocks = normalizeContent(gen.blocksSource);
-      return finalizeResult(blocks, gen.meta, req.url, 'defuddle', req, options);
-    }
-
-    const content = selectContent(doc, rule);
-    if (!content) {
-      return {
-        status: 'no_rule',
-        domain: host,
-        message: `Rule ${rule.match} selector did not match: ${rule.content}`,
+      const contentDoc = parseDoc(generic.contentHtml);
+      const container = contentDoc.body ?? contentDoc.documentElement;
+      if (!container) {
+        return {
+          status: 'no_rule',
+          domain: host,
+          message: `Generic extraction produced no container for ${host}`,
+        };
+      }
+      resolved = {
+        container,
+        meta: mergeMeta(undefined, generic.meta, req.metaHints, host),
+        ruleName: generic.extractorType || 'defuddle',
+        strategy: 'generic',
+        fallbackFrom,
+        preHints,
       };
     }
 
-    const meta = extractMetadata(doc, rule, req.url);
-    cleanContent(content, rule, req.url);
-    const blocks = normalizeContent(content);
-    return finalizeResult(blocks, meta, req.url, rule.name ?? rule.match, req, options);
+    clampNestingDepth(resolved.container, 4);
+    const { media, usedImages } = extractAndNormalizeMedia(
+      resolved.container,
+      req.url,
+      req,
+      resolved.preHints,
+    );
+
+    if (!hasUsableContent(resolved.container, media)) {
+      return {
+        status: 'no_rule',
+        domain: host,
+        message: `Rule ${resolved.ruleName} produced empty content`,
+      };
+    }
+
+    let body = await standardizer.toMarkdown(resolved.container.innerHTML, req.url);
+    body = stripDuplicateTitle(body, resolved.meta.title);
+
+    if (!body.trim() && media.length === 0) {
+      return {
+        status: 'no_rule',
+        domain: host,
+        message: `Rule ${resolved.ruleName} produced empty markdown`,
+      };
+    }
+
+    if (options?.imageMap) {
+      body = rewriteImageUrls(body, options.imageMap);
+    }
+    if (options?.mediaMap) {
+      body = rewriteMediaRefs(body, options.mediaMap);
+    }
+
+    const clippedAt = req.capturedAt ?? new Date().toISOString();
+    const markdown = options?.includeFrontmatter
+      ? frontmatter({ ...resolved.meta, source: req.url, clippedAt }) + body
+      : body;
+    const wordCount = body.replace(/\s+/g, '').length;
+    const diagnostics: CleanDiagnostics = resolved.fallbackFrom
+      ? { strategy: resolved.strategy, fallbackFrom: resolved.fallbackFrom }
+      : { strategy: resolved.strategy };
+
+    return {
+      status: 'ok',
+      markdown,
+      doc: resolved.meta,
+      usedImages,
+      media,
+      rule: resolved.ruleName,
+      wordCount,
+      diagnostics,
+    };
   } catch (error: unknown) {
     return {
       status: 'error',

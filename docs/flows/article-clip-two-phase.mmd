@@ -3,6 +3,7 @@ sequenceDiagram
     participant Renderer
     participant DesktopMain
     participant ClipWindow
+    participant CaptureEngine
     participant ClipEngine
     participant CloudServer
     participant LocalCAS
@@ -15,21 +16,22 @@ sequenceDiagram
         ClipWindow-->>Renderer: Prompt user to pass challenge
         ClipWindow->>ClipWindow: Wait for challenge completion
     end
-    ClipWindow-->>DesktopMain: Return denoised HTML + finalUrl
+    DesktopMain->>CaptureEngine: Build lazy-scroll + snapshot scripts (desktop profile)
+    ClipWindow-->>DesktopMain: Return CaptureSnapshot { html, finalUrl, metaHints, mediaHints }
     alt syncPolicy == cloud_sync and online
-        DesktopMain->>CloudServer: POST /v1/clean { url, html, capturedAt }
-        CloudServer->>ClipEngine: clipDocument(req, rules)
-        ClipEngine-->>CloudServer: { meta, markdown, usedImages[], rule }
+        DesktopMain->>CloudServer: POST /v1/clean { url, html, captureProfile, metaHints, mediaHints, capturedAt }
+        CloudServer->>ClipEngine: await clipDocument(req, rules)
+        ClipEngine-->>CloudServer: { doc, markdown, usedImages[], media[], rule, diagnostics }
         CloudServer-->>DesktopMain: ResultEnvelope<CleanResult>
     else syncPolicy == local_only or offline
-        DesktopMain->>ClipEngine: clipDocument(req, localRules)
-        ClipEngine-->>DesktopMain: { meta, markdown, usedImages[], rule }
+        DesktopMain->>ClipEngine: await clipDocument(req, localRules)
+        ClipEngine-->>DesktopMain: { doc, markdown, usedImages[], media[], rule, diagnostics }
     end
     loop For each img in usedImages[]
         DesktopMain->>ClipWindow: session.fetch(img.url) with cookies
         DesktopMain->>LocalCAS: ingest(byteStream) -> sha256
     end
-    DesktopMain->>DesktopMain: Rewrite image links to blob://<sha256>
+    DesktopMain->>DesktopMain: Rewrite image links to blob://<sha256> (rich media uses media://<id>)
     DesktopMain->>LocalSQLite: Save Document + assetHashes + syncStatus
     opt One-way Obsidian MD mirror enabled
         DesktopMain->>MDMirror: Export readable .md + relative assets/

@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   BLOB_CHECK_MAX_HASHES,
   BlobCheckRequestSchema,
+  CAPTURE_DOM_ATTRS,
   CleanRequestSchema,
   CleanResultSchema,
   LoginRequestSchema,
+  MediaAssetSchema,
   RegisterRequestSchema,
   SYNC_PUSH_MAX_DOCS,
   SYNC_PUSH_MAX_REVOKES,
@@ -73,6 +75,65 @@ describe('@clipopo/shared contracts', () => {
       wordCount: 5,
     });
     expect(res.status).toBe('ok');
+
+    const richReq = CleanRequestSchema.parse({
+      url: 'https://blog.example.com/p/1',
+      html: '<html><body><p>Hello</p></body></html>',
+      captureProfile: 'desktop',
+      metaHints: {
+        title: 'Blog Post',
+        canonicalUrl: 'https://blog.example.com/p/1',
+        language: 'en',
+      },
+      mediaHints: [
+        {
+          kind: 'video',
+          url: 'https://cdn.example.com/demo.mp4',
+          posterUrl: 'https://cdn.example.com/poster.jpg',
+          width: 1280,
+          height: 720,
+          mimeType: 'video/mp4',
+        },
+      ],
+    });
+    expect(richReq.captureProfile).toBe('desktop');
+    expect(richReq.mediaHints).toHaveLength(1);
+    expect(CAPTURE_DOM_ATTRS.hidden).toBe('data-clipopo-hidden');
+
+    const richRes = CleanResultSchema.parse({
+      status: 'ok',
+      markdown: '# Title\n\n![Demo](media://m1)',
+      doc: { title: 'Title' },
+      usedImages: [],
+      media: [
+        {
+          id: 'm1',
+          kind: 'video',
+          sourceUrl: 'https://cdn.example.com/demo.mp4',
+          posterUrl: 'https://cdn.example.com/poster.jpg',
+          blobHash: null,
+          status: 'remote_only',
+        },
+      ],
+      rule: 'defuddle',
+      wordCount: 12,
+      diagnostics: { strategy: 'generic', fallbackFrom: 'broken_rule' },
+    });
+    expect(richRes.status).toBe('ok');
+    if (richRes.status === 'ok') {
+      expect(richRes.media).toHaveLength(1);
+      expect(richRes.diagnostics?.fallbackFrom).toBe('broken_rule');
+    }
+
+    expect(() =>
+      MediaAssetSchema.parse({
+        id: 'm1',
+        kind: 'image',
+        sourceUrl: 'https://img.example.com/a.png',
+        blobHash: 'not-sha256',
+        status: 'local',
+      }),
+    ).toThrow();
   });
 
   it('validates sync push request defaults and rejects invalid hashes', () => {

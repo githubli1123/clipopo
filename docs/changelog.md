@@ -15,6 +15,11 @@
 
 ### 关键变更
 
+- **洁净室抓取引擎与四段式清洗管线重构（Phase 1：`docs` · `packages/shared` · `packages/capture-engine` · `packages/clip-engine`）**：
+  - 新增 `docs/adr/0003-capture-clean-engine-and-media-manifest.md` 并更新 `docs/flows/article-clip-two-phase.mmd`、`AGENTS.md` 与 `eslint.config.mjs` 边界规则。
+  - 在 `packages/shared/src/clip.ts` 向后兼容扩展 `CAPTURE_DOM_ATTRS`、`CaptureProfileSchema`、`MediaAssetSchema`、`CleanDiagnosticsSchema` 及 `CleanRequest`/`CleanResult` 可选字段。
+  - 新建零 `electron` / `node:*` / `linkedom` 运行时依赖的洁净室 `@clipopo/capture-engine`（支持 `desktop`/`mobile`/`extension` 档位、上限可控懒加载滚动、隐藏节点注解、`img.currentSrc` 宽高冻结、Open Shadow DOM 展开及 `<video>`/白名单 `<iframe>` 保留）。
+  - 将 `packages/clip-engine` 重构为「预处理 -> 三级规则/TS 站点适配器/Defuddle 标准化内核（失败自动降级）-> 嵌套深度限深（<=4）+ `media[]` 富媒体提取 -> Markdown 渲染」四段式管线，同步适配 `apps/server/src/routes/clip.ts` 与 `apps/desktop/src/main/clip/clip-service.ts` 异步调用。
 - **同步并发 `sync_seq` 串行化与推送幂等/单篇容错（`packages/shared` · `apps/server`）**：
   - 在 `packages/shared/src/document.ts` 导出统一限流上限常量（`SYNC_PUSH_MAX_DOCS`、`SYNC_PUSH_MAX_REVOKES`、`BLOB_CHECK_MAX_HASHES`），新增可选 `clientMutationId`、可选 `deviceId` 与单篇拒收结构 `rejected[]`（`SyncRejectedSchema`）。
   - 在 `apps/server/src/db/schema.ts` 为 `users` 新增每用户单调 `sync_seq`、`documents` 新增 `last_mutation_id` 并将 `documents.sync_seq` 改为事务分配；`PgDocumentRepository` 在单篇事务内先对用户行加 `FOR UPDATE` 锁再读写，按 `clientMutationId` 做幂等重放保护、缺行更新转为 `rejected`（不因单篇毒丸拖垮整批 500）。

@@ -66,6 +66,7 @@ export default defineConfig(
       'boundaries/elements': [
         { type: 'shared', pattern: 'packages/shared/src/**' },
         { type: 'core', pattern: 'packages/core/src/**' },
+        { type: 'capture-engine', pattern: 'packages/capture-engine/src/**' },
         { type: 'clip-engine', pattern: 'packages/clip-engine/src/**' },
         { type: 'desktop-shared', pattern: 'apps/desktop/src/shared/**', stopMatching: true },
         { type: 'desktop-main', pattern: 'apps/desktop/src/main/**', stopMatching: true },
@@ -126,6 +127,10 @@ export default defineConfig(
               allow: { to: { element: { types: ['core', 'shared'] } } },
             },
             {
+              from: { element: { type: 'capture-engine' } },
+              allow: { to: { element: { types: ['capture-engine', 'shared'] } } },
+            },
+            {
               from: { element: { type: 'clip-engine' } },
               allow: { to: { element: { types: ['clip-engine', 'shared'] } } },
             },
@@ -138,7 +143,14 @@ export default defineConfig(
               allow: {
                 to: {
                   element: {
-                    types: ['desktop-main', 'desktop-shared', 'core', 'clip-engine', 'shared'],
+                    types: [
+                      'desktop-main',
+                      'desktop-shared',
+                      'core',
+                      'capture-engine',
+                      'clip-engine',
+                      'shared',
+                    ],
                   },
                 },
               },
@@ -161,7 +173,7 @@ export default defineConfig(
                 to: {
                   element: [
                     { type: 'app', captured: { appName: '{{ from.element.captured.appName }}' } },
-                    { types: ['core', 'clip-engine', 'shared'] },
+                    { types: ['core', 'capture-engine', 'clip-engine', 'shared'] },
                   ],
                 },
               },
@@ -211,6 +223,71 @@ export default defineConfig(
             {
               group: ['@clipopo/desktop', '@clipopo/server'],
               message: 'packages/core cannot depend on app layers.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['packages/capture-engine/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'react', message: 'packages/capture-engine must remain UI-agnostic.' },
+            { name: 'react-dom', message: 'packages/capture-engine must remain UI-agnostic.' },
+            { name: 'electron', message: 'packages/capture-engine cannot import electron.' },
+            {
+              name: 'linkedom',
+              message: 'packages/capture-engine runtime must remain free of linkedom.',
+            },
+            {
+              name: 'defuddle',
+              message: 'packages/capture-engine runtime must remain free of defuddle.',
+            },
+            ...NODE_BUILTIN_PATHS,
+          ],
+          patterns: [
+            ...NODE_BUILTIN_PATTERNS,
+            {
+              group: [
+                '@clipopo/core',
+                '@clipopo/clip-engine',
+                '@clipopo/desktop',
+                '@clipopo/server',
+              ],
+              message: 'packages/capture-engine can depend only on @clipopo/shared.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['packages/capture-engine/src/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'react', message: 'packages/capture-engine tests cannot import React.' },
+            {
+              name: 'react-dom',
+              message: 'packages/capture-engine tests cannot import React DOM.',
+            },
+            { name: 'electron', message: 'packages/capture-engine tests cannot import electron.' },
+          ],
+          patterns: [
+            {
+              group: [
+                '@clipopo/core',
+                '@clipopo/clip-engine',
+                '@clipopo/desktop',
+                '@clipopo/server',
+              ],
+              message: 'packages/capture-engine tests can depend only on @clipopo/shared.',
             },
           ],
         },

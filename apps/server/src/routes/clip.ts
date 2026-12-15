@@ -17,7 +17,7 @@ export function createClipRoutes(deps: {
   router.post('/clean', createBodyLimitMiddleware(BODY_LIMITS.clean), async (c) => {
     requireAuthUser(c);
     const input = await parseJsonBody(c, CleanRequestSchema);
-    const result = clipDocument(input, deps.ruleRegistry.getRules());
+    const result = await clipDocument(input, deps.ruleRegistry.getRules());
     return okEnvelope(c, result, 200);
   });
 

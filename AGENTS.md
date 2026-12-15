@@ -3,7 +3,8 @@
 ## Workspace Map
 
 - `packages/shared`: Pure cross-platform contracts (`ResultEnvelope`, `AppException`/`throwAppError`, error codes, health, auth, document, clip, sync, blob, redact). Zero internal or runtime platform dependencies.
-- `packages/clip-engine`: Deterministic DOM cleaner & Markdown renderer (`linkedom` + `@mozilla/readability` + site rules). Depends ONLY on `@clipopo/shared`; importable only by `apps/server` and `apps/desktop/src/main`.
+- `packages/capture-engine`: Clean-room browser snapshot & lazy-scroll script builder (`desktop` / `mobile` / `extension` profiles, hidden-element annotation, `currentSrc`/dimension freezing, open Shadow DOM flattening, `<video>` & whitelisted `<iframe>` preservation). Depends ONLY on `@clipopo/shared`.
+- `packages/clip-engine`: 4-stage DOM cleaner & Markdown renderer (`linkedom` + `defuddle` + site adapters/rules + media manifest extraction). Depends ONLY on `@clipopo/shared`; importable only by `apps/server` and `apps/desktop/src/main`.
 - `packages/core`: Pure TypeScript domain logic (`CoreSyncEngine`) & port interfaces. Depends ONLY on `@clipopo/shared`. No React, Electron, Node (`node:*`), or DOM APIs.
 - `apps/desktop`: Electron (`main` / `preload` / `renderer` Vite+React / `shared` IPC contracts). `renderer` cannot import `@clipopo/core`, `@clipopo/clip-engine`, `electron`, `node:*`, or `main`.
 - `apps/server`: Hono + Drizzle/PostgreSQL backend (`DATABASE_URL` required) + `CloudBlobStoragePort` (local disk or S3/R2), providing `/v1/auth`, `/v1/clean`, `/v1/clip/rules`, `/v1/blobs`, `/v1/sync`, and configurable CORS.
