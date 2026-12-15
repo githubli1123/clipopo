@@ -11,6 +11,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY scripts/check-pnpm.mjs scripts/check-pnpm.mjs
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/core/package.json packages/core/package.json
+COPY packages/capture-engine/package.json packages/capture-engine/package.json
 COPY packages/clip-engine/package.json packages/clip-engine/package.json
 COPY apps/server/package.json apps/server/package.json
 COPY apps/desktop/package.json apps/desktop/package.json
