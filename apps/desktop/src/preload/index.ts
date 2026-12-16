@@ -2,6 +2,7 @@ import { parseSystemHealthEnvelope } from '@clipopo/shared';
 import { contextBridge, ipcRenderer } from 'electron';
 import { z } from 'zod';
 import {
+  BlobsIngestImageResultSchema,
   CleanupBlobsResultSchema,
   ClipProgressEventSchema,
   DesktopAuthStateSchema,
@@ -132,6 +133,11 @@ const bridge: ClipopoDesktopBridge = {
     parseTypedEnvelope(
       CleanupBlobsResultSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_CLEANUP_ORPHAN_BLOBS),
+    ),
+  ingestImage: async (input) =>
+    parseTypedEnvelope(
+      BlobsIngestImageResultSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.BLOBS_INGEST_IMAGE, input),
     ),
 };
 

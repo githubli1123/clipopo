@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   AckEnvelopeSchema,
+  BlobsIngestImageInputSchema,
+  BlobsIngestImageResultSchema,
   ClientErrorReportSchema,
   ClipProgressEventSchema,
   ClipStartInputSchema,
   DocsCreateNoteInputSchema,
   IPC_CHANNELS,
+  MAX_INGEST_IMAGE_BYTES,
   parseAckEnvelope,
 } from './ipc.js';
 
@@ -56,5 +59,44 @@ describe('desktop IPC contracts', () => {
     const note = DocsCreateNoteInputSchema.parse({ title: 'Quick Idea' });
     expect(note.contentMd).toBe('');
     expect(note.tags).toEqual([]);
+  });
+
+  it('validates BlobsIngestImageInputSchema and BlobsIngestImageResultSchema', () => {
+    expect(IPC_CHANNELS.BLOBS_INGEST_IMAGE).toBe('clipopo:blobs:ingest-image');
+
+    const valid = BlobsIngestImageInputSchema.parse({
+      mimeType: 'image/png',
+      bytes: new Uint8Array([137, 80, 78, 71]),
+      fileName: 'shot.png',
+    });
+    expect(valid.mimeType).toBe('image/png');
+
+    expect(() =>
+      BlobsIngestImageInputSchema.parse({
+        mimeType: 'image/svg+xml',
+        bytes: new Uint8Array([60, 115, 118, 103]),
+      }),
+    ).toThrow();
+
+    expect(() =>
+      BlobsIngestImageInputSchema.parse({
+        mimeType: 'image/png',
+        bytes: new Uint8Array(0),
+      }),
+    ).toThrow();
+
+    expect(() =>
+      BlobsIngestImageInputSchema.parse({
+        mimeType: 'image/jpeg',
+        bytes: new Uint8Array(MAX_INGEST_IMAGE_BYTES + 1),
+      }),
+    ).toThrow();
+
+    const result = BlobsIngestImageResultSchema.parse({
+      hash: 'a'.repeat(64),
+      mimeType: 'image/png',
+      byteSize: 4,
+    });
+    expect(result.byteSize).toBe(4);
   });
 });

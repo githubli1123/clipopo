@@ -182,13 +182,14 @@ export function useClipopoApp(): ClipopoAppState {
   );
 
   const updateDoc = useCallback(
-    (input: DocsUpdateInput): Promise<boolean> =>
+    (input: DocsUpdateInput, options?: { readonly silent?: boolean }): Promise<boolean> =>
       runDocEnvelopeAction({
         action: () => requireBridge().updateDoc(input),
         setActiveDoc,
         refreshAll,
         showToast,
         formatMessage: () => '已保存更改',
+        silent: options?.silent,
       }),
     [refreshAll, showToast],
   );

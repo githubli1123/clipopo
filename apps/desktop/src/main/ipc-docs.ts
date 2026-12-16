@@ -1,6 +1,7 @@
 import type { LoggerPort } from '@clipopo/core';
 import { throwAppError, toAppException } from '@clipopo/shared';
 import {
+  BlobsIngestImageInputSchema,
   ClipStartInputSchema,
   DocsCreateNoteInputSchema,
   DocsGetInputSchema,
@@ -18,6 +19,7 @@ import type { LocalStore } from './db/local-store.js';
 import type { LocalDocument, LocalDocumentSummary } from './db/types.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 import type { MdMirrorService } from './mirror/md-mirror.js';
+import { toByteStream, type CasBlobStore } from './storage/cas-blob-store.js';
 import type { SyncEngine } from './sync/sync-engine.js';
 
 function toDocSummaryDto(doc: LocalDocumentSummary): DesktopDocSummaryDto {
@@ -53,11 +55,12 @@ function toDocDto(doc: LocalDocument): DesktopDocDto {
 export function registerDocAndClipHandlers(deps: {
   readonly logger: LoggerPort;
   readonly localStore: LocalStore;
+  readonly casStore: CasBlobStore;
   readonly mdMirror: MdMirrorService;
   readonly clipService: ClipService;
   readonly syncEngine: SyncEngine;
 }): void {
-  const { logger, localStore, mdMirror, clipService, syncEngine } = deps;
+  const { logger, localStore, casStore, mdMirror, clipService, syncEngine } = deps;
 
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.DOCS_LIST,
@@ -183,6 +186,23 @@ export function registerDocAndClipHandlers(deps: {
     handler: (): Ack => {
       clipService.cancelActiveClip();
       return { accepted: true };
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.BLOBS_INGEST_IMAGE,
+    logger,
+    inputSchema: BlobsIngestImageInputSchema,
+    handler: async ({ input }) => {
+      const res = await casStore.ingest({
+        kind: 'byte_stream',
+        mimeType: input.mimeType,
+        stream: toByteStream(input.bytes),
+      });
+      if (!res.ok) {
+        throw toAppException(res.error);
+      }
+      return res.value;
     },
   });
 }

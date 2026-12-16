@@ -1,5 +1,4 @@
 import type { DocumentKind } from '@clipopo/shared';
-import { defaultUrlTransform } from 'react-markdown';
 
 export interface MarkdownHeading {
   readonly id: string;
@@ -57,6 +56,33 @@ export function buildImageRequestSrc(safeSrc: string, retryCount: number): strin
   return `${safeSrc}?retry=${String(retryCount)}`;
 }
 
+export function isSafeEditorLinkUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) {
+    return false;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (trimmed.startsWith('#') || (trimmed.startsWith('/') && !trimmed.startsWith('//'))) {
+    return true;
+  }
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed);
+  if (!schemeMatch?.[1]) {
+    return !trimmed.startsWith('//');
+  }
+  const scheme = schemeMatch[1].toLowerCase();
+  return scheme === 'https' || scheme === 'http' || scheme === 'mailto';
+}
+
+export function sanitizeLinkUrl(rawUrl: string | undefined): string {
+  if (!rawUrl) {
+    return '';
+  }
+  const trimmed = rawUrl.trim();
+  return isSafeEditorLinkUrl(trimmed) ? trimmed : '';
+}
+
 export function transformMarkdownUrl(
   url: string,
   key: string,
@@ -69,7 +95,7 @@ export function transformMarkdownUrl(
     }
     return resolveBlobImageSrc(url);
   }
-  return defaultUrlTransform(url);
+  return sanitizeLinkUrl(url);
 }
 
 export function extractMarkdownHeadings(markdown: string): MarkdownHeading[] {

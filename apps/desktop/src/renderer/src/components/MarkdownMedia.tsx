@@ -1,7 +1,12 @@
 import type { MediaAsset } from '@clipopo/shared';
 import { ExternalLink, Film, Play, Square, Volume2 } from 'lucide-react';
 import { useState, type JSX } from 'react';
-import { isSafeHttpUrl, parseMediaRefId, resolveBlobImageSrc } from '../utils/markdown.js';
+import {
+  buildImageRequestSrc,
+  isSafeHttpUrl,
+  parseMediaRefId,
+  resolveBlobImageSrc,
+} from '../utils/markdown.js';
 import { MarkdownImage } from './MarkdownImage.js';
 
 interface MarkdownMediaProps {
@@ -20,7 +25,12 @@ function providerLabel(provider?: string): string {
 }
 
 export function MarkdownMedia({ src, alt, mediaById }: MarkdownMediaProps): JSX.Element | null {
-  const [playingMotion, setPlayingMotion] = useState(false);
+  const [playingMotionSrc, setPlayingMotionSrc] = useState<string | null>(null);
+  const [failedMotionSrc, setFailedMotionSrc] = useState<string | null>(null);
+  const [motionRetryState, setMotionRetryState] = useState<{
+    readonly src: string;
+    readonly count: number;
+  }>({ src: '', count: 0 });
   const rawSrc = typeof src === 'string' ? src : undefined;
   const mediaId = parseMediaRefId(rawSrc);
   if (!mediaId) {
@@ -54,19 +64,28 @@ export function MarkdownMedia({ src, alt, mediaById }: MarkdownMediaProps): JSX.
         ? asset.sourceUrl
         : undefined;
     if (asset.kind === 'live_photo') {
-      const canPlayMotion = Boolean(motionSrc);
+      const motionRetryCount = motionRetryState.src === motionSrc ? motionRetryState.count : 0;
+      const motionRequestSrc = motionSrc ? buildImageRequestSrc(motionSrc, motionRetryCount) : '';
+      const canPlayMotion = Boolean(motionRequestSrc);
+      const isPlayingMotion = canPlayMotion && playingMotionSrc === motionSrc;
+      const motionFailed = canPlayMotion && failedMotionSrc === motionRequestSrc;
       return (
         <span className="prose-media-card">
-          {canPlayMotion && playingMotion ? (
+          {canPlayMotion && isPlayingMotion && !motionFailed ? (
             <video
+              key={`${motionRequestSrc}#${String(motionRetryCount)}`}
               className="prose-media-video"
               autoPlay
               muted
               loop
               playsInline
               controls
-              src={motionSrc}
+              src={motionRequestSrc}
               poster={posterSrc || undefined}
+              onError={() => {
+                setFailedMotionSrc(motionRequestSrc);
+                setPlayingMotionSrc(null);
+              }}
             />
           ) : (
             <MarkdownImage src={targetSrc} alt={label} />
@@ -74,14 +93,28 @@ export function MarkdownMedia({ src, alt, mediaById }: MarkdownMediaProps): JSX.
           <span className="prose-media-meta">
             <span className="prose-media-badge">Live Photo</span>
             <span className="prose-media-title">{label}</span>
+            {motionFailed && <span className="prose-media-error">实况视频无法播放</span>}
             {canPlayMotion && (
               <button
                 type="button"
                 className="prose-media-live-btn"
-                onClick={() => setPlayingMotion((prev) => !prev)}
+                onClick={() => {
+                  if (isPlayingMotion) {
+                    setPlayingMotionSrc(null);
+                    return;
+                  }
+                  if (motionFailed) {
+                    setMotionRetryState({ src: motionSrc, count: motionRetryCount + 1 });
+                    setFailedMotionSrc(null);
+                    setPlayingMotionSrc(motionSrc);
+                    return;
+                  }
+                  setFailedMotionSrc(null);
+                  setPlayingMotionSrc(motionSrc);
+                }}
               >
-                {playingMotion ? <Square size={11} /> : <Play size={11} />}
-                <span>{playingMotion ? '停止实况' : '播放实况'}</span>
+                {isPlayingMotion ? <Square size={11} /> : <Play size={11} />}
+                <span>{isPlayingMotion ? '停止实况' : motionFailed ? '重试实况' : '播放实况'}</span>
               </button>
             )}
           </span>

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { DesktopDocDto } from '../../../shared/ipc.js';
 import { DocumentCanvas } from './DocumentCanvas.js';
+import { MarkdownMedia } from './MarkdownMedia.js';
 
 function createDoc(contentMd: string, mediaManifest?: MediaAsset[]): DesktopDocDto {
   return {
@@ -28,89 +29,71 @@ function createDoc(contentMd: string, mediaManifest?: MediaAsset[]): DesktopDocD
   };
 }
 
-describe('DocumentCanvas', () => {
+describe('MarkdownMedia & DocumentCanvas', () => {
   it('renders blob:// images as clipopo-blob://blob/<hash>, sets no-referrer on external images, and strips unsafe schemes', () => {
     const hash = 'a'.repeat(64);
-    const md = [
-      `![local](blob://${hash})`,
-      '',
-      '![ext](https://pic.example.com/a.png)',
-      '',
-      '![bad](javascript:alert(1))',
-      '',
-      '[safe](https://example.com) and [xss](javascript:alert(1))',
-    ].join('\n');
-
+    const emptyMedia = new Map<string, MediaAsset>();
     const html = renderToStaticMarkup(
-      <DocumentCanvas
-        doc={createDoc(md)}
-        settings={null}
-        wideMode={false}
-        editMode={false}
-        onSaveEdit={vi.fn()}
-        onCancelEdit={vi.fn()}
-        onUpdateTags={vi.fn()}
-        onOpenCapture={vi.fn()}
-      />,
+      <div>
+        <MarkdownMedia src={`blob://${hash}`} alt="local" mediaById={emptyMedia} />
+        <MarkdownMedia src="https://pic.example.com/a.png" alt="ext" mediaById={emptyMedia} />
+        <MarkdownMedia src="javascript:alert(1)" alt="bad" mediaById={emptyMedia} />
+      </div>,
     );
 
     expect(html).toContain(`<img src="clipopo-blob://blob/${hash}" alt="local" loading="lazy"/>`);
     expect(html).toContain(
       '<img src="https://pic.example.com/a.png" alt="ext" loading="lazy" referrerPolicy="no-referrer"/>',
     );
-    expect(html).toContain('<a href="https://example.com">safe</a>');
     expect(html).not.toContain('javascript:');
   });
 
   it('renders media:// placeholders via mediaManifest (local video, remote video with poster, bilibili embed)', () => {
     const vHash = 'c'.repeat(64);
     const pHash = 'd'.repeat(64);
-    const md = [
-      '![Local](media://m1)',
-      '',
-      '![Remote](media://m2)',
-      '',
-      '![Bili](media://m3)',
-    ].join('\n');
-    const manifest: MediaAsset[] = [
-      {
-        id: 'm1',
-        kind: 'video',
-        sourceUrl: 'https://cdn.example.com/local.mp4',
-        blobHash: vHash,
-        posterBlobHash: pHash,
-        status: 'local',
-      },
-      {
-        id: 'm2',
-        kind: 'video',
-        sourceUrl: 'https://cdn.example.com/remote.mp4',
-        posterUrl: 'https://cdn.example.com/poster.jpg',
-        posterBlobHash: pHash,
-        blobHash: null,
-        status: 'remote_only',
-      },
-      {
-        id: 'm3',
-        kind: 'embed',
-        provider: 'bilibili',
-        sourceUrl: 'https://player.bilibili.com/player.html?bvid=BV1xx',
-        title: 'B站演示',
-        status: 'remote_only',
-      },
-    ];
+    const mediaById = new Map<string, MediaAsset>([
+      [
+        'm1',
+        {
+          id: 'm1',
+          kind: 'video',
+          sourceUrl: 'https://cdn.example.com/local.mp4',
+          blobHash: vHash,
+          posterBlobHash: pHash,
+          status: 'local',
+        },
+      ],
+      [
+        'm2',
+        {
+          id: 'm2',
+          kind: 'video',
+          sourceUrl: 'https://cdn.example.com/remote.mp4',
+          posterUrl: 'https://cdn.example.com/poster.jpg',
+          posterBlobHash: pHash,
+          blobHash: null,
+          status: 'remote_only',
+        },
+      ],
+      [
+        'm3',
+        {
+          id: 'm3',
+          kind: 'embed',
+          provider: 'bilibili',
+          sourceUrl: 'https://player.bilibili.com/player.html?bvid=BV1xx',
+          title: 'B站演示',
+          status: 'remote_only',
+        },
+      ],
+    ]);
 
     const html = renderToStaticMarkup(
-      <DocumentCanvas
-        doc={createDoc(md, manifest)}
-        settings={null}
-        wideMode={false}
-        editMode={false}
-        onSaveEdit={vi.fn()}
-        onCancelEdit={vi.fn()}
-        onUpdateTags={vi.fn()}
-        onOpenCapture={vi.fn()}
-      />,
+      <div>
+        <MarkdownMedia src="media://m1" alt="Local" mediaById={mediaById} />
+        <MarkdownMedia src="media://m2" alt="Remote" mediaById={mediaById} />
+        <MarkdownMedia src="media://m3" alt="Bili" mediaById={mediaById} />
+      </div>,
     );
 
     expect(html).toContain(
@@ -127,32 +110,26 @@ describe('DocumentCanvas', () => {
   it('renders live_photo media:// cards with still blob image, Live Photo badge, and motion toggle button', () => {
     const photoHash = 'e'.repeat(64);
     const motionHash = 'f'.repeat(64);
-    const manifest: MediaAsset[] = [
-      {
-        id: 'm1',
-        kind: 'live_photo',
-        sourceUrl: 'https://sns-webpic-qc.xhscdn.com/photo-1.jpg',
-        motionUrl: 'https://sns-video-bd.xhscdn.com/motion-1.mp4',
-        alt: '实况图 1',
-        blobHash: photoHash,
-        posterBlobHash: photoHash,
-        motionBlobHash: motionHash,
-        provider: 'xiaohongshu',
-        status: 'local',
-      },
-    ];
+    const mediaById = new Map<string, MediaAsset>([
+      [
+        'm1',
+        {
+          id: 'm1',
+          kind: 'live_photo',
+          sourceUrl: 'https://sns-webpic-qc.xhscdn.com/photo-1.jpg',
+          motionUrl: 'https://sns-video-bd.xhscdn.com/motion-1.mp4',
+          alt: '实况图 1',
+          blobHash: photoHash,
+          posterBlobHash: photoHash,
+          motionBlobHash: motionHash,
+          provider: 'xiaohongshu',
+          status: 'local',
+        },
+      ],
+    ]);
 
     const html = renderToStaticMarkup(
-      <DocumentCanvas
-        doc={createDoc('![实况图 1](media://m1)', manifest)}
-        settings={null}
-        wideMode={false}
-        editMode={false}
-        onSaveEdit={vi.fn()}
-        onCancelEdit={vi.fn()}
-        onUpdateTags={vi.fn()}
-        onOpenCapture={vi.fn()}
-      />,
+      <MarkdownMedia src="media://m1" alt="实况图 1" mediaById={mediaById} />,
     );
 
     expect(html).toContain(
@@ -160,5 +137,81 @@ describe('DocumentCanvas', () => {
     );
     expect(html).toContain('Live Photo');
     expect(html).toContain('播放实况');
+  });
+
+  it('renders live_photo without motion source as still card without play button', () => {
+    const photoHash = 'e'.repeat(64);
+    const mediaById = new Map<string, MediaAsset>([
+      [
+        'm1',
+        {
+          id: 'm1',
+          kind: 'live_photo',
+          sourceUrl: 'https://sns-webpic-qc.xhscdn.com/photo-1.jpg',
+          alt: '静态实况图',
+          blobHash: photoHash,
+          posterBlobHash: photoHash,
+          motionBlobHash: null,
+          provider: 'xiaohongshu',
+          status: 'local',
+        },
+      ],
+    ]);
+
+    const html = renderToStaticMarkup(
+      <MarkdownMedia src="media://m1" alt="静态实况图" mediaById={mediaById} />,
+    );
+
+    expect(html).toContain(
+      `<img src="clipopo-blob://blob/${photoHash}" alt="静态实况图" loading="lazy"/>`,
+    );
+    expect(html).toContain('Live Photo');
+    expect(html).not.toContain('播放实况');
+  });
+
+  it('renders DocumentCanvas in empty, read, and edit modes cleanly in SSR', () => {
+    const emptyHtml = renderToStaticMarkup(
+      <DocumentCanvas
+        doc={null}
+        settings={null}
+        wideMode={false}
+        editMode={false}
+        onAutoSave={vi.fn(() => Promise.resolve(true))}
+        onExitEdit={vi.fn()}
+        onUpdateTags={vi.fn()}
+        onOpenCapture={vi.fn()}
+      />,
+    );
+    expect(emptyHtml).toContain('还没有剪藏或笔记');
+
+    const readHtml = renderToStaticMarkup(
+      <DocumentCanvas
+        doc={createDoc('# Hello\n\nBody text')}
+        settings={null}
+        wideMode={false}
+        editMode={false}
+        onAutoSave={vi.fn(() => Promise.resolve(true))}
+        onExitEdit={vi.fn()}
+        onUpdateTags={vi.fn()}
+        onOpenCapture={vi.fn()}
+      />,
+    );
+    expect(readHtml).toContain('Test Document');
+    expect(readHtml).toContain('文档目录');
+
+    const editHtml = renderToStaticMarkup(
+      <DocumentCanvas
+        doc={createDoc('# Hello\n\nBody text')}
+        settings={null}
+        wideMode={true}
+        editMode={true}
+        onAutoSave={vi.fn(() => Promise.resolve(true))}
+        onExitEdit={vi.fn()}
+        onUpdateTags={vi.fn()}
+        onOpenCapture={vi.fn()}
+      />,
+    );
+    expect(editHtml).toContain('源码视图');
+    expect(editHtml).toContain('完成编辑');
   });
 });

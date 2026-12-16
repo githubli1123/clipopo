@@ -59,6 +59,7 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
   registerDocAndClipHandlers({
     logger,
     localStore: services.localStore,
+    casStore: services.casStore,
     mdMirror: services.mdMirror,
     clipService: services.clipService,
     syncEngine: services.syncEngine,

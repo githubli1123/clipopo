@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react';
+import { useRef, useState, type JSX } from 'react';
 import { AuthSettingsModal } from './components/AuthSettingsModal.js';
 import { CaptureModal } from './components/CaptureModal.js';
 import { DocumentCanvas } from './components/DocumentCanvas.js';
@@ -19,6 +19,7 @@ export function App(): JSX.Element {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [captureOpen, setCaptureOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<'auth' | 'mirror' | null>(null);
+  const flushEditRef = useRef<(() => Promise<boolean>) | null>(null);
 
   function handleToggleTheme(): void {
     const next = theme === 'light' ? 'dark' : 'light';
@@ -27,8 +28,23 @@ export function App(): JSX.Element {
   }
 
   function handleSelectDoc(id: string): void {
+    if (editMode && flushEditRef.current) {
+      void flushEditRef.current().finally(() => {
+        app.setActiveId(id);
+        setEditMode(false);
+      });
+      return;
+    }
     app.setActiveId(id);
     setEditMode(false);
+  }
+
+  function handleToggleEditMode(): void {
+    if (editMode && flushEditRef.current) {
+      void flushEditRef.current().finally(() => setEditMode(false));
+      return;
+    }
+    setEditMode((prev) => !prev);
   }
 
   function handleCopyText(text: string, label: string): void {
@@ -71,7 +87,7 @@ export function App(): JSX.Element {
           onExpandSidebar={() => setSidebarCollapsed(false)}
           onToggleInspector={() => setInspectorOpen((prev) => !prev)}
           onToggleWideMode={() => setWideMode((prev) => !prev)}
-          onToggleEditMode={() => setEditMode((prev) => !prev)}
+          onToggleEditMode={handleToggleEditMode}
           onToggleTheme={handleToggleTheme}
           onToggleSyncPolicy={() => {
             if (!app.activeDoc) return;
@@ -100,23 +116,22 @@ export function App(): JSX.Element {
             </div>
           ) : (
             <DocumentCanvas
-              key={`${app.activeDoc?.id ?? 'empty'}-${editMode ? 'edit' : 'read'}`}
+              key={app.activeDoc?.id ?? 'empty'}
               doc={app.activeDoc}
               settings={app.settings}
               wideMode={wideMode}
               editMode={editMode}
-              onSaveEdit={(title, contentMd) => {
-                if (!app.activeDoc) return;
-                void app.updateDoc({ id: app.activeDoc.id, title, contentMd }).then((ok) => {
-                  if (ok) setEditMode(false);
-                });
-              }}
-              onCancelEdit={() => setEditMode(false)}
+              onAutoSave={(docId, title, contentMd) =>
+                app.updateDoc({ id: docId, title, contentMd }, { silent: true })
+              }
+              onExitEdit={() => setEditMode(false)}
               onUpdateTags={(tags) => {
                 if (!app.activeDoc) return;
                 void app.updateDoc({ id: app.activeDoc.id, tags });
               }}
               onOpenCapture={() => setCaptureOpen(true)}
+              onError={app.showToast}
+              flushRef={flushEditRef}
             />
           )}
 
@@ -131,7 +146,11 @@ export function App(): JSX.Element {
           clipping={app.clipping}
           onClose={() => setCaptureOpen(false)}
           onClipUrl={app.clipUrl}
-          onCreateNote={app.createNote}
+          onCreateNote={async (input) => {
+            const ok = await app.createNote(input);
+            if (ok) setEditMode(true);
+            return ok;
+          }}
         />
       )}
 

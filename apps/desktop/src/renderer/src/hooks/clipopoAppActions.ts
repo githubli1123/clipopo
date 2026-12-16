@@ -62,7 +62,7 @@ export interface ClipopoAppState {
   refreshAll: () => Promise<void>;
   clipUrl: (input: ClipStartInput) => Promise<boolean>;
   createNote: (input: DocsCreateNoteInput) => Promise<boolean>;
-  updateDoc: (input: DocsUpdateInput) => Promise<boolean>;
+  updateDoc: (input: DocsUpdateInput, options?: { readonly silent?: boolean }) => Promise<boolean>;
   setDocSyncPolicy: (id: string, syncPolicy: SyncPolicy) => Promise<boolean>;
   deleteDoc: (id: string) => Promise<boolean>;
   register: (input: AuthRegisterInput) => Promise<boolean>;
@@ -224,6 +224,7 @@ export function runDocEnvelopeAction(deps: {
   readonly refreshAll: () => Promise<void>;
   readonly showToast: (message: string) => void;
   readonly formatMessage: (doc: DesktopDocDto) => string;
+  readonly silent?: boolean;
 }): Promise<boolean> {
   return runEnvelopeBoolAction(
     deps.action,
@@ -231,7 +232,9 @@ export function runDocEnvelopeAction(deps: {
       deps.setActiveDoc(doc);
       deps.setActiveId?.(doc.id);
       await deps.refreshAll();
-      deps.showToast(deps.formatMessage(doc));
+      if (!deps.silent) {
+        deps.showToast(deps.formatMessage(doc));
+      }
     },
     deps.showToast,
   );

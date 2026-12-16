@@ -15,6 +15,13 @@
 
 ### 关键变更
 
+- **统一 Tiptap v3 Markdown 读写编辑器（Phase 1：`docs/adr/0004-markdown-editor-tiptap.md` · `apps/desktop`）**：
+  - 落地 `ADR-0004`，使用 `@tiptap/react` + 官方 `@tiptap/markdown` 统一阅读态（`editable=false`）与编辑态（原地解锁 `editable=true`），继续以 `contentMd`（`blob://` + `media://`）+ `mediaManifest` 为唯一持久化真相，移除 `react-markdown` / `remark-gfm`。
+  - 新增桌面端本地图片入库 IPC `clipopo:blobs:ingest-image`（严格栅格图片 MIME 白名单与 `<= 25MB` 限制），支持编辑器内粘贴、拖拽或 `/` 菜单插入本地图片自动写入 CAS 并生成 `blob://<sha256>`。
+  - 实现自定义 `ClipopoMediaNode`（双向保留 `blob://` 与 `media://`，通过 `ReactNodeViewRenderer` 复用 `MarkdownMedia` 渲染实况图/视频/嵌入卡片并支持删除与拖拽调序）、`CodeBlockView`（`lowlight` 语法高亮 + 语言切换 + 一键复制）、GFM 表格操作栏、任务列表、悬浮气泡菜单、`/` 斜杠菜单、1.5s 防抖静默自动保存 + `Ctrl+S`，以及全画布源码视图切换；新建笔记默认进入编辑态。
+- **桌面端 Markdown 实况图播放修复（`apps/desktop`）**：
+  - 在 `apps/desktop/src/renderer/index.html` 的 CSP 策略中补充 `media-src 'self' clipopo-blob: data: blob: https: http:`，修复未显式放行 `media-src` 时 `<video>`/`<audio>` 回退到 `default-src 'self'` 导致点击「播放实况」黑屏/无法播放的问题。
+  - 在 `apps/desktop/src/renderer/src/components/MarkdownMedia.tsx` 与 `styles.css` 隔离实况播放/失败/重试状态并增加视频加载失败提示与 `?retry=` 重试能力，同时补全 `security.test.ts` 与 `DocumentCanvas.test.tsx` 回归测试。
 - **Capture Engine v2、真实浏览器环境对齐、小红书实况图与防误存守卫（`packages/shared` · `packages/capture-engine` · `packages/clip-engine` · `apps/desktop` · `docs`）**：
   - 在 `packages/shared/src/clip.ts` 新增 `extractHttpUrlFromInput`（支持从 App 分享文案提取 `http/https` 链接并完整保留 `xsec_token` 等鉴权参数），并向后兼容扩展 `CaptureMetaHintsSchema`（`author`/`published`/`description`）及 `live_photo` 的 `motionUrl`。
   - 在 `packages/capture-engine` 新增声明式站点采集规格 `SiteCaptureSpec`（`sites.ts`）、三级门禁与就绪探测器 `buildProbeScript`/`buildDismissModalScript`（`probe.ts`：区分访客重定向过渡态、可静默关闭的软弹窗、与硬登录墙/反爬挑战），以及 `buildStateExtractorScript`（`state-extractor.ts`：在删 `<script>` 前提取小红书 `window.__INITIAL_STATE__` 全量图集、LivePhoto 动图流与视频源）。

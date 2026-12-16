@@ -241,6 +241,36 @@ export const CleanupBlobsResultSchema = z.object({
 
 export type CleanupBlobsResult = z.infer<typeof CleanupBlobsResultSchema>;
 
+export const MAX_INGEST_IMAGE_BYTES = 25 * 1024 * 1024;
+
+export const ALLOWED_INGEST_IMAGE_MIMES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+] as const;
+
+export const BlobsIngestImageInputSchema = z.object({
+  mimeType: z.enum(ALLOWED_INGEST_IMAGE_MIMES),
+  bytes: z
+    .instanceof(Uint8Array)
+    .refine((b) => b.byteLength > 0 && b.byteLength <= MAX_INGEST_IMAGE_BYTES, {
+      message: 'Image size must be between 1 byte and 25MB',
+    }),
+  fileName: z.string().max(260).optional(),
+});
+
+export type BlobsIngestImageInput = z.infer<typeof BlobsIngestImageInputSchema>;
+
+export const BlobsIngestImageResultSchema = z.object({
+  hash: BlobHashHexSchema,
+  mimeType: z.string().min(1),
+  byteSize: z.number().int().nonnegative(),
+});
+
+export type BlobsIngestImageResult = z.infer<typeof BlobsIngestImageResultSchema>;
+
 export const DesktopDocSummaryDtoSchema = DesktopDocDtoSchema.omit({
   contentMd: true,
   mediaManifest: true,

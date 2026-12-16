@@ -1,41 +1,29 @@
 import type { MediaAsset } from '@clipopo/shared';
-import { AlertTriangle, Plus } from 'lucide-react';
-import { isValidElement, memo, useMemo, useState, type JSX, type ReactNode } from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { AlertTriangle, Check, Code2, Eye, Plus, Save } from 'lucide-react';
+import { useMemo, useRef, useState, type JSX, type RefObject } from 'react';
 import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
 import {
-  domainLabelFromUrl,
-  extractMarkdownHeadings,
-  transformMarkdownUrl,
-  type MarkdownHeading,
-} from '../utils/markdown.js';
+  useMarkdownDocumentEditor,
+  type EditorSaveStatus,
+} from '../hooks/useMarkdownDocumentEditor.js';
+import { domainLabelFromUrl, extractMarkdownHeadings } from '../utils/markdown.js';
 import { DocumentPropertiesCard } from './DocumentPropertiesCard.js';
-import { MarkdownMedia } from './MarkdownMedia.js';
+import { MarkdownDocumentEditor } from './editor/MarkdownDocumentEditor.js';
 
-interface DocumentCanvasProps {
+export interface DocumentCanvasProps {
   readonly doc: DesktopDocDto | null;
   readonly settings: DesktopSettingsDto | null;
   readonly wideMode: boolean;
   readonly editMode: boolean;
-  readonly onSaveEdit: (title: string, contentMd: string) => void;
-  readonly onCancelEdit: () => void;
+  readonly onAutoSave: (docId: string, title: string, contentMd: string) => Promise<boolean>;
+  readonly onExitEdit: () => void;
   readonly onUpdateTags: (tags: string[]) => void;
   readonly onOpenCapture: () => void;
+  readonly onError?: (message: string) => void;
+  readonly flushRef?: RefObject<(() => Promise<boolean>) | null>;
 }
 
-function nodeText(node: ReactNode): string {
-  if (typeof node === 'string' || typeof node === 'number') {
-    return String(node);
-  }
-  if (Array.isArray(node)) {
-    return node.map(nodeText).join('');
-  }
-  if (isValidElement<{ children?: ReactNode }>(node)) {
-    return nodeText(node.props.children);
-  }
-  return '';
-}
+const EMPTY_MEDIA: readonly MediaAsset[] = [];
 
 function scrollToHeading(id: string): void {
   const el = document.getElementById(id);
@@ -44,53 +32,20 @@ function scrollToHeading(id: string): void {
   }
 }
 
-function findHeadingId(
-  headings: readonly MarkdownHeading[],
-  level: number,
-  children: ReactNode,
-): string | undefined {
-  const text = nodeText(children).trim();
-  return headings.find((h) => h.level === level && h.text === text)?.id;
+function saveStatusLabel(status: EditorSaveStatus): string {
+  switch (status) {
+    case 'saving':
+      return '正在保存...';
+    case 'dirty':
+      return '有未保存更改';
+    case 'saved':
+      return '已自动保存';
+    case 'error':
+      return '保存失败';
+    case 'idle':
+      return '已同步本地';
+  }
 }
-
-const EMPTY_MEDIA: readonly MediaAsset[] = [];
-
-const ArticleMarkdownBody = memo(function ArticleMarkdownBody({
-  contentMd,
-  headings,
-  mediaManifest,
-}: {
-  readonly contentMd: string;
-  readonly headings: readonly MarkdownHeading[];
-  readonly mediaManifest: readonly MediaAsset[];
-}): JSX.Element {
-  const mediaById = useMemo(
-    () => new Map(mediaManifest.map((item) => [item.id, item])),
-    [mediaManifest],
-  );
-
-  const components = useMemo<Components>(
-    () => ({
-      img: ({ src, alt }) => <MarkdownMedia src={src} alt={alt} mediaById={mediaById} />,
-      h1: ({ children }) => <h1 id={findHeadingId(headings, 1, children)}>{children}</h1>,
-      h2: ({ children }) => <h2 id={findHeadingId(headings, 2, children)}>{children}</h2>,
-      h3: ({ children }) => <h3 id={findHeadingId(headings, 3, children)}>{children}</h3>,
-    }),
-    [headings, mediaById],
-  );
-
-  return (
-    <article className="prose">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        urlTransform={transformMarkdownUrl}
-        components={components}
-      >
-        {contentMd}
-      </ReactMarkdown>
-    </article>
-  );
-});
 
 export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
   const {
@@ -98,16 +53,48 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
     settings,
     wideMode,
     editMode,
-    onSaveEdit,
-    onCancelEdit,
+    onAutoSave,
+    onExitEdit,
     onUpdateTags,
     onOpenCapture,
+    onError,
+    flushRef,
   } = props;
 
-  const [draftTitle, setDraftTitle] = useState(doc?.title ?? '');
-  const [draftContent, setDraftContent] = useState(doc?.contentMd ?? '');
-  const contentMd = doc?.contentMd ?? '';
-  const headings = useMemo(() => extractMarkdownHeadings(contentMd), [contentMd]);
+  const [sourceView, setSourceView] = useState(false);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const effectiveSourceView = editMode && sourceView;
+
+  const {
+    editor,
+    draftTitle,
+    draftContent,
+    saveStatus,
+    slashState,
+    slashItems,
+    setDraftTitle,
+    setDraftContentFromSource,
+    syncSourceToEditor,
+    flushSave,
+    executeSlashCommand,
+  } = useMarkdownDocumentEditor({
+    docId: doc?.id ?? null,
+    docTitle: doc?.title ?? '',
+    docContentMd: doc?.contentMd ?? '',
+    editable: editMode && !effectiveSourceView,
+    sourceView: effectiveSourceView,
+    onSave: onAutoSave,
+    onPickImages: () => imageInputRef.current?.click(),
+    onError,
+    flushRef,
+  });
+
+  const mediaById = useMemo(
+    () => new Map((doc?.mediaManifest ?? EMPTY_MEDIA).map((item) => [item.id, item])),
+    [doc?.mediaManifest],
+  );
+  const activeMarkdown = editMode ? draftContent : (doc?.contentMd ?? '');
+  const headings = useMemo(() => extractMarkdownHeadings(activeMarkdown), [activeMarkdown]);
 
   if (!doc) {
     return (
@@ -131,9 +118,24 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
 
   const domain = domainLabelFromUrl(doc.sourceUrl, doc.kind);
 
+  function handleToggleSourceView(): void {
+    if (effectiveSourceView) {
+      syncSourceToEditor(draftContent);
+      setSourceView(false);
+      return;
+    }
+    setSourceView(true);
+  }
+
+  async function handleFinishEdit(): Promise<void> {
+    await flushSave();
+    setSourceView(false);
+    onExitEdit();
+  }
+
   return (
     <div className="canvas-scroll">
-      {!editMode && headings.length > 0 && (
+      {headings.length > 0 && (
         <div className="mini-toc">
           <div className="mini-toc-dashes">
             {headings.map((h) => (
@@ -217,62 +219,59 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
           </div>
         )}
 
-        {editMode ? (
-          <div
-            style={{
-              border: '1px solid var(--border)',
-              borderRadius: 10,
-              overflow: 'hidden',
-              background: 'var(--surface)',
-            }}
-          >
-            <div
-              style={{
-                padding: '8px 12px',
-                borderBottom: '1px solid var(--border)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                fontSize: 12,
-                color: 'var(--muted)',
-              }}
-            >
-              <span>Markdown 源码编辑（支持 blob:// 图片引用）</span>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="pill-btn" onClick={onCancelEdit}>
-                  取消
-                </button>
-                <button
-                  type="button"
-                  className="primary-btn"
-                  onClick={() => onSaveEdit(draftTitle.trim() || doc.title, draftContent)}
-                >
-                  保存
-                </button>
-              </div>
+        {editMode && (
+          <div className="editor-status-bar">
+            <span className={`editor-save-indicator is-${saveStatus}`}>
+              {saveStatus === 'saved' && <Check size={12} />}
+              <span>{saveStatusLabel(saveStatus)}</span>
+              <span className="editor-shortcut-hint">· 支持 `/` 菜单、粘贴图片与 Ctrl+S</span>
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={handleToggleSourceView}
+                title="在可视化编辑与纯 Markdown 源码之间切换"
+              >
+                {effectiveSourceView ? <Eye size={12} /> : <Code2 size={12} />}
+                <span>{effectiveSourceView ? '可视化编辑' : '源码视图'}</span>
+              </button>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => void flushSave()}
+                disabled={saveStatus === 'saving'}
+                title="立即保存 (Ctrl+S)"
+              >
+                <Save size={12} />
+                <span>保存</span>
+              </button>
+              <button type="button" className="primary-btn" onClick={() => void handleFinishEdit()}>
+                <span>完成编辑</span>
+              </button>
             </div>
+          </div>
+        )}
+
+        {effectiveSourceView ? (
+          <div className="editor-source-shell">
             <textarea
+              className="editor-source-textarea"
               value={draftContent}
-              onChange={(e) => setDraftContent(e.target.value)}
-              rows={20}
-              style={{
-                width: '100%',
-                border: 'none',
-                padding: 16,
-                background: 'transparent',
-                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-                fontSize: 13,
-                lineHeight: 1.65,
-                outline: 'none',
-                resize: 'vertical',
-              }}
+              onChange={(e) => setDraftContentFromSource(e.target.value)}
+              rows={24}
+              placeholder="输入 Markdown 源码（支持 blob:// 与 media:// 引用）..."
             />
           </div>
         ) : (
-          <ArticleMarkdownBody
-            contentMd={doc.contentMd}
-            headings={headings}
-            mediaManifest={doc.mediaManifest ?? EMPTY_MEDIA}
+          <MarkdownDocumentEditor
+            editor={editor}
+            mediaById={mediaById}
+            slashState={slashState}
+            slashItems={slashItems}
+            fileInputRef={imageInputRef}
+            onExecuteSlashCommand={executeSlashCommand}
+            onUploadError={onError}
           />
         )}
       </div>
