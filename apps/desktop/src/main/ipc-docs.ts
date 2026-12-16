@@ -7,6 +7,7 @@ import {
   DocsListInputSchema,
   DocsSetSyncPolicyInputSchema,
   DocsUpdateInputSchema,
+  EmptyIpcInputSchema,
   IPC_CHANNELS,
   type Ack,
   type DesktopDocDto,
@@ -172,6 +173,16 @@ export function registerDocAndClipHandlers(deps: {
         throw toAppException(res.error);
       }
       return toDocDto(res.value);
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.CLIP_CANCEL,
+    logger,
+    inputSchema: EmptyIpcInputSchema,
+    handler: (): Ack => {
+      clipService.cancelActiveClip();
+      return { accepted: true };
     },
   });
 }

@@ -159,6 +159,39 @@ export function extractAndNormalizeMedia(
         continue;
       }
       const alt = el.getAttribute('alt')?.trim() || undefined;
+      const liveHint = req.mediaHints?.find((h) => h.kind === 'live_photo' && h.url === absUrl);
+
+      if (liveHint) {
+        if (seenImageUrls.has(absUrl)) {
+          el.remove();
+          continue;
+        }
+        seenImageUrls.add(absUrl);
+        const id = nextId();
+        const resolvedAlt = alt ?? liveHint.alt;
+        const resolvedW = width ?? liveHint.width;
+        const resolvedH = height ?? liveHint.height;
+        media.push({
+          id,
+          kind: 'live_photo',
+          sourceUrl: absUrl,
+          posterUrl: liveHint.posterUrl ?? absUrl,
+          ...(liveHint.motionUrl ? { motionUrl: liveHint.motionUrl } : {}),
+          ...(resolvedAlt ? { alt: resolvedAlt } : {}),
+          ...(resolvedW !== undefined ? { width: resolvedW } : {}),
+          ...(resolvedH !== undefined ? { height: resolvedH } : {}),
+          ...(liveHint.mimeType ? { mimeType: liveHint.mimeType } : {}),
+          ...(liveHint.provider ? { provider: liveHint.provider } : {}),
+          blobHash: null,
+          motionBlobHash: null,
+          status: 'pending',
+        });
+        if (doc) {
+          replaceWithMediaPlaceholder(doc, el, id, resolvedAlt ?? 'Live Photo');
+        }
+        continue;
+      }
+
       el.setAttribute('src', absUrl);
       el.removeAttribute('srcset');
       const picture = el.closest('picture');

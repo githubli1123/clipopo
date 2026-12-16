@@ -9,6 +9,7 @@ import { MdMirrorService } from '../mirror/md-mirror.js';
 import { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { CloudApiClient } from '../sync/cloud-client.js';
 import { ClipService } from './clip-service.js';
+import type { PageCapturer } from './electron-capturer.js';
 
 function createNoopLogger(): LoggerPort {
   const noop = (): void => {};
@@ -252,6 +253,93 @@ describe('ClipService', () => {
       expect(res.value.contentMd).toContain(`blob://${imgAsset?.blobHash}`);
       expect(res.value.contentMd).toContain(`media://${videoAsset?.id}`);
       expect(res.value.contentMd).toContain(`media://${embedAsset?.id}`);
+    } finally {
+      localStore.close();
+    }
+  });
+
+  it('extracts share-text URLs, forwards progress events, and archives live_photo image + motion mp4 into CAS', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clipopo-xhs-live-'));
+    tempDirs.push(dir);
+    const logger = createNoopLogger();
+    const localStore = new LocalStore(join(dir, 'clipopo.db'));
+    const casStore = new CasBlobStore(join(dir, 'blobs'), localStore);
+    const mdMirror = new MdMirrorService(localStore, casStore, logger);
+    const progressEvents: Array<{ stage: string; message: string }> = [];
+
+    const captureMock = vi.fn<PageCapturer['capture']>((_url, opts) => {
+      opts?.onProgress?.({ stage: 'loading', message: 'loading' });
+      return Promise.resolve({
+        finalUrl: 'https://www.xiaohongshu.com/explore/6b2008b1?xsec_token=abc',
+        captureProfile: 'desktop' as const,
+        html: `<!doctype html><html><head><title>实况图测试</title></head><body><div id="noteContainer"><h1 id="detail-title">实况图测试</h1><div id="detail-desc">雪夜氛围感</div></div></body></html>`,
+        metaHints: {
+          title: '实况图测试',
+          author: '甜宝',
+          published: '2026-12-15',
+          description: '雪夜氛围感',
+        },
+        mediaHints: [
+          {
+            kind: 'live_photo' as const,
+            url: 'https://sns-webpic-qc.xhscdn.com/photo-1.jpg',
+            posterUrl: 'https://sns-webpic-qc.xhscdn.com/photo-1.jpg',
+            motionUrl: 'https://sns-video-bd.xhscdn.com/motion-1.mp4',
+            alt: '实况图 1',
+            mimeType: 'video/mp4',
+            provider: 'xiaohongshu',
+          },
+        ],
+      });
+    });
+    const capturer: PageCapturer = { capture: captureMock };
+
+    const imageFetcher = {
+      fetchImage: vi.fn(() =>
+        Promise.resolve({
+          data: new Uint8Array([255, 216, 255, 224]),
+          mimeType: 'image/jpeg',
+        }),
+      ),
+      fetchMedia: vi.fn(() =>
+        Promise.resolve({
+          data: new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]),
+          mimeType: 'video/mp4',
+        }),
+      ),
+    };
+
+    const service = new ClipService({
+      localStore,
+      casStore,
+      mdMirror,
+      cloudClient: {} as CloudApiClient,
+      capturer,
+      imageFetcher,
+      logger,
+      onProgress: (ev) => progressEvents.push(ev),
+    });
+
+    try {
+      const res = await service.clipUrl({
+        url: '73 甜宝发布了一篇小红书笔记，快来看吧！😆 https://xhslink.com/o/6q8Lri9pGMr 复制本条信息，打开【小红书】App查看！',
+        syncPolicy: 'local_only',
+      });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+
+      const [calledUrl, calledOpts] = captureMock.mock.calls[0] ?? [];
+      expect(calledUrl).toBe('https://xhslink.com/o/6q8Lri9pGMr');
+      expect(calledOpts?.signal).toBeInstanceOf(AbortSignal);
+      expect(progressEvents.map((e) => e.stage)).toEqual(['loading', 'archiving']);
+      expect(res.value.mediaManifest).toHaveLength(1);
+      const liveAsset = res.value.mediaManifest[0];
+      expect(liveAsset?.kind).toBe('live_photo');
+      expect(liveAsset?.status).toBe('local');
+      expect(liveAsset?.blobHash).toBeTruthy();
+      expect(liveAsset?.motionBlobHash).toBeTruthy();
+      expect(res.value.assetHashes).toHaveLength(2);
+      expect(res.value.contentMd).toContain('media://m1');
     } finally {
       localStore.close();
     }

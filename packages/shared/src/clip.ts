@@ -4,6 +4,7 @@ import { BlobHashHexSchema } from './primitives.js';
 export const CAPTURE_DOM_ATTRS = {
   hidden: 'data-clipopo-hidden',
   src: 'data-clipopo-src',
+  motionSrc: 'data-clipopo-motion-src',
   width: 'data-clipopo-w',
   height: 'data-clipopo-h',
   mediaKind: 'data-clipopo-media-kind',
@@ -27,6 +28,9 @@ export const CaptureMetaHintsSchema = z.object({
   title: z.string().optional(),
   canonicalUrl: z.string().optional(),
   language: z.string().optional(),
+  author: z.string().optional(),
+  published: z.string().optional(),
+  description: z.string().optional(),
 });
 
 export type CaptureMetaHints = z.infer<typeof CaptureMetaHintsSchema>;
@@ -35,6 +39,7 @@ export const CaptureMediaHintSchema = z.object({
   kind: MediaKindSchema,
   url: z.string().min(1),
   posterUrl: z.string().min(1).optional(),
+  motionUrl: z.string().min(1).optional(),
   alt: z.string().optional(),
   title: z.string().optional(),
   width: z.number().int().nonnegative().optional(),
@@ -50,6 +55,7 @@ export const MediaAssetSchema = z.object({
   kind: MediaKindSchema,
   sourceUrl: z.string().min(1),
   posterUrl: z.string().min(1).optional(),
+  motionUrl: z.string().min(1).optional(),
   alt: z.string().optional(),
   caption: z.string().optional(),
   title: z.string().optional(),
@@ -159,3 +165,60 @@ export const ClipRulesResponseSchema = z.object({
 });
 
 export type ClipRulesResponse = z.infer<typeof ClipRulesResponseSchema>;
+
+const HttpUrlSchema = z.url({ protocol: /^https?$/ });
+const SHARE_URL_CANDIDATE_RE = /https?:\/\/[^\s"'<>«»「」『』【】（）()，。！？、；：]+/i;
+const SHARE_URL_WITH_PARENS_RE = /https?:\/\/[^\s"'<>«»「」『』【】（），。！？、；：]+/i;
+
+function countChar(text: string, ch: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === ch) count++;
+  }
+  return count;
+}
+
+function trimTrailingUnbalancedPunctuation(raw: string): string {
+  let candidate = raw;
+  while (candidate.length > 0) {
+    const last = candidate[candidate.length - 1] ?? '';
+    if (/[.,;:!?]/.test(last)) {
+      candidate = candidate.slice(0, -1);
+      continue;
+    }
+    if (last === ')' && countChar(candidate, ')') > countChar(candidate, '(')) {
+      candidate = candidate.slice(0, -1);
+      continue;
+    }
+    if (last === ']' && countChar(candidate, ']') > countChar(candidate, '[')) {
+      candidate = candidate.slice(0, -1);
+      continue;
+    }
+    break;
+  }
+  return candidate;
+}
+
+function tryNormalizeHttpUrl(raw: string): string | null {
+  const parsed = HttpUrlSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+export function extractHttpUrlFromInput(rawInput: string): string | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (!/\s/.test(trimmed)) {
+    const direct = tryNormalizeHttpUrl(trimmed);
+    if (direct) {
+      return direct;
+    }
+  }
+  const match = SHARE_URL_WITH_PARENS_RE.exec(trimmed) ?? SHARE_URL_CANDIDATE_RE.exec(trimmed);
+  if (!match?.[0]) {
+    return null;
+  }
+  const cleaned = trimTrailingUnbalancedPunctuation(match[0]);
+  return tryNormalizeHttpUrl(cleaned);
+}

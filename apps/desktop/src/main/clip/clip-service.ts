@@ -1,8 +1,11 @@
 import { clipDocument, getDefaultRules, rewriteImageUrls } from '@clipopo/clip-engine';
 import type { LoggerPort } from '@clipopo/core';
 import {
+  AppException,
   createAppError,
   err,
+  extractHttpUrlFromInput,
+  isAppError,
   ok,
   resolveEffectiveSyncPolicy,
   type AppError,
@@ -11,6 +14,7 @@ import {
   type Result,
   type SyncPolicy,
 } from '@clipopo/shared';
+import type { ClipProgressEvent } from '../../shared/ipc.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
 import type { MdMirrorService } from '../mirror/md-mirror.js';
@@ -33,12 +37,22 @@ export interface ClipServiceDeps {
   readonly imageFetcher: ImageFetcher;
   readonly logger: LoggerPort;
   readonly onDocumentChanged?: () => void;
+  readonly onProgress?: (event: ClipProgressEvent) => void;
 }
 
 export class ClipService {
   private busy = false;
+  private activeAbortController: AbortController | null = null;
 
   constructor(private readonly deps: ClipServiceDeps) {}
+
+  cancelActiveClip(): boolean {
+    if (!this.busy || !this.activeAbortController) {
+      return false;
+    }
+    this.activeAbortController.abort();
+    return true;
+  }
 
   async clipUrl(input: ClipUrlInput): Promise<Result<LocalDocument, AppError>> {
     if (this.busy) {
@@ -47,9 +61,16 @@ export class ClipService {
       );
     }
 
+    const extractedUrl = extractHttpUrlFromInput(input.url);
+    if (!extractedUrl) {
+      return err(
+        createAppError('INVALID_INPUT', '未识别到有效的 http/https 网页链接', { retryable: false }),
+      );
+    }
+
     let parsedUrl: URL;
     try {
-      parsedUrl = new URL(input.url);
+      parsedUrl = new URL(extractedUrl);
     } catch {
       return err(createAppError('INVALID_INPUT', 'Invalid URL', { retryable: false }));
     }
@@ -62,6 +83,8 @@ export class ClipService {
     }
 
     this.busy = true;
+    const abortController = new AbortController();
+    this.activeAbortController = abortController;
     try {
       const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
       const effective = resolveEffectiveSyncPolicy(
@@ -69,7 +92,19 @@ export class ClipService {
         this.deps.localStore.getDefaultSyncPolicy(),
       );
 
-      const captured = await this.deps.capturer.capture(parsedUrl.href);
+      const captured = await this.deps.capturer.capture(parsedUrl.href, {
+        signal: abortController.signal,
+        onProgress: this.deps.onProgress,
+      });
+      if (abortController.signal.aborted) {
+        return err(createAppError('FORBIDDEN', '剪藏已取消', { retryable: true }));
+      }
+
+      this.deps.onProgress?.({
+        stage: 'archiving',
+        message: '正在清洗正文并归档离线媒体...',
+      });
+
       const cleanReq: CleanRequest = {
         url: captured.finalUrl,
         html: captured.html,
@@ -113,6 +148,14 @@ export class ClipService {
       }
       return ok(doc);
     } catch (error: unknown) {
+      if (error instanceof AppException || isAppError(error)) {
+        return err(
+          createAppError(error.code, error.message, {
+            retryable: error.retryable,
+            cause: error,
+          }),
+        );
+      }
       return err(
         createAppError(
           'INTERNAL_ERROR',
@@ -121,6 +164,7 @@ export class ClipService {
         ),
       );
     } finally {
+      this.activeAbortController = null;
       this.busy = false;
     }
   }

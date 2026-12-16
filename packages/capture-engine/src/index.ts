@@ -1,6 +1,9 @@
-export const CAPTURE_ENGINE_VERSION = '0.1.0';
+export const CAPTURE_ENGINE_VERSION = '0.2.0';
 
 export * from './lazy-scroll.js';
+export * from './probe.js';
 export * from './profiles.js';
+export * from './sites.js';
 export * from './snapshot-collector.js';
+export * from './state-extractor.js';
 export * from './types.js';

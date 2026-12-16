@@ -4,6 +4,7 @@ import {
   createResultEnvelopeSchema,
   DeviceInfoSchema,
   DocumentKindSchema,
+  extractHttpUrlFromInput,
   MediaAssetSchema,
   type ResultEnvelope,
   type SyncPolicy,
@@ -90,11 +91,43 @@ export const DocsSetSyncPolicyInputSchema = z.object({
 export type DocsSetSyncPolicyInput = z.infer<typeof DocsSetSyncPolicyInputSchema>;
 
 export const ClipStartInputSchema = z.object({
-  url: z.url({ protocol: /^https?$/, message: 'URL must use http or https scheme' }),
+  url: z
+    .string()
+    .min(1)
+    .max(4000)
+    .transform((raw, ctx) => {
+      const extracted = extractHttpUrlFromInput(raw);
+      if (!extracted) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'URL must use http or https scheme',
+        });
+        return z.NEVER;
+      }
+      return extracted;
+    }),
   syncPolicy: DesktopSyncPolicySchema.default('inherit'),
 });
 
 export type ClipStartInput = z.infer<typeof ClipStartInputSchema>;
+
+export const ClipProgressStageSchema = z.enum([
+  'loading',
+  'waiting_user',
+  'extracting',
+  'archiving',
+]);
+
+export type ClipProgressStage = z.infer<typeof ClipProgressStageSchema>;
+
+export const ClipProgressEventSchema = z.object({
+  stage: ClipProgressStageSchema,
+  message: z.string().min(1),
+  gateKind: z.enum(['login_wall', 'challenge']).optional(),
+  siteLabel: z.string().min(1).optional(),
+});
+
+export type ClipProgressEvent = z.infer<typeof ClipProgressEventSchema>;
 
 export const AuthRegisterInputSchema = z.object({
   serverUrl: z.url({ protocol: /^https?$/ }).optional(),

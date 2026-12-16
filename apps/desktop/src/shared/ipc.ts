@@ -10,6 +10,7 @@ import type {
   AuthLoginInput,
   AuthRegisterInput,
   CleanupBlobsResult,
+  ClipProgressEvent,
   ClipStartInput,
   DesktopAuthState,
   DesktopDocDto,
@@ -39,6 +40,8 @@ export const IPC_CHANNELS = {
   DOCS_SET_SYNC_POLICY: 'clipopo:docs:set-sync-policy',
   DOCS_DELETE: 'clipopo:docs:delete',
   CLIP_START: 'clipopo:clip:start',
+  CLIP_CANCEL: 'clipopo:clip:cancel',
+  CLIP_PROGRESS: 'clipopo:clip:progress',
   AUTH_GET_SESSION: 'clipopo:auth:get-session',
   AUTH_REGISTER: 'clipopo:auth:register',
   AUTH_LOGIN: 'clipopo:auth:login',
@@ -93,6 +96,8 @@ export interface ClipopoDesktopBridge {
   ): Promise<ResultEnvelope<DesktopDocDto>>;
   deleteDoc(id: string): Promise<ResultEnvelope<Ack>>;
   clipUrl(input: ClipStartInput): Promise<ResultEnvelope<DesktopDocDto>>;
+  cancelClip?(): Promise<ResultEnvelope<Ack>>;
+  onClipProgress?(listener: (event: ClipProgressEvent) => void): () => void;
   getAuthState(): Promise<ResultEnvelope<DesktopAuthState>>;
   register(input: AuthRegisterInput): Promise<ResultEnvelope<DesktopAuthState>>;
   login(input: AuthLoginInput): Promise<ResultEnvelope<DesktopAuthState>>;

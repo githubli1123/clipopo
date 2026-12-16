@@ -123,4 +123,42 @@ describe('DocumentCanvas', () => {
     expect(html).toContain('Bilibili');
     expect(html).toContain('https://player.bilibili.com/player.html?bvid=BV1xx');
   });
+
+  it('renders live_photo media:// cards with still blob image, Live Photo badge, and motion toggle button', () => {
+    const photoHash = 'e'.repeat(64);
+    const motionHash = 'f'.repeat(64);
+    const manifest: MediaAsset[] = [
+      {
+        id: 'm1',
+        kind: 'live_photo',
+        sourceUrl: 'https://sns-webpic-qc.xhscdn.com/photo-1.jpg',
+        motionUrl: 'https://sns-video-bd.xhscdn.com/motion-1.mp4',
+        alt: '实况图 1',
+        blobHash: photoHash,
+        posterBlobHash: photoHash,
+        motionBlobHash: motionHash,
+        provider: 'xiaohongshu',
+        status: 'local',
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      <DocumentCanvas
+        doc={createDoc('![实况图 1](media://m1)', manifest)}
+        settings={null}
+        wideMode={false}
+        editMode={false}
+        onSaveEdit={vi.fn()}
+        onCancelEdit={vi.fn()}
+        onUpdateTags={vi.fn()}
+        onOpenCapture={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain(
+      `<img src="clipopo-blob://blob/${photoHash}" alt="实况图 1" loading="lazy"/>`,
+    );
+    expect(html).toContain('Live Photo');
+    expect(html).toContain('播放实况');
+  });
 });

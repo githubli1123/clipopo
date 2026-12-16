@@ -28,8 +28,11 @@ async function fetchToCas(
   refererUrl: string | undefined,
   imageFetcher: ImageFetcher,
   casStore: CasBlobStore,
+  allowVideo = false,
 ): Promise<string | null> {
-  const fetched = await imageFetcher.fetchImage(url, refererUrl);
+  const fetched = allowVideo
+    ? await imageFetcher.fetchMedia?.(url, refererUrl, { allowVideo: true })
+    : await imageFetcher.fetchImage(url, refererUrl);
   if (!fetched) {
     return null;
   }
@@ -52,13 +55,14 @@ export async function archiveMediaAssets(
   const assetHashes = new Set<string>();
   const cachedByUrl = new Map<string, Promise<string | null>>();
 
-  const getOrFetchHash = (url: string): Promise<string | null> => {
-    const existing = cachedByUrl.get(url);
+  const getOrFetchHash = (url: string, allowVideo = false): Promise<string | null> => {
+    const cacheKey = `${allowVideo ? 'v:' : 'i:'}${url}`;
+    const existing = cachedByUrl.get(cacheKey);
     if (existing) {
       return existing;
     }
-    const task = fetchToCas(url, refererUrl, imageFetcher, casStore);
-    cachedByUrl.set(url, task);
+    const task = fetchToCas(url, refererUrl, imageFetcher, casStore, allowVideo);
+    cachedByUrl.set(cacheKey, task);
     return task;
   };
 
@@ -83,7 +87,25 @@ export async function archiveMediaAssets(
         continue;
       }
 
-      if ((item.kind === 'video' || item.kind === 'live_photo') && item.posterUrl) {
+      if (item.kind === 'live_photo') {
+        const photoHash = await getOrFetchHash(item.sourceUrl, false);
+        const motionHash =
+          item.motionUrl && imageFetcher.fetchMedia
+            ? await getOrFetchHash(item.motionUrl, true)
+            : null;
+        if (photoHash) assetHashes.add(photoHash);
+        if (motionHash) assetHashes.add(motionHash);
+        manifest[idx] = {
+          ...item,
+          blobHash: photoHash ?? null,
+          posterBlobHash: photoHash ?? null,
+          motionBlobHash: motionHash ?? null,
+          status: photoHash ? 'local' : 'failed',
+        };
+        continue;
+      }
+
+      if (item.kind === 'video' && item.posterUrl) {
         const posterHash = await getOrFetchHash(item.posterUrl);
         if (posterHash) {
           assetHashes.add(posterHash);

@@ -15,6 +15,11 @@
 
 ### 关键变更
 
+- **Capture Engine v2、真实浏览器环境对齐、小红书实况图与防误存守卫（`packages/shared` · `packages/capture-engine` · `packages/clip-engine` · `apps/desktop` · `docs`）**：
+  - 在 `packages/shared/src/clip.ts` 新增 `extractHttpUrlFromInput`（支持从 App 分享文案提取 `http/https` 链接并完整保留 `xsec_token` 等鉴权参数），并向后兼容扩展 `CaptureMetaHintsSchema`（`author`/`published`/`description`）及 `live_photo` 的 `motionUrl`。
+  - 在 `packages/capture-engine` 新增声明式站点采集规格 `SiteCaptureSpec`（`sites.ts`）、三级门禁与就绪探测器 `buildProbeScript`/`buildDismissModalScript`（`probe.ts`：区分访客重定向过渡态、可静默关闭的软弹窗、与硬登录墙/反爬挑战），以及 `buildStateExtractorScript`（`state-extractor.ts`：在删 `<script>` 前提取小红书 `window.__INITIAL_STATE__` 全量图集、LivePhoto 动图流与视频源）。
+  - 在 `packages/clip-engine` 新增 `blocked-guard.ts` 禁止将 `/login` 或登录弹窗页面降级洗成笔记入库；修复 `clip.ts` 中覆盖/缓存规则静默跳过 `SiteAdapter` 预处理的缺陷；新增 `xiaohongshu-adapter.ts` 融合 `mediaHints` 补全轮播图与实况图，并在 `media-pass.ts` 输出 `live_photo` 资源。
+  - 将 `apps/desktop/src/main/clip/` 拆分为 `clip-session.ts`（动态剔除 `Electron/` 的真实 Chrome UA 保证 `User-Agent` 与 `Sec-CH-UA` 一致、代理与媒体流抓取）与 `electron-capturer.ts`（短链与访客跳转等待、软弹窗自动清理、硬门禁弹窗与登录后自动回跳目标页、支持取消）；扩展 `media-archiver.ts`、`CaptureModal.tsx`（分享文案粘贴 + 四阶段实时进度 + 取消）与 `MarkdownMedia.tsx`（LivePhoto 动图交互播放）。
 - **微信公众号 (`mp.weixin.qq.com`) 剪藏漏图与 1×1 SVG 占位图修复（`packages/capture-engine` · `packages/clip-engine`）**：
   - 修复 `snapshot-collector.ts` 将未加载微信 `<img>`（`src="data:image/svg+xml,..."`、`naturalWidth=1`）冻结为 `1×1` 尺寸、以及 `preprocess.ts` / `media-pass.ts` 将其当作追踪像素误删的问题；同步提高桌面端懒加载滚动上限 `maxScrollSteps` 至 `60`。
   - 修复 `imgSrcFallback` 遇到 `data:`/`blob:` 占位 `src` 时不回退推广 `data-src`/`data-backsrc` 的缺陷；保护 `#js_content` 及懒加载图片上的 `visibility: hidden`/`opacity: 0` 不被抓拍层和 `Defuddle` 误删，并在 `snapshot-collector.ts` 与 `weixinAdapter` 中抢救 `<svg>`/空容器 `background-image` 内容图。

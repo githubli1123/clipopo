@@ -1,5 +1,8 @@
 import { CAPTURE_DOM_ATTRS, type ClipDocMeta } from '@clipopo/shared';
 import type { SiteAdapter } from '../types.js';
+import { xiaohongshuAdapter } from './xiaohongshu-adapter.js';
+
+export { xiaohongshuAdapter };
 
 function textBySelector(doc: Document, selector: string): string | undefined {
   try {
@@ -173,46 +176,6 @@ export const zhihuAdapter: SiteAdapter = {
     return {
       title: textBySelector(doc, '.Post-Title'),
       author: textBySelector(doc, '.AuthorInfo-name'),
-    };
-  },
-};
-
-export const xiaohongshuAdapter: SiteAdapter = {
-  id: 'xiaohongshu',
-  name: 'xiaohongshu',
-  match: (url) => {
-    const host = url.hostname.toLowerCase();
-    const isXhsHost = host === 'xiaohongshu.com' || host.endsWith('.xiaohongshu.com');
-    if (!isXhsHost) return false;
-    return url.pathname.startsWith('/explore/') || url.pathname.startsWith('/discovery/item/');
-  },
-  contentSelector: '#noteContainer',
-  removeSelectors: [
-    '.author',
-    '.author-container',
-    '.comments-el',
-    '.note-detail-follow-btn',
-    '.follow-button',
-    '.arrow-controller',
-    '#pagination-teleport-container',
-    '.slider-pagination-container',
-    '.fraction',
-    '#copy-img-guide',
-    '.engage-bar',
-    '.tips-el',
-    '.bottom-container',
-    '.swiper-slide-duplicate',
-  ],
-  metaSelectors: {
-    title: '#detail-title',
-    author: '.author .username',
-    published: '.bottom-container .date',
-  },
-  extractMetadata(doc): Partial<ClipDocMeta> {
-    return {
-      title: textBySelector(doc, '#detail-title'),
-      author: textBySelector(doc, '.author .username'),
-      published: textBySelector(doc, '.bottom-container .date'),
     };
   },
 };

@@ -249,4 +249,145 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
     expect(result.markdown).toContain('https://mmbiz.qpic.cn/mmbiz_png/bg-photo/640?wx_fmt=png');
     expect(result.markdown).toContain('https://mmbiz.qpic.cn/mmbiz_png/svg-bg/640?wx_fmt=png');
   });
+
+  it('rejects Xiaohongshu /login redirect pages and blocked login modal overlays instead of falling back to defuddle', async () => {
+    const loginHtml = `<!doctype html>
+      <html>
+        <head><title>小红书 - 你的生活兴趣社区</title></head>
+        <body>
+          <div class="login-container">
+            <p>可用 小红书 或 微信 扫码</p>
+            <p>小红书如何扫码</p>
+            <p>手机号登录</p>
+            <p>新用户可直接登录</p>
+          </div>
+        </body>
+      </html>`;
+
+    const loginRes = await clipDocument(
+      {
+        url: 'https://www.xiaohongshu.com/login?redirectPath=https%3A%2F%2Fwww.xiaohongshu.com%2Fexplore%2F6b2008b1',
+        html: loginHtml,
+      },
+      getDefaultRules(),
+    );
+    expect(loginRes.status).toBe('error');
+
+    const blockedExploreRes = await clipDocument(
+      {
+        url: 'https://www.xiaohongshu.com/explore/6b2008b1?xsec_token=abc',
+        html: loginHtml,
+      },
+      getDefaultRules(),
+    );
+    expect(blockedExploreRes.status).toBe('error');
+  });
+
+  it('extracts 18 Xiaohongshu LivePhotos via mediaHints, strips soft login modal, and preserves live_photo motionUrl', async () => {
+    const mediaHints = Array.from({ length: 18 }, (_, i) => ({
+      kind: 'live_photo' as const,
+      url: `https://sns-webpic-qc.xhscdn.com/photo-${i + 1}.jpg`,
+      posterUrl: `https://sns-webpic-qc.xhscdn.com/photo-${i + 1}.jpg`,
+      motionUrl: `https://sns-video-bd.xhscdn.com/motion-${i + 1}.mp4`,
+      alt: `实况图 ${i + 1}`,
+      width: 1080,
+      height: 1440,
+      mimeType: 'video/mp4',
+      provider: 'xiaohongshu',
+    }));
+
+    const html = `<!doctype html>
+      <html>
+        <head><title>18张极品氛围感实况图 喜欢可拿 - 小红书</title></head>
+        <body>
+          <div id="noteContainer">
+            <div class="author-container"><span class="username">甜宝</span></div>
+            <div class="swiper">
+              <div class="swiper-slide-duplicate"><img src="https://sns-webpic-qc.xhscdn.com/dup.jpg" /></div>
+              <div class="swiper-slide"><img src="https://sns-webpic-qc.xhscdn.com/photo-1.jpg" /></div>
+            </div>
+            <h1 id="detail-title">18张极品氛围感实况图 喜欢可拿</h1>
+            <div id="detail-desc">雪夜氛围感实况图</div>
+            <div class="login-modal"><p>小红书如何扫码</p><p>手机号登录</p></div>
+          </div>
+        </body>
+      </html>`;
+
+    const result = await clipDocument(
+      {
+        url: 'https://www.xiaohongshu.com/explore/6b2008b1?xsec_token=abc',
+        html,
+        metaHints: {
+          title: '18张极品氛围感实况图 喜欢可拿',
+          author: '甜宝',
+          published: '2026-12-15',
+          description: '雪夜氛围感实况图',
+        },
+        mediaHints,
+      },
+      getDefaultRules(),
+    );
+
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') {
+      return;
+    }
+    expect(result.rule).toBe('xiaohongshu');
+    expect(result.doc.title).toBe('18张极品氛围感实况图 喜欢可拿');
+    expect(result.doc.author).toBe('甜宝');
+    expect(result.doc.published).toBe('2026-12-15');
+    expect(result.markdown).not.toContain('手机号登录');
+    expect(result.markdown).not.toContain('dup.jpg');
+    expect(result.markdown).toContain('雪夜氛围感实况图');
+    expect(result.media).toHaveLength(18);
+    expect(result.media?.[0]).toEqual({
+      id: 'm1',
+      kind: 'live_photo',
+      sourceUrl: 'https://sns-webpic-qc.xhscdn.com/photo-1.jpg',
+      posterUrl: 'https://sns-webpic-qc.xhscdn.com/photo-1.jpg',
+      motionUrl: 'https://sns-video-bd.xhscdn.com/motion-1.mp4',
+      alt: '实况图 1',
+      width: 1080,
+      height: 1440,
+      mimeType: 'video/mp4',
+      provider: 'xiaohongshu',
+      blobHash: null,
+      motionBlobHash: null,
+      status: 'pending',
+    });
+    expect(result.markdown).toContain('![实况图 1](media://m1)');
+    expect(result.markdown).toContain('![实况图 18](media://m18)');
+  });
+
+  it('keeps SiteAdapter preprocess active even when a stale or override CleanRule differs from BUILTIN_RULES', async () => {
+    const staleWeixinRule: CleanRule = {
+      match: 'mp.weixin.qq.com/*',
+      name: 'weixin',
+      content: '#js_content',
+      remove: ['#js_pc_qr_code'],
+    };
+    const svgPlaceholder = "data:image/svg+xml,%3Csvg width='1px' height='1px'/%3E";
+    const html = `<!doctype html>
+      <html>
+        <body>
+          <h1 id="activity-name">Stale Rule Compat</h1>
+          <div id="js_content" style="visibility: hidden;">
+            <p>文章正文需要保留。</p>
+            <img src="${svgPlaceholder}" data-src="https://mmbiz.qpic.cn/mmbiz_png/stale-ok/640?wx_fmt=png" width="1" height="1" data-w="800" />
+          </div>
+        </body>
+      </html>`;
+
+    const result = await clipDocument({ url: 'https://mp.weixin.qq.com/s/stale-test', html }, [
+      staleWeixinRule,
+    ]);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') {
+      return;
+    }
+    expect(result.diagnostics?.strategy).toBe('override_rule');
+    expect(result.usedImages).toEqual([
+      { url: 'https://mmbiz.qpic.cn/mmbiz_png/stale-ok/640?wx_fmt=png' },
+    ]);
+  });
 });

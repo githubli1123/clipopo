@@ -1,6 +1,6 @@
 import type { MediaAsset } from '@clipopo/shared';
-import { ExternalLink, Film, Volume2 } from 'lucide-react';
-import type { JSX } from 'react';
+import { ExternalLink, Film, Play, Square, Volume2 } from 'lucide-react';
+import { useState, type JSX } from 'react';
 import { isSafeHttpUrl, parseMediaRefId, resolveBlobImageSrc } from '../utils/markdown.js';
 import { MarkdownImage } from './MarkdownImage.js';
 
@@ -20,6 +20,7 @@ function providerLabel(provider?: string): string {
 }
 
 export function MarkdownMedia({ src, alt, mediaById }: MarkdownMediaProps): JSX.Element | null {
+  const [playingMotion, setPlayingMotion] = useState(false);
   const rawSrc = typeof src === 'string' ? src : undefined;
   const mediaId = parseMediaRefId(rawSrc);
   if (!mediaId) {
@@ -40,6 +41,11 @@ export function MarkdownMedia({ src, alt, mediaById }: MarkdownMediaProps): JSX.
     : asset.posterUrl && isSafeHttpUrl(asset.posterUrl)
       ? asset.posterUrl
       : '';
+  const motionSrc = asset.motionBlobHash
+    ? resolveBlobImageSrc(`blob://${asset.motionBlobHash}`)
+    : asset.motionUrl && isSafeHttpUrl(asset.motionUrl)
+      ? asset.motionUrl
+      : '';
 
   if (asset.kind === 'image' || asset.kind === 'live_photo') {
     const targetSrc = asset.blobHash
@@ -48,12 +54,36 @@ export function MarkdownMedia({ src, alt, mediaById }: MarkdownMediaProps): JSX.
         ? asset.sourceUrl
         : undefined;
     if (asset.kind === 'live_photo') {
+      const canPlayMotion = Boolean(motionSrc);
       return (
         <span className="prose-media-card">
-          <MarkdownImage src={targetSrc} alt={label} />
+          {canPlayMotion && playingMotion ? (
+            <video
+              className="prose-media-video"
+              autoPlay
+              muted
+              loop
+              playsInline
+              controls
+              src={motionSrc}
+              poster={posterSrc || undefined}
+            />
+          ) : (
+            <MarkdownImage src={targetSrc} alt={label} />
+          )}
           <span className="prose-media-meta">
             <span className="prose-media-badge">Live Photo</span>
-            <span>{label}</span>
+            <span className="prose-media-title">{label}</span>
+            {canPlayMotion && (
+              <button
+                type="button"
+                className="prose-media-live-btn"
+                onClick={() => setPlayingMotion((prev) => !prev)}
+              >
+                {playingMotion ? <Square size={11} /> : <Play size={11} />}
+                <span>{playingMotion ? '停止实况' : '播放实况'}</span>
+              </button>
+            )}
           </span>
         </span>
       );

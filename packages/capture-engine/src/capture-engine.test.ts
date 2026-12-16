@@ -5,11 +5,19 @@ import {
   CAPTURE_ENGINE_VERSION,
   DESKTOP_CAPTURE_OPTIONS,
   MOBILE_CAPTURE_OPTIONS,
+  buildDismissModalScript,
   buildLazyScrollScript,
+  buildProbeScript,
   buildSnapshotScript,
+  buildStateExtractorScript,
   resolveCaptureOptions,
+  resolveSiteCaptureSpec,
+  runDismissSoftModals,
   runLazyScroll,
+  runPageProbe,
+  runPageStateExtractor,
   runSnapshotCollector,
+  scrollOptionsForPreset,
   type SnapshotCollectorConfig,
 } from './index.js';
 
@@ -27,7 +35,7 @@ function createConfig(overrides?: Partial<SnapshotCollectorConfig>): SnapshotCol
 
 describe('@clipopo/capture-engine', () => {
   it('resolves desktop and mobile capture profiles with expected tradeoffs', () => {
-    expect(CAPTURE_ENGINE_VERSION).toBe('0.1.0');
+    expect(CAPTURE_ENGINE_VERSION).toBe('0.2.0');
     const desktop = resolveCaptureOptions();
     const mobile = resolveCaptureOptions({ profile: 'mobile' });
     expect(desktop.flattenShadowDom).toBe(true);
@@ -243,5 +251,238 @@ describe('@clipopo/capture-engine', () => {
       'https://mmbiz.qpic.cn/mmbiz_png/svg-photo/640?wx_fmt=png',
       'https://mmbiz.qpic.cn/mmbiz_png/svg-child/640?wx_fmt=png',
     ]);
+  });
+
+  it('resolves site capture specs and scroll presets cleanly', () => {
+    const xhs = resolveSiteCaptureSpec('https://xhslink.com/o/6q8Lri9pGMr');
+    expect(xhs.id).toBe('xiaohongshu');
+    expect(scrollOptionsForPreset(xhs.scrollPreset).maxScrollSteps).toBe(4);
+
+    const xhsMain = resolveSiteCaptureSpec('https://www.xiaohongshu.com/explore/123');
+    expect(xhsMain.id).toBe('xiaohongshu');
+
+    const weixin = resolveSiteCaptureSpec('https://mp.weixin.qq.com/s/NabEwFkOxHhRyYOk0ZgkSg');
+    expect(weixin.id).toBe('weixin');
+    expect(scrollOptionsForPreset(weixin.scrollPreset).maxScrollSteps).toBe(60);
+
+    const zhihu = resolveSiteCaptureSpec('https://zhuanlan.zhihu.com/p/123');
+    expect(zhihu.id).toBe('zhihu');
+
+    const generic = resolveSiteCaptureSpec('https://blog.example.com/post');
+    expect(generic.id).toBe('generic');
+  });
+
+  it('distinguishes transient redirect, soft modal overlay, hard login wall, and Cloudflare challenge', () => {
+    const xhsSpec = resolveSiteCaptureSpec('https://www.xiaohongshu.com/login');
+
+    const { document: loginDoc } = parseHTML(
+      '<html><head><title>小红书</title></head><body><div class="login-container">小红书如何扫码 手机号登录</div></body></html>',
+    );
+    const loginUrl =
+      'https://www.xiaohongshu.com/login?redirectPath=https%3A%2F%2Fwww.xiaohongshu.com%2Fexplore%2F123%3Fxsec_token%3Dabc';
+    Object.defineProperty(loginDoc, 'URL', { value: loginUrl, configurable: true });
+
+    const probeScript = buildProbeScript(xhsSpec, { allowTransientWait: true });
+    expect(probeScript).toContain('soft_modal_overlay');
+
+    const transientProbe = runPageProbe(
+      loginDoc,
+      { location: { href: loginUrl, pathname: '/login' } },
+      {
+        specId: xhsSpec.id,
+        readySelectors: xhsSpec.readySelectors,
+        minReadyTextLength: xhsSpec.minReadyTextLength ?? 1,
+        transientPathPrefixes: xhsSpec.transientPathPrefixes ?? [],
+        softModalCloseSelectors: xhsSpec.softModalCloseSelectors ?? [],
+        softModalContainerSelectors: xhsSpec.softModalContainerSelectors ?? [],
+        hardLoginPathPrefixes: xhsSpec.hardLoginPathPrefixes ?? [],
+        hardLoginSelectors: xhsSpec.hardLoginSelectors ?? [],
+        hardLoginTexts: xhsSpec.hardLoginTexts ?? [],
+        challengeTitlePatterns: [],
+        challengeHtmlPatterns: [],
+        allowTransientWait: true,
+      },
+    );
+    expect(transientProbe.contentReady).toBe(false);
+    expect(transientProbe.gate?.kind).toBe('transient_wait');
+    expect(transientProbe.redirectTargetUrl).toBe(
+      'https://www.xiaohongshu.com/explore/123?xsec_token=abc',
+    );
+
+    const hardProbe = runPageProbe(
+      loginDoc,
+      { location: { href: loginUrl, pathname: '/login' } },
+      {
+        specId: xhsSpec.id,
+        readySelectors: xhsSpec.readySelectors,
+        minReadyTextLength: xhsSpec.minReadyTextLength ?? 1,
+        transientPathPrefixes: xhsSpec.transientPathPrefixes ?? [],
+        softModalCloseSelectors: xhsSpec.softModalCloseSelectors ?? [],
+        softModalContainerSelectors: xhsSpec.softModalContainerSelectors ?? [],
+        hardLoginPathPrefixes: xhsSpec.hardLoginPathPrefixes ?? [],
+        hardLoginSelectors: xhsSpec.hardLoginSelectors ?? [],
+        hardLoginTexts: xhsSpec.hardLoginTexts ?? [],
+        challengeTitlePatterns: [],
+        challengeHtmlPatterns: [],
+        allowTransientWait: false,
+      },
+    );
+    expect(hardProbe.gate?.kind).toBe('login_wall');
+
+    const { document: noteDoc } = parseHTML(
+      '<html><body><div id="noteContainer"><p>18张实况图</p></div><div class="login-modal"><button class="close-button">X</button></div></body></html>',
+    );
+    const exploreUrl = 'https://www.xiaohongshu.com/explore/123';
+    Object.defineProperty(noteDoc, 'URL', { value: exploreUrl, configurable: true });
+    const softProbe = runPageProbe(
+      noteDoc,
+      { location: { href: exploreUrl, pathname: '/explore/123' } },
+      {
+        specId: xhsSpec.id,
+        readySelectors: xhsSpec.readySelectors,
+        minReadyTextLength: 1,
+        transientPathPrefixes: [],
+        softModalCloseSelectors: xhsSpec.softModalCloseSelectors ?? [],
+        softModalContainerSelectors: xhsSpec.softModalContainerSelectors ?? [],
+        hardLoginPathPrefixes: xhsSpec.hardLoginPathPrefixes ?? [],
+        hardLoginSelectors: xhsSpec.hardLoginSelectors ?? [],
+        hardLoginTexts: xhsSpec.hardLoginTexts ?? [],
+        challengeTitlePatterns: [],
+        challengeHtmlPatterns: [],
+        allowTransientWait: false,
+      },
+    );
+    expect(softProbe.contentReady).toBe(true);
+    expect(softProbe.gate?.kind).toBe('soft_modal');
+
+    const dismissed = runDismissSoftModals(noteDoc, {
+      closeSelectors: xhsSpec.softModalCloseSelectors ?? [],
+      containerSelectors: xhsSpec.softModalContainerSelectors ?? [],
+    });
+    expect(dismissed).toBeGreaterThan(0);
+    expect(noteDoc.querySelector('.login-modal')).toBeNull();
+    expect(buildDismissModalScript(xhsSpec)).toContain('.login-modal');
+
+    const { document: cfDoc } = parseHTML(
+      '<html><head><title>Just a moment...</title></head><body><div class="cf-turnstile"></div></body></html>',
+    );
+    const cfProbe = runPageProbe(
+      cfDoc,
+      { location: { href: 'https://example.com', pathname: '/' } },
+      {
+        specId: 'generic',
+        readySelectors: ['article'],
+        minReadyTextLength: 40,
+        transientPathPrefixes: [],
+        softModalCloseSelectors: [],
+        softModalContainerSelectors: [],
+        hardLoginPathPrefixes: [],
+        hardLoginSelectors: [],
+        hardLoginTexts: [],
+        challengeTitlePatterns: ['Just a moment'],
+        challengeHtmlPatterns: ['cf-turnstile'],
+        allowTransientWait: false,
+      },
+    );
+    expect(cfProbe.gate?.kind).toBe('challenge');
+  });
+
+  it('extracts Xiaohongshu __INITIAL_STATE__ 18 LivePhotos, metadata, and video notes cleanly', () => {
+    const xhsSpec = resolveSiteCaptureSpec('https://www.xiaohongshu.com/explore/6b2008b1');
+    const { document } = parseHTML('<html><body></body></html>');
+    Object.defineProperty(document, 'URL', {
+      value: 'https://www.xiaohongshu.com/explore/6b2008b1?xsec_token=abc',
+      configurable: true,
+    });
+
+    const imageList = Array.from({ length: 18 }, (_, i) => ({
+      urlDefault: `http://sns-webpic-qc.xhscdn.com/img-${i + 1}.jpg`,
+      width: 1080,
+      height: 1440,
+      livePhoto: true,
+      stream: {
+        h264: [{ masterUrl: `http://sns-video-bd.xhscdn.com/motion-${i + 1}.mp4` }],
+      },
+    }));
+
+    const stateWin = {
+      __INITIAL_STATE__: {
+        note: {
+          noteDetailMap: {
+            _value: {
+              '6b2008b1': {
+                note: {
+                  title: '18张极品氛围感实况图 喜欢可拿',
+                  desc: '雪夜实况\n#实况图',
+                  time: 1797324420000,
+                  user: { nickname: '甜宝' },
+                  imageList,
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+
+    const extracted = runPageStateExtractor(document, stateWin, {
+      extractorId: xhsSpec.stateExtractorId,
+      maxMediaHints: 200,
+    });
+
+    expect(extracted.metaHints.title).toBe('18张极品氛围感实况图 喜欢可拿');
+    expect(extracted.metaHints.author).toBe('甜宝');
+    expect(extracted.metaHints.published).toBe('2026-12-15');
+    expect(extracted.metaHints.description).toContain('雪夜实况');
+    expect(extracted.mediaHints).toHaveLength(18);
+    expect(extracted.mediaHints[0]).toEqual({
+      kind: 'live_photo',
+      url: 'https://sns-webpic-qc.xhscdn.com/img-1.jpg',
+      posterUrl: 'https://sns-webpic-qc.xhscdn.com/img-1.jpg',
+      motionUrl: 'https://sns-video-bd.xhscdn.com/motion-1.mp4',
+      alt: '实况图 1',
+      width: 1080,
+      height: 1440,
+      mimeType: 'video/mp4',
+      provider: 'xiaohongshu',
+    });
+
+    const videoWin = {
+      __INITIAL_STATE__: {
+        note: {
+          noteDetailMap: {
+            '6b2008b1': {
+              note: {
+                type: 'video',
+                title: 'Video Note',
+                imageList: [{ urlDefault: 'http://sns-webpic-qc.xhscdn.com/cover.jpg' }],
+                video: {
+                  media: {
+                    stream: {
+                      h264: [{ masterUrl: 'http://sns-video-bd.xhscdn.com/full.mp4' }],
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const videoExtracted = runPageStateExtractor(document, videoWin, {
+      extractorId: xhsSpec.stateExtractorId,
+      maxMediaHints: 200,
+    });
+    expect(videoExtracted.mediaHints).toEqual([
+      {
+        kind: 'video',
+        url: 'https://sns-video-bd.xhscdn.com/full.mp4',
+        posterUrl: 'https://sns-webpic-qc.xhscdn.com/cover.jpg',
+        title: 'Video Note',
+        mimeType: 'video/mp4',
+        provider: 'xiaohongshu',
+      },
+    ]);
+    expect(buildStateExtractorScript(xhsSpec)).toContain('__INITIAL_STATE__');
   });
 });

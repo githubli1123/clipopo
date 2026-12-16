@@ -1,0 +1,339 @@
+import {
+  DEFAULT_CHALLENGE_HTML_PATTERNS,
+  DEFAULT_CHALLENGE_TITLE_PATTERNS,
+  type SiteCaptureSpec,
+} from './sites.js';
+
+export type PageGateKind = 'transient_wait' | 'soft_modal' | 'login_wall' | 'challenge';
+
+export interface PageProbeResult {
+  readonly url: string;
+  readonly pathname: string;
+  readonly title: string;
+  readonly readyState: string;
+  readonly contentReady: boolean;
+  readonly hasBodyContent: boolean;
+  readonly redirectTargetUrl: string | null;
+  readonly gate: {
+    readonly kind: PageGateKind;
+    readonly reason: string;
+  } | null;
+}
+
+export interface ProbeWindowLike {
+  readonly location?: {
+    readonly href?: string;
+    readonly pathname?: string;
+    readonly search?: string;
+  };
+  getComputedStyle?(el: Element): { readonly display?: string };
+}
+
+export interface ProbeScriptConfig {
+  readonly specId: string;
+  readonly readySelectors: readonly string[];
+  readonly minReadyTextLength: number;
+  readonly transientPathPrefixes: readonly string[];
+  readonly softModalCloseSelectors: readonly string[];
+  readonly softModalContainerSelectors: readonly string[];
+  readonly hardLoginPathPrefixes: readonly string[];
+  readonly hardLoginSelectors: readonly string[];
+  readonly hardLoginTexts: readonly string[];
+  readonly challengeTitlePatterns: readonly string[];
+  readonly challengeHtmlPatterns: readonly string[];
+  readonly allowTransientWait: boolean;
+}
+
+export interface DismissModalConfig {
+  readonly closeSelectors: readonly string[];
+  readonly containerSelectors: readonly string[];
+}
+
+export function runPageProbe(
+  doc: Document,
+  win: ProbeWindowLike,
+  config: ProbeScriptConfig,
+): PageProbeResult {
+  const url = win.location?.href || doc.URL || '';
+  const title = (doc.title || '').trim();
+  const readyState = doc.readyState || 'loading';
+  let pathname = win.location?.pathname || '/';
+  let redirectTargetUrl: string | null = null;
+
+  try {
+    const parsed = new URL(url || 'https://example.invalid/');
+    pathname = parsed.pathname || '/';
+    for (const key of ['redirectPath', 'redirect_url', 'redirect', 'next']) {
+      const candidate = parsed.searchParams.get(key);
+      if (!candidate) continue;
+      try {
+        const target = new URL(candidate, parsed.origin);
+        if (target.protocol === 'http:' || target.protocol === 'https:') {
+          redirectTargetUrl = target.href;
+          break;
+        }
+      } catch {
+        // Ignore malformed redirect parameter
+      }
+    }
+  } catch {
+    // Keep fallback pathname
+  }
+
+  const bodyText = (doc.body?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const hasBodyContent = Boolean(doc.body && (doc.body.children.length > 0 || bodyText.length > 0));
+
+  const isVisible = (el: Element): boolean => {
+    if (typeof win.getComputedStyle !== 'function') {
+      const inline = (el.getAttribute('style') || '').toLowerCase();
+      return !/display\s*:\s*none/.test(inline);
+    }
+    return win.getComputedStyle(el).display !== 'none';
+  };
+
+  const hasReadyMatch = (): boolean => {
+    for (const sel of config.readySelectors) {
+      let el: Element | null;
+      try {
+        el = doc.querySelector(sel);
+      } catch {
+        el = null;
+      }
+      if (!el) continue;
+      const textLen = (el.textContent ?? '').replace(/\s+/g, '').length;
+      if (textLen >= config.minReadyTextLength) return true;
+      if (el.querySelector('img, video, iframe, pre, table')) return true;
+    }
+    if (config.specId === 'generic') {
+      return readyState === 'complete' && bodyText.length >= 80;
+    }
+    return false;
+  };
+
+  const matchesAnyPattern = (text: string, patterns: readonly string[]): string | null => {
+    for (const pat of patterns) {
+      if (!pat) continue;
+      try {
+        if (new RegExp(pat, 'i').test(text)) {
+          return pat;
+        }
+      } catch {
+        if (text.toLowerCase().includes(pat.toLowerCase())) {
+          return pat;
+        }
+      }
+    }
+    return null;
+  };
+
+  const contentReady = hasReadyMatch();
+  if (!contentReady) {
+    const titleHit = matchesAnyPattern(title, config.challengeTitlePatterns);
+    if (titleHit) {
+      return {
+        url,
+        pathname,
+        title,
+        readyState,
+        contentReady,
+        hasBodyContent,
+        redirectTargetUrl,
+        gate: { kind: 'challenge', reason: `title:${titleHit}` },
+      };
+    }
+    const html = doc.documentElement?.innerHTML || '';
+    const htmlHit = matchesAnyPattern(html, config.challengeHtmlPatterns);
+    if (htmlHit) {
+      return {
+        url,
+        pathname,
+        title,
+        readyState,
+        contentReady,
+        hasBodyContent,
+        redirectTargetUrl,
+        gate: { kind: 'challenge', reason: `html:${htmlHit}` },
+      };
+    }
+  }
+
+  if (contentReady) {
+    const overlaySelectors = [
+      ...config.softModalCloseSelectors,
+      ...config.softModalContainerSelectors,
+    ];
+    for (const sel of overlaySelectors) {
+      try {
+        const el = doc.querySelector(sel);
+        if (el && isVisible(el)) {
+          return {
+            url,
+            pathname,
+            title,
+            readyState,
+            contentReady,
+            hasBodyContent,
+            redirectTargetUrl,
+            gate: { kind: 'soft_modal', reason: 'soft_modal_overlay' },
+          };
+        }
+      } catch {
+        // Ignore invalid selector
+      }
+    }
+    return {
+      url,
+      pathname,
+      title,
+      readyState,
+      contentReady,
+      hasBodyContent,
+      redirectTargetUrl,
+      gate: null,
+    };
+  }
+
+  if (
+    config.allowTransientWait &&
+    config.transientPathPrefixes.some((prefix) => pathname.startsWith(prefix))
+  ) {
+    return {
+      url,
+      pathname,
+      title,
+      readyState,
+      contentReady,
+      hasBodyContent,
+      redirectTargetUrl,
+      gate: { kind: 'transient_wait', reason: 'transient_redirect' },
+    };
+  }
+
+  if (config.hardLoginPathPrefixes.some((prefix) => pathname.startsWith(prefix))) {
+    return {
+      url,
+      pathname,
+      title,
+      readyState,
+      contentReady,
+      hasBodyContent,
+      redirectTargetUrl,
+      gate: { kind: 'login_wall', reason: `path:${pathname}` },
+    };
+  }
+
+  for (const sel of config.hardLoginSelectors) {
+    try {
+      const el = doc.querySelector(sel);
+      if (el && isVisible(el)) {
+        return {
+          url,
+          pathname,
+          title,
+          readyState,
+          contentReady,
+          hasBodyContent,
+          redirectTargetUrl,
+          gate: { kind: 'login_wall', reason: `selector:${sel}` },
+        };
+      }
+    } catch {
+      // Ignore invalid selector
+    }
+  }
+
+  for (const text of config.hardLoginTexts) {
+    if (text && bodyText.includes(text)) {
+      return {
+        url,
+        pathname,
+        title,
+        readyState,
+        contentReady,
+        hasBodyContent,
+        redirectTargetUrl,
+        gate: { kind: 'login_wall', reason: `text:${text}` },
+      };
+    }
+  }
+
+  return {
+    url,
+    pathname,
+    title,
+    readyState,
+    contentReady,
+    hasBodyContent,
+    redirectTargetUrl,
+    gate: null,
+  };
+}
+
+export function runDismissSoftModals(doc: Document, config: DismissModalConfig): number {
+  let dismissed = 0;
+  for (const sel of config.closeSelectors) {
+    try {
+      for (const el of Array.from(doc.querySelectorAll(sel))) {
+        const clickable = el as { click?: () => void };
+        if (typeof clickable.click === 'function') {
+          clickable.click();
+          dismissed++;
+        }
+      }
+    } catch {
+      // Ignore selector error
+    }
+  }
+
+  for (const sel of config.containerSelectors) {
+    try {
+      for (const el of Array.from(doc.querySelectorAll(sel))) {
+        el.remove();
+        dismissed++;
+      }
+    } catch {
+      // Ignore selector error
+    }
+  }
+
+  const body = doc.body as { style?: { overflow?: string } } | null;
+  if (body?.style && body.style.overflow === 'hidden') {
+    body.style.overflow = '';
+  }
+  return dismissed;
+}
+
+export function buildProbeScript(
+  spec: SiteCaptureSpec,
+  options?: { readonly allowTransientWait?: boolean },
+): string {
+  const config: ProbeScriptConfig = {
+    specId: spec.id,
+    readySelectors: spec.readySelectors,
+    minReadyTextLength: spec.minReadyTextLength ?? 1,
+    transientPathPrefixes: spec.transientPathPrefixes ?? [],
+    softModalCloseSelectors: spec.softModalCloseSelectors ?? [],
+    softModalContainerSelectors: spec.softModalContainerSelectors ?? [],
+    hardLoginPathPrefixes: spec.hardLoginPathPrefixes ?? [],
+    hardLoginSelectors: spec.hardLoginSelectors ?? [],
+    hardLoginTexts: spec.hardLoginTexts ?? [],
+    challengeTitlePatterns: [
+      ...DEFAULT_CHALLENGE_TITLE_PATTERNS,
+      ...(spec.challengeTitlePatterns ?? []),
+    ],
+    challengeHtmlPatterns: [
+      ...DEFAULT_CHALLENGE_HTML_PATTERNS,
+      ...(spec.challengeHtmlPatterns ?? []),
+    ],
+    allowTransientWait: options?.allowTransientWait ?? false,
+  };
+  return `(${runPageProbe.toString()})(document, window, ${JSON.stringify(config)})`;
+}
+
+export function buildDismissModalScript(spec: SiteCaptureSpec): string {
+  const config: DismissModalConfig = {
+    closeSelectors: spec.softModalCloseSelectors ?? [],
+    containerSelectors: spec.softModalContainerSelectors ?? [],
+  };
+  return `(${runDismissSoftModals.toString()})(document, ${JSON.stringify(config)})`;
+}

@@ -10,25 +10,32 @@ sequenceDiagram
     participant LocalSQLite
     participant MDMirror
 
-    Renderer->>DesktopMain: Start article clip (url, syncPolicy)
-    DesktopMain->>ClipWindow: Load URL in persist:webclip (system/direct proxy)
-    alt Challenge page detected
-        ClipWindow-->>Renderer: Prompt user to pass challenge
-        ClipWindow->>ClipWindow: Wait for challenge completion
+    Renderer->>DesktopMain: Start article clip (URL or share text, syncPolicy)
+    DesktopMain->>DesktopMain: Extract http(s) URL preserving query tokens
+    DesktopMain->>ClipWindow: Load URL in persist:webclip (sanitized real Chrome UA, system/direct proxy)
+    DesktopMain->>CaptureEngine: Resolve SiteCaptureSpec & run buildProbeScript()
+    alt Transient guest redirect (e.g. XHS /login?redirectPath=)
+        ClipWindow->>ClipWindow: Wait silently for guest redirect settlement
+    else Content ready with soft modal overlay
+        ClipWindow->>ClipWindow: Auto-dismiss soft modal (buildDismissModalScript)
+    else Hard login wall or anti-bot challenge
+        ClipWindow-->>Renderer: Emit clip:progress (waiting_user) & show window
+        ClipWindow->>ClipWindow: Wait for login/verification & auto-return to target URL
     end
-    DesktopMain->>CaptureEngine: Build lazy-scroll + snapshot scripts (desktop profile)
+    DesktopMain->>CaptureEngine: Extract page runtime state (__INITIAL_STATE__ mediaHints/metaHints)
+    DesktopMain->>CaptureEngine: Build site-preset lazy-scroll + snapshot scripts
     ClipWindow-->>DesktopMain: Return CaptureSnapshot { html, finalUrl, metaHints, mediaHints }
     alt syncPolicy == cloud_sync and online
         DesktopMain->>CloudServer: POST /v1/clean { url, html, captureProfile, metaHints, mediaHints, capturedAt }
-        CloudServer->>ClipEngine: await clipDocument(req, rules)
+        CloudServer->>ClipEngine: await clipDocument(req, rules) + anti-junk guard
         ClipEngine-->>CloudServer: { doc, markdown, usedImages[], media[], rule, diagnostics }
         CloudServer-->>DesktopMain: ResultEnvelope<CleanResult>
     else syncPolicy == local_only or offline
-        DesktopMain->>ClipEngine: await clipDocument(req, localRules)
+        DesktopMain->>ClipEngine: await clipDocument(req, localRules) + anti-junk guard
         ClipEngine-->>DesktopMain: { doc, markdown, usedImages[], media[], rule, diagnostics }
     end
-    loop For each img in usedImages[]
-        DesktopMain->>ClipWindow: session.fetch(img.url) with cookies
+    loop For each image / video poster / live_photo motion clip
+        DesktopMain->>ClipWindow: session.fetch(url) with aligned UA & cookies
         DesktopMain->>LocalCAS: ingest(byteStream) -> sha256
     end
     DesktopMain->>DesktopMain: Rewrite image links to blob://<sha256> (rich media uses media://<id>)

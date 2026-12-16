@@ -3,6 +3,8 @@ import {
   BLOB_CHECK_MAX_HASHES,
   BlobCheckRequestSchema,
   CAPTURE_DOM_ATTRS,
+  CaptureMediaHintSchema,
+  CaptureMetaHintsSchema,
   CleanRequestSchema,
   CleanResultSchema,
   CloudDocumentSchema,
@@ -13,6 +15,7 @@ import {
   SYNC_PUSH_MAX_REVOKES,
   SyncPushRequestSchema,
   SyncPushResponseSchema,
+  extractHttpUrlFromInput,
 } from './index.js';
 
 describe('@clipopo/shared contracts', () => {
@@ -267,5 +270,58 @@ describe('@clipopo/shared contracts', () => {
       rejected: [{ id: 'doc-x', reason: 'INVALID_BASE_VERSION', message: 'missing doc' }],
     });
     expect(withRejected.rejected).toHaveLength(1);
+  });
+
+  it('extracts http/https URLs from share text while preserving query tokens and rejecting unsafe schemes', () => {
+    expect(extractHttpUrlFromInput('https://mp.weixin.qq.com/s/NabEwFkOxHhRyYOk0ZgkSg')).toBe(
+      'https://mp.weixin.qq.com/s/NabEwFkOxHhRyYOk0ZgkSg',
+    );
+    expect(
+      extractHttpUrlFromInput(
+        '73 甜宝发布了一篇小红书笔记，快来看吧！😆 https://xhslink.com/o/6q8Lri9pGMr 复制本条信息，打开【小红书】App查看！',
+      ),
+    ).toBe('https://xhslink.com/o/6q8Lri9pGMr');
+    expect(
+      extractHttpUrlFromInput(
+        '【推荐文章】打开（https://www.xiaohongshu.com/explore/6b2008b1?xsec_token=CB5ABw%3D&xsec_source=app_share），查看完整图集！',
+      ),
+    ).toBe(
+      'https://www.xiaohongshu.com/explore/6b2008b1?xsec_token=CB5ABw%3D&xsec_source=app_share',
+    );
+    expect(extractHttpUrlFromInput('See (https://en.wikipedia.org/wiki/Foo_(bar)).')).toBe(
+      'https://en.wikipedia.org/wiki/Foo_(bar)',
+    );
+    expect(extractHttpUrlFromInput('javascript:alert(1)')).toBeNull();
+    expect(extractHttpUrlFromInput('file:///C:/secret.txt')).toBeNull();
+    expect(extractHttpUrlFromInput('   ')).toBeNull();
+    expect(extractHttpUrlFromInput('这里没有任何链接')).toBeNull();
+  });
+
+  it('validates extended CaptureMetaHintsSchema and live_photo motionUrl fields', () => {
+    const meta = CaptureMetaHintsSchema.parse({
+      title: '18张实况图',
+      author: '甜宝',
+      published: '2026-12-15',
+      description: '正文第一行\n正文第二行',
+    });
+    expect(meta.author).toBe('甜宝');
+
+    const hint = CaptureMediaHintSchema.parse({
+      kind: 'live_photo',
+      url: 'https://sns-webpic-qc.xhscdn.com/photo.jpg',
+      posterUrl: 'https://sns-webpic-qc.xhscdn.com/photo.jpg',
+      motionUrl: 'https://sns-video-bd.xhscdn.com/motion.mp4',
+      provider: 'xiaohongshu',
+    });
+    expect(hint.motionUrl).toBe('https://sns-video-bd.xhscdn.com/motion.mp4');
+
+    const asset = MediaAssetSchema.parse({
+      id: 'm1',
+      kind: 'live_photo',
+      sourceUrl: 'https://sns-webpic-qc.xhscdn.com/photo.jpg',
+      motionUrl: 'https://sns-video-bd.xhscdn.com/motion.mp4',
+      status: 'pending',
+    });
+    expect(asset.motionUrl).toBe('https://sns-video-bd.xhscdn.com/motion.mp4');
   });
 });

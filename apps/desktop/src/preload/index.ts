@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { z } from 'zod';
 import {
   CleanupBlobsResultSchema,
+  ClipProgressEventSchema,
   DesktopAuthStateSchema,
   DesktopDocDtoSchema,
   DesktopDocSummaryDtoSchema,
@@ -55,6 +56,19 @@ const bridge: ClipopoDesktopBridge = {
       DesktopDocDtoSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.CLIP_START, input),
     ),
+  cancelClip: async () => parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.CLIP_CANCEL)),
+  onClipProgress: (listener) => {
+    const handler = (_event: unknown, payload: unknown): void => {
+      const parsed = ClipProgressEventSchema.safeParse(payload);
+      if (parsed.success) {
+        listener(parsed.data);
+      }
+    };
+    ipcRenderer.on(IPC_CHANNELS.CLIP_PROGRESS, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.CLIP_PROGRESS, handler);
+    };
+  },
   getAuthState: async () =>
     parseTypedEnvelope(
       DesktopAuthStateSchema,

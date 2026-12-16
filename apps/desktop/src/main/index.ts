@@ -6,6 +6,7 @@ import { createElectronCapturer } from './clip/electron-capturer.js';
 import { LocalStore } from './db/local-store.js';
 import { createElectronSafeStorageCodec } from './db/secret-codec.js';
 import { loadDesktopEnv } from './env.js';
+import { IPC_CHANNELS } from '../shared/ipc.js';
 import { registerIpcHandlers } from './ipc.js';
 import { createFileLogger } from './logger.js';
 import { MdMirrorService } from './mirror/md-mirror.js';
@@ -95,6 +96,7 @@ registerProcessCrashHandlers(logger);
 
 let activeLocalStore: LocalStore | null = null;
 let activeSyncEngine: SyncEngine | null = null;
+let activeMainWindow: BrowserWindow | null = null;
 let startupGcTimer: NodeJS.Timeout | null = null;
 
 void app
@@ -131,6 +133,11 @@ void app
       imageFetcher,
       logger,
       onDocumentChanged: () => syncEngine.schedulePush(),
+      onProgress: (event) => {
+        if (activeMainWindow && !activeMainWindow.isDestroyed()) {
+          activeMainWindow.webContents.send(IPC_CHANNELS.CLIP_PROGRESS, event);
+        }
+      },
     });
 
     activeLocalStore = localStore;
@@ -153,7 +160,10 @@ void app
       void syncEngine.syncNow('focus');
     };
 
-    createMainWindow(logger, triggerFocusSync, instanceName);
+    activeMainWindow = createMainWindow(logger, triggerFocusSync, instanceName);
+    activeMainWindow.on('closed', () => {
+      activeMainWindow = null;
+    });
     syncEngine.startPolling(30_000);
     void syncEngine.syncNow('startup');
     startupGcTimer = setTimeout(() => {
@@ -171,7 +181,10 @@ void app
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
-        createMainWindow(logger, triggerFocusSync, instanceName);
+        activeMainWindow = createMainWindow(logger, triggerFocusSync, instanceName);
+        activeMainWindow.on('closed', () => {
+          activeMainWindow = null;
+        });
       }
     });
   })

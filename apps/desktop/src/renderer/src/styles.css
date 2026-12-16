@@ -743,3 +743,38 @@ button {
   font-size: 12px;
   color: var(--muted);
 }
+
+.prose-media-live-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.prose-media-live-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.capture-progress-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.capture-progress-box.waiting-user {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}

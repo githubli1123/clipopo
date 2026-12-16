@@ -1,6 +1,7 @@
 import { BUILTIN_RULES } from './builtin-rules.js';
 import { applyRemove, parseDoc, selectContent } from './clean.js';
 import { extractMetadata } from './metadata.js';
+import { detectBlockedClipRequest } from './pipeline/blocked-guard.js';
 import { clampNestingDepth } from './pipeline/depth-guard.js';
 import { extractAndNormalizeMedia } from './pipeline/media-pass.js';
 import { preprocessDocument, type PreprocessedHints } from './pipeline/preprocess.js';
@@ -44,8 +45,9 @@ function mergeMeta(
 ): ClipDocMeta {
   return {
     title: primary?.title?.trim() || secondary.title || hints?.title?.trim() || fallbackHost || '',
-    author: primary?.author?.trim() || secondary.author,
-    published: primary?.published?.trim() || secondary.published,
+    author: primary?.author?.trim() || secondary.author || hints?.author?.trim() || undefined,
+    published:
+      primary?.published?.trim() || secondary.published || hints?.published?.trim() || undefined,
   };
 }
 
@@ -127,16 +129,13 @@ async function tryRuleOrAdapter(params: {
     return null;
   }
 
-  const strategy: CleanStrategy = rule
-    ? isOverrideRule(rule)
-      ? 'override_rule'
-      : 'builtin_rule'
-    : 'site_adapter';
+  const strategy: CleanStrategy =
+    rule && isOverrideRule(rule) ? 'override_rule' : adapter ? 'site_adapter' : 'builtin_rule';
 
   return {
     container,
     meta: mergeMeta(meta, standardized.meta, req.metaHints, host),
-    ruleName: rule ? (rule.name ?? rule.match) : adapter!.name,
+    ruleName: adapter ? adapter.name : (rule?.name ?? rule?.match ?? 'rule'),
     strategy,
   };
 }
@@ -168,10 +167,6 @@ export async function clipDocument(
     const disabledByRule = !matchedRule && hasDisabledRuleMatch(req.url, rules);
     const matchedAdapter = disabledByRule ? null : selectSiteAdapter(req.url, adapters);
 
-    const preferOverride = matchedRule !== null && isOverrideRule(matchedRule);
-    const primaryRule = preferOverride ? matchedRule : matchedAdapter ? null : matchedRule;
-    const primaryAdapter = preferOverride ? null : matchedAdapter;
-
     let resolved: {
       readonly container: Element;
       readonly meta: ClipDocMeta;
@@ -183,26 +178,34 @@ export async function clipDocument(
 
     let fallbackFrom: string | undefined;
 
-    if (primaryRule || primaryAdapter) {
+    if (matchedRule || matchedAdapter) {
       const workDoc = parseDoc(req.html);
       const preHints = preprocessDocument(workDoc, req);
       const attempt = await tryRuleOrAdapter({
         doc: workDoc,
         req,
-        rule: primaryRule,
-        adapter: primaryAdapter,
+        rule: matchedRule,
+        adapter: matchedAdapter,
         standardizer,
         host,
       });
       if (attempt) {
         resolved = { ...attempt, preHints };
       } else {
-        fallbackFrom = primaryRule ? (primaryRule.name ?? primaryRule.match) : primaryAdapter?.name;
+        const blockedReason = detectBlockedClipRequest(parsedUrl, workDoc, req, matchedAdapter);
+        if (blockedReason) {
+          return { status: 'error', message: blockedReason };
+        }
+        fallbackFrom = matchedRule ? (matchedRule.name ?? matchedRule.match) : matchedAdapter?.name;
       }
     }
 
     if (!resolved) {
       const genericDoc = parseDoc(req.html);
+      const blockedReason = detectBlockedClipRequest(parsedUrl, genericDoc, req, matchedAdapter);
+      if (blockedReason) {
+        return { status: 'error', message: blockedReason };
+      }
       const preHints = preprocessDocument(genericDoc, req);
       const generic = await standardizer.standardize(genericDoc, {
         url: req.url,
