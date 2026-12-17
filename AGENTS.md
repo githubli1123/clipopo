@@ -2,7 +2,8 @@
 
 ## Workspace Map
 
-- `packages/shared`: Pure cross-platform contracts (`ResultEnvelope`, `AppException`/`throwAppError`, error codes, health, auth, document, clip, sync, blob, redact). Zero internal or runtime platform dependencies.
+- `packages/shared`: Pure cross-platform contracts (`ResultEnvelope`, `AppException`/`throwAppError`, error codes, health, auth, document, clip, site-spec, sync, blob, redact). Zero internal or runtime platform dependencies.
+- `packages/site-specs`: Declarative `SiteSpec` built-in site catalog, default gate patterns, URL/host matchers, and ID-keyed override merging. Depends ONLY on `@clipopo/shared`; forbidden in `core`, `desktop-preload`, and `desktop-renderer`.
 - `packages/capture-engine`: Clean-room browser snapshot & lazy-scroll script builder (`desktop` / `mobile` / `extension` profiles, hidden-element annotation, `currentSrc`/dimension freezing, open Shadow DOM flattening, `<video>` & whitelisted `<iframe>` preservation). Depends ONLY on `@clipopo/shared`.
 - `packages/clip-engine`: 4-stage DOM cleaner & Markdown renderer (`linkedom` + `defuddle` + site adapters/rules + media manifest extraction). Depends ONLY on `@clipopo/shared`; importable only by `apps/server` and `apps/desktop/src/main`.
 - `packages/core`: Pure TypeScript domain logic (`CoreSyncEngine`) & port interfaces. Depends ONLY on `@clipopo/shared`. No React, Electron, Node (`node:*`), or DOM APIs.

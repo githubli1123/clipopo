@@ -10,6 +10,7 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY scripts/check-pnpm.mjs scripts/check-pnpm.mjs
 COPY packages/shared/package.json packages/shared/package.json
+COPY packages/site-specs/package.json packages/site-specs/package.json
 COPY packages/core/package.json packages/core/package.json
 COPY packages/capture-engine/package.json packages/capture-engine/package.json
 COPY packages/clip-engine/package.json packages/clip-engine/package.json
@@ -19,6 +20,7 @@ COPY apps/desktop/package.json apps/desktop/package.json
 RUN pnpm install --frozen-lockfile --ignore-scripts --filter @clipopo/server...
 
 COPY packages/shared packages/shared
+COPY packages/site-specs packages/site-specs
 COPY packages/core packages/core
 COPY packages/clip-engine packages/clip-engine
 COPY apps/server apps/server

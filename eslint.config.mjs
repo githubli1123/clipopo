@@ -65,6 +65,7 @@ export default defineConfig(
       'boundaries/root-path': import.meta.dirname,
       'boundaries/elements': [
         { type: 'shared', pattern: 'packages/shared/src/**' },
+        { type: 'site-specs', pattern: 'packages/site-specs/src/**' },
         { type: 'core', pattern: 'packages/core/src/**' },
         { type: 'capture-engine', pattern: 'packages/capture-engine/src/**' },
         { type: 'clip-engine', pattern: 'packages/clip-engine/src/**' },
@@ -123,16 +124,20 @@ export default defineConfig(
               allow: { to: { element: { type: 'shared' } } },
             },
             {
+              from: { element: { type: 'site-specs' } },
+              allow: { to: { element: { types: ['site-specs', 'shared'] } } },
+            },
+            {
               from: { element: { type: 'core' } },
               allow: { to: { element: { types: ['core', 'shared'] } } },
             },
             {
               from: { element: { type: 'capture-engine' } },
-              allow: { to: { element: { types: ['capture-engine', 'shared'] } } },
+              allow: { to: { element: { types: ['capture-engine', 'site-specs', 'shared'] } } },
             },
             {
               from: { element: { type: 'clip-engine' } },
-              allow: { to: { element: { types: ['clip-engine', 'shared'] } } },
+              allow: { to: { element: { types: ['clip-engine', 'site-specs', 'shared'] } } },
             },
             {
               from: { element: { type: 'desktop-shared' } },
@@ -149,6 +154,7 @@ export default defineConfig(
                       'core',
                       'capture-engine',
                       'clip-engine',
+                      'site-specs',
                       'shared',
                     ],
                   },
@@ -173,7 +179,7 @@ export default defineConfig(
                 to: {
                   element: [
                     { type: 'app', captured: { appName: '{{ from.element.captured.appName }}' } },
-                    { types: ['core', 'capture-engine', 'clip-engine', 'shared'] },
+                    { types: ['core', 'capture-engine', 'clip-engine', 'site-specs', 'shared'] },
                   ],
                 },
               },
@@ -207,6 +213,37 @@ export default defineConfig(
     },
   },
   {
+    files: ['packages/site-specs/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'react', message: 'packages/site-specs must remain UI-agnostic.' },
+            { name: 'react-dom', message: 'packages/site-specs must remain UI-agnostic.' },
+            { name: 'electron', message: 'packages/site-specs cannot import electron.' },
+            { name: 'linkedom', message: 'packages/site-specs cannot import linkedom.' },
+            { name: 'defuddle', message: 'packages/site-specs cannot import defuddle.' },
+            ...NODE_BUILTIN_PATHS,
+          ],
+          patterns: [
+            ...NODE_BUILTIN_PATTERNS,
+            {
+              group: [
+                '@clipopo/core',
+                '@clipopo/capture-engine',
+                '@clipopo/clip-engine',
+                '@clipopo/desktop',
+                '@clipopo/server',
+              ],
+              message: 'packages/site-specs can depend only on @clipopo/shared.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['packages/core/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
@@ -221,8 +258,8 @@ export default defineConfig(
           patterns: [
             ...NODE_BUILTIN_PATTERNS,
             {
-              group: ['@clipopo/desktop', '@clipopo/server'],
-              message: 'packages/core cannot depend on app layers.',
+              group: ['@clipopo/site-specs', '@clipopo/desktop', '@clipopo/server'],
+              message: 'packages/core cannot depend on site specs or app layers.',
             },
           ],
         },
@@ -331,6 +368,10 @@ export default defineConfig(
               name: '@clipopo/core',
               message: 'apps/desktop/src/shared cannot depend on @clipopo/core.',
             },
+            {
+              name: '@clipopo/site-specs',
+              message: 'apps/desktop/src/shared cannot depend on @clipopo/site-specs.',
+            },
             ...NODE_BUILTIN_PATHS,
           ],
           patterns: NODE_BUILTIN_PATTERNS,
@@ -347,6 +388,10 @@ export default defineConfig(
           paths: [
             { name: 'react', message: 'Preload cannot import React.' },
             { name: 'react-dom', message: 'Preload cannot import React DOM.' },
+            {
+              name: '@clipopo/site-specs',
+              message: 'Preload cannot import @clipopo/site-specs.',
+            },
             ...NODE_BUILTIN_PATHS,
           ],
           patterns: NODE_BUILTIN_PATTERNS,
@@ -373,6 +418,10 @@ export default defineConfig(
                 'Renderer cannot import @clipopo/core directly; use preload IPC and @clipopo/shared.',
             },
             {
+              name: '@clipopo/site-specs',
+              message: 'Renderer cannot import @clipopo/site-specs.',
+            },
+            {
               name: 'react',
               importNames: ['useEffect'],
               message:
@@ -397,6 +446,10 @@ export default defineConfig(
               name: '@clipopo/core',
               message:
                 'Renderer cannot import @clipopo/core directly; use preload IPC and @clipopo/shared.',
+            },
+            {
+              name: '@clipopo/site-specs',
+              message: 'Renderer cannot import @clipopo/site-specs.',
             },
             ...NODE_BUILTIN_PATHS,
           ],

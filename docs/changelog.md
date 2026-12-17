@@ -15,6 +15,10 @@
 
 ### 关键变更
 
+- **统一声明式站点规格与媒体模型架构收敛（Phase 1：`docs/adr/0005-unified-site-spec-and-media-model.md` · `packages/shared` · `packages/site-specs`）**：
+  - 落地 `ADR-0005`，明确「统一声明式 `SiteSpec` + 运行时分层 Hook + 统一媒体 URI 模型」三阶段演进目标，并规划后续将 `/v1/clip/rules` 直接升级为 `/v1/clip/site-specs`、移除 `CleanResult.usedImages[]` 双轨输出。
+  - 在 `packages/shared/src/site-spec.ts` 新增 `SiteSpecSchema`、`SiteSpecOverrideSchema`、`SiteSpecsResponseSchema` 与 `ScrollPresetSchema` 契约，并在 `site-spec.test.ts` 补全校验单测。
+  - 新增零运行时依赖包 `@clipopo/site-specs`（`packages/site-specs`），统一内置 10 个站点的抓拍/门控/清洗声明式目录（`BUILTIN_SITE_SPECS`）、默认风控/登录常量（`defaults.ts`）、URL/Host 特异性匹配器（`matcher.ts`）与按站点 ID 增量合并/覆盖校验逻辑（`merge.ts`），并在 `eslint.config.mjs` 与 `AGENTS.md` 收紧依赖边界（禁止 `core` / `desktop-preload` / `desktop-renderer` 引入）。
 - **Tiptap v3 编辑器扩展语法补齐与 ProseMirror Schema/CSP 修复（Phase 2：`apps/desktop`）**：
   - 接入 `katex` 与自定义 `inlineMath`/`blockMath` 节点（支持 `$...$` / `$$...$$` 渲染、输入规则与行内/块级公式原地编辑），并在渲染器 CSP 中放行 `font-src 'self' data:`。
   - 接入 `mermaid`（`securityLevel: 'strict'`、按需懒加载、主题联动）与 `CodeBlockView` 分栏/预览/源码切换；支持 Obsidian/GitHub 风格 `> [!NOTE]` Callout 节点（可切换类型与编辑标题）；接入 `Highlight`（`==...==`）、`Subscript`（`<sub>`）与 `Superscript`（`<sup>`）并在 `markdown-roundtrip.test.ts` 补齐双向往返测试。
