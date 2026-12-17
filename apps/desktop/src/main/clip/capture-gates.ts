@@ -1,12 +1,16 @@
 import {
   buildDismissModalScript,
   buildProbeScript,
-  resolveSiteCaptureSpec,
   type PageProbeResult,
-  type SiteCaptureSpec,
 } from '@clipopo/capture-engine';
 import type { LoggerPort } from '@clipopo/core';
-import { throwAppError } from '@clipopo/shared';
+import { throwAppError, type SiteSpec } from '@clipopo/shared';
+import {
+  DEFAULT_GATE_TIMINGS,
+  getDefaultSiteSpecs,
+  isLoginLandingPath,
+  matchSiteSpecForCapture,
+} from '@clipopo/site-specs';
 import type { BrowserWindow } from 'electron';
 import type { ClipProgressEvent } from '../../shared/ipc.js';
 import { isSafeExternalUrl } from './capturer-security.js';
@@ -28,7 +32,7 @@ export function assertNotAborted(signal?: AbortSignal): void {
 
 export async function waitForInitialDocument(
   win: BrowserWindow,
-  timeoutMs = 12_000,
+  timeoutMs = DEFAULT_GATE_TIMINGS.initialDocumentTimeoutMs,
 ): Promise<boolean> {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
@@ -48,7 +52,7 @@ export async function waitForInitialDocument(
 
 async function runProbe(
   win: BrowserWindow,
-  spec: SiteCaptureSpec,
+  spec: SiteSpec,
   allowTransientWait: boolean,
 ): Promise<PageProbeResult | null> {
   if (win.isDestroyed()) return null;
@@ -62,9 +66,9 @@ async function runProbe(
   }
 }
 
-function isLoginLandingUrl(rawUrl: string): boolean {
+function isLoginLandingUrl(rawUrl: string, extraPrefixes?: readonly string[]): boolean {
   try {
-    return /^\/(?:login|signin|passport)(?:\/|$)/i.test(new URL(rawUrl).pathname);
+    return isLoginLandingPath(new URL(rawUrl).pathname, extraPrefixes);
   } catch {
     return true;
   }
@@ -80,9 +84,17 @@ function sameTargetPath(a: string, b: string): boolean {
   }
 }
 
-function pickIntendedTarget(currentTarget: string, probe: PageProbeResult | null): string {
+function pickIntendedTarget(
+  currentTarget: string,
+  probe: PageProbeResult | null,
+  spec: SiteSpec,
+): string {
   const next = probe?.redirectTargetUrl;
-  if (next && isSafeExternalUrl(next) && !isLoginLandingUrl(next)) {
+  if (
+    next &&
+    isSafeExternalUrl(next) &&
+    !isLoginLandingUrl(next, spec.gates?.hardLoginPathPrefixes)
+  ) {
     return next;
   }
   return currentTarget;
@@ -90,13 +102,14 @@ function pickIntendedTarget(currentTarget: string, probe: PageProbeResult | null
 
 async function waitForHumanGatePass(params: {
   readonly win: BrowserWindow;
-  readonly initialSpec: SiteCaptureSpec;
+  readonly initialSpec: SiteSpec;
+  readonly siteSpecs: readonly SiteSpec[];
   readonly gateKind: 'login_wall' | 'challenge';
   readonly intendedTargetUrl: string;
   readonly options?: GateWaitOptions;
   readonly logger: LoggerPort;
 }): Promise<string> {
-  const { win, initialSpec, gateKind, options, logger } = params;
+  const { win, initialSpec, siteSpecs, gateKind, options, logger } = params;
   let targetUrl = params.intendedTargetUrl;
   const actionLabel = gateKind === 'challenge' ? '安全验证' : '登录';
 
@@ -114,17 +127,17 @@ async function waitForHumanGatePass(params: {
 
   const started = Date.now();
   let returnedToTarget = false;
-  while (Date.now() - started < 180_000) {
-    await sleep(1_200);
+  while (Date.now() - started < DEFAULT_GATE_TIMINGS.humanGateTimeoutMs) {
+    await sleep(DEFAULT_GATE_TIMINGS.humanGatePollMs);
     assertNotAborted(options?.signal);
     if (win.isDestroyed()) {
       throwAppError('FORBIDDEN', '登录或验证窗口已关闭，剪藏已中止', { retryable: true });
     }
 
     const currentUrl = win.webContents.getURL() || targetUrl;
-    const spec = resolveSiteCaptureSpec(currentUrl);
+    const spec = matchSiteSpecForCapture(currentUrl, siteSpecs);
     const probe = await runProbe(win, spec, false);
-    targetUrl = pickIntendedTarget(targetUrl, probe);
+    targetUrl = pickIntendedTarget(targetUrl, probe, spec);
 
     if (probe?.contentReady) {
       if (probe.gate?.kind === 'soft_modal') {
@@ -141,7 +154,7 @@ async function waitForHumanGatePass(params: {
         targetUrl,
       });
       await win.loadURL(targetUrl).catch(() => undefined);
-      await waitForInitialDocument(win, 10_000);
+      await waitForInitialDocument(win, DEFAULT_GATE_TIMINGS.initialDocumentTimeoutMs);
     }
   }
 
@@ -153,22 +166,25 @@ export async function settleAndBypassGates(
   pageUrl: string,
   options: GateWaitOptions | undefined,
   logger: LoggerPort,
-): Promise<SiteCaptureSpec> {
+  siteSpecs: readonly SiteSpec[] = getDefaultSiteSpecs(),
+): Promise<SiteSpec> {
   const settleStarted = Date.now();
   let intendedTargetUrl = pageUrl;
-  let spec = resolveSiteCaptureSpec(pageUrl);
+  let spec = matchSiteSpecForCapture(pageUrl, siteSpecs);
 
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < DEFAULT_GATE_TIMINGS.settleMaxAttempts; i++) {
     assertNotAborted(options?.signal);
     if (win.isDestroyed()) {
       throwAppError('FORBIDDEN', '采集窗口已关闭，剪藏已中止', { retryable: true });
     }
 
     const currentUrl = win.webContents.getURL() || pageUrl;
-    spec = resolveSiteCaptureSpec(currentUrl);
-    const allowTransientWait = Date.now() - settleStarted < (spec.transientGraceMs ?? 8_000);
+    spec = matchSiteSpecForCapture(currentUrl, siteSpecs);
+    const transientGraceMs =
+      spec.capture?.transientGraceMs ?? DEFAULT_GATE_TIMINGS.defaultTransientGraceMs;
+    const allowTransientWait = Date.now() - settleStarted < transientGraceMs;
     const probe = await runProbe(win, spec, allowTransientWait);
-    intendedTargetUrl = pickIntendedTarget(intendedTargetUrl, probe);
+    intendedTargetUrl = pickIntendedTarget(intendedTargetUrl, probe, spec);
 
     if (probe?.contentReady) {
       if (probe.gate?.kind === 'soft_modal') {
@@ -182,15 +198,16 @@ export async function settleAndBypassGates(
       intendedTargetUrl = await waitForHumanGatePass({
         win,
         initialSpec: spec,
+        siteSpecs,
         gateKind: probe.gate.kind,
         intendedTargetUrl,
         options,
         logger,
       });
-      return resolveSiteCaptureSpec(win.webContents.getURL() || intendedTargetUrl);
+      return matchSiteSpecForCapture(win.webContents.getURL() || intendedTargetUrl, siteSpecs);
     }
 
-    await sleep(400);
+    await sleep(DEFAULT_GATE_TIMINGS.settlePollMs);
   }
 
   const finalProbe = await runProbe(win, spec, false);

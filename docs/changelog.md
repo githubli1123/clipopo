@@ -15,6 +15,11 @@
 
 ### 关键变更
 
+- **全仓切换至 `SiteSpec` 单一事实源与 `/v1/clip/site-specs` 全量热更新（Phase 2：`packages/shared` · `packages/core` · `packages/capture-engine` · `packages/clip-engine` · `apps/server` · `apps/desktop`）**：
+  - 废除 `@clipopo/shared` 旧 `CleanRule` / `ClipRulesResponse` 契约与 `CleanStrategy` 旧值，将 `CoreSyncEngine` 规则缓存及云端同步端口全面切换为 `SyncCachedSiteSpecs` 与 `getSiteSpecs`。
+  - 重构 `@clipopo/capture-engine`：移除分散的 `sites.ts` 硬编码，改由 `@clipopo/site-specs` 驱动探针与软弹窗脚本，并将小红书 `__INITIAL_STATE__` 抽取器拆分为按 `stateExtractorId` 索引的 `extractors/registry.ts` 注册表。
+  - 重构 `@clipopo/clip-engine`：移除 `builtin-rules.ts`、`router.ts`、`validate-rules.ts` 重复规则，将 `SiteAdapter` 纯化为按 `id` 索引的 DOM Hook（抽取公共 `dom-helpers.ts`），并将 `blocked-guard.ts` 收敛至 `@clipopo/site-specs` 默认风控/登录常量。
+  - 将服务端 `RuleRegistry` 与 `GET /v1/clip/rules` 升级为 `SiteSpecRegistry` 与 `GET /v1/clip/site-specs`（兼容 `CLIP_SITE_SPECS_DIR` 与 `CLIP_RULES_DIR`），桌面端 `capture-gates.ts`、`electron-capturer.ts`、`clip-service.ts`、`local-store-kv.ts`（`cached_site_specs`）及 `CloudApiClient` 同步接入全量 `SiteSpec` 缓存与热更新。
 - **统一声明式站点规格与媒体模型架构收敛（Phase 1：`docs/adr/0005-unified-site-spec-and-media-model.md` · `packages/shared` · `packages/site-specs`）**：
   - 落地 `ADR-0005`，明确「统一声明式 `SiteSpec` + 运行时分层 Hook + 统一媒体 URI 模型」三阶段演进目标，并规划后续将 `/v1/clip/rules` 直接升级为 `/v1/clip/site-specs`、移除 `CleanResult.usedImages[]` 双轨输出。
   - 在 `packages/shared/src/site-spec.ts` 新增 `SiteSpecSchema`、`SiteSpecOverrideSchema`、`SiteSpecsResponseSchema` 与 `ScrollPresetSchema` 契约，并在 `site-spec.test.ts` 补全校验单测。

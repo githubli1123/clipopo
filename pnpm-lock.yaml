@@ -242,6 +242,9 @@ importers:
       '@clipopo/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@clipopo/site-specs':
+        specifier: workspace:*
+        version: link:../../packages/site-specs
       '@tiptap/extension-bubble-menu':
         specifier: ^3.35.2
         version: 3.35.2(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2)
@@ -345,6 +348,9 @@ importers:
       '@clipopo/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@clipopo/site-specs':
+        specifier: workspace:*
+        version: link:../../packages/site-specs
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@5.0.0)
@@ -385,6 +391,9 @@ importers:
       '@clipopo/shared':
         specifier: workspace:*
         version: link:../shared
+      '@clipopo/site-specs':
+        specifier: workspace:*
+        version: link:../site-specs
     devDependencies:
       linkedom:
         specifier: ^0.18.15
@@ -401,6 +410,9 @@ importers:
       '@clipopo/shared':
         specifier: workspace:*
         version: link:../shared
+      '@clipopo/site-specs':
+        specifier: workspace:*
+        version: link:../site-specs
       defuddle:
         specifier: ^0.19.13
         version: 0.19.13

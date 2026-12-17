@@ -1,28 +1,6 @@
-import type { CleanRequest, ClipDocMeta } from '@clipopo/shared';
+import type { CleanRequest } from '@clipopo/shared';
 import type { SiteAdapter } from '../types.js';
-
-function textBySelector(doc: Document, selector: string): string | undefined {
-  try {
-    const text = doc.querySelector(selector)?.textContent?.trim();
-    return text || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function extractCssBgUrls(rawStyle: string | null): string[] {
-  if (!rawStyle) return [];
-  const urls: string[] = [];
-  const re = /url\(\s*['"]?(https?:\/\/[^'")\s]+)['"]?\s*\)/gi;
-  let match: RegExpExecArray | null = re.exec(rawStyle);
-  while (match) {
-    if (match[1]) {
-      urls.push(match[1]);
-    }
-    match = re.exec(rawStyle);
-  }
-  return urls;
-}
+import { extractCssBackgroundImageUrls } from './dom-helpers.js';
 
 function rescueSwiperBgImages(doc: Document, noteContainer: Element): void {
   for (const slide of Array.from(noteContainer.querySelectorAll('.swiper-slide'))) {
@@ -32,9 +10,9 @@ function rescueSwiperBgImages(doc: Document, noteContainer: Element): void {
     }
     if (slide.querySelector('img')) continue;
     const candidates = [
-      ...extractCssBgUrls(slide.getAttribute('style')),
+      ...extractCssBackgroundImageUrls(slide.getAttribute('style')),
       ...Array.from(slide.querySelectorAll('[style]')).flatMap((el) =>
-        extractCssBgUrls(el.getAttribute('style')),
+        extractCssBackgroundImageUrls(el.getAttribute('style')),
       ),
     ];
     for (const url of new Set(candidates)) {
@@ -70,38 +48,6 @@ function appendDescriptionIfMissing(
 
 export const xiaohongshuAdapter: SiteAdapter = {
   id: 'xiaohongshu',
-  name: 'xiaohongshu',
-  match: (url) => {
-    const host = url.hostname.toLowerCase();
-    const isXhsHost = host === 'xiaohongshu.com' || host.endsWith('.xiaohongshu.com');
-    if (!isXhsHost) return false;
-    return url.pathname.startsWith('/explore/') || url.pathname.startsWith('/discovery/item/');
-  },
-  contentSelector: '#noteContainer',
-  removeSelectors: [
-    '.author',
-    '.author-container',
-    '.comments-el',
-    '.note-detail-follow-btn',
-    '.follow-button',
-    '.arrow-controller',
-    '#pagination-teleport-container',
-    '.slider-pagination-container',
-    '.fraction',
-    '#copy-img-guide',
-    '.engage-bar',
-    '.tips-el',
-    '.bottom-container',
-    '.swiper-slide-duplicate',
-    '.login-modal',
-    '.reds-mask',
-    '[class*="login-modal"]',
-  ],
-  metaSelectors: {
-    title: '#detail-title',
-    author: '.author .username',
-    published: '.bottom-container .date',
-  },
   preprocess(doc, req: CleanRequest) {
     const xhsHints = (req.mediaHints ?? []).filter((h) => h.provider === 'xiaohongshu');
     const description = req.metaHints?.description?.trim();
@@ -153,12 +99,5 @@ export const xiaohongshuAdapter: SiteAdapter = {
     }
 
     appendDescriptionIfMissing(doc, noteContainer, description);
-  },
-  extractMetadata(doc, req): Partial<ClipDocMeta> {
-    return {
-      title: textBySelector(doc, '#detail-title') ?? req.metaHints?.title,
-      author: textBySelector(doc, '.author .username') ?? req.metaHints?.author,
-      published: textBySelector(doc, '.bottom-container .date') ?? req.metaHints?.published,
-    };
   },
 };

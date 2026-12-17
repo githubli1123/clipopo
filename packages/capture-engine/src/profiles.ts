@@ -1,3 +1,4 @@
+import type { ScrollPreset } from '@clipopo/shared';
 import type { CaptureOptions } from './types.js';
 
 export const DEFAULT_EMBED_HOSTS: readonly string[] = [
@@ -70,4 +71,33 @@ export function resolveCaptureOptions(overrides?: Partial<CaptureOptions>): Capt
     profile,
     whitelistedEmbedHosts: overrides?.whitelistedEmbedHosts ?? base.whitelistedEmbedHosts,
   };
+}
+
+export function scrollOptionsForPreset(preset: ScrollPreset): Partial<CaptureOptions> {
+  switch (preset) {
+    case 'article_long':
+      return {
+        lazyScroll: true,
+        scrollStepPx: 800,
+        scrollDelayMs: 120,
+        maxScrollSteps: 60,
+        settleMs: 600,
+      };
+    case 'gallery_light':
+      return {
+        lazyScroll: true,
+        scrollStepPx: 600,
+        scrollDelayMs: 80,
+        maxScrollSteps: 4,
+        settleMs: 300,
+      };
+    case 'default':
+      return {
+        lazyScroll: true,
+        scrollStepPx: 800,
+        scrollDelayMs: 100,
+        maxScrollSteps: 25,
+        settleMs: 400,
+      };
+  }
 }

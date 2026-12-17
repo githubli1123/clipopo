@@ -4,12 +4,14 @@ import type {
   CleanDiagnostics,
   CleanRequest,
   CleanResult,
-  CleanRule,
   CleanStrategy,
   CleanUsedImage,
   ClipDocMeta,
   MediaAsset,
   RuleMetaSelectors,
+  SiteCleanConfig,
+  SiteSpec,
+  SiteSpecOverride,
 } from '@clipopo/shared';
 
 export type {
@@ -18,22 +20,18 @@ export type {
   CleanDiagnostics,
   CleanRequest,
   CleanResult,
-  CleanRule,
   CleanStrategy,
   CleanUsedImage,
   ClipDocMeta,
   MediaAsset,
   RuleMetaSelectors,
+  SiteCleanConfig,
+  SiteSpec,
+  SiteSpecOverride,
 };
 
 export interface SiteAdapter {
   readonly id: string;
-  readonly name: string;
-  match(url: URL): boolean;
-  readonly contentSelector?: string;
-  readonly removeSelectors?: readonly string[];
-  readonly keepSelectors?: readonly string[];
-  readonly metaSelectors?: RuleMetaSelectors;
   preprocess?(doc: Document, req: CleanRequest): void;
   extractMetadata?(doc: Document, req: CleanRequest): Partial<ClipDocMeta>;
   postprocess?(root: Element, req: CleanRequest): void;

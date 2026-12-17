@@ -1,56 +1,41 @@
+import { getDefaultSiteSpecs, matchSiteSpecForClean } from '@clipopo/site-specs';
 import { describe, expect, it } from 'vitest';
 import {
   clipDocument,
-  getDefaultRules,
-  parseRulesJson,
+  isValidCssSelector,
+  parseSiteSpecOverridesWithDomCheck,
   rewriteImageUrls,
   rewriteMediaRefs,
-  selectRule,
-  validateRule,
 } from './index.js';
 
 describe('@clipopo/clip-engine', () => {
-  it('validates all builtin rules cleanly', () => {
-    const rules = getDefaultRules();
-    expect(rules.length).toBeGreaterThanOrEqual(9);
-    for (const rule of rules) {
-      expect(validateRule(rule)).toBeNull();
+  it('validates builtin site specs and rejects invalid overrides or CSS selectors', () => {
+    const specs = getDefaultSiteSpecs();
+    expect(specs.length).toBeGreaterThanOrEqual(10);
+    for (const spec of specs) {
+      if (spec.clean) {
+        expect(isValidCssSelector(spec.clean.contentSelector)).toBe(true);
+      }
     }
-  });
 
-  it('rejects malformed or unsafe rules in validateRule and parseRulesJson', () => {
-    expect(
-      validateRule({
-        match: 'zhihu.com',
-        contnet: '.bad-typo',
-        content: 'article',
-      }),
-    ).not.toBeNull();
-
-    expect(
-      validateRule({
-        match: 'zhihu.com',
-        content: 'div[invalid=selector',
-      }),
-    ).not.toBeNull();
-
-    const parsed = parseRulesJson(
+    const parsed = parseSiteSpecOverridesWithDomCheck(
       JSON.stringify([
-        { match: 'example.com/posts/*', name: 'ex', content: 'article' },
-        { match: 'bad', content: 'article' },
+        { id: 'weixin', clean: { removeSelectors: ['.custom-ad'] } },
+        { id: 'zhihu', clean: { contentSelector: 'div[invalid=selector' } },
+        { id: 'bad', unknownProp: true },
       ]),
     );
-    expect(parsed.rules).toHaveLength(1);
-    expect(parsed.errors).toHaveLength(1);
+    expect(parsed.overrides).toHaveLength(1);
+    expect(parsed.errors).toHaveLength(2);
   });
 
-  it('selects most specific matching rule including wildcard subdomains', () => {
-    const rules = getDefaultRules();
-    const xhs = selectRule('https://www.xiaohongshu.com/explore/12345', rules);
-    expect(xhs?.name).toBe('xiaohongshu');
+  it('selects most specific matching site spec including wildcard subdomains', () => {
+    const specs = getDefaultSiteSpecs();
+    const xhs = matchSiteSpecForClean('https://www.xiaohongshu.com/explore/12345', specs);
+    expect(xhs?.id).toBe('xiaohongshu');
 
-    const zhihu = selectRule('https://zhuanlan.zhihu.com/p/999', rules);
-    expect(zhihu?.name).toBe('zhihu');
+    const zhihu = matchSiteSpecForClean('https://zhuanlan.zhihu.com/p/999', specs);
+    expect(zhihu?.id).toBe('zhihu');
   });
 
   it('cleans zhihu article via site adapter, strips noise, extracts lazy images and rewrites to blob://', async () => {
@@ -77,7 +62,7 @@ describe('@clipopo/clip-engine', () => {
         url: 'https://zhuanlan.zhihu.com/p/123456',
         html,
       },
-      getDefaultRules(),
+      getDefaultSiteSpecs(),
     );
 
     expect(result.status).toBe('ok');
@@ -140,7 +125,7 @@ describe('@clipopo/clip-engine', () => {
         url: 'https://blog.example.org/posts/local-first',
         html,
       },
-      getDefaultRules(),
+      getDefaultSiteSpecs(),
     );
 
     expect(result.status).toBe('ok');
@@ -184,7 +169,7 @@ describe('@clipopo/clip-engine', () => {
         url: 'https://engineering.example.com/posts/clipping',
         html,
       },
-      getDefaultRules(),
+      getDefaultSiteSpecs(),
     );
 
     expect(result.status).toBe('ok');
@@ -213,7 +198,7 @@ describe('@clipopo/clip-engine', () => {
         url: 'https://zhuanlan.zhihu.com/p/1',
         html: '<html><body><div class="Post-RichTextContainer"></div></body></html>',
       },
-      getDefaultRules(),
+      getDefaultSiteSpecs(),
     );
     expect(emptyMatch.status).toBe('no_rule');
   });

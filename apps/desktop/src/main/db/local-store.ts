@@ -4,10 +4,10 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   resolveEffectiveSyncPolicy,
-  type CleanRule,
   type CloudDocument,
   type DocumentKind,
   type EffectiveSyncPolicy,
+  type SiteSpec,
   type SyncPolicy,
   type SyncStatus,
 } from '@clipopo/shared';
@@ -25,7 +25,7 @@ import { LocalStoreSyncOps, mapDocumentRow } from './local-store-sync.js';
 import { runLocalStoreMigrations } from './migrations.js';
 import type { SecretCodec } from './secret-codec.js';
 import type {
-  CachedRulesState,
+  CachedSiteSpecsState,
   CreateLocalDocumentInput,
   DesktopAuthSession,
   LocalBlobMeta,
@@ -347,13 +347,13 @@ export class LocalStore {
   setMirrorConfig(config: MirrorConfig): void {
     this.kv.setMirrorConfig(config);
   }
-  getCachedRules(): CachedRulesState | null {
-    return this.kv.getCachedRules();
+  getCachedSiteSpecs(): CachedSiteSpecsState | null {
+    return this.kv.getCachedSiteSpecs();
   }
-  setCachedRules(state: CachedRulesState): void {
-    this.kv.setCachedRules(state);
+  setCachedSiteSpecs(state: CachedSiteSpecsState): void {
+    this.kv.setCachedSiteSpecs(state);
   }
-  getCachedRulesList(): CleanRule[] {
-    return [...(this.getCachedRules()?.rules ?? [])];
+  getCachedSiteSpecsList(): SiteSpec[] {
+    return [...(this.getCachedSiteSpecs()?.specs ?? [])];
   }
 }

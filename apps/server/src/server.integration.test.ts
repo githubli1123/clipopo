@@ -3,17 +3,18 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
-import type {
-  AuthSessionResponse,
-  BlobCheckResponse,
-  CleanResult,
-  ClipRulesResponse,
-  ResultEnvelope,
-  SyncPullResponse,
-  SyncPushResponse,
+import {
+  SiteSpecsResponseSchema,
+  type AuthSessionResponse,
+  type BlobCheckResponse,
+  type CleanResult,
+  type ResultEnvelope,
+  type SiteSpecsResponse,
+  type SyncPullResponse,
+  type SyncPushResponse,
 } from '@clipopo/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createRuleRegistry } from './clip/rule-registry.js';
+import { createSiteSpecRegistry } from './clip/site-spec-registry.js';
 import { createPgDb, type PgDbConnection } from './db/client.js';
 import { loadDotEnvFiles, loadTestDatabaseUrl } from './env.js';
 import { createServerApp, type ServerApp, type ServerAppDeps } from './http.js';
@@ -74,16 +75,16 @@ async function createTestApp(
   const blobDir = await mkdtemp(join(tmpdir(), 'clipopo-server-test-'));
   tempDirs.push(blobDir);
   const logger = createNoopLogger();
-  const ruleRegistry = await createRuleRegistry(logger);
+  const siteSpecRegistry = await createSiteSpecRegistry(logger);
   const app = createServerApp(logger, {
     jwtSecret: 'test-jwt-secret-key-at-least-32-chars',
     repos: createPgRepositories(pgConn.db),
     blobStorage: new LocalCloudBlobStorage(blobDir),
-    ruleRegistry,
+    siteSpecRegistry,
     checkDatabaseReady: () => pgConn.ping(),
     ...overrides,
   });
-  return { app, cleanup: () => ruleRegistry.close() };
+  return { app, cleanup: () => siteSpecRegistry.close() };
 }
 
 async function jsonEnvelope<T>(res: Response): Promise<ResultEnvelope<T>> {
@@ -171,7 +172,7 @@ describe('@clipopo/server v1 integration', () => {
     }
   });
 
-  it('cleans DOM via /v1/clean and returns rules via /v1/clip/rules', async () => {
+  it('cleans DOM via /v1/clean and returns site specs via /v1/clip/site-specs', async () => {
     const { app, cleanup } = await createTestApp();
     try {
       const regRes = await app.request('/v1/auth/register', {
@@ -190,14 +191,16 @@ describe('@clipopo/server v1 integration', () => {
       }
       const token = regEnv.value.accessToken;
 
-      const rulesRes = await app.request('/v1/clip/rules', {
+      const specsRes = await app.request('/v1/clip/site-specs', {
         headers: { authorization: `Bearer ${token}` },
       });
-      expect(rulesRes.status).toBe(200);
-      const rulesEnv = await jsonEnvelope<ClipRulesResponse>(rulesRes);
-      expect(rulesEnv.ok).toBe(true);
-      if (rulesEnv.ok) {
-        expect(rulesEnv.value.count).toBeGreaterThanOrEqual(9);
+      expect(specsRes.status).toBe(200);
+      const specsEnv = await jsonEnvelope<SiteSpecsResponse>(specsRes);
+      expect(specsEnv.ok).toBe(true);
+      if (specsEnv.ok) {
+        const parsedSpecs = SiteSpecsResponseSchema.parse(specsEnv.value);
+        expect(parsedSpecs.count).toBeGreaterThanOrEqual(10);
+        expect(parsedSpecs.specs.some((s) => s.id === 'xiaohongshu')).toBe(true);
       }
 
       const cleanRes = await app.request('/v1/clean', {

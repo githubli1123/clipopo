@@ -1,9 +1,9 @@
 import type {
-  CleanRule,
   DeviceInfo,
   DocumentKind,
   EffectiveSyncPolicy,
   MediaAsset,
+  SiteSpec,
   SyncPolicy,
   SyncStatus,
   UserProfile,
@@ -79,9 +79,9 @@ export interface MirrorConfig {
   readonly targetDir: string;
 }
 
-export interface CachedRulesState {
+export interface CachedSiteSpecsState {
   readonly version: string;
-  readonly rules: readonly CleanRule[];
+  readonly specs: readonly SiteSpec[];
 }
 
 export type DefaultSyncPolicySetting = EffectiveSyncPolicy;

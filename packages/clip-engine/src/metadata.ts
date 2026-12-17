@@ -1,4 +1,4 @@
-import type { CleanRule, ClipDocMeta } from './types.js';
+import type { ClipDocMeta, RuleMetaSelectors } from './types.js';
 
 type JsonLdObject = Record<string, unknown>;
 
@@ -123,11 +123,11 @@ function stripTitleSuffix(title: string, siteName?: string): string {
 
 export function extractMetadata(
   doc: Document,
-  rule: CleanRule | null,
+  metaSelectors: RuleMetaSelectors | undefined,
   baseURI: string,
 ): ClipDocMeta {
   const ld = fromJsonLd(doc);
-  const rm = rule?.meta ?? {};
+  const rm = metaSelectors ?? {};
   let host = '';
   try {
     host = new URL(baseURI).hostname;

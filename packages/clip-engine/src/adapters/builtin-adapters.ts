@@ -1,43 +1,13 @@
-import { CAPTURE_DOM_ATTRS, type ClipDocMeta } from '@clipopo/shared';
+import { CAPTURE_DOM_ATTRS } from '@clipopo/shared';
 import type { SiteAdapter } from '../types.js';
+import {
+  extractCssBackgroundImageUrls,
+  isPlaceholderOrEmpty,
+  parseInlinePixelDim,
+} from './dom-helpers.js';
 import { xiaohongshuAdapter } from './xiaohongshu-adapter.js';
 
 export { xiaohongshuAdapter };
-
-function textBySelector(doc: Document, selector: string): string | undefined {
-  try {
-    const text = doc.querySelector(selector)?.textContent?.trim();
-    return text || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function isPlaceholderOrEmpty(src: string | null): boolean {
-  const trimmed = (src ?? '').trim();
-  return !trimmed || /^(data:|blob:)/i.test(trimmed);
-}
-
-function extractCssBackgroundImageUrls(rawStyle: string | null): string[] {
-  if (!rawStyle) return [];
-  const urls: string[] = [];
-  const re = /url\(\s*['"]?(https?:\/\/[^'")\s]+)['"]?\s*\)/gi;
-  let match: RegExpExecArray | null = re.exec(rawStyle);
-  while (match) {
-    if (match[1]) {
-      urls.push(match[1]);
-    }
-    match = re.exec(rawStyle);
-  }
-  return urls;
-}
-
-function parseInlinePixelDim(rawStyle: string, prop: 'width' | 'height'): number | undefined {
-  const m = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*(\\d+(?:\\.\\d+)?)px`, 'i').exec(rawStyle);
-  if (!m?.[1]) return undefined;
-  const n = Number.parseFloat(m[1]);
-  return Number.isFinite(n) && n > 0 ? n : undefined;
-}
 
 function stripWeixinHiddenStyles(contentRoot: Element): void {
   const targets = [
@@ -110,16 +80,6 @@ function rescueWeixinSvgAndBgImages(doc: Document, contentRoot: Element): void {
 
 export const weixinAdapter: SiteAdapter = {
   id: 'weixin',
-  name: 'weixin',
-  match: (url) => url.hostname.toLowerCase() === 'mp.weixin.qq.com',
-  contentSelector: '#js_content',
-  removeSelectors: [
-    '#js_pc_qr_code',
-    '.qr_code_pc',
-    '#js_profile_qrcode',
-    '.rich_media_tool',
-    '.js_underline_link_tooltip',
-  ],
   preprocess(doc) {
     const contentRoot = doc.querySelector('#js_content');
     if (!contentRoot) return;
@@ -141,28 +101,10 @@ export const weixinAdapter: SiteAdapter = {
       }
     }
   },
-  extractMetadata(doc): Partial<ClipDocMeta> {
-    return {
-      title: textBySelector(doc, '#activity-name'),
-      author: textBySelector(doc, '#js_name') ?? textBySelector(doc, '.rich_media_meta_nickname'),
-      published: textBySelector(doc, '#publish_time'),
-    };
-  },
 };
 
 export const zhihuAdapter: SiteAdapter = {
   id: 'zhihu',
-  name: 'zhihu',
-  match: (url) => url.hostname.toLowerCase() === 'zhuanlan.zhihu.com',
-  contentSelector: '.Post-RichTextContainer',
-  removeSelectors: [
-    '.Post-SideActions',
-    '.Post-Side-Topics',
-    '.FollowButton',
-    '.ContentItem-actions',
-    '.Post-Detail-Recommendations',
-    '.RichText-LinkCardContainer .LinkCard-backdrop',
-  ],
   preprocess(doc) {
     for (const img of Array.from(doc.querySelectorAll('.Post-RichTextContainer img'))) {
       const actual =
@@ -171,12 +113,6 @@ export const zhihuAdapter: SiteAdapter = {
         img.setAttribute('src', actual);
       }
     }
-  },
-  extractMetadata(doc): Partial<ClipDocMeta> {
-    return {
-      title: textBySelector(doc, '.Post-Title'),
-      author: textBySelector(doc, '.AuthorInfo-name'),
-    };
   },
 };
 

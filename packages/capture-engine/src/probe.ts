@@ -1,8 +1,8 @@
+import type { SiteSpec } from '@clipopo/shared';
 import {
   DEFAULT_CHALLENGE_HTML_PATTERNS,
   DEFAULT_CHALLENGE_TITLE_PATTERNS,
-  type SiteCaptureSpec,
-} from './sites.js';
+} from '@clipopo/site-specs';
 
 export type PageGateKind = 'transient_wait' | 'soft_modal' | 'login_wall' | 'challenge';
 
@@ -304,36 +304,38 @@ export function runDismissSoftModals(doc: Document, config: DismissModalConfig):
 }
 
 export function buildProbeScript(
-  spec: SiteCaptureSpec,
+  spec: SiteSpec,
   options?: { readonly allowTransientWait?: boolean },
 ): string {
+  const capture = spec.capture;
+  const gates = spec.gates;
   const config: ProbeScriptConfig = {
     specId: spec.id,
-    readySelectors: spec.readySelectors,
-    minReadyTextLength: spec.minReadyTextLength ?? 1,
-    transientPathPrefixes: spec.transientPathPrefixes ?? [],
-    softModalCloseSelectors: spec.softModalCloseSelectors ?? [],
-    softModalContainerSelectors: spec.softModalContainerSelectors ?? [],
-    hardLoginPathPrefixes: spec.hardLoginPathPrefixes ?? [],
-    hardLoginSelectors: spec.hardLoginSelectors ?? [],
-    hardLoginTexts: spec.hardLoginTexts ?? [],
+    readySelectors: capture?.readySelectors ?? [],
+    minReadyTextLength: capture?.minReadyTextLength ?? 1,
+    transientPathPrefixes: capture?.transientPathPrefixes ?? [],
+    softModalCloseSelectors: gates?.softModalCloseSelectors ?? [],
+    softModalContainerSelectors: gates?.softModalContainerSelectors ?? [],
+    hardLoginPathPrefixes: gates?.hardLoginPathPrefixes ?? [],
+    hardLoginSelectors: gates?.hardLoginSelectors ?? [],
+    hardLoginTexts: gates?.hardLoginTexts ?? [],
     challengeTitlePatterns: [
       ...DEFAULT_CHALLENGE_TITLE_PATTERNS,
-      ...(spec.challengeTitlePatterns ?? []),
+      ...(gates?.challengeTitlePatterns ?? []),
     ],
     challengeHtmlPatterns: [
       ...DEFAULT_CHALLENGE_HTML_PATTERNS,
-      ...(spec.challengeHtmlPatterns ?? []),
+      ...(gates?.challengeHtmlPatterns ?? []),
     ],
     allowTransientWait: options?.allowTransientWait ?? false,
   };
   return `(${runPageProbe.toString()})(document, window, ${JSON.stringify(config)})`;
 }
 
-export function buildDismissModalScript(spec: SiteCaptureSpec): string {
+export function buildDismissModalScript(spec: SiteSpec): string {
   const config: DismissModalConfig = {
-    closeSelectors: spec.softModalCloseSelectors ?? [],
-    containerSelectors: spec.softModalContainerSelectors ?? [],
+    closeSelectors: spec.gates?.softModalCloseSelectors ?? [],
+    containerSelectors: spec.gates?.softModalContainerSelectors ?? [],
   };
   return `(${runDismissSoftModals.toString()})(document, ${JSON.stringify(config)})`;
 }

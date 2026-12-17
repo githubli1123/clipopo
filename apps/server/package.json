@@ -22,6 +22,7 @@
     "@clipopo/clip-engine": "workspace:*",
     "@clipopo/core": "workspace:*",
     "@clipopo/shared": "workspace:*",
+    "@clipopo/site-specs": "workspace:*",
     "@hono/node-server": "^2.1.11",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.0",

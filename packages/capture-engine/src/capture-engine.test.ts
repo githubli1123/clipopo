@@ -1,4 +1,5 @@
 import { CAPTURE_DOM_ATTRS } from '@clipopo/shared';
+import { matchSiteSpecForCapture } from '@clipopo/site-specs';
 import { parseHTML } from 'linkedom';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -11,7 +12,6 @@ import {
   buildSnapshotScript,
   buildStateExtractorScript,
   resolveCaptureOptions,
-  resolveSiteCaptureSpec,
   runDismissSoftModals,
   runLazyScroll,
   runPageProbe,
@@ -254,26 +254,28 @@ describe('@clipopo/capture-engine', () => {
   });
 
   it('resolves site capture specs and scroll presets cleanly', () => {
-    const xhs = resolveSiteCaptureSpec('https://xhslink.com/o/6q8Lri9pGMr');
+    const xhs = matchSiteSpecForCapture('https://xhslink.com/o/6q8Lri9pGMr');
     expect(xhs.id).toBe('xiaohongshu');
-    expect(scrollOptionsForPreset(xhs.scrollPreset).maxScrollSteps).toBe(4);
+    expect(scrollOptionsForPreset(xhs.capture?.scrollPreset ?? 'default').maxScrollSteps).toBe(4);
 
-    const xhsMain = resolveSiteCaptureSpec('https://www.xiaohongshu.com/explore/123');
+    const xhsMain = matchSiteSpecForCapture('https://www.xiaohongshu.com/explore/123');
     expect(xhsMain.id).toBe('xiaohongshu');
 
-    const weixin = resolveSiteCaptureSpec('https://mp.weixin.qq.com/s/NabEwFkOxHhRyYOk0ZgkSg');
+    const weixin = matchSiteSpecForCapture('https://mp.weixin.qq.com/s/NabEwFkOxHhRyYOk0ZgkSg');
     expect(weixin.id).toBe('weixin');
-    expect(scrollOptionsForPreset(weixin.scrollPreset).maxScrollSteps).toBe(60);
+    expect(scrollOptionsForPreset(weixin.capture?.scrollPreset ?? 'default').maxScrollSteps).toBe(
+      60,
+    );
 
-    const zhihu = resolveSiteCaptureSpec('https://zhuanlan.zhihu.com/p/123');
+    const zhihu = matchSiteSpecForCapture('https://zhuanlan.zhihu.com/p/123');
     expect(zhihu.id).toBe('zhihu');
 
-    const generic = resolveSiteCaptureSpec('https://blog.example.com/post');
+    const generic = matchSiteSpecForCapture('https://blog.example.com/post');
     expect(generic.id).toBe('generic');
   });
 
   it('distinguishes transient redirect, soft modal overlay, hard login wall, and Cloudflare challenge', () => {
-    const xhsSpec = resolveSiteCaptureSpec('https://www.xiaohongshu.com/login');
+    const xhsSpec = matchSiteSpecForCapture('https://www.xiaohongshu.com/login');
 
     const { document: loginDoc } = parseHTML(
       '<html><head><title>小红书</title></head><body><div class="login-container">小红书如何扫码 手机号登录</div></body></html>',
@@ -290,14 +292,14 @@ describe('@clipopo/capture-engine', () => {
       { location: { href: loginUrl, pathname: '/login' } },
       {
         specId: xhsSpec.id,
-        readySelectors: xhsSpec.readySelectors,
-        minReadyTextLength: xhsSpec.minReadyTextLength ?? 1,
-        transientPathPrefixes: xhsSpec.transientPathPrefixes ?? [],
-        softModalCloseSelectors: xhsSpec.softModalCloseSelectors ?? [],
-        softModalContainerSelectors: xhsSpec.softModalContainerSelectors ?? [],
-        hardLoginPathPrefixes: xhsSpec.hardLoginPathPrefixes ?? [],
-        hardLoginSelectors: xhsSpec.hardLoginSelectors ?? [],
-        hardLoginTexts: xhsSpec.hardLoginTexts ?? [],
+        readySelectors: xhsSpec.capture?.readySelectors ?? [],
+        minReadyTextLength: xhsSpec.capture?.minReadyTextLength ?? 1,
+        transientPathPrefixes: xhsSpec.capture?.transientPathPrefixes ?? [],
+        softModalCloseSelectors: xhsSpec.gates?.softModalCloseSelectors ?? [],
+        softModalContainerSelectors: xhsSpec.gates?.softModalContainerSelectors ?? [],
+        hardLoginPathPrefixes: xhsSpec.gates?.hardLoginPathPrefixes ?? [],
+        hardLoginSelectors: xhsSpec.gates?.hardLoginSelectors ?? [],
+        hardLoginTexts: xhsSpec.gates?.hardLoginTexts ?? [],
         challengeTitlePatterns: [],
         challengeHtmlPatterns: [],
         allowTransientWait: true,
@@ -314,14 +316,14 @@ describe('@clipopo/capture-engine', () => {
       { location: { href: loginUrl, pathname: '/login' } },
       {
         specId: xhsSpec.id,
-        readySelectors: xhsSpec.readySelectors,
-        minReadyTextLength: xhsSpec.minReadyTextLength ?? 1,
-        transientPathPrefixes: xhsSpec.transientPathPrefixes ?? [],
-        softModalCloseSelectors: xhsSpec.softModalCloseSelectors ?? [],
-        softModalContainerSelectors: xhsSpec.softModalContainerSelectors ?? [],
-        hardLoginPathPrefixes: xhsSpec.hardLoginPathPrefixes ?? [],
-        hardLoginSelectors: xhsSpec.hardLoginSelectors ?? [],
-        hardLoginTexts: xhsSpec.hardLoginTexts ?? [],
+        readySelectors: xhsSpec.capture?.readySelectors ?? [],
+        minReadyTextLength: xhsSpec.capture?.minReadyTextLength ?? 1,
+        transientPathPrefixes: xhsSpec.capture?.transientPathPrefixes ?? [],
+        softModalCloseSelectors: xhsSpec.gates?.softModalCloseSelectors ?? [],
+        softModalContainerSelectors: xhsSpec.gates?.softModalContainerSelectors ?? [],
+        hardLoginPathPrefixes: xhsSpec.gates?.hardLoginPathPrefixes ?? [],
+        hardLoginSelectors: xhsSpec.gates?.hardLoginSelectors ?? [],
+        hardLoginTexts: xhsSpec.gates?.hardLoginTexts ?? [],
         challengeTitlePatterns: [],
         challengeHtmlPatterns: [],
         allowTransientWait: false,
@@ -339,14 +341,14 @@ describe('@clipopo/capture-engine', () => {
       { location: { href: exploreUrl, pathname: '/explore/123' } },
       {
         specId: xhsSpec.id,
-        readySelectors: xhsSpec.readySelectors,
+        readySelectors: xhsSpec.capture?.readySelectors ?? [],
         minReadyTextLength: 1,
         transientPathPrefixes: [],
-        softModalCloseSelectors: xhsSpec.softModalCloseSelectors ?? [],
-        softModalContainerSelectors: xhsSpec.softModalContainerSelectors ?? [],
-        hardLoginPathPrefixes: xhsSpec.hardLoginPathPrefixes ?? [],
-        hardLoginSelectors: xhsSpec.hardLoginSelectors ?? [],
-        hardLoginTexts: xhsSpec.hardLoginTexts ?? [],
+        softModalCloseSelectors: xhsSpec.gates?.softModalCloseSelectors ?? [],
+        softModalContainerSelectors: xhsSpec.gates?.softModalContainerSelectors ?? [],
+        hardLoginPathPrefixes: xhsSpec.gates?.hardLoginPathPrefixes ?? [],
+        hardLoginSelectors: xhsSpec.gates?.hardLoginSelectors ?? [],
+        hardLoginTexts: xhsSpec.gates?.hardLoginTexts ?? [],
         challengeTitlePatterns: [],
         challengeHtmlPatterns: [],
         allowTransientWait: false,
@@ -356,8 +358,8 @@ describe('@clipopo/capture-engine', () => {
     expect(softProbe.gate?.kind).toBe('soft_modal');
 
     const dismissed = runDismissSoftModals(noteDoc, {
-      closeSelectors: xhsSpec.softModalCloseSelectors ?? [],
-      containerSelectors: xhsSpec.softModalContainerSelectors ?? [],
+      closeSelectors: xhsSpec.gates?.softModalCloseSelectors ?? [],
+      containerSelectors: xhsSpec.gates?.softModalContainerSelectors ?? [],
     });
     expect(dismissed).toBeGreaterThan(0);
     expect(noteDoc.querySelector('.login-modal')).toBeNull();
@@ -388,7 +390,7 @@ describe('@clipopo/capture-engine', () => {
   });
 
   it('extracts Xiaohongshu __INITIAL_STATE__ 18 LivePhotos, metadata, and video notes cleanly', () => {
-    const xhsSpec = resolveSiteCaptureSpec('https://www.xiaohongshu.com/explore/6b2008b1');
+    const xhsSpec = matchSiteSpecForCapture('https://www.xiaohongshu.com/explore/6b2008b1');
     const { document } = parseHTML('<html><body></body></html>');
     Object.defineProperty(document, 'URL', {
       value: 'https://www.xiaohongshu.com/explore/6b2008b1?xsec_token=abc',
@@ -426,7 +428,7 @@ describe('@clipopo/capture-engine', () => {
     };
 
     const extracted = runPageStateExtractor(document, stateWin, {
-      extractorId: xhsSpec.stateExtractorId,
+      extractorId: xhsSpec.capture?.stateExtractorId,
       maxMediaHints: 200,
     });
 
@@ -470,7 +472,7 @@ describe('@clipopo/capture-engine', () => {
       },
     };
     const videoExtracted = runPageStateExtractor(document, videoWin, {
-      extractorId: xhsSpec.stateExtractorId,
+      extractorId: xhsSpec.capture?.stateExtractorId,
       maxMediaHints: 200,
     });
     expect(videoExtracted.mediaHints).toEqual([
@@ -484,5 +486,13 @@ describe('@clipopo/capture-engine', () => {
       },
     ]);
     expect(buildStateExtractorScript(xhsSpec)).toContain('__INITIAL_STATE__');
+
+    const unknownExtracted = runPageStateExtractor(document, stateWin, {
+      extractorId: 'non_existent_site',
+      maxMediaHints: 200,
+    });
+    expect(unknownExtracted).toEqual({ metaHints: {}, mediaHints: [] });
+    const genericSpec = matchSiteSpecForCapture('https://example.com');
+    expect(buildStateExtractorScript(genericSpec)).not.toContain('__INITIAL_STATE__');
   });
 });

@@ -81,8 +81,8 @@ describe('CoreSyncEngine', () => {
       setAuthSession: (next) => {
         session = next;
       },
-      getCachedRules: () => ({ version: 'v1', rules: [] }),
-      setCachedRules: vi.fn(),
+      getCachedSiteSpecs: () => ({ version: 'v1', specs: [] }),
+      setCachedSiteSpecs: vi.fn(),
       getPendingUploadDocs: () => pending,
       getPendingRevokeDocs: () => [],
       getDocument: (id) => pending.find((d) => d.id === id) ?? null,
@@ -113,7 +113,7 @@ describe('CoreSyncEngine', () => {
     };
 
     const cloudClient: SyncCloudClientPort = {
-      getClipRules: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, rules: [] }))),
+      getSiteSpecs: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, specs: [] }))),
       checkBlobs: vi.fn(() => Promise.resolve(ok({ existing: [], missing: [] }))),
       uploadBlob: vi.fn(() => Promise.resolve(ok(undefined))),
       downloadBlob: vi.fn(),
@@ -175,8 +175,8 @@ describe('CoreSyncEngine', () => {
     const localStore: SyncLocalStorePort = {
       getAuthSession: () => session,
       setAuthSession,
-      getCachedRules: () => null,
-      setCachedRules: vi.fn(),
+      getCachedSiteSpecs: () => null,
+      setCachedSiteSpecs: vi.fn(),
       getPendingUploadDocs: () => [],
       getPendingRevokeDocs: () => [],
       getDocument: () => null,
@@ -196,7 +196,7 @@ describe('CoreSyncEngine', () => {
     };
 
     const cloudClient: SyncCloudClientPort = {
-      getClipRules: vi.fn(() =>
+      getSiteSpecs: vi.fn(() =>
         Promise.resolve(err(createAppError('UNAUTHORIZED', 'Token expired', { retryable: false }))),
       ),
       checkBlobs: vi.fn(),
@@ -238,8 +238,8 @@ describe('CoreSyncEngine', () => {
     const localStore: SyncLocalStorePort = {
       getAuthSession: () => session,
       setAuthSession: vi.fn(),
-      getCachedRules: () => ({ version: 'v1', rules: [] }),
-      setCachedRules: vi.fn(),
+      getCachedSiteSpecs: () => ({ version: 'v1', specs: [] }),
+      setCachedSiteSpecs: vi.fn(),
       getPendingUploadDocs: () => pending,
       getPendingRevokeDocs: () => [],
       getDocument: (id) => pending.find((d) => d.id === id) ?? null,
@@ -271,7 +271,7 @@ describe('CoreSyncEngine', () => {
     );
     const uploadBlob = vi.fn(() => Promise.resolve(ok(undefined)));
     const cloudClient: SyncCloudClientPort = {
-      getClipRules: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, rules: [] }))),
+      getSiteSpecs: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, specs: [] }))),
       checkBlobs,
       uploadBlob,
       downloadBlob: vi.fn(),
@@ -331,8 +331,8 @@ describe('CoreSyncEngine', () => {
     const localStore: SyncLocalStorePort = {
       getAuthSession: () => session,
       setAuthSession: vi.fn(),
-      getCachedRules: () => ({ version: 'v1', rules: [] }),
-      setCachedRules: vi.fn(),
+      getCachedSiteSpecs: () => ({ version: 'v1', specs: [] }),
+      setCachedSiteSpecs: vi.fn(),
       getPendingUploadDocs: () => pending,
       getPendingRevokeDocs: () => [],
       getDocument: (id) => pending.find((d) => d.id === id) ?? null,
@@ -359,7 +359,7 @@ describe('CoreSyncEngine', () => {
     const mutationIds: string[] = [];
 
     const cloudClient: SyncCloudClientPort = {
-      getClipRules: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, rules: [] }))),
+      getSiteSpecs: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, specs: [] }))),
       checkBlobs: vi.fn((_s: SyncSession, hashes: readonly string[]) => {
         checkBatchSizes.push(hashes.length);
         return Promise.resolve(ok({ existing: [...hashes], missing: [] }));
@@ -444,8 +444,8 @@ describe('CoreSyncEngine', () => {
     const localStore: SyncLocalStorePort = {
       getAuthSession: () => session,
       setAuthSession: vi.fn(),
-      getCachedRules: () => ({ version: 'v1', rules: [] }),
-      setCachedRules: vi.fn(),
+      getCachedSiteSpecs: () => ({ version: 'v1', specs: [] }),
+      setCachedSiteSpecs: vi.fn(),
       getPendingUploadDocs: () => pending,
       getPendingRevokeDocs: () => [],
       getDocument: (id) => pending.find((d) => d.id === id) ?? null,
@@ -475,7 +475,7 @@ describe('CoreSyncEngine', () => {
     const uploadBlob = vi.fn(() => Promise.resolve(ok(undefined)));
     const pushedPayloads: SyncPushRequest[] = [];
     const cloudClient: SyncCloudClientPort = {
-      getClipRules: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, rules: [] }))),
+      getSiteSpecs: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, specs: [] }))),
       checkBlobs,
       uploadBlob,
       downloadBlob: vi.fn(),

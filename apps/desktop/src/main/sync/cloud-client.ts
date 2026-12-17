@@ -3,11 +3,11 @@ import {
   AuthSessionResponseSchema,
   BlobCheckResponseSchema,
   CleanResultSchema,
-  ClipRulesResponseSchema,
   createAppError,
   createResultEnvelopeSchema,
   err,
   ok,
+  SiteSpecsResponseSchema,
   SyncPullResponseSchema,
   SyncPushResponseSchema,
   type AppError,
@@ -15,10 +15,10 @@ import {
   type BlobCheckResponse,
   type CleanRequest,
   type CleanResult,
-  type ClipRulesResponse,
   type LoginRequest,
   type RegisterRequest,
   type Result,
+  type SiteSpecsResponse,
   type SyncPullResponse,
   type SyncPushRequest,
   type SyncPushResponse,
@@ -159,17 +159,17 @@ export class CloudApiClient {
     );
   }
 
-  getClipRules(session: DesktopAuthSession): Promise<Result<ClipRulesResponse, AppError>> {
+  getSiteSpecs(session: DesktopAuthSession): Promise<Result<SiteSpecsResponse, AppError>> {
     return requestEnvelope(
       this.fetchImpl,
-      `${normalizeBaseUrl(session.serverUrl)}/v1/clip/rules`,
+      `${normalizeBaseUrl(session.serverUrl)}/v1/clip/site-specs`,
       {
         method: 'GET',
         headers: {
           authorization: `Bearer ${session.accessToken}`,
         },
       },
-      ClipRulesResponseSchema,
+      SiteSpecsResponseSchema,
     );
   }
 

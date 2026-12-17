@@ -78,8 +78,8 @@ async function startMockCloudServer(): Promise<MockServerHandle> {
         return;
       }
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-      if (req.method === 'GET' && url.pathname === '/v1/clip/rules') {
-        sendJson(res, 200, { version: 'v1', count: 0, rules: [] });
+      if (req.method === 'GET' && url.pathname === '/v1/clip/site-specs') {
+        sendJson(res, 200, { version: 'v1', count: 0, specs: [] });
         return;
       }
       if (req.method === 'POST' && url.pathname === '/v1/blobs/check') {

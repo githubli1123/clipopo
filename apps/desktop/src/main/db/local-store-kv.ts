@@ -1,7 +1,12 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
-import type { EffectiveSyncPolicy } from '@clipopo/shared';
+import { SiteSpecSchema, type EffectiveSyncPolicy, type SiteSpec } from '@clipopo/shared';
 import { createPlainSecretCodec, type SecretCodec } from './secret-codec.js';
-import type { CachedRulesState, DesktopAuthSession, LocalBlobMeta, MirrorConfig } from './types.js';
+import type {
+  CachedSiteSpecsState,
+  DesktopAuthSession,
+  LocalBlobMeta,
+  MirrorConfig,
+} from './types.js';
 
 export function asString(val: SQLOutputValue | undefined, fallback = ''): string {
   return typeof val === 'string' ? val : fallback;
@@ -210,20 +215,31 @@ export class LocalStoreKvAndBlobs {
     this.setKv('mirror_config', JSON.stringify(config));
   }
 
-  getCachedRules(): CachedRulesState | null {
-    const raw = this.getKv('cached_rules');
+  getCachedSiteSpecs(): CachedSiteSpecsState | null {
+    const raw = this.getKv('cached_site_specs');
     if (!raw) {
       return null;
     }
     try {
-      return JSON.parse(raw) as CachedRulesState;
+      const parsed = JSON.parse(raw) as { readonly version?: unknown; readonly specs?: unknown };
+      if (typeof parsed.version !== 'string' || !Array.isArray(parsed.specs)) {
+        return null;
+      }
+      const validSpecs: SiteSpec[] = [];
+      for (const item of parsed.specs) {
+        const res = SiteSpecSchema.safeParse(item);
+        if (res.success) {
+          validSpecs.push(res.data);
+        }
+      }
+      return { version: parsed.version, specs: validSpecs };
     } catch {
       return null;
     }
   }
 
-  setCachedRules(state: CachedRulesState): void {
-    this.setKv('cached_rules', JSON.stringify(state));
+  setCachedSiteSpecs(state: CachedSiteSpecsState): void {
+    this.setKv('cached_site_specs', JSON.stringify(state));
   }
 
   recordBlob(meta: LocalBlobMeta): void {

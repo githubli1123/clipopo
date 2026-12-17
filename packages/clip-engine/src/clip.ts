@@ -1,4 +1,10 @@
-import { BUILTIN_RULES } from './builtin-rules.js';
+import {
+  BUILTIN_SITE_SPECS,
+  matchSiteSpecForCapture,
+  matchSiteSpecForClean,
+} from '@clipopo/site-specs';
+import { BUILTIN_SITE_ADAPTERS } from './adapters/builtin-adapters.js';
+import { findSiteAdapterById } from './adapters/registry.js';
 import { applyRemove, parseDoc, selectContent } from './clean.js';
 import { extractMetadata } from './metadata.js';
 import { detectBlockedClipRequest } from './pipeline/blocked-guard.js';
@@ -6,36 +12,19 @@ import { clampNestingDepth } from './pipeline/depth-guard.js';
 import { extractAndNormalizeMedia } from './pipeline/media-pass.js';
 import { preprocessDocument, type PreprocessedHints } from './pipeline/preprocess.js';
 import { frontmatter, rewriteImageUrls, rewriteMediaRefs } from './render-md.js';
-import { ruleMatches, selectRule } from './router.js';
-import { BUILTIN_SITE_ADAPTERS } from './adapters/builtin-adapters.js';
-import { selectSiteAdapter } from './adapters/registry.js';
 import { defaultStandardizer } from './standardizer/defuddle-adapter.js';
 import type {
   CleanDiagnostics,
   CleanRequest,
   CleanResult,
-  CleanRule,
   CleanStrategy,
   ClipDocMeta,
   ClipDocumentOptions,
   MediaAsset,
   SiteAdapter,
+  SiteSpec,
   StandardizerEngine,
 } from './types.js';
-
-const BUILTIN_MATCHES = new Set(BUILTIN_RULES.map((r) => r.match));
-
-function hasDisabledRuleMatch(url: string, rules: readonly CleanRule[]): boolean {
-  return rules.some((r) => r.enabled === false && ruleMatches(r, url));
-}
-
-function isOverrideRule(rule: CleanRule): boolean {
-  const builtin = BUILTIN_RULES.find((b) => b.match === rule.match);
-  if (!builtin) {
-    return !BUILTIN_MATCHES.has(rule.match);
-  }
-  return JSON.stringify(builtin) !== JSON.stringify(rule);
-}
 
 function mergeMeta(
   primary: Partial<ClipDocMeta> | undefined,
@@ -73,10 +62,10 @@ function stripDuplicateTitle(markdown: string, title: string): string {
   return markdown;
 }
 
-async function tryRuleOrAdapter(params: {
+async function trySiteSpec(params: {
   readonly doc: Document;
   readonly req: CleanRequest;
-  readonly rule: CleanRule | null;
+  readonly spec: SiteSpec;
   readonly adapter: SiteAdapter | null;
   readonly standardizer: StandardizerEngine;
   readonly host: string;
@@ -86,25 +75,23 @@ async function tryRuleOrAdapter(params: {
   readonly ruleName: string;
   readonly strategy: CleanStrategy;
 } | null> {
-  const { doc, req, rule, adapter, standardizer, host } = params;
-  const contentSelector = rule?.content ?? adapter?.contentSelector;
-  if (!contentSelector) {
+  const { doc, req, spec, adapter, standardizer, host } = params;
+  const clean = spec.clean;
+  if (!clean) {
     return null;
   }
 
   adapter?.preprocess?.(doc, req);
-  const selected = rule ? selectContent(doc, rule) : doc.querySelector(contentSelector);
+  const selected = selectContent(doc, clean.contentSelector);
   if (!selected) {
     return null;
   }
 
-  const ruleMeta = extractMetadata(doc, rule, req.url);
+  const specMeta = extractMetadata(doc, clean.metaSelectors, req.url);
   const adapterMeta = adapter?.extractMetadata?.(doc, req);
-  const meta = mergeMeta(adapterMeta, ruleMeta, req.metaHints, host);
+  const meta = mergeMeta(adapterMeta, specMeta, req.metaHints, host);
 
-  const removeList = rule?.remove ?? adapter?.removeSelectors ?? [];
-  const keepList = rule?.keep ?? adapter?.keepSelectors ?? [];
-  applyRemove(selected, removeList, keepList);
+  applyRemove(selected, clean.removeSelectors ?? [], clean.keepSelectors ?? []);
   selected
     .querySelectorAll(
       'script, noscript, template, style, link, form, input, button, select, textarea',
@@ -115,7 +102,7 @@ async function tryRuleOrAdapter(params: {
 
   const standardized = await standardizer.standardize(doc, {
     url: req.url,
-    contentSelector,
+    contentSelector: clean.contentSelector,
     strictContentSelector: true,
   });
 
@@ -129,20 +116,17 @@ async function tryRuleOrAdapter(params: {
     return null;
   }
 
-  const strategy: CleanStrategy =
-    rule && isOverrideRule(rule) ? 'override_rule' : adapter ? 'site_adapter' : 'builtin_rule';
-
   return {
     container,
     meta: mergeMeta(meta, standardized.meta, req.metaHints, host),
-    ruleName: adapter ? adapter.name : (rule?.name ?? rule?.match ?? 'rule'),
-    strategy,
+    ruleName: spec.id,
+    strategy: adapter ? 'site_adapter' : 'site_spec',
   };
 }
 
 export async function clipDocument(
   req: CleanRequest,
-  rules: readonly CleanRule[],
+  siteSpecs: readonly SiteSpec[] = BUILTIN_SITE_SPECS,
   options?: ClipDocumentOptions,
 ): Promise<CleanResult> {
   try {
@@ -163,9 +147,11 @@ export async function clipDocument(
     const standardizer = options?.standardizer ?? defaultStandardizer;
     const adapters = options?.adapters ?? BUILTIN_SITE_ADAPTERS;
 
-    const matchedRule = selectRule(req.url, rules);
-    const disabledByRule = !matchedRule && hasDisabledRuleMatch(req.url, rules);
-    const matchedAdapter = disabledByRule ? null : selectSiteAdapter(req.url, adapters);
+    const cleanSpec = matchSiteSpecForClean(req.url, siteSpecs);
+    const captureSpec = matchSiteSpecForCapture(req.url, siteSpecs);
+    const matchedAdapter = cleanSpec?.clean
+      ? findSiteAdapterById(cleanSpec.clean.adapterId ?? cleanSpec.id, adapters)
+      : null;
 
     let resolved: {
       readonly container: Element;
@@ -178,13 +164,13 @@ export async function clipDocument(
 
     let fallbackFrom: string | undefined;
 
-    if (matchedRule || matchedAdapter) {
+    if (cleanSpec) {
       const workDoc = parseDoc(req.html);
       const preHints = preprocessDocument(workDoc, req);
-      const attempt = await tryRuleOrAdapter({
+      const attempt = await trySiteSpec({
         doc: workDoc,
         req,
-        rule: matchedRule,
+        spec: cleanSpec,
         adapter: matchedAdapter,
         standardizer,
         host,
@@ -192,17 +178,17 @@ export async function clipDocument(
       if (attempt) {
         resolved = { ...attempt, preHints };
       } else {
-        const blockedReason = detectBlockedClipRequest(parsedUrl, workDoc, req, matchedAdapter);
+        const blockedReason = detectBlockedClipRequest(parsedUrl, workDoc, req, captureSpec);
         if (blockedReason) {
           return { status: 'error', message: blockedReason };
         }
-        fallbackFrom = matchedRule ? (matchedRule.name ?? matchedRule.match) : matchedAdapter?.name;
+        fallbackFrom = cleanSpec.id;
       }
     }
 
     if (!resolved) {
       const genericDoc = parseDoc(req.html);
-      const blockedReason = detectBlockedClipRequest(parsedUrl, genericDoc, req, matchedAdapter);
+      const blockedReason = detectBlockedClipRequest(parsedUrl, genericDoc, req, captureSpec);
       if (blockedReason) {
         return { status: 'error', message: blockedReason };
       }
@@ -215,7 +201,7 @@ export async function clipDocument(
         return {
           status: 'no_rule',
           domain: host,
-          message: `No matching rule for ${host} and generic extraction failed`,
+          message: `No matching site spec for ${host} and generic extraction failed`,
         };
       }
       const contentDoc = parseDoc(generic.contentHtml);

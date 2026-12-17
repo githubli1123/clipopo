@@ -15,7 +15,9 @@ import {
   type CaptureMediaHint,
   type CaptureMetaHints,
   type CaptureProfile,
+  type SiteSpec,
 } from '@clipopo/shared';
+import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import { BrowserWindow, type Session } from 'electron';
 import {
   assertNotAborted,
@@ -122,7 +124,10 @@ function mergeHints(
   };
 }
 
-export function createElectronCapturer(logger: LoggerPort): {
+export function createElectronCapturer(
+  logger: LoggerPort,
+  capturerOptions?: { readonly getSiteSpecs?: () => readonly SiteSpec[] },
+): {
   readonly capturer: PageCapturer;
   readonly imageFetcher: ImageFetcher;
 } {
@@ -174,13 +179,16 @@ export function createElectronCapturer(logger: LoggerPort): {
           logger,
           options?.signal,
         );
-        const spec = await settleAndBypassGates(win, pageUrl, options, logger);
+        const configuredSpecs = capturerOptions?.getSiteSpecs?.();
+        const activeSpecs =
+          configuredSpecs && configuredSpecs.length > 0 ? configuredSpecs : getDefaultSiteSpecs();
+        const spec = await settleAndBypassGates(win, pageUrl, options, logger, activeSpecs);
 
         assertNotAborted(options?.signal);
         options?.onProgress?.({ stage: 'extracting', message: '正在提取图文与媒体资源...' });
 
         let stateSnap: ExtractedPageState | null = null;
-        if (spec.stateExtractorId) {
+        if (spec.capture?.stateExtractorId) {
           const rawState = (await win.webContents
             .executeJavaScript(
               buildStateExtractorScript(spec, DESKTOP_CAPTURE_OPTIONS.maxMediaHints),
@@ -191,7 +199,7 @@ export function createElectronCapturer(logger: LoggerPort): {
           }
         }
 
-        const scrollOpts = scrollOptionsForPreset(spec.scrollPreset);
+        const scrollOpts = scrollOptionsForPreset(spec.capture?.scrollPreset ?? 'default');
         await win.webContents
           .executeJavaScript(buildLazyScrollScript({ ...DESKTOP_CAPTURE_OPTIONS, ...scrollOpts }))
           .catch(() => false);

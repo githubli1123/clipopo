@@ -1,6 +1,6 @@
 import { parseHTML } from 'linkedom';
 import { bestFromSrcset, pickImgUrl } from './srcset.js';
-import type { CleanRule } from './types.js';
+import type { SiteCleanConfig } from './types.js';
 
 const SKIP_SCHEME = /^(data:|javascript:|mailto:|tel:|about:|#)/i;
 const LAZY_IMG_ATTRS = [
@@ -21,9 +21,9 @@ export function parseDoc(html: string): Document {
   return wrapped.document;
 }
 
-export function selectContent(doc: Document, rule: CleanRule): Element | null {
+export function selectContent(doc: Document, contentSelector: string): Element | null {
   try {
-    return doc.querySelector(rule.content);
+    return doc.querySelector(contentSelector);
   } catch {
     return null;
   }
@@ -178,8 +178,8 @@ export function absolutizeUrls(root: Element, baseURI: string): void {
   }
 }
 
-export function cleanContent(root: Element, rule: CleanRule, baseURI: string): void {
-  applyRemove(root, rule.remove ?? [], rule.keep ?? []);
+export function cleanContent(root: Element, clean: SiteCleanConfig, baseURI: string): void {
+  applyRemove(root, clean.removeSelectors ?? [], clean.keepSelectors ?? []);
   root
     .querySelectorAll(
       'script, noscript, template, style, link, form, input, button, select, textarea, iframe',

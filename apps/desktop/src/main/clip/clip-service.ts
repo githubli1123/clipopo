@@ -1,5 +1,6 @@
-import { clipDocument, getDefaultRules, rewriteImageUrls } from '@clipopo/clip-engine';
+import { clipDocument, rewriteImageUrls } from '@clipopo/clip-engine';
 import type { LoggerPort } from '@clipopo/core';
+import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import {
   AppException,
   createAppError,
@@ -185,8 +186,8 @@ export class ClipService {
       });
     }
 
-    const cached = this.deps.localStore.getCachedRulesList();
-    const rules = cached.length > 0 ? cached : getDefaultRules();
-    return await clipDocument(cleanReq, rules);
+    const cached = this.deps.localStore.getCachedSiteSpecsList();
+    const specs = cached.length > 0 ? cached : getDefaultSiteSpecs();
+    return await clipDocument(cleanReq, specs);
   }
 }

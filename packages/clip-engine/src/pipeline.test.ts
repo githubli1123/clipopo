@@ -1,6 +1,7 @@
-import { CAPTURE_DOM_ATTRS, type CleanRule } from '@clipopo/shared';
+import { CAPTURE_DOM_ATTRS, type SiteSpec } from '@clipopo/shared';
+import { getDefaultSiteSpecs, mergeSiteSpecs } from '@clipopo/site-specs';
 import { describe, expect, it } from 'vitest';
-import { clipDocument, getDefaultRules } from './index.js';
+import { clipDocument } from './index.js';
 
 describe('@clipopo/clip-engine rich media pipeline', () => {
   it('standardizes code, KaTeX math, callouts, footnotes, video, and whitelisted embeds', async () => {
@@ -43,7 +44,7 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
         html,
         captureProfile: 'desktop',
       },
-      getDefaultRules(),
+      getDefaultSiteSpecs(),
     );
 
     expect(result.status).toBe('ok');
@@ -99,11 +100,16 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
     ]);
   });
 
-  it('automatically falls back to generic extraction when an override rule selector fails', async () => {
-    const brokenRule: CleanRule = {
-      match: 'custom.example.com/*',
-      name: 'custom-broken',
-      content: '.non-existent-selector',
+  it('automatically falls back to generic extraction when an override spec selector fails', async () => {
+    const brokenSpec: SiteSpec = {
+      id: 'custom-broken',
+      label: 'Custom Broken',
+      enabled: true,
+      hostPatterns: ['custom.example.com'],
+      urlPatterns: ['custom.example.com/*'],
+      clean: {
+        contentSelector: '.non-existent-selector',
+      },
     };
 
     const bodyText =
@@ -122,7 +128,7 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
       </html>`;
 
     const result = await clipDocument({ url: 'https://custom.example.com/posts/1', html }, [
-      brokenRule,
+      brokenSpec,
     ]);
 
     expect(result.status).toBe('ok');
@@ -158,7 +164,7 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
 
     const result = await clipDocument(
       { url: 'https://depth.example.com/post', html },
-      getDefaultRules(),
+      getDefaultSiteSpecs(),
     );
 
     expect(result.status).toBe('ok');
@@ -189,7 +195,7 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
 
     const result = await clipDocument(
       { url: 'https://mp.weixin.qq.com/s/test123', html },
-      getDefaultRules(),
+      getDefaultSiteSpecs(),
     );
 
     expect(result.status).toBe('ok');
@@ -228,7 +234,7 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
 
     const result = await clipDocument(
       { url: 'https://mp.weixin.qq.com/s/NabEwFkOxHhRyYOk0ZgkSg', html, captureProfile: 'desktop' },
-      getDefaultRules(),
+      getDefaultSiteSpecs(),
     );
 
     expect(result.status).toBe('ok');
@@ -269,7 +275,7 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
         url: 'https://www.xiaohongshu.com/login?redirectPath=https%3A%2F%2Fwww.xiaohongshu.com%2Fexplore%2F6b2008b1',
         html: loginHtml,
       },
-      getDefaultRules(),
+      getDefaultSiteSpecs(),
     );
     expect(loginRes.status).toBe('error');
 
@@ -278,7 +284,7 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
         url: 'https://www.xiaohongshu.com/explore/6b2008b1?xsec_token=abc',
         html: loginHtml,
       },
-      getDefaultRules(),
+      getDefaultSiteSpecs(),
     );
     expect(blockedExploreRes.status).toBe('error');
   });
@@ -325,7 +331,7 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
         },
         mediaHints,
       },
-      getDefaultRules(),
+      getDefaultSiteSpecs(),
     );
 
     expect(result.status).toBe('ok');
@@ -359,13 +365,15 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
     expect(result.markdown).toContain('![实况图 18](media://m18)');
   });
 
-  it('keeps SiteAdapter preprocess active even when a stale or override CleanRule differs from BUILTIN_RULES', async () => {
-    const staleWeixinRule: CleanRule = {
-      match: 'mp.weixin.qq.com/*',
-      name: 'weixin',
-      content: '#js_content',
-      remove: ['#js_pc_qr_code'],
-    };
+  it('keeps SiteAdapter preprocess active when a SiteSpec override patches WeChat selectors', async () => {
+    const overriddenSpecs = mergeSiteSpecs(getDefaultSiteSpecs(), [
+      {
+        id: 'weixin',
+        clean: {
+          removeSelectors: ['.custom-override-noise'],
+        },
+      },
+    ]);
     const svgPlaceholder = "data:image/svg+xml,%3Csvg width='1px' height='1px'/%3E";
     const html = `<!doctype html>
       <html>
@@ -373,19 +381,22 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
           <h1 id="activity-name">Stale Rule Compat</h1>
           <div id="js_content" style="visibility: hidden;">
             <p>文章正文需要保留。</p>
+            <div class="custom-override-noise">Extra ad</div>
             <img src="${svgPlaceholder}" data-src="https://mmbiz.qpic.cn/mmbiz_png/stale-ok/640?wx_fmt=png" width="1" height="1" data-w="800" />
           </div>
         </body>
       </html>`;
 
-    const result = await clipDocument({ url: 'https://mp.weixin.qq.com/s/stale-test', html }, [
-      staleWeixinRule,
-    ]);
+    const result = await clipDocument(
+      { url: 'https://mp.weixin.qq.com/s/stale-test', html },
+      overriddenSpecs,
+    );
     expect(result.status).toBe('ok');
     if (result.status !== 'ok') {
       return;
     }
-    expect(result.diagnostics?.strategy).toBe('override_rule');
+    expect(result.diagnostics?.strategy).toBe('site_adapter');
+    expect(result.markdown).not.toContain('Extra ad');
     expect(result.usedImages).toEqual([
       { url: 'https://mmbiz.qpic.cn/mmbiz_png/stale-ok/640?wx_fmt=png' },
     ]);

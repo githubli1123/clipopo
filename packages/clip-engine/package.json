@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@clipopo/shared": "workspace:*",
+    "@clipopo/site-specs": "workspace:*",
     "defuddle": "^0.19.13",
     "linkedom": "^0.18.15"
   },

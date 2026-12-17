@@ -5,13 +5,13 @@ import type {
   BlobDescriptor,
   BlobHash,
   CleanResult,
-  CleanRule,
-  ClipRulesResponse,
   CloudDocument,
   DeviceInfo,
   DocumentKind,
   MediaAsset,
   Result,
+  SiteSpec,
+  SiteSpecsResponse,
   SyncPolicy,
   SyncPullResponse,
   SyncPushRequest,
@@ -53,9 +53,9 @@ export interface SyncLocalDocument {
   readonly deletedAt: string | null;
 }
 
-export interface SyncCachedRules {
+export interface SyncCachedSiteSpecs {
   readonly version: string;
-  readonly rules: readonly CleanRule[];
+  readonly specs: readonly SiteSpec[];
 }
 
 export interface SyncStatusSnapshot {
@@ -90,8 +90,8 @@ export interface SyncRemoteApplyResult {
 export interface SyncLocalStorePort {
   getAuthSession(): SyncSession | null;
   setAuthSession(session: SyncSession | null): void;
-  getCachedRules(): SyncCachedRules | null;
-  setCachedRules(state: SyncCachedRules): void;
+  getCachedSiteSpecs(): SyncCachedSiteSpecs | null;
+  setCachedSiteSpecs(state: SyncCachedSiteSpecs): void;
   getPendingUploadDocs(): readonly SyncLocalDocument[];
   getPendingRevokeDocs(): readonly SyncLocalDocument[];
   getDocument(id: string): SyncLocalDocument | null;
@@ -111,7 +111,7 @@ export interface SyncBlobStorePort {
 }
 
 export interface SyncCloudClientPort {
-  getClipRules(session: SyncSession): Promise<Result<ClipRulesResponse, AppError>>;
+  getSiteSpecs(session: SyncSession): Promise<Result<SiteSpecsResponse, AppError>>;
   checkBlobs(
     session: SyncSession,
     hashes: readonly string[],

@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
+import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import { app, BrowserWindow, safeStorage } from 'electron';
 import { ClipService } from './clip/clip-service.js';
 import { createElectronCapturer } from './clip/electron-capturer.js';
@@ -123,7 +124,12 @@ void app
     const syncEngine = new SyncEngine(localStore, casStore, mdMirror, cloudClient, logger, {
       blobResolver: cloudBlobResolver,
     });
-    const { capturer, imageFetcher } = createElectronCapturer(logger);
+    const { capturer, imageFetcher } = createElectronCapturer(logger, {
+      getSiteSpecs: () => {
+        const cached = localStore.getCachedSiteSpecsList();
+        return cached.length > 0 ? cached : getDefaultSiteSpecs();
+      },
+    });
     const clipService = new ClipService({
       localStore,
       casStore,

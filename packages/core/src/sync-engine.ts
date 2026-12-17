@@ -29,7 +29,7 @@ import {
   type SyncStatusSnapshot,
 } from './sync-ports.js';
 
-const RULES_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
+const SITE_SPECS_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
 const ZERO_COUNTS = { synced: 0, pulled: 0, conflicts: 0, revoked: 0, rejected: 0 } as const;
 
 const defaultClock: ClockPort = {
@@ -57,7 +57,7 @@ export class CoreSyncEngine {
 
   private activePromise: Promise<SyncRunSummary> | null = null;
   private queued = false;
-  private lastRulesRefreshMs = 0;
+  private lastSiteSpecsRefreshMs = 0;
   private statusState: 'idle' | 'syncing' | 'error' = 'idle';
   private lastSyncedAt: string | null = null;
   private lastError: string | null = null;
@@ -125,7 +125,7 @@ export class CoreSyncEngine {
 
     this.statusState = 'syncing';
     try {
-      await this.maybeRefreshRules(session);
+      await this.maybeRefreshSiteSpecs(session);
       const pushCounts = await this.pushPending(session);
       const pullCounts = await this.pullRemote(session);
 
@@ -166,20 +166,23 @@ export class CoreSyncEngine {
     return { status: 'error', ...ZERO_COUNTS, errorCode, error: message };
   }
 
-  private async maybeRefreshRules(session: SyncSession): Promise<void> {
-    const hasCached = Boolean(this.localStore.getCachedRules());
-    if (hasCached && this.clock.nowMs() - this.lastRulesRefreshMs < RULES_REFRESH_INTERVAL_MS) {
+  private async maybeRefreshSiteSpecs(session: SyncSession): Promise<void> {
+    const hasCached = Boolean(this.localStore.getCachedSiteSpecs());
+    if (
+      hasCached &&
+      this.clock.nowMs() - this.lastSiteSpecsRefreshMs < SITE_SPECS_REFRESH_INTERVAL_MS
+    ) {
       return;
     }
-    const res = await this.cloudClient.getClipRules(session);
+    const res = await this.cloudClient.getSiteSpecs(session);
     if (!res.ok) {
       if (res.error.code === 'UNAUTHORIZED') {
         throw new AppException(res.error);
       }
       return;
     }
-    this.localStore.setCachedRules({ version: res.value.version, rules: res.value.rules });
-    this.lastRulesRefreshMs = this.clock.nowMs();
+    this.localStore.setCachedSiteSpecs({ version: res.value.version, specs: res.value.specs });
+    this.lastSiteSpecsRefreshMs = this.clock.nowMs();
   }
 
   private async pushPending(session: SyncSession): Promise<{

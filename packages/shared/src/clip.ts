@@ -71,12 +71,7 @@ export const MediaAssetSchema = z.object({
 
 export type MediaAsset = z.infer<typeof MediaAssetSchema>;
 
-export const CleanStrategySchema = z.enum([
-  'override_rule',
-  'site_adapter',
-  'builtin_rule',
-  'generic',
-]);
+export const CleanStrategySchema = z.enum(['site_spec', 'site_adapter', 'generic']);
 
 export type CleanStrategy = z.infer<typeof CleanStrategySchema>;
 
@@ -94,19 +89,6 @@ export const RuleMetaSelectorsSchema = z.object({
 });
 
 export type RuleMetaSelectors = z.infer<typeof RuleMetaSelectorsSchema>;
-
-export const CleanRuleSchema = z.object({
-  match: z.string().min(1),
-  name: z.string().min(1).optional(),
-  content: z.string().min(1),
-  remove: z.array(z.string().min(1)).optional(),
-  keep: z.array(z.string().min(1)).optional(),
-  meta: RuleMetaSelectorsSchema.optional(),
-  enabled: z.boolean().optional(),
-  _comment: z.string().optional(),
-});
-
-export type CleanRule = z.infer<typeof CleanRuleSchema>;
 
 export const CleanRequestSchema = z.object({
   url: z.url({ protocol: /^https?$/, message: 'URL must use http or https scheme' }),
@@ -157,14 +139,6 @@ export const CleanResultSchema = z.discriminatedUnion('status', [
 ]);
 
 export type CleanResult = z.infer<typeof CleanResultSchema>;
-
-export const ClipRulesResponseSchema = z.object({
-  version: z.string().min(1),
-  count: z.number().int().nonnegative(),
-  rules: z.array(CleanRuleSchema),
-});
-
-export type ClipRulesResponse = z.infer<typeof ClipRulesResponseSchema>;
 
 const HttpUrlSchema = z.url({ protocol: /^https?$/ });
 const SHARE_URL_CANDIDATE_RE = /https?:\/\/[^\s"'<>«»「」『』【】（）()，。！？、；：]+/i;

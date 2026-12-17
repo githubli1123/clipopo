@@ -19,7 +19,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@clipopo/shared": "workspace:*"
+    "@clipopo/shared": "workspace:*",
+    "@clipopo/site-specs": "workspace:*"
   },
   "devDependencies": {
     "linkedom": "^0.18.15",

@@ -15,7 +15,7 @@ export class DefuddleStandardizer implements StandardizerEngine {
       imgSrcFallback(root);
     }
 
-    const baseMeta = extractMetadata(doc, null, options.url);
+    const baseMeta = extractMetadata(doc, undefined, options.url);
     const strict = options.strictContentSelector === true;
 
     try {

@@ -10,7 +10,7 @@ import {
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { createAuthMiddleware } from './auth/middleware.js';
-import type { RuleRegistry } from './clip/rule-registry.js';
+import type { SiteSpecRegistry } from './clip/site-spec-registry.js';
 import { createCorsMiddleware, type ServerCorsConfig } from './cors.js';
 import { getServerHealth } from './health.js';
 import type { ServerRepositories } from './repositories/types.js';
@@ -37,7 +37,7 @@ export interface ServerAppDeps {
   readonly jwtSecret: string;
   readonly repos: ServerRepositories;
   readonly blobStorage: CloudBlobStoragePort;
-  readonly ruleRegistry: RuleRegistry;
+  readonly siteSpecRegistry: SiteSpecRegistry;
   readonly authRateLimit?: AuthRateLimitConfig;
   readonly cors?: ServerCorsConfig;
   readonly checkDatabaseReady?: () => Promise<boolean>;
@@ -158,7 +158,7 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
     app.route(
       '/v1',
       createClipRoutes({
-        ruleRegistry: deps.ruleRegistry,
+        siteSpecRegistry: deps.siteSpecRegistry,
         authMiddleware,
       }),
     );

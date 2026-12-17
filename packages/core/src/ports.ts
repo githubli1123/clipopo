@@ -5,8 +5,8 @@ import type {
   BlobIngestSource,
   CleanRequest,
   CleanResult,
-  CleanRule,
   Result,
+  SiteSpec,
   SyncPullResponse,
   SyncPushRequest,
   SyncPushResponse,
@@ -52,7 +52,7 @@ export interface BlobPort {
 export interface CleanPort {
   clean(
     request: CleanRequest,
-    rules?: readonly CleanRule[],
+    siteSpecs?: readonly SiteSpec[],
   ): Promise<Result<CleanResult, AppError>>;
 }
 

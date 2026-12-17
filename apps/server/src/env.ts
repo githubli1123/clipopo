@@ -38,6 +38,7 @@ const ServerEnvSchema = z.object({
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
   BLOB_STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   BLOB_LOCAL_DIR: z.string().min(1).default('./data/blobs'),
+  CLIP_SITE_SPECS_DIR: z.string().min(1).optional(),
   CLIP_RULES_DIR: z.string().min(1).optional(),
   S3_ENDPOINT: z.string().min(1).optional(),
   S3_BUCKET: z.string().min(1).optional(),
@@ -62,7 +63,7 @@ export interface ServerEnv {
   readonly jwtSecret: string;
   readonly blobStorageDriver: BlobStorageDriver;
   readonly blobLocalDir: string;
-  readonly clipRulesDir: string | undefined;
+  readonly clipSiteSpecsDir: string | undefined;
   readonly s3Endpoint: string | undefined;
   readonly s3Bucket: string | undefined;
   readonly s3Region: string;
@@ -142,6 +143,7 @@ export function loadServerEnv(
     JWT_SECRET: emptyToUndefined(rawEnv['JWT_SECRET']),
     BLOB_STORAGE_DRIVER: emptyToUndefined(rawEnv['BLOB_STORAGE_DRIVER']),
     BLOB_LOCAL_DIR: emptyToUndefined(rawEnv['BLOB_LOCAL_DIR']),
+    CLIP_SITE_SPECS_DIR: emptyToUndefined(rawEnv['CLIP_SITE_SPECS_DIR']),
     CLIP_RULES_DIR: emptyToUndefined(rawEnv['CLIP_RULES_DIR']),
     S3_ENDPOINT: emptyToUndefined(rawEnv['S3_ENDPOINT']),
     S3_BUCKET: emptyToUndefined(rawEnv['S3_BUCKET']),
@@ -170,7 +172,7 @@ export function loadServerEnv(
     jwtSecret: parsed.JWT_SECRET,
     blobStorageDriver: parsed.BLOB_STORAGE_DRIVER,
     blobLocalDir: parsed.BLOB_LOCAL_DIR,
-    clipRulesDir: parsed.CLIP_RULES_DIR,
+    clipSiteSpecsDir: parsed.CLIP_SITE_SPECS_DIR ?? parsed.CLIP_RULES_DIR,
     s3Endpoint: parsed.S3_ENDPOINT,
     s3Bucket: parsed.S3_BUCKET,
     s3Region: parsed.S3_REGION,

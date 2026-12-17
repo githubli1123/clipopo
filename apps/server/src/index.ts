@@ -1,5 +1,5 @@
 import { serve } from '@hono/node-server';
-import { createRuleRegistry } from './clip/rule-registry.js';
+import { createSiteSpecRegistry } from './clip/site-spec-registry.js';
 import { createPgDb } from './db/client.js';
 import { runServerMigrations } from './db/migrate.js';
 import { loadDotEnvFiles, loadServerEnv } from './env.js';
@@ -26,13 +26,13 @@ async function main(): Promise<void> {
   const repos = createPgRepositories(pgConn.db);
 
   const blobStorage = createCloudBlobStorage(env);
-  const ruleRegistry = await createRuleRegistry(logger, env.clipRulesDir);
+  const siteSpecRegistry = await createSiteSpecRegistry(logger, env.clipSiteSpecsDir);
 
   const app = createServerApp(logger, {
     jwtSecret: env.jwtSecret,
     repos,
     blobStorage,
-    ruleRegistry,
+    siteSpecRegistry,
     checkDatabaseReady: () => pgConn.ping(),
     trustProxy: env.trustProxy,
     allowRegistration: env.allowRegistration,
@@ -67,7 +67,7 @@ async function main(): Promise<void> {
     }
     shuttingDown = true;
     logger.info('server shutting down', { reason, exitCode });
-    ruleRegistry.close();
+    siteSpecRegistry.close();
 
     const forceTimer = setTimeout(() => {
       logger.warn('server shutdown timed out, forcing exit', { exitCode });
