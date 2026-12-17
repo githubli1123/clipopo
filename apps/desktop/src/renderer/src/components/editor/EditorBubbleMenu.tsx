@@ -5,14 +5,30 @@ import {
   Code,
   Heading2,
   Heading3,
+  Highlighter,
   Italic,
   Link2,
   Quote,
   Strikethrough,
+  Subscript as SubscriptIcon,
+  Superscript as SuperscriptIcon,
   Unlink,
 } from 'lucide-react';
-import { useState, type FormEvent, type JSX } from 'react';
+import { useMemo, useState, type ComponentProps, type FormEvent, type JSX } from 'react';
 import { isSafeEditorLinkUrl } from '../../utils/markdown.js';
+
+type BubbleMenuShouldShow = NonNullable<ComponentProps<typeof BubbleMenu>['shouldShow']>;
+
+const shouldShowBubbleMenu: BubbleMenuShouldShow = ({ editor: ed, state }) => {
+  if (!ed.isEditable) {
+    return false;
+  }
+  const { selection } = state;
+  if (selection.empty || ed.isActive('codeBlock')) {
+    return false;
+  }
+  return !('node' in selection);
+};
 
 interface EditorBubbleMenuProps {
   readonly editor: Editor;
@@ -23,6 +39,18 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
   const [linkUrl, setLinkUrl] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
 
+  const bubbleMenuOptions = useMemo(
+    () => ({
+      placement: 'top' as const,
+      offset: 8,
+      onHide: () => {
+        setLinkEditing(false);
+        setLinkError(null);
+      },
+    }),
+    [],
+  );
+
   const active = useEditorState({
     editor,
     selector: (ctx) => ({
@@ -30,6 +58,9 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
       italic: ctx.editor.isActive('italic'),
       strike: ctx.editor.isActive('strike'),
       code: ctx.editor.isActive('code'),
+      highlight: ctx.editor.isActive('highlight'),
+      subscript: ctx.editor.isActive('subscript'),
+      superscript: ctx.editor.isActive('superscript'),
       link: ctx.editor.isActive('link'),
       h2: ctx.editor.isActive('heading', { level: 2 }),
       h3: ctx.editor.isActive('heading', { level: 3 }),
@@ -66,27 +97,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
   }
 
   return (
-    <BubbleMenu
-      editor={editor}
-      shouldShow={({ editor: ed, state }) => {
-        if (!ed.isEditable) {
-          return false;
-        }
-        const { selection } = state;
-        if (selection.empty || ed.isActive('codeBlock')) {
-          return false;
-        }
-        return !('node' in selection);
-      }}
-      options={{
-        placement: 'top',
-        offset: 8,
-        onHide: () => {
-          setLinkEditing(false);
-          setLinkError(null);
-        },
-      }}
-    >
+    <BubbleMenu editor={editor} shouldShow={shouldShowBubbleMenu} options={bubbleMenuOptions}>
       <div className="prose-bubble-menu">
         {linkEditing ? (
           <form className="prose-bubble-link-form" onSubmit={submitLink}>
@@ -148,6 +159,30 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
               onClick={() => editor.chain().focus().toggleCode().run()}
             >
               <Code size={13} />
+            </button>
+            <button
+              type="button"
+              className={`prose-bubble-btn ${active.highlight ? 'is-active' : ''}`}
+              title="高亮 (==文本==)"
+              onClick={() => editor.chain().focus().toggleHighlight().run()}
+            >
+              <Highlighter size={13} />
+            </button>
+            <button
+              type="button"
+              className={`prose-bubble-btn ${active.subscript ? 'is-active' : ''}`}
+              title="下标"
+              onClick={() => editor.chain().focus().toggleSubscript().run()}
+            >
+              <SubscriptIcon size={13} />
+            </button>
+            <button
+              type="button"
+              className={`prose-bubble-btn ${active.superscript ? 'is-active' : ''}`}
+              title="上标"
+              onClick={() => editor.chain().focus().toggleSuperscript().run()}
+            >
+              <SuperscriptIcon size={13} />
             </button>
             <span className="prose-bubble-sep" />
             <button

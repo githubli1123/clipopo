@@ -1,4 +1,4 @@
-import { useEditor, type Editor } from '@tiptap/react';
+import { useEditor, type Editor, type JSONContent } from '@tiptap/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   filterSlashCommands,
@@ -7,6 +7,10 @@ import {
 } from '../components/editor/EditorSlashMenu.js';
 import { createEditorExtensions } from '../components/editor/extensions.js';
 import { insertUploadedImages } from '../components/editor/image-upload.js';
+import {
+  parseSafeMarkdownDoc,
+  setSafeMarkdownContent,
+} from '../components/editor/sanitize-doc-json.js';
 import {
   INITIAL_SLASH_STATE,
   detectSlashMenu,
@@ -84,6 +88,10 @@ export function useMarkdownDocumentEditor(
   slashStateRef.current = slashState;
 
   const extensions = useMemo(() => createEditorExtensions(), []);
+  const initialContentRef = useRef<JSONContent | null>(null);
+  if (!initialContentRef.current) {
+    initialContentRef.current = parseSafeMarkdownDoc(docContentMd, extensions);
+  }
   const slashItems = useMemo(() => filterSlashCommands(slashState.query), [slashState.query]);
   const slashItemsRef = useRef(slashItems);
   slashItemsRef.current = slashItems;
@@ -159,8 +167,7 @@ export function useMarkdownDocumentEditor(
   const editor = useEditor(
     {
       extensions,
-      content: docContentMd,
-      contentType: 'markdown',
+      content: initialContentRef.current,
       editable,
       immediatelyRender: typeof document !== 'undefined',
       editorProps: {
@@ -256,7 +263,7 @@ export function useMarkdownDocumentEditor(
     setSlashState(INITIAL_SLASH_STATE);
 
     if (editor && !editor.isDestroyed) {
-      editor.commands.setContent(docContentMd, { contentType: 'markdown', emitUpdate: false });
+      setSafeMarkdownContent(editor, docContentMd);
     }
   }, [clearScheduledSave, docContentMd, docId, docTitle, editor, editable]);
 
@@ -313,7 +320,7 @@ export function useMarkdownDocumentEditor(
   const syncSourceToEditor = useCallback(
     (contentMd: string) => {
       if (editor && !editor.isDestroyed) {
-        editor.commands.setContent(contentMd, { contentType: 'markdown', emitUpdate: false });
+        setSafeMarkdownContent(editor, contentMd);
       }
     },
     [editor],

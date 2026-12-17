@@ -50,7 +50,44 @@ export function createClipopoMediaNode(withReactView: boolean): Node {
     },
 
     parseHTML() {
-      return [{ tag: 'img[src]' }];
+      return [
+        {
+          tag: 'span[data-clipopo-media-src]',
+          getAttrs: (el) => {
+            if (!(el instanceof HTMLElement)) {
+              return false;
+            }
+            const src = normalizeMediaNodeSrc(el.getAttribute('data-clipopo-media-src'));
+            if (!src) {
+              return false;
+            }
+            return {
+              src,
+              alt: el.getAttribute('data-alt') || null,
+              title: el.getAttribute('title') || null,
+            };
+          },
+        },
+        {
+          tag: 'img[src]',
+          getAttrs: (el) => {
+            if (!(el instanceof HTMLElement)) {
+              return false;
+            }
+            const src = normalizeMediaNodeSrc(
+              el.getAttribute('data-clipopo-media-src') ?? el.getAttribute('src'),
+            );
+            if (!src) {
+              return false;
+            }
+            return {
+              src,
+              alt: el.getAttribute('alt') || null,
+              title: el.getAttribute('title') || null,
+            };
+          },
+        },
+      ];
     },
 
     renderHTML({ HTMLAttributes }) {
@@ -58,7 +95,32 @@ export function createClipopoMediaNode(withReactView: boolean): Node {
       if (!normalized) {
         return ['span', { class: 'prose-media-missing' }, '无效媒体链接'];
       }
-      return ['img', mergeAttributes(HTMLAttributes, { src: normalized })];
+      if (parseMediaRefId(normalized)) {
+        const alt = typeof HTMLAttributes['alt'] === 'string' ? HTMLAttributes['alt'] : '';
+        const title =
+          typeof HTMLAttributes['title'] === 'string' ? HTMLAttributes['title'] : undefined;
+        return [
+          'span',
+          {
+            class: 'prose-media-placeholder',
+            'data-clipopo-media-src': normalized,
+            ...(alt ? { 'data-alt': alt } : {}),
+            ...(title ? { title } : {}),
+          },
+          alt || normalized,
+        ];
+      }
+      const resolvedSrc = resolveBlobImageSrc(normalized);
+      if (!resolvedSrc) {
+        return ['span', { class: 'prose-media-missing' }, '无效媒体链接'];
+      }
+      return [
+        'img',
+        mergeAttributes(HTMLAttributes, {
+          src: resolvedSrc,
+          'data-clipopo-media-src': normalized,
+        }),
+      ];
     },
 
     markdownTokenName: 'image',

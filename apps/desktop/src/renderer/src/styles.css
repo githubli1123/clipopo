@@ -1233,3 +1233,264 @@ button {
 [data-theme='dark'] .hljs-class .hljs-title {
   color: #ffa657;
 }
+
+.prose mark {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(250, 204, 21, 0.35);
+  color: inherit;
+}
+
+[data-theme='dark'] .prose mark {
+  background: rgba(250, 204, 21, 0.25);
+}
+
+.prose sub,
+.prose sup {
+  font-size: 0.76em;
+  line-height: 0;
+}
+
+.prose-math-inline {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 0 2px;
+  border-radius: 6px;
+}
+
+.prose-math-inline.is-editable .prose-math-render {
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 5px;
+}
+
+.prose-math-inline.is-editable .prose-math-render:hover,
+.prose-math-inline.is-selected {
+  background: var(--accent-soft);
+}
+
+.prose-math-inline-editor {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--accent);
+  background: var(--surface);
+}
+
+.prose-math-inline-input {
+  min-width: 140px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  outline: none;
+}
+
+.prose-math-block {
+  margin: 14px 0;
+  border-radius: 10px;
+  border: 1px solid transparent;
+}
+
+.prose-math-block.is-editable {
+  border-color: var(--border);
+  background: var(--surface-subtle);
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.prose-math-block.is-selected {
+  border-color: var(--accent);
+}
+
+.prose-math-block .prose-math-render {
+  overflow-x: auto;
+  padding: 4px 0;
+  text-align: center;
+}
+
+.prose-math-empty {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.prose-math-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.prose-math-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.prose-math-textarea {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  outline: none;
+  resize: vertical;
+}
+
+.prose-math-preview {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  overflow-x: auto;
+  text-align: center;
+}
+
+.prose-mermaid-canvas {
+  padding: 14px;
+  background: var(--surface);
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+}
+
+.prose-mermaid-canvas svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.prose-mermaid-empty {
+  padding: 14px;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+  background: var(--surface);
+}
+
+.prose-mermaid-error {
+  padding: 12px 14px;
+  font-size: 12px;
+  color: var(--danger);
+  background: rgba(220, 38, 38, 0.08);
+  border-top: 1px solid var(--border);
+}
+
+.prose-callout {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  background: var(--surface-subtle);
+}
+
+.prose-callout--note {
+  border-left-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.07);
+}
+
+.prose-callout--tip {
+  border-left-color: #16a34a;
+  background: rgba(22, 163, 74, 0.07);
+}
+
+.prose-callout--important {
+  border-left-color: #8b5cf6;
+  background: rgba(139, 92, 246, 0.07);
+}
+
+.prose-callout--warning {
+  border-left-color: #d97706;
+  background: rgba(217, 119, 6, 0.08);
+}
+
+.prose-callout--danger {
+  border-left-color: #dc2626;
+  background: rgba(220, 38, 38, 0.08);
+}
+
+.prose-callout--neutral {
+  border-left-color: var(--muted);
+}
+
+.prose-callout-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.prose-callout-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text);
+}
+
+.prose-callout--note .prose-callout-icon {
+  color: #3b82f6;
+}
+
+.prose-callout--tip .prose-callout-icon {
+  color: #16a34a;
+}
+
+.prose-callout--important .prose-callout-icon {
+  color: #8b5cf6;
+}
+
+.prose-callout--warning .prose-callout-icon {
+  color: #d97706;
+}
+
+.prose-callout--danger .prose-callout-icon {
+  color: #dc2626;
+}
+
+.prose-callout-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.prose-callout-select {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  padding: 2px 6px;
+  outline: none;
+}
+
+.prose-callout-title-input {
+  flex: 1;
+  min-width: 100px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  outline: none;
+}
+
+.prose-callout-body > :first-child {
+  margin-top: 0;
+}
+
+.prose-callout-body > :last-child {
+  margin-bottom: 0;
+}

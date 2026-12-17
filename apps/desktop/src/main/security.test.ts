@@ -25,6 +25,8 @@ describe('Electron security baseline', () => {
 
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("script-src 'self'");
+    expect(csp).toMatch(/font-src[^;]*'self'/);
+    expect(csp).toMatch(/font-src[^;]*data:/);
     expect(csp).toMatch(/img-src[^;]*clipopo-blob:/);
     expect(csp).toMatch(/media-src[^;]*clipopo-blob:/);
     expect(csp).toMatch(/media-src[^;]*https:/);

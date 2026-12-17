@@ -2,14 +2,18 @@ import type { Editor } from '@tiptap/react';
 import {
   CheckSquare,
   Code2,
+  GitBranch,
   Heading1,
   Heading2,
   Heading3,
   ImagePlus,
+  Info,
   List,
   ListOrdered,
   Minus,
   Quote,
+  Sigma,
+  SquareSigma,
   Table2,
 } from 'lucide-react';
 import type { JSX } from 'react';
@@ -120,6 +124,80 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     icon: <Code2 size={14} />,
     run: ({ editor, range }) => {
       editor.chain().focus().deleteRange(range).toggleCodeBlock().run();
+    },
+  },
+  {
+    id: 'mermaid',
+    label: 'Mermaid 图表',
+    hint: '```mermaid',
+    keywords: ['mermaid', 'diagram', 'flowchart', 'sequence', 'tu', '图表', '流程图'],
+    icon: <GitBranch size={14} />,
+    run: ({ editor, range }) => {
+      editor
+        .chain()
+        .focus()
+        .deleteRange(range)
+        .insertContent({
+          type: 'codeBlock',
+          attrs: { language: 'mermaid' },
+          content: [{ type: 'text', text: 'flowchart LR\n  A[开始] --> B[处理]\n  B --> C[完成]' }],
+        })
+        .run();
+    },
+  },
+  {
+    id: 'inlineMath',
+    label: '行内公式',
+    hint: '$...$',
+    keywords: ['math', 'katex', 'latex', 'inline', 'gongshi', '公式'],
+    icon: <Sigma size={14} />,
+    run: ({ editor, range }) => {
+      editor
+        .chain()
+        .focus()
+        .deleteRange(range)
+        .insertContent({
+          type: 'inlineMath',
+          attrs: { latex: 'x^2 + y^2 = z^2' },
+        })
+        .run();
+    },
+  },
+  {
+    id: 'blockMath',
+    label: '块级公式',
+    hint: '$$...$$',
+    keywords: ['math', 'katex', 'latex', 'block', 'gongshi', '公式'],
+    icon: <SquareSigma size={14} />,
+    run: ({ editor, range }) => {
+      editor
+        .chain()
+        .focus()
+        .deleteRange(range)
+        .insertContent({
+          type: 'blockMath',
+          attrs: { latex: 'E = mc^2' },
+        })
+        .run();
+    },
+  },
+  {
+    id: 'callout',
+    label: 'Callout 提示块',
+    hint: '> [!NOTE]',
+    keywords: ['callout', 'note', 'warning', 'tip', 'tishi', '提示'],
+    icon: <Info size={14} />,
+    run: ({ editor, range }) => {
+      editor
+        .chain()
+        .focus()
+        .deleteRange(range)
+        .insertContent({
+          type: 'callout',
+          attrs: { calloutType: 'note', title: null },
+          content: [{ type: 'paragraph' }],
+        })
+        .run();
     },
   },
   {

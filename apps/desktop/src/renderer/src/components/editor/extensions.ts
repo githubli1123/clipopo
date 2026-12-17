@@ -7,10 +7,19 @@ import StarterKit from '@tiptap/starter-kit';
 import { common, createLowlight } from 'lowlight';
 import { isSafeEditorLinkUrl } from '../../utils/markdown.js';
 import { CodeBlockView } from './CodeBlockView.js';
+import { createCalloutNode } from './callout-node.js';
 import { createClipopoMediaNode } from './clipopo-media-node.js';
+import { ClipopoParagraph } from './clipopo-paragraph.js';
 import { HeadingIdsExtension } from './heading-ids-extension.js';
+import { createBlockMathNode, createInlineMathNode } from './math-nodes.js';
+import { ClipopoHighlight, ClipopoSubscript, ClipopoSuperscript } from './text-marks.js';
 
 const sharedLowlight = createLowlight(common);
+
+export const CLIPOPO_MARKED_OPTIONS = {
+  gfm: true,
+  breaks: false,
+} as const;
 
 export function createEditorExtensions(options?: { readonly headless?: boolean }): AnyExtension[] {
   const headless = options?.headless === true;
@@ -26,6 +35,7 @@ export function createEditorExtensions(options?: { readonly headless?: boolean }
   const extensions: AnyExtension[] = [
     StarterKit.configure({
       codeBlock: false,
+      paragraph: false,
       link: {
         openOnClick: true,
         autolink: true,
@@ -33,11 +43,9 @@ export function createEditorExtensions(options?: { readonly headless?: boolean }
         shouldAutoLink: (url) => isSafeEditorLinkUrl(url),
       },
     }),
+    ClipopoParagraph,
     Markdown.configure({
-      markedOptions: {
-        gfm: true,
-        breaks: false,
-      },
+      markedOptions: CLIPOPO_MARKED_OPTIONS,
     }),
     codeBlockExt,
     Table.configure({
@@ -50,6 +58,12 @@ export function createEditorExtensions(options?: { readonly headless?: boolean }
     TaskItem.configure({
       nested: true,
     }),
+    ClipopoHighlight,
+    ClipopoSubscript,
+    ClipopoSuperscript,
+    createInlineMathNode(!headless),
+    createBlockMathNode(!headless),
+    createCalloutNode(!headless),
     createClipopoMediaNode(!headless),
   ];
 

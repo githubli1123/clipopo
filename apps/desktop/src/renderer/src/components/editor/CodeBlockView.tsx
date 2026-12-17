@@ -1,6 +1,7 @@
 import { NodeViewContent, NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react';
-import { Check, Copy } from 'lucide-react';
+import { Check, Code2, Copy, Eye } from 'lucide-react';
 import { useState, type JSX } from 'react';
+import { MermaidPreview } from './MermaidPreview.js';
 
 const CODE_LANGUAGES: ReadonlyArray<{ readonly value: string; readonly label: string }> = [
   { value: '', label: 'Plain Text' },
@@ -17,12 +18,19 @@ const CODE_LANGUAGES: ReadonlyArray<{ readonly value: string; readonly label: st
   { value: 'css', label: 'CSS' },
   { value: 'markdown', label: 'Markdown' },
   { value: 'yaml', label: 'YAML' },
+  { value: 'mermaid', label: 'Mermaid' },
 ];
+
+type MermaidViewMode = 'split' | 'preview' | 'code';
 
 export function CodeBlockView(props: ReactNodeViewProps): JSX.Element {
   const { node, updateAttributes, editor } = props;
   const [copied, setCopied] = useState(false);
+  const [readShowSource, setReadShowSource] = useState(false);
+  const [editMermaidMode, setEditMermaidMode] = useState<MermaidViewMode>('split');
+
   const currentLang = typeof node.attrs['language'] === 'string' ? node.attrs['language'] : '';
+  const isMermaid = currentLang.toLowerCase() === 'mermaid';
   const isEditable = editor.isEditable;
   const knownLanguage = CODE_LANGUAGES.some((item) => item.value === currentLang);
 
@@ -32,6 +40,15 @@ export function CodeBlockView(props: ReactNodeViewProps): JSX.Element {
       window.setTimeout(() => setCopied(false), 1500);
     });
   }
+
+  function cycleEditMermaidMode(): void {
+    setEditMermaidMode((prev) =>
+      prev === 'split' ? 'preview' : prev === 'preview' ? 'code' : 'split',
+    );
+  }
+
+  const showCode = !isMermaid || (!isEditable ? readShowSource : editMermaidMode !== 'preview');
+  const showDiagram = isMermaid && (!isEditable ? !readShowSource : editMermaidMode !== 'code');
 
   return (
     <NodeViewWrapper className="prose-code-block">
@@ -52,14 +69,50 @@ export function CodeBlockView(props: ReactNodeViewProps): JSX.Element {
         ) : (
           <span className="prose-code-lang-label">{currentLang || 'text'}</span>
         )}
-        <button type="button" className="prose-code-copy-btn" onClick={handleCopy} title="复制代码">
-          {copied ? <Check size={12} /> : <Copy size={12} />}
-          <span>{copied ? '已复制' : '复制'}</span>
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {isMermaid && !isEditable && (
+            <button
+              type="button"
+              className="prose-code-copy-btn"
+              onClick={() => setReadShowSource((prev) => !prev)}
+            >
+              {readShowSource ? <Eye size={12} /> : <Code2 size={12} />}
+              <span>{readShowSource ? '查看图表' : '查看源码'}</span>
+            </button>
+          )}
+          {isMermaid && isEditable && (
+            <button type="button" className="prose-code-copy-btn" onClick={cycleEditMermaidMode}>
+              <Eye size={12} />
+              <span>
+                {editMermaidMode === 'split'
+                  ? '分栏预览'
+                  : editMermaidMode === 'preview'
+                    ? '仅预览'
+                    : '仅代码'}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="prose-code-copy-btn"
+            onClick={handleCopy}
+            title="复制代码"
+          >
+            {copied ? <Check size={12} /> : <Copy size={12} />}
+            <span>{copied ? '已复制' : '复制'}</span>
+          </button>
+        </div>
       </div>
-      <pre>
-        <NodeViewContent<'code'> as="code" />
-      </pre>
+      {showCode && (
+        <pre>
+          <NodeViewContent<'code'> as="code" />
+        </pre>
+      )}
+      {showDiagram && (
+        <div contentEditable={false}>
+          <MermaidPreview code={node.textContent} />
+        </div>
+      )}
     </NodeViewWrapper>
   );
 }
