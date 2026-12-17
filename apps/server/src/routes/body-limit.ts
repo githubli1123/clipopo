@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ResultEnvelope } from '@clipopo/shared';
+import { MAX_CLOUD_BLOB_BYTES, type ResultEnvelope } from '@clipopo/shared';
 import type { MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { ServerAppVariables } from '../http.js';
@@ -9,7 +9,7 @@ export const BODY_LIMITS = {
   blobCheck: 1 * 1024 * 1024,
   clean: 12 * 1024 * 1024,
   syncPush: 20 * 1024 * 1024,
-  blobUpload: 25 * 1024 * 1024,
+  blobUpload: MAX_CLOUD_BLOB_BYTES,
 } as const;
 
 export function createBodyLimitMiddleware(

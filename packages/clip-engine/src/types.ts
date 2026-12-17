@@ -5,7 +5,6 @@ import type {
   CleanRequest,
   CleanResult,
   CleanStrategy,
-  CleanUsedImage,
   ClipDocMeta,
   MediaAsset,
   RuleMetaSelectors,
@@ -21,7 +20,6 @@ export type {
   CleanRequest,
   CleanResult,
   CleanStrategy,
-  CleanUsedImage,
   ClipDocMeta,
   MediaAsset,
   RuleMetaSelectors,
@@ -57,8 +55,6 @@ export interface StandardizerEngine {
 export interface ClipDocumentOptions {
   /** Optional url -> rewritten path/URI map (e.g. local assets/img-01.png or blob://<sha256>) */
   readonly imageMap?: ReadonlyMap<string, string>;
-  /** Optional mediaId -> rewritten target map (e.g. media://m1 -> blob://<sha256> or assets/...) */
-  readonly mediaMap?: ReadonlyMap<string, string>;
   /** Whether to prepend YAML frontmatter to the rendered Markdown (default: false) */
   readonly includeFrontmatter?: boolean;
   /** Override or extend built-in TS site adapters */

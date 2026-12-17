@@ -1,26 +1,27 @@
-import type {
-  AppError,
-  AppErrorCode,
-  BlobCheckResponse,
-  BlobDescriptor,
-  BlobHash,
-  CleanResult,
-  CloudDocument,
-  DeviceInfo,
-  DocumentKind,
-  MediaAsset,
-  Result,
-  SiteSpec,
-  SiteSpecsResponse,
-  SyncPolicy,
-  SyncPullResponse,
-  SyncPushRequest,
-  SyncPushResponse,
-  SyncStatus,
-  UserProfile,
+import {
+  MAX_CLOUD_BLOB_BYTES,
+  type AppError,
+  type AppErrorCode,
+  type BlobCheckResponse,
+  type BlobDescriptor,
+  type BlobHash,
+  type CleanResult,
+  type CloudDocument,
+  type DeviceInfo,
+  type DocumentKind,
+  type MediaAsset,
+  type Result,
+  type SiteSpec,
+  type SiteSpecsResponse,
+  type SyncPolicy,
+  type SyncPullResponse,
+  type SyncPushRequest,
+  type SyncPushResponse,
+  type SyncStatus,
+  type UserProfile,
 } from '@clipopo/shared';
 
-export const DEFAULT_MAX_CLOUD_BLOB_BYTES = 25 * 1024 * 1024;
+export const DEFAULT_MAX_CLOUD_BLOB_BYTES = MAX_CLOUD_BLOB_BYTES;
 
 export interface SyncSession {
   readonly serverUrl: string;

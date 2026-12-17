@@ -3,7 +3,7 @@ import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { rewriteImageUrls } from '@clipopo/clip-engine';
 import type { LoggerPort } from '@clipopo/core';
-import type { MediaAsset } from '@clipopo/shared';
+import { replaceMarkdownMediaRefs, type MediaAsset } from '@clipopo/shared';
 import {
   extractBlobHashesFromMarkdown,
   extractBlobHashesFromMediaManifest,
@@ -94,16 +94,10 @@ function rewriteMirrorMediaRefs(
     return markdown;
   }
   const byId = new Map(mediaManifest.map((m) => [m.id, m]));
-  return markdown.replace(
-    /!\[([^\]]*)\]\(media:\/\/([^)\s]+)\)/g,
-    (match, alt: string, mediaId: string) => {
-      const asset = byId.get(mediaId);
-      if (!asset) {
-        return match;
-      }
-      return renderMirrorMediaPlaceholder(asset, alt, blobRelByHash);
-    },
-  );
+  return replaceMarkdownMediaRefs(markdown, (mediaId, alt) => {
+    const asset = byId.get(mediaId);
+    return asset ? renderMirrorMediaPlaceholder(asset, alt, blobRelByHash) : null;
+  });
 }
 
 export class MdMirrorService {

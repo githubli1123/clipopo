@@ -1,9 +1,4 @@
-import {
-  CAPTURE_DOM_ATTRS,
-  type CleanRequest,
-  type CleanUsedImage,
-  type MediaAsset,
-} from '@clipopo/shared';
+import { CAPTURE_DOM_ATTRS, type CleanRequest, type MediaAsset } from '@clipopo/shared';
 import { resolveUrl } from '../clean.js';
 import { pickImgUrl } from '../srcset.js';
 import type { PreprocessedHints } from './preprocess.js';
@@ -130,10 +125,9 @@ export function extractAndNormalizeMedia(
   baseUrl: string,
   req: CleanRequest,
   preHints?: PreprocessedHints,
-): { readonly media: MediaAsset[]; readonly usedImages: CleanUsedImage[] } {
+): MediaAsset[] {
   const doc = root.ownerDocument;
   const media: MediaAsset[] = [];
-  const usedImages: CleanUsedImage[] = [];
   const seenImageUrls = new Set<string>();
   let nextSeq = 1;
   const nextId = (): string => `m${nextSeq++}`;
@@ -210,7 +204,6 @@ export function extractAndNormalizeMedia(
           ...(height !== undefined ? { height } : {}),
           status: 'pending',
         });
-        usedImages.push(alt ? { url: absUrl, alt } : { url: absUrl });
       }
       continue;
     }
@@ -321,5 +314,5 @@ export function extractAndNormalizeMedia(
     source.remove();
   }
 
-  return { media, usedImages };
+  return media;
 }

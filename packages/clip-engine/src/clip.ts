@@ -11,7 +11,7 @@ import { detectBlockedClipRequest } from './pipeline/blocked-guard.js';
 import { clampNestingDepth } from './pipeline/depth-guard.js';
 import { extractAndNormalizeMedia } from './pipeline/media-pass.js';
 import { preprocessDocument, type PreprocessedHints } from './pipeline/preprocess.js';
-import { frontmatter, rewriteImageUrls, rewriteMediaRefs } from './render-md.js';
+import { frontmatter, rewriteImageUrls } from './render-md.js';
 import { defaultStandardizer } from './standardizer/defuddle-adapter.js';
 import type {
   CleanDiagnostics,
@@ -224,12 +224,7 @@ export async function clipDocument(
     }
 
     clampNestingDepth(resolved.container, 4);
-    const { media, usedImages } = extractAndNormalizeMedia(
-      resolved.container,
-      req.url,
-      req,
-      resolved.preHints,
-    );
+    const media = extractAndNormalizeMedia(resolved.container, req.url, req, resolved.preHints);
 
     if (!hasUsableContent(resolved.container, media)) {
       return {
@@ -253,9 +248,6 @@ export async function clipDocument(
     if (options?.imageMap) {
       body = rewriteImageUrls(body, options.imageMap);
     }
-    if (options?.mediaMap) {
-      body = rewriteMediaRefs(body, options.mediaMap);
-    }
 
     const clippedAt = req.capturedAt ?? new Date().toISOString();
     const markdown = options?.includeFrontmatter
@@ -270,7 +262,6 @@ export async function clipDocument(
       status: 'ok',
       markdown,
       doc: resolved.meta,
-      usedImages,
       media,
       rule: resolved.ruleName,
       wordCount,

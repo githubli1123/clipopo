@@ -5,6 +5,7 @@ import {
   DeviceInfoSchema,
   DocumentKindSchema,
   extractHttpUrlFromInput,
+  MAX_CLOUD_BLOB_BYTES,
   MediaAssetSchema,
   type ResultEnvelope,
   type SyncPolicy,
@@ -241,7 +242,7 @@ export const CleanupBlobsResultSchema = z.object({
 
 export type CleanupBlobsResult = z.infer<typeof CleanupBlobsResultSchema>;
 
-export const MAX_INGEST_IMAGE_BYTES = 25 * 1024 * 1024;
+export const MAX_INGEST_IMAGE_BYTES = MAX_CLOUD_BLOB_BYTES;
 
 export const ALLOWED_INGEST_IMAGE_MIMES = [
   'image/png',

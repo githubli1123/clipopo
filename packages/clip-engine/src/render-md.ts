@@ -36,22 +36,3 @@ export function rewriteImageUrls(
     },
   );
 }
-
-/**
- * Replace `media://<id>` placeholders in Markdown syntax `![alt](media://<id>)` using a map of media ID -> target URL/path.
- */
-export function rewriteMediaRefs(markdown: string, mediaMap: ReadonlyMap<string, string>): string {
-  if (mediaMap.size === 0) {
-    return markdown;
-  }
-  return markdown.replace(
-    /!\[([^\]]*)\]\(media:\/\/([^)\s]+)\)/g,
-    (match, alt: string, mediaId: string) => {
-      const replacement = mediaMap.get(mediaId) ?? mediaMap.get(`media://${mediaId}`);
-      if (!replacement) {
-        return match;
-      }
-      return `![${alt}](${replacement})`;
-    },
-  );
-}

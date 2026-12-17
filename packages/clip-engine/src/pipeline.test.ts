@@ -63,9 +63,6 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
     expect(result.markdown).toContain('![Demo Video](media://m2)');
     expect(result.markdown).toContain('![B站讲解](media://m3)');
 
-    expect(result.usedImages).toEqual([
-      { url: 'https://cdn.example.com/arch-hd.png', alt: 'Architecture' },
-    ]);
     expect(result.media).toEqual([
       {
         id: 'm1',
@@ -208,8 +205,8 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
     expect(result.doc.author).toBe('架构师笔记');
     expect(result.markdown).toContain('```rust');
     expect(result.markdown).not.toContain('扫码关注');
-    expect(result.usedImages).toEqual([
-      { url: 'https://mmbiz.qpic.cn/mmbiz_png/abc/0', alt: '封面' },
+    expect(result.media).toMatchObject([
+      { kind: 'image', sourceUrl: 'https://mmbiz.qpic.cn/mmbiz_png/abc/0', alt: '封面' },
     ]);
   });
 
@@ -242,7 +239,7 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
       return;
     }
 
-    expect(result.usedImages.map((i) => i.url)).toEqual([
+    expect(result.media.map((m) => m.sourceUrl)).toEqual([
       'https://mmbiz.qpic.cn/mmbiz_png/img1/640?wx_fmt=png',
       'https://mmbiz.qpic.cn/mmbiz_png/img2/640?wx_fmt=jpeg',
       'https://mmbiz.qpic.cn/mmbiz_png/bg-photo/640?wx_fmt=png',
@@ -397,8 +394,8 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
     }
     expect(result.diagnostics?.strategy).toBe('site_adapter');
     expect(result.markdown).not.toContain('Extra ad');
-    expect(result.usedImages).toEqual([
-      { url: 'https://mmbiz.qpic.cn/mmbiz_png/stale-ok/640?wx_fmt=png' },
+    expect(result.media).toMatchObject([
+      { kind: 'image', sourceUrl: 'https://mmbiz.qpic.cn/mmbiz_png/stale-ok/640?wx_fmt=png' },
     ]);
   });
 });

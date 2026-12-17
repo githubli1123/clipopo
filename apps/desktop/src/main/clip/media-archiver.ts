@@ -1,4 +1,4 @@
-import type { CleanResult, MediaAsset } from '@clipopo/shared';
+import { formatBlobUri, type CleanResult, type MediaAsset } from '@clipopo/shared';
 import { toByteStream, type CasBlobStore } from '../storage/cas-blob-store.js';
 import type { ImageFetcher } from './electron-capturer.js';
 
@@ -9,19 +9,6 @@ export interface ArchivedMediaResult {
 }
 
 type OkCleanResult = Extract<CleanResult, { status: 'ok' }>;
-
-function buildInitialManifest(cleanResult: OkCleanResult): MediaAsset[] {
-  if (cleanResult.media && cleanResult.media.length > 0) {
-    return cleanResult.media.map((item) => ({ ...item }));
-  }
-  return cleanResult.usedImages.map((img, index) => ({
-    id: `m${index + 1}`,
-    kind: 'image' as const,
-    sourceUrl: img.url,
-    ...(img.alt ? { alt: img.alt } : {}),
-    status: 'pending' as const,
-  }));
-}
 
 async function fetchToCas(
   url: string,
@@ -50,7 +37,7 @@ export async function archiveMediaAssets(
   casStore: CasBlobStore,
   refererUrl?: string,
 ): Promise<ArchivedMediaResult> {
-  const manifest = buildInitialManifest(cleanResult);
+  const manifest = cleanResult.media.map((item) => ({ ...item }));
   const replacements = new Map<string, string>();
   const assetHashes = new Set<string>();
   const cachedByUrl = new Map<string, Promise<string | null>>();
@@ -78,7 +65,7 @@ export async function archiveMediaAssets(
       if (item.kind === 'image') {
         const hash = await getOrFetchHash(item.sourceUrl);
         if (hash) {
-          replacements.set(item.sourceUrl, `blob://${hash}`);
+          replacements.set(item.sourceUrl, formatBlobUri(hash));
           assetHashes.add(hash);
           manifest[idx] = { ...item, blobHash: hash, status: 'local' };
         } else {

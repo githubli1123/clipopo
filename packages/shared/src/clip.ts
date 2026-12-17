@@ -109,20 +109,12 @@ export const ClipDocMetaSchema = z.object({
 
 export type ClipDocMeta = z.infer<typeof ClipDocMetaSchema>;
 
-export const CleanUsedImageSchema = z.object({
-  url: z.string().min(1),
-  alt: z.string().optional(),
-});
-
-export type CleanUsedImage = z.infer<typeof CleanUsedImageSchema>;
-
 export const CleanResultSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('ok'),
     markdown: z.string(),
     doc: ClipDocMetaSchema,
-    usedImages: z.array(CleanUsedImageSchema),
-    media: z.array(MediaAssetSchema).optional(),
+    media: z.array(MediaAssetSchema),
     rule: z.string(),
     wordCount: z.number().int().nonnegative(),
     diagnostics: CleanDiagnosticsSchema.optional(),

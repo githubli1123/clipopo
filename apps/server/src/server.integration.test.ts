@@ -219,7 +219,9 @@ describe('@clipopo/server v1 integration', () => {
       expect(cleanEnv.ok).toBe(true);
       if (cleanEnv.ok && cleanEnv.value.status === 'ok') {
         expect(cleanEnv.value.rule).toBe('weixin');
-        expect(cleanEnv.value.usedImages).toEqual([{ url: 'https://mmbiz.qpic.cn/demo.png' }]);
+        expect(cleanEnv.value.media).toMatchObject([
+          { kind: 'image', sourceUrl: 'https://mmbiz.qpic.cn/demo.png' },
+        ]);
       }
 
       const badUrlRes = await app.request('/v1/clean', {

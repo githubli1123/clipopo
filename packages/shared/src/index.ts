@@ -4,6 +4,7 @@ export * from './clip.js';
 export * from './document.js';
 export * from './errors.js';
 export * from './health.js';
+export * from './media-uri.js';
 export * from './redact.js';
 export * from './site-spec.js';
 export * from './sync.js';

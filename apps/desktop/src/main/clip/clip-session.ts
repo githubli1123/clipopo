@@ -1,5 +1,7 @@
 import type { LoggerPort } from '@clipopo/core';
+import { MAX_CLOUD_BLOB_BYTES } from '@clipopo/shared';
 import { session, type Session } from 'electron';
+import { guessMimeFromPath } from '../storage/mime.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import {
   buildImageFetchAttempts,
@@ -8,7 +10,7 @@ import {
 } from './image-fetch-policy.js';
 
 export const CLIP_PARTITION = 'persist:webclip';
-export const DEFAULT_MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+export const DEFAULT_MAX_IMAGE_BYTES = MAX_CLOUD_BLOB_BYTES;
 
 export interface FetchedImageBytes {
   readonly data: Uint8Array;
@@ -65,15 +67,13 @@ export function inferMediaMimeType(
     } catch {
       pathname = mediaUrl.toLowerCase();
     }
-    if (allowVideo) {
-      if (pathname.endsWith('.mp4')) return 'video/mp4';
-      if (pathname.endsWith('.mov')) return 'video/quicktime';
-      if (pathname.endsWith('.webm')) return 'video/webm';
+    const guessed = guessMimeFromPath(pathname);
+    if (allowVideo && guessed.startsWith('video/')) {
+      return guessed;
     }
-    if (pathname.endsWith('.jpg') || pathname.endsWith('.jpeg')) return 'image/jpeg';
-    if (pathname.endsWith('.webp')) return 'image/webp';
-    if (pathname.endsWith('.gif')) return 'image/gif';
-    if (pathname.endsWith('.avif')) return 'image/avif';
+    if (guessed.startsWith('image/')) {
+      return guessed;
+    }
     return allowVideo ? null : 'image/png';
   }
   return null;

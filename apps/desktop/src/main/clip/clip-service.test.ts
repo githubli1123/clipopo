@@ -83,7 +83,14 @@ describe('ClipService', () => {
           status: 'ok' as const,
           markdown: 'Cloud cleaned ![pic](https://img.example.com/pic.png)',
           doc: { title: 'Cloud Title', author: 'Alice' },
-          usedImages: [{ url: 'https://img.example.com/pic.png' }],
+          media: [
+            {
+              id: 'm1',
+              kind: 'image' as const,
+              sourceUrl: 'https://img.example.com/pic.png',
+              status: 'pending' as const,
+            },
+          ],
           rule: 'weixin',
           wordCount: 15,
         }),

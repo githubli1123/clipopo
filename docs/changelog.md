@@ -15,6 +15,10 @@
 
 ### 关键变更
 
+- **统一媒体模型去双轨、共享 URI/MIME 常量与死代码清理（Phase 3：`packages/shared` · `packages/core` · `packages/clip-engine` · `apps/server` · `apps/desktop`）**：
+  - 在 `packages/shared/src/media-uri.ts` 收敛 `MAX_CLOUD_BLOB_BYTES`（25MB）、`parseBlobUriHash`、`parseMediaRefId`、`formatBlobUri`、`formatClipopoBlobUri`、`extractBlobHashesFromMarkdown`、`extractBlobHashesFromMediaManifest`、`collectDocumentAssetHashes` 与 `replaceMarkdownMediaRefs`，并新增 `media-uri.test.ts` 单测。
+  - 废除 `CleanResultSchema` 中的 `usedImages[]` 与 `CleanUsedImage` 历史双轨字段及 `clip-engine` 未使用的 `rewriteMediaRefs` / `options.mediaMap`，统一以 `media: MediaAsset[]` 作为唯一清洗媒体输出。
+  - 将 `core`、`server`（`body-limit.ts`）与 `desktop`（`ipc-schemas.ts`、`clip-session.ts`、`media-archiver.ts`、`blob-refs.ts`、`md-mirror.ts`、`markdown.ts`、`clipopo-media-node.ts`）的 25MB 上限、URI 正则解析及 `guessMimeFromPath` 推断统一收口至共享模块。
 - **全仓切换至 `SiteSpec` 单一事实源与 `/v1/clip/site-specs` 全量热更新（Phase 2：`packages/shared` · `packages/core` · `packages/capture-engine` · `packages/clip-engine` · `apps/server` · `apps/desktop`）**：
   - 废除 `@clipopo/shared` 旧 `CleanRule` / `ClipRulesResponse` 契约与 `CleanStrategy` 旧值，将 `CoreSyncEngine` 规则缓存及云端同步端口全面切换为 `SyncCachedSiteSpecs` 与 `getSiteSpecs`。
   - 重构 `@clipopo/capture-engine`：移除分散的 `sites.ts` 硬编码，改由 `@clipopo/site-specs` 驱动探针与软弹窗脚本，并将小红书 `__INITIAL_STATE__` 抽取器拆分为按 `stateExtractorId` 索引的 `extractors/registry.ts` 注册表。

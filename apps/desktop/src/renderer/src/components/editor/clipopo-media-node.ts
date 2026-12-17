@@ -1,9 +1,7 @@
+import { formatBlobUri, parseBlobUriHash, parseMediaRefId } from '@clipopo/shared';
 import { mergeAttributes, Node, ReactNodeViewRenderer, type NodeConfig } from '@tiptap/react';
-import { parseMediaRefId, resolveBlobImageSrc } from '../../utils/markdown.js';
+import { resolveBlobImageSrc } from '../../utils/markdown.js';
 import { ClipopoMediaNodeView } from './ClipopoMediaNodeView.js';
-
-const BLOB_SHA256_RE = /^blob:\/\/([0-9a-f]{64})$/i;
-const CLIPOPO_BLOB_SHA256_RE = /^clipopo-blob:\/\/(?:blob\/)?([0-9a-f]{64})\/?$/i;
 
 export function normalizeMediaNodeSrc(raw: unknown): string | null {
   if (typeof raw !== 'string') {
@@ -17,9 +15,9 @@ export function normalizeMediaNodeSrc(raw: unknown): string | null {
   if (mediaId) {
     return `media://${mediaId}`;
   }
-  const blobMatch = BLOB_SHA256_RE.exec(trimmed) ?? CLIPOPO_BLOB_SHA256_RE.exec(trimmed);
-  if (blobMatch?.[1]) {
-    return `blob://${blobMatch[1].toLowerCase()}`;
+  const blobHash = parseBlobUriHash(trimmed);
+  if (blobHash) {
+    return formatBlobUri(blobHash);
   }
   return resolveBlobImageSrc(trimmed) ? trimmed : null;
 }

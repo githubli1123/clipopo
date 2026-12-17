@@ -5,7 +5,6 @@ import {
   isValidCssSelector,
   parseSiteSpecOverridesWithDomCheck,
   rewriteImageUrls,
-  rewriteMediaRefs,
 } from './index.js';
 
 describe('@clipopo/clip-engine', () => {
@@ -78,10 +77,8 @@ describe('@clipopo/clip-engine', () => {
     expect(result.markdown).toContain('`free4.chat`');
     expect(result.markdown).not.toContain('赞同 123');
     expect(result.markdown).not.toContain('点赞 分享');
-    expect(result.usedImages).toEqual([
-      { url: 'https://picx.zhimg.com/v2-abc.png', alt: '架构图' },
-    ]);
-    expect(result.media?.[0]).toMatchObject({
+    expect(result.media).toHaveLength(1);
+    expect(result.media[0]).toMatchObject({
       id: 'm1',
       kind: 'image',
       sourceUrl: 'https://picx.zhimg.com/v2-abc.png',
@@ -94,12 +91,6 @@ describe('@clipopo/clip-engine', () => {
       new Map([['https://picx.zhimg.com/v2-abc.png', `blob://${'a'.repeat(64)}`]]),
     );
     expect(rewritten).toContain(`![架构图](blob://${'a'.repeat(64)})`);
-
-    const mediaRewritten = rewriteMediaRefs(
-      '![Demo](media://m2)',
-      new Map([['m2', 'assets/m2.mp4']]),
-    );
-    expect(mediaRewritten).toBe('![Demo](assets/m2.mp4)');
   });
 
   it('falls back to Defuddle for unknown domains and absolutizes relative images', async () => {
@@ -133,8 +124,8 @@ describe('@clipopo/clip-engine', () => {
       return;
     }
     expect(result.rule).toBe('defuddle');
-    expect(result.usedImages).toEqual([
-      { url: 'https://blog.example.org/assets/diagram.png', alt: 'Diagram' },
+    expect(result.media).toMatchObject([
+      { kind: 'image', sourceUrl: 'https://blog.example.org/assets/diagram.png', alt: 'Diagram' },
     ]);
   });
 
@@ -181,8 +172,12 @@ describe('@clipopo/clip-engine', () => {
     expect(result.markdown).toContain('## Extraction Pipeline');
     expect(result.markdown).toContain('```ts\nexport const answer = 42;\n```');
     expect(result.markdown).not.toContain('Copyright 2026');
-    expect(result.usedImages).toEqual([
-      { url: 'https://engineering.example.com/media/pipeline.webp', alt: 'Pipeline' },
+    expect(result.media).toMatchObject([
+      {
+        kind: 'image',
+        sourceUrl: 'https://engineering.example.com/media/pipeline.webp',
+        alt: 'Pipeline',
+      },
     ]);
   });
 

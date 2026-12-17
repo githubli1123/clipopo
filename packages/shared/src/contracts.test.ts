@@ -74,8 +74,16 @@ describe('@clipopo/shared contracts', () => {
       status: 'ok',
       markdown: '# Title',
       doc: { title: 'Title' },
-      usedImages: [{ url: 'https://img.example.com/a.png', alt: 'pic' }],
-      rule: 'zhihu.json',
+      media: [
+        {
+          id: 'm1',
+          kind: 'image',
+          sourceUrl: 'https://img.example.com/a.png',
+          alt: 'pic',
+          status: 'pending',
+        },
+      ],
+      rule: 'zhihu',
       wordCount: 5,
     });
     expect(res.status).toBe('ok');
@@ -108,7 +116,6 @@ describe('@clipopo/shared contracts', () => {
       status: 'ok',
       markdown: '# Title\n\n![Demo](media://m1)',
       doc: { title: 'Title' },
-      usedImages: [],
       media: [
         {
           id: 'm1',

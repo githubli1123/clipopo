@@ -1,4 +1,11 @@
-import type { DocumentKind } from '@clipopo/shared';
+import {
+  formatClipopoBlobUri,
+  parseBlobUriHash,
+  parseMediaRefId,
+  type DocumentKind,
+} from '@clipopo/shared';
+
+export { parseMediaRefId };
 
 export interface MarkdownHeading {
   readonly id: string;
@@ -6,18 +13,7 @@ export interface MarkdownHeading {
   readonly text: string;
 }
 
-const BLOB_URL_RE = /^blob:\/\/([0-9a-f]{64})$/i;
-const CLIPOPO_BLOB_URL_RE = /^clipopo-blob:\/\/(?:blob\/)?([0-9a-f]{64})\/?$/i;
-const MEDIA_REF_URL_RE = /^media:\/\/([a-z0-9_-]+)$/i;
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,/i;
-
-export function parseMediaRefId(rawSrc: string | undefined): string | null {
-  if (!rawSrc) {
-    return null;
-  }
-  const match = MEDIA_REF_URL_RE.exec(rawSrc.trim());
-  return match?.[1] ?? null;
-}
 
 export function isSafeHttpUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) {
@@ -31,9 +27,9 @@ export function resolveBlobImageSrc(rawSrc: string | undefined): string {
     return '';
   }
   const trimmed = rawSrc.trim();
-  const blobMatch = BLOB_URL_RE.exec(trimmed) ?? CLIPOPO_BLOB_URL_RE.exec(trimmed);
-  if (blobMatch?.[1]) {
-    return `clipopo-blob://blob/${blobMatch[1].toLowerCase()}`;
+  const hash = parseBlobUriHash(trimmed);
+  if (hash) {
+    return formatClipopoBlobUri(hash);
   }
   if (/^https?:\/\//i.test(trimmed) || SAFE_DATA_IMAGE_RE.test(trimmed)) {
     return trimmed;
