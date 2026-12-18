@@ -117,6 +117,9 @@ describe('markdown-codec roundtrip', () => {
     expect(doc.content?.[1]?.type).toBe('callout');
     expect(doc.content?.[1]?.attrs?.['calloutType']).toBe('warning');
     expect(doc.content?.[2]?.type).toBe('blockquote');
+    // marker 必须被剥离进 title，正文不得残留 [!TYPE]
+    expect(JSON.stringify(doc.content?.[0])).not.toContain('[!NOTE]');
+    expect(JSON.stringify(doc.content?.[1])).not.toContain('[!WARNING]');
     expect(out).toContain('> [!NOTE] 重要提示');
     expect(out).toContain('> 这里包含 **加粗** 与行内公式 $E = mc^2$。');
     expect(out).toContain('> [!WARNING]');
@@ -126,6 +129,17 @@ describe('markdown-codec roundtrip', () => {
     expect(out).toContain('mc<sup>2</sup>');
     expect(out).toContain('==高亮文本==');
     expect(out).toContain('```mermaid\nflowchart LR\n  A[Clip] --> B[Clean]\n```');
+  });
+
+  it('strips the callout marker from the body and round-trips idempotently', () => {
+    const inputMd = ['> [!WARNING]', '> 默认标题警告内容。'].join('\n');
+    const { doc, out } = roundtrip(inputMd);
+    // 正文首段不含 marker，marker 只出现在 callout 头部一次
+    expect(JSON.stringify(doc.content?.[0])).not.toContain('[!WARNING]');
+    expect(out.match(/\[!WARNING\]/g)?.length).toBe(1);
+    // 二次 roundtrip 输出一致，marker 不繁殖
+    const out2 = docJsonToMarkdown(markdownToDocJson(out));
+    expect(out2).toBe(out);
   });
 
   it('never escapes plain ASCII punctuation (& < _) in regular text', () => {

@@ -76,11 +76,13 @@ function walkNode(node: MdNode): MdNode {
   if (node['type'] === 'blockquote') {
     const callout = extractCallout(node);
     if (callout) {
+      // 正文必须是剥离 marker 后重建的 children（含其余兄弟块），
+      // 且其中原始节点仍需递归归一化（嵌套 callout 等）。
       return {
         type: 'clipopoCallout',
         calloutType: callout.calloutType,
         title: callout.title,
-        children: mapped,
+        children: callout.children.map(walkNode),
       };
     }
   }

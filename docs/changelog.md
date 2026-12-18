@@ -15,7 +15,11 @@
 
 ### 关键变更
 
+- **剪贴板粘贴三态分流器（`apps/desktop`）**：
+  - `markdown-paste.ts` 的布尔门控升级为 `paste-classify.ts` 纯函数三态分类器（`markdown` / `codeBlock` / `default`）：`<pre>` 包装剪贴板（IDE / 终端 / AI「复制」按钮来源）整体转代码块并携带 `language-*` 语言，结构性强特征在场时放行为 Markdown 解析（保住 VS Code 复制 `.md` 文件的现行行为）；强 Markdown 特征改按 Typora 语义一律走源码解析，并以「富 HTML 逐字包含特征行」否决网页展示源码场景（框选渲染页代码块不再被 `# 注释` 误判为标题），Mermaid 围栏与 `$$` 块为不可否决的硬信号；无富 HTML 的多行纯文本按保守代码特征阈值（≥2 个结构信号）自动转代码块，缩进不计全角空格，中文缩进段与聊天记录不受影响。
+  - 本轮反转了上一阶段「收紧为高置信度强信号」对双表示剪贴板（Markdown 源码 + 渲染富 HTML）选择富 HTML 路径的取舍：实测该取舍导致 AI 对话「复制」粘贴时 Mermaid 块被富 HTML 路径吞掉（`text/html` 中 Mermaid 只剩渲染 `<svg>`，源码不可恢复）。补齐 10 例分类测试矩阵（含 AI 终端输出 fixture、VS Code `.md`/Python 场景、教程页逐字否决、全角缩进段误伤防护）。
 - **编辑引擎治本重构：remark/unified 编解码底座 + 读写解耦（`apps/desktop`）**：
+  - 修复 `callout-transform.ts` 归一化 Bug：`walkNode` 把 blockquote 转成 `clipopoCallout` 时误用未剥离的原 children，导致 `[!TYPE]` marker 泄漏进 callout 正文（阅读/编辑态正文首段显示原始标记），且 roundtrip 不幂等（首次序列化 marker 从 1 繁殖为 2）。改为递归归一化 `extractCallout` 重建的 children（嵌套 callout 仍生效），并在 codec 测试补「正文不残留 marker」与「二次 roundtrip 幂等」断言。
   - 卸载 `@tiptap/markdown`，新建 `markdown-codec`（`unified` + `remark-parse`/`remark-gfm`/`remark-math`/`remark-frontmatter`/`remark-stringify` 全局单一处理器），以 `mdast ↔ ProseMirror doc JSON` 纯函数双向转换取代官方包；未建模语法（Frontmatter / HTML 块 / 脚注定义）经 `rawMarkdownBlock` 原子节点按 `position` 源码切片无损透传；mdast 解析带 LRU(8) 缓存供阅读器、目录与编辑器共享；行内公式按严格守卫从文本节点切分（杜绝 `$100 and $200` 误判），并还原 mdast 对非实体形态 `\&` 的保守转义。
   - 整体退役旧补丁层 `sanitize-doc-json.ts`、`clipopo-paragraph.ts`、`clipopo-media-node.ts`、`text-marks.ts`；媒体节点拆分为 `inlineImage`（`inline: true`、可挂 link mark 的可点击图片）与 `mediaBlock`（块级 `media://` 实况/视频/音频/嵌入卡片），根治 Paragraph 拆包崩溃源头。
   - 读写解耦：阅读态渲染轻量 `MarkdownReader`（零 Tiptap 开销、绝不触碰 `contentMd`），编辑态按需挂载 `EditorPanel`（编辑器恒 `editable = true`，消灭 `setEditable` 双态同步与 NodeView 陈旧 `isEditable`）；`DocumentErrorBoundary` 对阅读器与编辑器做局部降级，杜绝单篇文档渲染异常引发整窗白屏。
