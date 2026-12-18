@@ -225,13 +225,19 @@ export function runDocEnvelopeAction(deps: {
   readonly showToast: (message: string) => void;
   readonly formatMessage: (doc: DesktopDocDto) => string;
   readonly silent?: boolean;
+  /** 静默保存（自动保存）时的轻量刷新：仅拉取列表，不再并发 6 路 IPC。 */
+  readonly refreshDocList?: () => Promise<void>;
 }): Promise<boolean> {
   return runEnvelopeBoolAction(
     deps.action,
     async (doc) => {
       deps.setActiveDoc(doc);
       deps.setActiveId?.(doc.id);
-      await deps.refreshAll();
+      if (deps.silent && deps.refreshDocList) {
+        await deps.refreshDocList();
+      } else {
+        await deps.refreshAll();
+      }
       if (!deps.silent) {
         deps.showToast(deps.formatMessage(doc));
       }
@@ -326,4 +332,17 @@ export async function executeMirrorAll(deps: {
 }): Promise<void> {
   const res = await deps.bridge.mirrorAll();
   deps.showToast(res.ok ? `已全量镜像 ${res.value.mirrored} 篇文档` : res.error.message);
+}
+
+/** 静默自动保存后的轻量刷新：仅重拉文档列表（单路 IPC）。 */
+export async function executeRefreshDocList(deps: {
+  readonly bridge: ClipopoDesktopBridge;
+  readonly query: string;
+  readonly setDocs: (docs: DesktopDocSummaryDto[]) => void;
+}): Promise<void> {
+  const q = deps.query.trim();
+  const res = await deps.bridge.listDocs(q ? { query: q } : undefined);
+  if (res.ok) {
+    deps.setDocs(res.value);
+  }
 }

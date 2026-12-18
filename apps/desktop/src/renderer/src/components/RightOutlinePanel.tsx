@@ -1,7 +1,7 @@
 import { X } from 'lucide-react';
 import type { JSX } from 'react';
 import type { DesktopDocDto } from '../../../shared/ipc.js';
-import { extractMarkdownHeadings } from '../utils/markdown.js';
+import { extractHeadingsFromMarkdown } from '../markdown-codec/index.js';
 
 interface RightOutlinePanelProps {
   readonly doc: DesktopDocDto | null;
@@ -9,7 +9,7 @@ interface RightOutlinePanelProps {
 }
 
 export function RightOutlinePanel({ doc, onClose }: RightOutlinePanelProps): JSX.Element {
-  const headings = doc ? extractMarkdownHeadings(doc.contentMd) : [];
+  const headings = doc ? extractHeadingsFromMarkdown(doc.contentMd) : [];
 
   return (
     <aside className="right-panel">

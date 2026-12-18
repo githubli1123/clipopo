@@ -1498,3 +1498,103 @@ button {
 .prose-callout-body > :last-child {
   margin-bottom: 0;
 }
+
+.prose-media-block {
+  display: block;
+  margin: 10px 0;
+}
+
+.prose-media-block .prose-media-node {
+  display: inline-block;
+}
+
+.prose-task-list {
+  list-style: none;
+  padding-left: 4px;
+}
+
+.prose-task-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.prose-task-item > input[type='checkbox'] {
+  margin-top: 4px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
+.prose-raw-markdown {
+  margin: 12px 0;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.prose-raw-markdown-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 11px;
+  color: var(--muted);
+  border-bottom: 1px dashed var(--border);
+}
+
+.prose-raw-markdown-header .prose-table-btn {
+  margin-left: auto;
+}
+
+.prose-raw-markdown-body {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: ui-monospace, 'Cascadia Mono', monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--code-bg);
+}
+
+.prose-doc-error {
+  margin: 14px 0;
+  padding: 16px;
+  border: 1px solid var(--danger);
+  border-radius: 10px;
+  background: rgba(220, 38, 38, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.prose-doc-error-title {
+  font-weight: 700;
+  color: var(--danger);
+}
+
+.prose-doc-error-message {
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.prose-doc-error-source summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.prose-doc-error-source pre {
+  margin: 8px 0 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--code-bg);
+  font-size: 12px;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

@@ -1,4 +1,5 @@
 import {
+  formatBlobUri,
   formatClipopoBlobUri,
   parseBlobUriHash,
   parseMediaRefId,
@@ -7,12 +8,6 @@ import {
 
 export { parseMediaRefId };
 
-export interface MarkdownHeading {
-  readonly id: string;
-  readonly level: number;
-  readonly text: string;
-}
-
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,/i;
 
 export function isSafeHttpUrl(rawUrl: string | undefined): boolean {
@@ -20,6 +15,29 @@ export function isSafeHttpUrl(rawUrl: string | undefined): boolean {
     return false;
   }
   return /^https?:\/\//i.test(rawUrl.trim());
+}
+
+/**
+ * 媒体引用规范化：`media://<id>` 与 `blob://<sha256>` 归一为规范形式，
+ * http(s)/data:image 原样保留，其余（含 `javascript:` 等危险协议）一律拒绝。
+ */
+export function normalizeMediaSrc(raw: string | null | undefined): string | null {
+  if (!raw) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const mediaId = parseMediaRefId(trimmed);
+  if (mediaId) {
+    return `media://${mediaId}`;
+  }
+  const blobHash = parseBlobUriHash(trimmed);
+  if (blobHash) {
+    return formatBlobUri(blobHash);
+  }
+  return resolveBlobImageSrc(trimmed) ? trimmed : null;
 }
 
 export function resolveBlobImageSrc(rawSrc: string | undefined): string {
@@ -77,48 +95,6 @@ export function sanitizeLinkUrl(rawUrl: string | undefined): string {
   }
   const trimmed = rawUrl.trim();
   return isSafeEditorLinkUrl(trimmed) ? trimmed : '';
-}
-
-export function transformMarkdownUrl(
-  url: string,
-  key: string,
-  node?: { readonly tagName?: string },
-): string {
-  if (key === 'src' && (!node || node.tagName === 'img')) {
-    const mediaId = parseMediaRefId(url);
-    if (mediaId) {
-      return `media://${mediaId}`;
-    }
-    return resolveBlobImageSrc(url);
-  }
-  return sanitizeLinkUrl(url);
-}
-
-export function extractMarkdownHeadings(markdown: string): MarkdownHeading[] {
-  const headings: MarkdownHeading[] = [];
-  let inFence = false;
-  let index = 0;
-
-  for (const rawLine of markdown.split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    if (/^(`{3,}|~{3,})/.test(trimmed)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) {
-      continue;
-    }
-    const match = /^(#{1,3})\s+(.+?)\s*#*\s*$/.exec(trimmed);
-    if (!match?.[1] || !match[2]) {
-      continue;
-    }
-    headings.push({
-      id: `heading-${index++}`,
-      level: match[1].length,
-      text: match[2].trim(),
-    });
-  }
-  return headings;
 }
 
 export function domainLabelFromUrl(

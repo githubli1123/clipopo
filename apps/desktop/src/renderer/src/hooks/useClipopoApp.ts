@@ -1,8 +1,6 @@
 import type { EffectiveSyncPolicy, SyncPolicy } from '@clipopo/shared';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
-  AuthLoginInput,
-  AuthRegisterInput,
   ClipStartInput,
   DesktopAuthState,
   DesktopDocDto,
@@ -14,19 +12,20 @@ import type {
   SettingsSetMirrorConfigInput,
   SyncStatusDto,
 } from '../../../shared/ipc.js';
+import { createAuthActionHandlers } from './clipopoAuthActions.js';
 import {
   executeCleanupOrphanBlobs,
   executeDeleteAuthProfile,
   executeLogout,
   executeMirrorAll,
   executePickMirrorDir,
+  executeRefreshDocList,
   executeRefreshWorkspace,
   executeSetDefaultSyncPolicy,
   executeSetMirrorConfig,
   formatSyncSummaryToast,
   preserveIfUnchanged,
   requireBridge,
-  runAuthEnvelopeAction,
   runDocEnvelopeAction,
   runEnvelopeBoolAction,
   runGuarded,
@@ -57,11 +56,8 @@ export function useClipopoApp(): ClipopoAppState {
 
   useEffect(() => {
     activeIdRef.current = activeId;
-  }, [activeId]);
-
-  useEffect(() => {
     searchQueryRef.current = searchQuery;
-  }, [searchQuery]);
+  }, [activeId, searchQuery]);
 
   const showToast = useCallback((msg: string) => setToastMessage(msg), []);
   const dismissToast = useCallback(() => setToastMessage(null), []);
@@ -81,6 +77,21 @@ export function useClipopoApp(): ClipopoAppState {
         setAuthProfiles: (next) => setAuthProfiles((prev) => preserveIfUnchanged(prev, next)),
       }),
     [],
+  );
+
+  const refreshDocList = useCallback(
+    () =>
+      executeRefreshDocList({
+        bridge: requireBridge(),
+        query: searchQueryRef.current,
+        setDocs: (next) => setDocs((prev) => preserveIfUnchanged(prev, next)),
+      }),
+    [],
+  );
+
+  const { register, login, loginWithProfile } = useMemo(
+    () => createAuthActionHandlers({ setAuthState, refreshAll, showToast }),
+    [refreshAll, showToast],
   );
 
   useEffect(() => {
@@ -186,12 +197,14 @@ export function useClipopoApp(): ClipopoAppState {
       runDocEnvelopeAction({
         action: () => requireBridge().updateDoc(input),
         setActiveDoc,
+        setActiveId,
         refreshAll,
+        refreshDocList,
         showToast,
         formatMessage: () => '已保存更改',
         silent: options?.silent,
       }),
-    [refreshAll, showToast],
+    [refreshAll, refreshDocList, showToast],
   );
 
   const setDocSyncPolicy = useCallback(
@@ -217,42 +230,6 @@ export function useClipopoApp(): ClipopoAppState {
         },
         showToast,
       ),
-    [refreshAll, showToast],
-  );
-
-  const register = useCallback(
-    (input: AuthRegisterInput): Promise<boolean> =>
-      runAuthEnvelopeAction({
-        action: () => requireBridge().register(input),
-        setAuthState,
-        refreshAll,
-        showToast,
-        successPrefix: '已注册并登录：',
-      }),
-    [refreshAll, showToast],
-  );
-
-  const login = useCallback(
-    (input: AuthLoginInput): Promise<boolean> =>
-      runAuthEnvelopeAction({
-        action: () => requireBridge().login(input),
-        setAuthState,
-        refreshAll,
-        showToast,
-        successPrefix: '已登录：',
-      }),
-    [refreshAll, showToast],
-  );
-
-  const loginWithProfile = useCallback(
-    (profileId: string): Promise<boolean> =>
-      runAuthEnvelopeAction({
-        action: () => requireBridge().loginWithProfile(profileId),
-        setAuthState,
-        refreshAll,
-        showToast,
-        successPrefix: '已切换账号：',
-      }),
     [refreshAll, showToast],
   );
 

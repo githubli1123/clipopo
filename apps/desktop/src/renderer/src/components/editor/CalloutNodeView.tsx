@@ -18,7 +18,7 @@ import {
   type CalloutType,
 } from './callout-node.js';
 
-function renderCalloutIcon(type: CalloutType): JSX.Element {
+export function renderCalloutIcon(type: CalloutType): JSX.Element {
   switch (type) {
     case 'tip':
       return <Lightbulb size={15} />;

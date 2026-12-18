@@ -1,7 +1,7 @@
 # 0004: Unified Tiptap v3 Markdown Editor for Desktop
 
 - **Date**: 2026-12-16
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-0006](./0006-first-party-markdown-codec-and-decoupled-mounting.md)（Tiptap v3 编辑器选型仍有效；`@tiptap/markdown` 底座与读写同实例挂载策略已被取代）
 
 ## Context
 

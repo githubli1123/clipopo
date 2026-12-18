@@ -1,9 +1,6 @@
-import { MarkdownManager } from '@tiptap/markdown';
-import { getSchema } from '@tiptap/react';
 import { describe, expect, it } from 'vitest';
-import { CLIPOPO_MARKED_OPTIONS, createEditorExtensions } from './extensions.js';
+import { markdownToDocJson, type DocNode } from '../../markdown-codec/index.js';
 import { shouldParsePastedMarkdown } from './markdown-paste.js';
-import { parseSafeMarkdownDoc } from './sanitize-doc-json.js';
 
 const SAMPLE_ARCHITECTURE_MD = [
   '# clipopo 架构与数据结构全景',
@@ -50,32 +47,19 @@ describe('shouldParsePastedMarkdown', () => {
     ).toBe(false);
   });
 
-  it('detects inline Markdown without rich HTML wrapper', () => {
-    expect(shouldParsePastedMarkdown('**bold** and $E=mc^2$', '')).toBe(true);
+  it('rejects moderate signals that do not qualify as strong Markdown', () => {
+    expect(shouldParsePastedMarkdown('- plain list item\n- another', '')).toBe(false);
+    expect(shouldParsePastedMarkdown('> A lone quote', '')).toBe(false);
   });
 });
 
-describe('architecture Markdown paste round-trip', () => {
-  it('parses Mermaid fences, GFM tables, and bold+code cleanly without backslash escaping', () => {
-    const extensions = createEditorExtensions({ headless: true });
-    const schema = getSchema(extensions);
-    const manager = new MarkdownManager({
-      extensions,
-      markedOptions: CLIPOPO_MARKED_OPTIONS,
-    });
-
-    const sanitized = parseSafeMarkdownDoc(SAMPLE_ARCHITECTURE_MD, extensions);
-    const doc = schema.nodeFromJSON(sanitized);
-    doc.check();
-
-    const codeBlocks = (sanitized.content ?? []).filter((node) => node.type === 'codeBlock');
+describe('architecture Markdown paste parse', () => {
+  it('parses Mermaid fences, GFM tables, and bold+code cleanly', () => {
+    const doc = markdownToDocJson(SAMPLE_ARCHITECTURE_MD);
+    const blocks = doc.content ?? [];
+    const codeBlocks = blocks.filter((node: DocNode) => node.type === 'codeBlock');
     expect(codeBlocks.length).toBe(2);
-    expect(codeBlocks.every((node) => node.attrs?.['language'] === 'mermaid')).toBe(true);
-
-    const outMd = manager.serialize(sanitized);
-    expect(outMd).toContain('```mermaid\nflowchart TD');
-    expect(outMd).toContain('```mermaid\nerDiagram');
-    expect(outMd).not.toContain('\\`\\`\\`mermaid');
-    expect(outMd).not.toContain('\\[');
+    expect(codeBlocks.every((node: DocNode) => node.attrs?.['language'] === 'mermaid')).toBe(true);
+    expect(blocks.some((node: DocNode) => node.type === 'table')).toBe(true);
   });
 });

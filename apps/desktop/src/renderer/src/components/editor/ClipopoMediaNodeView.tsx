@@ -10,14 +10,36 @@ export function ClipopoMediaNodeView(props: ReactNodeViewProps): JSX.Element {
   const src = typeof node.attrs['src'] === 'string' ? node.attrs['src'] : undefined;
   const alt = typeof node.attrs['alt'] === 'string' ? node.attrs['alt'] : undefined;
   const isEditable = editor.isEditable;
+  const isBlock = node.type.name === 'mediaBlock';
+
+  const hrefMark = node.marks.find((mark) => mark.type.name === 'link');
+  const href = typeof hrefMark?.attrs['href'] === 'string' ? hrefMark.attrs['href'] : undefined;
+
+  const media = <MarkdownMedia src={src} alt={alt} mediaById={mediaById} />;
+  const wrapped = href ? (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer noopener"
+      className="prose-media-link"
+      contentEditable={false}
+      onClick={(e) => e.preventDefault()}
+    >
+      {media}
+    </a>
+  ) : (
+    media
+  );
 
   return (
     <NodeViewWrapper
-      as="span"
-      className={`prose-media-node ${selected ? 'is-selected' : ''} ${isEditable ? 'is-editable' : ''}`}
+      as={isBlock ? 'div' : 'span'}
+      className={`prose-media-node ${isBlock ? 'prose-media-block' : ''} ${
+        selected ? 'is-selected' : ''
+      } ${isEditable ? 'is-editable' : ''}`}
       data-drag-handle={isEditable ? '' : undefined}
     >
-      <MarkdownMedia src={src} alt={alt} mediaById={mediaById} />
+      {wrapped}
       {isEditable && (
         <button
           type="button"

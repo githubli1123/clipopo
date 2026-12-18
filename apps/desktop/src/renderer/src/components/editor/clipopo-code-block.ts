@@ -6,42 +6,20 @@ import { CodeBlockView } from './CodeBlockView.js';
 export type ClipopoLowlightInstance = ReturnType<typeof createLowlight>;
 
 /**
- * Computes a CommonMark-compliant backtick fence strictly longer than the
- * longest consecutive backtick run inside `body`, preventing inner triple
- * backticks from closing the outer code block prematurely.
+ * 代码块：官方 `CodeBlockLowlight` + React NodeView。
+ * 序列化由 markdown-codec（remark-stringify）按 CommonMark 规范
+ * 自动计算围栏长度，不再需要自定义 renderMarkdown。
  */
-export function computeCodeFence(body: string): string {
-  const runs = body.match(/`+/g);
-  const maxRun = runs ? runs.reduce((longest, run) => Math.max(longest, run.length), 0) : 0;
-  return '`'.repeat(Math.max(3, maxRun + 1));
-}
-
-const ClipopoCodeBlockBase = CodeBlockLowlight.extend({
-  renderMarkdown(node, helpers) {
-    const rawLang = typeof node.attrs?.['language'] === 'string' ? node.attrs['language'] : '';
-    const language = rawLang.replace(/[`\r\n]/g, '').trim();
-    const body =
-      Array.isArray(node.content) && node.content.length > 0
-        ? helpers.renderChildren(node.content)
-        : '';
-    const fence = computeCodeFence(body);
-    if (!body) {
-      return `${fence}${language}\n\n${fence}`;
-    }
-    return [`${fence}${language}`, body, fence].join('\n');
-  },
-});
-
 export function createClipopoCodeBlock(
   withReactView: boolean,
   lowlight: ClipopoLowlightInstance,
 ): ReturnType<typeof CodeBlockLowlight.configure> {
   if (withReactView) {
-    return ClipopoCodeBlockBase.extend({
+    return CodeBlockLowlight.extend({
       addNodeView() {
         return ReactNodeViewRenderer(CodeBlockView);
       },
     }).configure({ lowlight });
   }
-  return ClipopoCodeBlockBase.configure({ lowlight });
+  return CodeBlockLowlight.configure({ lowlight });
 }

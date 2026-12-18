@@ -15,6 +15,14 @@
 
 ### 关键变更
 
+- **编辑引擎治本重构：remark/unified 编解码底座 + 读写解耦（`apps/desktop`）**：
+  - 卸载 `@tiptap/markdown`，新建 `markdown-codec`（`unified` + `remark-parse`/`remark-gfm`/`remark-math`/`remark-frontmatter`/`remark-stringify` 全局单一处理器），以 `mdast ↔ ProseMirror doc JSON` 纯函数双向转换取代官方包；未建模语法（Frontmatter / HTML 块 / 脚注定义）经 `rawMarkdownBlock` 原子节点按 `position` 源码切片无损透传；mdast 解析带 LRU(8) 缓存供阅读器、目录与编辑器共享；行内公式按严格守卫从文本节点切分（杜绝 `$100 and $200` 误判），并还原 mdast 对非实体形态 `\&` 的保守转义。
+  - 整体退役旧补丁层 `sanitize-doc-json.ts`、`clipopo-paragraph.ts`、`clipopo-media-node.ts`、`text-marks.ts`；媒体节点拆分为 `inlineImage`（`inline: true`、可挂 link mark 的可点击图片）与 `mediaBlock`（块级 `media://` 实况/视频/音频/嵌入卡片），根治 Paragraph 拆包崩溃源头。
+  - 读写解耦：阅读态渲染轻量 `MarkdownReader`（零 Tiptap 开销、绝不触碰 `contentMd`），编辑态按需挂载 `EditorPanel`（编辑器恒 `editable = true`，消灭 `setEditable` 双态同步与 NodeView 陈旧 `isEditable`）；`DocumentErrorBoundary` 对阅读器与编辑器做局部降级，杜绝单篇文档渲染异常引发整窗白屏。
+  - 编辑会话管线：`onUpdate` 仅做 O(1) 判脏（`editGen`）与 slash 检测，Markdown 序列化只发生在保存/源码切换边界；`flushSave` 经单文档 Promise 链串行化并由 `editGen` 守护保存期间新编辑不丢；静默自动保存走 `refreshDocList` 轻量刷新替代并发 6 路 IPC 的 `refreshAll()`；TOC 双轨统一为 codec 派生（`heading-N` id 两端共用），弃用正则扫文本。
+  - 安全与稳定性：Electron 主窗口补 `setWindowOpenHandler` / `will-navigate` 导航护栏（剪藏外链经 `shell` 系统浏览器打开）；Mermaid 升级正式版 13.0.0 并收敛为 `securityLevel: 'strict'` + DOMPurify SVG 净化 + 全模块串行渲染队列（消除并发 `initialize` 竞态）；`markdown-paste.ts` 收紧为高置信度强信号特征识别。
+  - 配套收口：auth 域回调抽 `clipopoAuthActions.ts` 工厂（`useClipopoApp.ts` 回归 350 行内）；`DocNode → JSONContent` 在 Tiptap 边界显式收窄，保持 codec 层 `readonly` 纯度。
+  - 独立只读终审后处置：修复保存失败丢稿路径（`App.tsx` 切文档/退出编辑与 `EditorPanel.tsx` 完成编辑三处在 `flushSave` 返回失败时留在编辑现场、不再静默卸载编辑器）；新增 `ADR-0006` 记录自研 codec + 读写解耦决策并将 `ADR-0004` 标记 Superseded。
 - **统一媒体模型去双轨、共享 URI/MIME 常量与死代码清理（Phase 3：`packages/shared` · `packages/core` · `packages/clip-engine` · `apps/server` · `apps/desktop`）**：
   - 在 `packages/shared/src/media-uri.ts` 收敛 `MAX_CLOUD_BLOB_BYTES`（25MB）、`parseBlobUriHash`、`parseMediaRefId`、`formatBlobUri`、`formatClipopoBlobUri`、`extractBlobHashesFromMarkdown`、`extractBlobHashesFromMediaManifest`、`collectDocumentAssetHashes` 与 `replaceMarkdownMediaRefs`，并新增 `media-uri.test.ts` 单测。
   - 废除 `CleanResultSchema` 中的 `usedImages[]` 与 `CleanUsedImage` 历史双轨字段及 `clip-engine` 未使用的 `rewriteMediaRefs` / `options.mediaMap`，统一以 `media: MediaAsset[]` 作为唯一清洗媒体输出。

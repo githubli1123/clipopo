@@ -29,9 +29,14 @@ export function App(): JSX.Element {
 
   function handleSelectDoc(id: string): void {
     if (editMode && flushEditRef.current) {
-      void flushEditRef.current().finally(() => {
-        app.setActiveId(id);
-        setEditMode(false);
+      void flushEditRef.current().then((saved) => {
+        if (saved) {
+          app.setActiveId(id);
+          setEditMode(false);
+        } else {
+          // 保存失败时留在编辑态，编辑器不卸载，未保存内容不丢。
+          app.showToast('保存失败，已留在编辑现场，请重试后再切换文档');
+        }
       });
       return;
     }
@@ -41,7 +46,13 @@ export function App(): JSX.Element {
 
   function handleToggleEditMode(): void {
     if (editMode && flushEditRef.current) {
-      void flushEditRef.current().finally(() => setEditMode(false));
+      void flushEditRef.current().then((saved) => {
+        if (saved) {
+          setEditMode(false);
+        } else {
+          app.showToast('保存失败，已留在编辑现场，请重试后再退出编辑');
+        }
+      });
       return;
     }
     setEditMode((prev) => !prev);

@@ -62,10 +62,16 @@ export async function insertUploadedImages(
 
   let currentPos = insertPos;
   for (const file of imageFiles) {
+    if (editor.isDestroyed) {
+      return;
+    }
     try {
       const uploaded = await uploadImageFileToCas(file);
+      if (editor.isDestroyed) {
+        return;
+      }
       const node = {
-        type: 'image',
+        type: 'mediaBlock',
         attrs: {
           src: `blob://${uploaded.hash}`,
           alt: uploaded.alt,

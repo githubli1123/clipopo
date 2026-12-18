@@ -1,45 +1,39 @@
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
-import { Markdown } from '@tiptap/markdown';
+import Highlight from '@tiptap/extension-highlight';
+import Subscript from '@tiptap/extension-subscript';
+import Superscript from '@tiptap/extension-superscript';
 import { type AnyExtension } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { common, createLowlight } from 'lowlight';
 import { isSafeEditorLinkUrl } from '../../utils/markdown.js';
 import { createCalloutNode } from './callout-node.js';
 import { createClipopoCodeBlock } from './clipopo-code-block.js';
-import { createClipopoMediaNode } from './clipopo-media-node.js';
-import { ClipopoParagraph } from './clipopo-paragraph.js';
 import { HeadingIdsExtension } from './heading-ids-extension.js';
 import { createBlockMathNode, createInlineMathNode } from './math-nodes.js';
-import { ClipopoHighlight, ClipopoSubscript, ClipopoSuperscript } from './text-marks.js';
+import { createInlineImageNode, createMediaBlockNode } from './media-nodes.js';
+import { RawMarkdownBlockNode } from './raw-markdown-block.js';
 
 const sharedLowlight = createLowlight(common);
 
-export const CLIPOPO_MARKED_OPTIONS = {
-  gfm: true,
-  breaks: false,
-} as const;
-
+/**
+ * 编辑器扩展注册表。Markdown 编解码已整体移交 markdown-codec
+ * （remark/unified），此处仅保留 Schema + NodeView + 输入规则。
+ * `headless` 模式剥离 React NodeView，供纯逻辑测试使用。
+ */
 export function createEditorExtensions(options?: { readonly headless?: boolean }): AnyExtension[] {
   const headless = options?.headless === true;
-  const codeBlockExt = createClipopoCodeBlock(!headless, sharedLowlight);
-
   const extensions: AnyExtension[] = [
     StarterKit.configure({
       codeBlock: false,
-      paragraph: false,
       link: {
-        openOnClick: true,
+        openOnClick: false,
         autolink: true,
         isAllowedUri: (url) => isSafeEditorLinkUrl(url),
         shouldAutoLink: (url) => isSafeEditorLinkUrl(url),
       },
     }),
-    ClipopoParagraph,
-    Markdown.configure({
-      markedOptions: CLIPOPO_MARKED_OPTIONS,
-    }),
-    codeBlockExt,
+    createClipopoCodeBlock(!headless, sharedLowlight),
     Table.configure({
       resizable: false,
     }),
@@ -50,13 +44,15 @@ export function createEditorExtensions(options?: { readonly headless?: boolean }
     TaskItem.configure({
       nested: true,
     }),
-    ClipopoHighlight,
-    ClipopoSubscript,
-    ClipopoSuperscript,
+    Highlight,
+    Subscript,
+    Superscript,
     createInlineMathNode(!headless),
     createBlockMathNode(!headless),
     createCalloutNode(!headless),
-    createClipopoMediaNode(!headless),
+    createInlineImageNode(!headless),
+    createMediaBlockNode(!headless),
+    RawMarkdownBlockNode,
   ];
 
   if (!headless) {

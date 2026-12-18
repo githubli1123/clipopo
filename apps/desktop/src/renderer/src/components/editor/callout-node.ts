@@ -67,10 +67,6 @@ export function normalizeCalloutType(raw: unknown): CalloutType {
   return CALLOUT_ALIASES[lower] ?? 'note';
 }
 
-const CALLOUT_START_RE = /^>[ \t]*\[![A-Za-z]+\]/m;
-const CALLOUT_HEAD_RE = /^>[ \t]*\[!([A-Za-z]+)\][ \t]*([^\n]*)(?:\n|$)/;
-const QUOTE_LINE_RE = /^>[ \t]?([^\n]*)(?:\n|$)/;
-
 export function createCalloutNode(withReactView: boolean): Node {
   const config: NodeConfig = {
     name: 'callout',
@@ -111,75 +107,6 @@ export function createCalloutNode(withReactView: boolean): Node {
         }),
         0,
       ];
-    },
-
-    markdownTokenName: 'callout',
-
-    markdownTokenizer: {
-      name: 'callout',
-      level: 'block',
-      start(src) {
-        const match = CALLOUT_START_RE.exec(src);
-        return match ? match.index : -1;
-      },
-      tokenize(src, _tokens, lexer) {
-        const head = CALLOUT_HEAD_RE.exec(src);
-        if (!head?.[1]) {
-          return undefined;
-        }
-        let consumed = head[0].length;
-        const bodyLines: string[] = [];
-
-        while (consumed < src.length) {
-          const slice = src.slice(consumed);
-          const lineMatch = QUOTE_LINE_RE.exec(slice);
-          if (!lineMatch) {
-            break;
-          }
-          bodyLines.push(lineMatch[1] ?? '');
-          consumed += lineMatch[0].length;
-        }
-
-        const bodyMd = bodyLines.join('\n').trim();
-        return {
-          type: 'callout',
-          raw: src.slice(0, consumed),
-          calloutType: normalizeCalloutType(head[1]),
-          title: head[2]?.trim() || null,
-          tokens: bodyMd ? lexer.blockTokens(bodyMd) : [],
-        };
-      },
-    },
-
-    parseMarkdown(token, helpers) {
-      const childTokens = Array.isArray(token.tokens) ? token.tokens : [];
-      const parsedChildren = childTokens.length > 0 ? helpers.parseChildren(childTokens) : [];
-      const content = parsedChildren.length > 0 ? parsedChildren : [{ type: 'paragraph' }];
-      const rawTitle = typeof token['title'] === 'string' ? token['title'].trim() : '';
-
-      return helpers.createNode(
-        'callout',
-        {
-          calloutType: normalizeCalloutType(token['calloutType']),
-          title: rawTitle || null,
-        },
-        content,
-      );
-    },
-
-    renderMarkdown(node, helpers) {
-      const calloutType = normalizeCalloutType(node.attrs?.['calloutType']).toUpperCase();
-      const rawTitle = typeof node.attrs?.['title'] === 'string' ? node.attrs['title'].trim() : '';
-      const header = rawTitle ? `> [!${calloutType}] ${rawTitle}` : `> [!${calloutType}]`;
-      const body = helpers.renderChildren(node.content ?? [], '\n\n').trimEnd();
-      if (!body) {
-        return header;
-      }
-      const quotedBody = body
-        .split('\n')
-        .map((line) => (line.length > 0 ? `> ${line}` : '>'))
-        .join('\n');
-      return `${header}\n${quotedBody}`;
     },
   };
 

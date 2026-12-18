@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   buildImageRequestSrc,
   domainLabelFromUrl,
-  extractMarkdownHeadings,
   isExternalImageSrc,
   isLocalBlobImageSrc,
+  isSafeEditorLinkUrl,
+  normalizeMediaSrc,
   parseMediaRefId,
   resolveBlobImageSrc,
-  transformMarkdownUrl,
 } from './markdown.js';
+import { extractHeadingsFromMarkdown } from '../markdown-codec/index.js';
 
 describe('renderer markdown utils', () => {
   it('rewrites blob:// sha256 URLs to clipopo-blob://blob/ and rejects unsafe schemes', () => {
@@ -37,25 +38,20 @@ describe('renderer markdown utils', () => {
     expect(buildImageRequestSrc('https://example.com/a.png', 2)).toBe('https://example.com/a.png');
   });
 
-  it('allows blob/data/http URLs on img src while sanitizing links', () => {
+  it('normalizes media srcs: keeps blob/media/http/data, drops dangerous schemes', () => {
     const hash = 'b'.repeat(64);
-    expect(transformMarkdownUrl(`blob://${hash}`, 'src', { tagName: 'img' })).toBe(
-      `clipopo-blob://blob/${hash}`,
-    );
-    expect(transformMarkdownUrl('data:image/png;base64,AAAA', 'src', { tagName: 'img' })).toBe(
-      'data:image/png;base64,AAAA',
-    );
-    expect(transformMarkdownUrl('javascript:alert(1)', 'src', { tagName: 'img' })).toBe('');
+    expect(normalizeMediaSrc(`blob://${hash}`)).toBe(`blob://${hash}`);
+    expect(normalizeMediaSrc('  media://m1  ')).toBe('media://m1');
+    expect(normalizeMediaSrc('data:image/png;base64,AAAA')).toBe('data:image/png;base64,AAAA');
+    expect(normalizeMediaSrc('javascript:alert(1)')).toBeNull();
+    expect(normalizeMediaSrc('file:///etc/passwd')).toBeNull();
+    expect(normalizeMediaSrc('')).toBeNull();
     expect(parseMediaRefId('media://m1')).toBe('m1');
     expect(parseMediaRefId('media://../bad')).toBeNull();
-    expect(transformMarkdownUrl('media://m2', 'src', { tagName: 'img' })).toBe('media://m2');
-
-    expect(transformMarkdownUrl(`blob://${hash}`, 'href', { tagName: 'a' })).toBe('');
-    expect(transformMarkdownUrl('javascript:alert(1)', 'href', { tagName: 'a' })).toBe('');
-    expect(transformMarkdownUrl('https://example.com/doc', 'href', { tagName: 'a' })).toBe(
-      'https://example.com/doc',
-    );
-    expect(transformMarkdownUrl('#section-1', 'href', { tagName: 'a' })).toBe('#section-1');
+    expect(isSafeEditorLinkUrl('https://example.com/doc')).toBe(true);
+    expect(isSafeEditorLinkUrl('#section-1')).toBe(true);
+    expect(isSafeEditorLinkUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeEditorLinkUrl(`blob://${hash}`)).toBe(false);
   });
 
   it('extracts headings while ignoring fenced code blocks', () => {
@@ -66,9 +62,10 @@ describe('renderer markdown utils', () => {
       '```',
       '## Section One',
       '### Detail',
+      '#### Too deep (excluded)',
     ].join('\n');
 
-    expect(extractMarkdownHeadings(md)).toEqual([
+    expect(extractHeadingsFromMarkdown(md)).toEqual([
       { id: 'heading-0', level: 1, text: 'Title' },
       { id: 'heading-1', level: 2, text: 'Section One' },
       { id: 'heading-2', level: 3, text: 'Detail' },

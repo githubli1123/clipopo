@@ -3,7 +3,7 @@ import katex from 'katex';
 import { Check, Trash2 } from 'lucide-react';
 import { useState, type JSX } from 'react';
 
-function renderKatexHtml(latex: string, displayMode: boolean): string {
+export function renderKatexHtml(latex: string, displayMode: boolean): string {
   const trimmed = latex.trim();
   if (!trimmed) {
     return '';
