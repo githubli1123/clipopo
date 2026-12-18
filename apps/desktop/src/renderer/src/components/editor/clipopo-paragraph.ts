@@ -33,4 +33,12 @@ export const ClipopoParagraph = Paragraph.extend({
     }
     return helpers.createNode('paragraph', undefined, content);
   },
+
+  renderMarkdown(node, helpers) {
+    if (!node) {
+      return '';
+    }
+    const content = Array.isArray(node.content) ? node.content : [];
+    return content.length === 0 ? '' : helpers.renderChildren(content);
+  },
 });

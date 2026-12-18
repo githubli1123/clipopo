@@ -7,6 +7,7 @@ import {
 } from '../components/editor/EditorSlashMenu.js';
 import { createEditorExtensions } from '../components/editor/extensions.js';
 import { insertUploadedImages } from '../components/editor/image-upload.js';
+import { tryHandleMarkdownPaste } from '../components/editor/markdown-paste.js';
 import {
   parseSafeMarkdownDoc,
   setSafeMarkdownContent,
@@ -73,6 +74,7 @@ export function useMarkdownDocumentEditor(
   const latestDraftRef = useRef({ docId, title: docTitle, contentMd: docContentMd });
   const dirtyRef = useRef(false);
   const sourceViewRef = useRef(sourceView);
+  const prevSourceViewRef = useRef(sourceView);
   const editableRef = useRef(editable);
   const saveTimerRef = useRef<number | null>(null);
   const onSaveRef = useRef(onSave);
@@ -178,7 +180,7 @@ export function useMarkdownDocumentEditor(
           }
           const files = extractImageFiles(event.clipboardData?.files);
           if (files.length === 0) {
-            return false;
+            return tryHandleMarkdownPaste(ed, event);
           }
           event.preventDefault();
           void insertUploadedImages(ed, files, (msg) => onErrorRef.current?.(msg));
@@ -232,14 +234,27 @@ export function useMarkdownDocumentEditor(
   editorRef.current = editor;
 
   useEffect(() => {
-    if (!editor) {
+    if (!editor || editor.isDestroyed) {
       return;
     }
-    editor.setEditable(editable, false);
+    if (editor.isEditable !== editable) {
+      editor.setEditable(editable, false);
+      if (editor.view && typeof editor.view.dispatch === 'function') {
+        editor.view.dispatch(editor.state.tr.setMeta('clipopo:editable', editable));
+      }
+    }
     if (!editable) {
       setSlashState(INITIAL_SLASH_STATE);
     }
   }, [editor, editable]);
+
+  useEffect(() => {
+    const wasSourceView = prevSourceViewRef.current;
+    prevSourceViewRef.current = sourceView;
+    if (wasSourceView && !sourceView && editor && !editor.isDestroyed) {
+      setSafeMarkdownContent(editor, latestDraftRef.current.contentMd);
+    }
+  }, [editor, sourceView]);
 
   useEffect(() => {
     const docChanged = loadedDocIdRef.current !== docId;

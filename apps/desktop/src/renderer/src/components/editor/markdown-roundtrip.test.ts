@@ -253,4 +253,49 @@ describe('Tiptap MarkdownManager roundtrip with ClipopoMediaNode', () => {
       expect(() => state.doc.contentMatchAt(0)).not.toThrow();
     }
   });
+
+  it('dynamically sizes code block fences and omits &nbsp; on consecutive empty paragraphs', () => {
+    const { extensions, manager, schema } = createRoundtripSuite();
+    const docJson: JSONContent = {
+      type: 'doc',
+      content: [
+        {
+          type: 'codeBlock',
+          attrs: { language: 'markdown' },
+          content: [{ type: 'text', text: '```mermaid\ngraph LR\n  A --> B\n```' }],
+        },
+        { type: 'paragraph', content: [] },
+        { type: 'paragraph', content: [] },
+        {
+          type: 'codeBlock',
+          attrs: { language: 'mermaid' },
+          content: [{ type: 'text', text: 'graph LR\n  A --> B --> C' }],
+        },
+        {
+          type: 'codeBlock',
+          attrs: { language: 'markdown' },
+          content: [{ type: 'text', text: '````ts\nconst x = 1;\n````' }],
+        },
+      ],
+    };
+
+    const outMd = manager.serialize(docJson);
+    expect(outMd).not.toContain('&nbsp;');
+    expect(outMd).toContain('````markdown\n```mermaid\ngraph LR\n  A --> B\n```\n````');
+    expect(outMd).toContain('`````markdown\n````ts\nconst x = 1;\n````\n`````');
+
+    const reparsed = parseSafeMarkdownDoc(outMd, extensions);
+    assertValidProseMirrorDoc(reparsed, schema);
+    const codeBlocks = (reparsed.content ?? []).filter((node) => node.type === 'codeBlock');
+    expect(codeBlocks).toHaveLength(3);
+    expect(codeBlocks[0]?.attrs?.['language']).toBe('markdown');
+    expect(codeBlocks[0]?.content?.[0]?.text).toBe('```mermaid\ngraph LR\n  A --> B\n```');
+    expect(codeBlocks[1]?.attrs?.['language']).toBe('mermaid');
+    expect(codeBlocks[1]?.content?.[0]?.text).toBe('graph LR\n  A --> B --> C');
+    expect(codeBlocks[2]?.content?.[0]?.text).toBe('````ts\nconst x = 1;\n````');
+
+    const legacyNbspParsed = parseSafeMarkdownDoc('First\n\n&nbsp;\n\nSecond', extensions);
+    assertValidProseMirrorDoc(legacyNbspParsed, schema);
+    expect(manager.serialize(legacyNbspParsed)).not.toContain('&nbsp;');
+  });
 });

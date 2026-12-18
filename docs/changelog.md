@@ -33,6 +33,8 @@
   - 接入 `mermaid`（`securityLevel: 'strict'`、按需懒加载、主题联动）与 `CodeBlockView` 分栏/预览/源码切换；支持 Obsidian/GitHub 风格 `> [!NOTE]` Callout 节点（可切换类型与编辑标题）；接入 `Highlight`（`==...==`）、`Subscript`（`<sub>`）与 `Superscript`（`<sup>`）并在 `markdown-roundtrip.test.ts` 补齐双向往返测试。
   - 修复 `ClipopoMediaNode.renderHTML` 在 `StrictMode` 卸载重建期间输出裸 `<img src="media://...">` 触发浏览器 CSP 拦截报错的问题，改为输出 `span[data-clipopo-media-src]` 占位并将 `blob://` 解析为 `clipopo-blob://blob/...`。
   - 基于 `Paragraph.extend` 实现 `ClipopoParagraph`（禁止将独占一行的内联 `image` 拆裸为 `doc`/`listItem` 直接子节点），并在 `useMarkdownDocumentEditor.ts` 加载与切换入口显式经过 `parseSafeMarkdownDoc` / `setSafeMarkdownContent`（`sanitizeProseMirrorDocJson`）归一化空文档、空引用、冲突 Mark 等非合规结构，同时稳定 `EditorBubbleMenu` 属性引用，修复 `Called contentMatchAt on a node with invalid content` 运行时崩溃。
+  - 修复 `CodeBlockView` 在阅读态卸载 `<NodeViewContent>` 导致 Mermaid 源码泄漏到图表上方、以及 `sourceView` 退出/切换阅读态时未回写编辑器的缺陷；新增 `markdown-paste.ts` 智能识别粘贴板 Markdown（兼容含 `<svg>` 渲染 HTML 的富文本粘贴）并经 Schema 归一化后插入。
+  - 在 `ClipopoParagraph` 覆写 `renderMarkdown` 移除连续空段落的 `&nbsp;` 占位输出（同时保留读取兼容），并新增 `clipopo-code-block.ts` 按 CommonMark 规范动态计算反引号围栏长度（`max(3, maxRun + 1)`），彻底避免代码块内嵌三反引号导致的围栏错位与吞噬后续 `mermaid` 块问题。
 - **统一 Tiptap v3 Markdown 读写编辑器（Phase 1：`docs/adr/0004-markdown-editor-tiptap.md` · `apps/desktop`）**：
   - 落地 `ADR-0004`，使用 `@tiptap/react` + 官方 `@tiptap/markdown` 统一阅读态（`editable=false`）与编辑态（原地解锁 `editable=true`），继续以 `contentMd`（`blob://` + `media://`）+ `mediaManifest` 为唯一持久化真相，移除 `react-markdown` / `remark-gfm`。
   - 新增桌面端本地图片入库 IPC `clipopo:blobs:ingest-image`（严格栅格图片 MIME 白名单与 `<= 25MB` 限制），支持编辑器内粘贴、拖拽或 `/` 菜单插入本地图片自动写入 CAS 并生成 `blob://<sha256>`。

@@ -1,4 +1,9 @@
-import { NodeViewContent, NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react';
+import {
+  NodeViewContent,
+  NodeViewWrapper,
+  useEditorState,
+  type ReactNodeViewProps,
+} from '@tiptap/react';
 import { Check, Code2, Copy, Eye } from 'lucide-react';
 import { useState, type JSX } from 'react';
 import { MermaidPreview } from './MermaidPreview.js';
@@ -31,7 +36,10 @@ export function CodeBlockView(props: ReactNodeViewProps): JSX.Element {
 
   const currentLang = typeof node.attrs['language'] === 'string' ? node.attrs['language'] : '';
   const isMermaid = currentLang.toLowerCase() === 'mermaid';
-  const isEditable = editor.isEditable;
+  const isEditable = useEditorState({
+    editor,
+    selector: (ctx) => ctx.editor.isEditable,
+  });
   const knownLanguage = CODE_LANGUAGES.some((item) => item.value === currentLang);
 
   function handleCopy(): void {
@@ -103,11 +111,9 @@ export function CodeBlockView(props: ReactNodeViewProps): JSX.Element {
           </button>
         </div>
       </div>
-      {showCode && (
-        <pre>
-          <NodeViewContent<'code'> as="code" />
-        </pre>
-      )}
+      <pre className={showCode ? undefined : 'prose-code-hidden'} hidden={!showCode}>
+        <NodeViewContent<'code'> as="code" />
+      </pre>
       {showDiagram && (
         <div contentEditable={false}>
           <MermaidPreview code={node.textContent} />

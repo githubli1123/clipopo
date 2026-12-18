@@ -128,6 +128,9 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
   }
 
   async function handleFinishEdit(): Promise<void> {
+    if (effectiveSourceView) {
+      syncSourceToEditor(draftContent);
+    }
     await flushSave();
     setSourceView(false);
     onExitEdit();

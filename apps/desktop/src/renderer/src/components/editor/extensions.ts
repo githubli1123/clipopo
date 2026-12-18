@@ -1,13 +1,12 @@
-import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { Markdown } from '@tiptap/markdown';
-import { ReactNodeViewRenderer, type AnyExtension } from '@tiptap/react';
+import { type AnyExtension } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { common, createLowlight } from 'lowlight';
 import { isSafeEditorLinkUrl } from '../../utils/markdown.js';
-import { CodeBlockView } from './CodeBlockView.js';
 import { createCalloutNode } from './callout-node.js';
+import { createClipopoCodeBlock } from './clipopo-code-block.js';
 import { createClipopoMediaNode } from './clipopo-media-node.js';
 import { ClipopoParagraph } from './clipopo-paragraph.js';
 import { HeadingIdsExtension } from './heading-ids-extension.js';
@@ -23,14 +22,7 @@ export const CLIPOPO_MARKED_OPTIONS = {
 
 export function createEditorExtensions(options?: { readonly headless?: boolean }): AnyExtension[] {
   const headless = options?.headless === true;
-
-  const codeBlockExt = headless
-    ? CodeBlockLowlight.configure({ lowlight: sharedLowlight })
-    : CodeBlockLowlight.extend({
-        addNodeView() {
-          return ReactNodeViewRenderer(CodeBlockView);
-        },
-      }).configure({ lowlight: sharedLowlight });
+  const codeBlockExt = createClipopoCodeBlock(!headless, sharedLowlight);
 
   const extensions: AnyExtension[] = [
     StarterKit.configure({

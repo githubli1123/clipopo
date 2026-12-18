@@ -969,6 +969,10 @@ button {
   background: transparent;
 }
 
+.prose-code-block pre.prose-code-hidden {
+  display: none;
+}
+
 .prose ul[data-type='taskList'] {
   list-style: none;
   padding-left: 4px;
