@@ -128,8 +128,10 @@ function MediaBlock(props: { node: DocNode; ctx: ReaderContext }): JSX.Element {
   const { node, ctx } = props;
   const src = attrStr(node, 'src');
   const alt = attrStr(node, 'alt');
+  const attrHref = attrStr(node, 'href');
   const hrefMark = (node.marks ?? []).find((mark) => mark.type === 'link');
-  const href = typeof hrefMark?.attrs?.['href'] === 'string' ? hrefMark.attrs['href'] : undefined;
+  const markHref = typeof hrefMark?.attrs?.['href'] === 'string' ? hrefMark.attrs['href'] : '';
+  const href = attrHref || markHref || undefined;
   const media = <MarkdownMedia src={src} alt={alt} mediaById={ctx.mediaById} />;
   if (href) {
     return (

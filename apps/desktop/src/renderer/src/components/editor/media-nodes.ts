@@ -1,6 +1,11 @@
 import { mergeAttributes, Node, ReactNodeViewRenderer, type NodeConfig } from '@tiptap/react';
 import type { DOMOutputSpec } from '@tiptap/pm/model';
-import { normalizeMediaSrc, parseMediaRefId, resolveBlobImageSrc } from '../../utils/markdown.js';
+import {
+  isSafeEditorLinkUrl,
+  normalizeMediaSrc,
+  parseMediaRefId,
+  resolveBlobImageSrc,
+} from '../../utils/markdown.js';
 import { ClipopoMediaNodeView } from './ClipopoMediaNodeView.js';
 
 function mediaAttrs(): Record<string, unknown> {
@@ -108,14 +113,27 @@ export function createMediaBlockNode(withReactView: boolean): Node {
     defining: true,
 
     addAttributes() {
-      return mediaAttrs();
+      return { ...mediaAttrs(), href: { default: null } };
     },
 
     parseHTML() {
       return [
         {
           tag: 'div[data-clipopo-media-src]',
-          getAttrs: (el) => (el instanceof HTMLElement ? parseHtmlMediaAttrs(el) : false),
+          getAttrs: (el) => {
+            if (!(el instanceof HTMLElement)) {
+              return false;
+            }
+            const base = parseHtmlMediaAttrs(el);
+            if (!base) {
+              return false;
+            }
+            const rawHref = el.getAttribute('data-href')?.trim() ?? '';
+            return {
+              ...base,
+              href: rawHref && isSafeEditorLinkUrl(rawHref) ? rawHref : null,
+            };
+          },
         },
       ];
     },
@@ -126,9 +144,17 @@ export function createMediaBlockNode(withReactView: boolean): Node {
       if (!normalized) {
         return ['div', { class: 'prose-media-missing' }, '无效媒体链接'];
       }
+      const rawHref: unknown = node.attrs['href'];
+      const safeHref =
+        typeof rawHref === 'string' && rawHref.trim() && isSafeEditorLinkUrl(rawHref.trim())
+          ? rawHref.trim()
+          : null;
       return [
         'div',
-        mergeAttributes(HTMLAttributes, { 'data-clipopo-media-src': normalized }),
+        mergeAttributes(HTMLAttributes, {
+          'data-clipopo-media-src': normalized,
+          ...(safeHref ? { 'data-href': safeHref } : {}),
+        }),
         renderMediaDom(HTMLAttributes as Record<string, unknown>),
       ];
     },

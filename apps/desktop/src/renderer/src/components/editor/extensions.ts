@@ -1,3 +1,4 @@
+import Code from '@tiptap/extension-code';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import Highlight from '@tiptap/extension-highlight';
@@ -26,6 +27,7 @@ export function createEditorExtensions(options?: { readonly headless?: boolean }
   const extensions: AnyExtension[] = [
     StarterKit.configure({
       codeBlock: false,
+      code: false,
       link: {
         openOnClick: false,
         autolink: true,
@@ -33,6 +35,7 @@ export function createEditorExtensions(options?: { readonly headless?: boolean }
         shouldAutoLink: (url) => isSafeEditorLinkUrl(url),
       },
     }),
+    Code.extend({ excludes: 'code' }),
     createClipopoCodeBlock(!headless, sharedLowlight),
     Table.configure({
       resizable: false,

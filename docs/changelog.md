@@ -21,7 +21,9 @@
 - **桌面端后台串行采集队列与任务状态视图（`apps/desktop`）**：
   - 新增纯内存串行 FIFO 调度器 `ClipQueueService`（`apps/desktop/src/main/clip/clip-queue-service.ts`）与批量 URL 解析工具 `clip-urls.ts`，支持多条链接/分享文案入队、队列内自动去重、单任务实时进度推送（`CLIP_QUEUE_UPDATE`）、单独取消排队/运行中任务、失败重试与移除，并在退出时安全中止采集窗口（不提前写入 `documents` 表，不污染云同步、镜像与全文搜索）。
   - 升级 `CaptureModal` 为多行 `<textarea>`，提交后立刻关闭弹窗后台运行；在 `Sidebar` 顶部融合展示排队中/采集中/需验证/失败任务项；新增 `ClipTaskView` 展示阶段进度条与操作按钮；入队不打断当前阅读，仅当正停在任务状态页时在完成后自动无缝切换为正式文章。
-- **剪贴板粘贴三态分流器（`apps/desktop`）**：
+- **剪贴板粘贴三态分流器与 Codec/Schema 契约对齐（`apps/desktop`）**：
+  - 将 `extensions.ts` 中的 `code` mark 切换为显式 `@tiptap/extension-code`（`Code.extend({ excludes: 'code' })`），允许行内代码与粗体/斜体/删除线/链接等样式按 CommonMark 规范共存，修复粘贴含 ``**`code`**`` 的标准 Markdown 时触发 `Invalid collection of marks for node text: bold,code` 并静默回退为乱码纯文本的问题；`markdown-paste.ts` 的 `catch` 分支改为 `console.error` 显式暴露异常。
+  - 修复 `mdast-to-doc.ts` 的 Schema 合规问题：将块级 `mediaBlock` 的链接 `href` 从 `marks` 迁至 `attrs.href`（`media-nodes.ts`、`doc-to-mdast.ts`、`MarkdownReader.tsx` 同步对齐）、`withMark`/`extras` 对重复 mark 去重、空文本节点守卫；在 `markdown-codec.test.ts` 中对所有用例强制执行真实编辑器 `schema.nodeFromJSON(doc).check()` 及逐块校验门禁。
   - `markdown-paste.ts` 的布尔门控升级为 `paste-classify.ts` 纯函数三态分类器（`markdown` / `codeBlock` / `default`）：`<pre>` 包装剪贴板（IDE / 终端 / AI「复制」按钮来源）整体转代码块并携带 `language-*` 语言，结构性强特征在场时放行为 Markdown 解析（保住 VS Code 复制 `.md` 文件的现行行为）；强 Markdown 特征改按 Typora 语义一律走源码解析，并以「富 HTML 逐字包含特征行」否决网页展示源码场景（框选渲染页代码块不再被 `# 注释` 误判为标题），Mermaid 围栏与 `$$` 块为不可否决的硬信号；无富 HTML 的多行纯文本按保守代码特征阈值（≥2 个结构信号）自动转代码块，缩进不计全角空格，中文缩进段与聊天记录不受影响。
   - 本轮反转了上一阶段「收紧为高置信度强信号」对双表示剪贴板（Markdown 源码 + 渲染富 HTML）选择富 HTML 路径的取舍：实测该取舍导致 AI 对话「复制」粘贴时 Mermaid 块被富 HTML 路径吞掉（`text/html` 中 Mermaid 只剩渲染 `<svg>`，源码不可恢复）。补齐 10 例分类测试矩阵（含 AI 终端输出 fixture、VS Code `.md`/Python 场景、教程页逐字否决、全角缩进段误伤防护）。
 - **编辑引擎治本重构：remark/unified 编解码底座 + 读写解耦（`apps/desktop`）**：

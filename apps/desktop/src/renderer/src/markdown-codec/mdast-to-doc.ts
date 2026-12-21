@@ -30,7 +30,7 @@ function linkMark(href: string): DocMark {
 }
 
 function withMark(marks: readonly DocMark[], mark: DocMark): readonly DocMark[] {
-  return [...marks, mark];
+  return marks.some((existing) => existing.type === mark.type) ? marks : [...marks, mark];
 }
 
 function textNode(text: string, marks: readonly DocMark[]): DocNode {
@@ -55,7 +55,10 @@ function pushTextWithInlineSyntax(out: DocNode[], value: string, marks: readonly
   let match: RegExpExecArray | null;
   while ((match = HIGHLIGHT_RE.exec(value)) !== null) {
     pushMathSegments(out, value.slice(last, match.index), marks);
-    out.push(textNode(match[1] ?? '', withMark(marks, { type: 'highlight' })));
+    const highlighted = match[1] ?? '';
+    if (highlighted.length > 0) {
+      out.push(textNode(highlighted, withMark(marks, { type: 'highlight' })));
+    }
     last = match.index + match[0].length;
   }
   pushMathSegments(out, value.slice(last), marks);
@@ -131,12 +134,10 @@ function mediaBlockFrom(media: SoleMediaChild): DocNode {
     return { type: 'paragraph' };
   }
   const linkUrl = media.link ? strOf(media.link['url']) : '';
-  const marks =
-    media.link && isSafeEditorLinkUrl(linkUrl) ? [linkMark(linkUrl)] : ([] as readonly DocMark[]);
+  const safeHref = media.link && isSafeEditorLinkUrl(linkUrl) ? linkUrl : null;
   return {
     type: 'mediaBlock',
-    attrs,
-    ...(marks.length > 0 ? { marks } : {}),
+    attrs: safeHref ? { ...attrs, href: safeHref } : attrs,
   };
 }
 
@@ -278,7 +279,7 @@ export function convertInline(
   const out: DocNode[] = [];
   const extras: DocMark[] = [];
   for (const node of nodes) {
-    const currentMarks = [...marks, ...extras];
+    const currentMarks = extras.reduce(withMark, marks);
     switch (node['type']) {
       case 'text':
         pushTextWithInlineSyntax(out, strOf(node['value']), currentMarks);
@@ -298,9 +299,13 @@ export function convertInline(
           ...convertInline(childrenOf(node), withMark(currentMarks, { type: 'strike' }), source),
         );
         break;
-      case 'inlineCode':
-        out.push(textNode(strOf(node['value']), withMark(currentMarks, { type: 'code' })));
+      case 'inlineCode': {
+        const codeText = strOf(node['value']);
+        if (codeText.length > 0) {
+          out.push(textNode(codeText, withMark(currentMarks, { type: 'code' })));
+        }
         break;
+      }
       case 'link': {
         const url = strOf(node['url']);
         const linkMarks = isSafeEditorLinkUrl(url)
@@ -346,7 +351,10 @@ export function convertInline(
         break;
       }
       case 'footnoteReference': {
-        out.push(textNode(rawSlice(source, node, `[^${strOf(node['identifier'])}]`), currentMarks));
+        const refText = rawSlice(source, node, `[^${strOf(node['identifier'])}]`);
+        if (refText.length > 0) {
+          out.push(textNode(refText, currentMarks));
+        }
         break;
       }
       default: {

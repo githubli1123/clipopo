@@ -44,10 +44,10 @@ function linkHrefOf(marks: readonly DocMark[] | undefined): string | null {
 
 function mediaBlockToParagraph(node: DocNode): MdNode {
   const image = imageToMdast(node);
-  const href = linkHrefOf(node.marks);
+  const href = attrStr(node, 'href') || linkHrefOf(node.marks);
   return {
     type: 'paragraph',
-    children: [href !== null ? { type: 'link', url: href, children: [image] } : image],
+    children: [href ? { type: 'link', url: href, children: [image] } : image],
   };
 }
 

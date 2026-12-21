@@ -19,6 +19,7 @@
     "@clipopo/shared": "workspace:*",
     "@clipopo/site-specs": "workspace:*",
     "@tiptap/extension-bubble-menu": "^3.35.2",
+    "@tiptap/extension-code": "^3.35.2",
     "@tiptap/extension-code-block-lowlight": "^3.35.2",
     "@tiptap/extension-highlight": "^3.35.2",
     "@tiptap/extension-list": "^3.35.2",

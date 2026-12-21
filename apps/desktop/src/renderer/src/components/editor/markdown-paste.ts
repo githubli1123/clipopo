@@ -47,7 +47,8 @@ export function insertPastedMarkdown(editor: Editor, plainText: string): boolean
       payload = first.content;
     }
     return editor.chain().focus().insertContent(payload).run();
-  } catch {
+  } catch (err: unknown) {
+    console.error('[clipopo][paste] insertPastedMarkdown failed', err);
     return false;
   }
 }

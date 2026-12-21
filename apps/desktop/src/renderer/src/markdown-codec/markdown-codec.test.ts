@@ -1,10 +1,23 @@
+import { getSchema } from '@tiptap/react';
 import { describe, expect, it } from 'vitest';
+import { createEditorExtensions } from '../components/editor/extensions.js';
 import { docJsonToMarkdown, markdownToDocJson } from './index.js';
 import type { DocNode } from './types.js';
 
+const editorSchema = getSchema(createEditorExtensions({ headless: true }));
+
+function assertSchemaValid(doc: DocNode): void {
+  editorSchema.nodeFromJSON(doc).check();
+  for (const block of doc.content ?? []) {
+    editorSchema.nodeFromJSON(block).check();
+  }
+}
+
 function roundtrip(md: string): { doc: DocNode; out: string } {
   const doc = markdownToDocJson(md);
+  assertSchemaValid(doc);
   const out = docJsonToMarkdown(doc);
+  assertSchemaValid(markdownToDocJson(out));
   return { doc, out };
 }
 
@@ -244,5 +257,39 @@ describe('markdown-codec roundtrip', () => {
     expect(out).not.toContain('&nbsp;');
     expect(out).toContain('First');
     expect(out).toContain('Second');
+  });
+
+  it('validates bold+code, linked code, nested duplicate marks, and Mermaid sequenceDiagram against editor schema', () => {
+    const inputMd = [
+      '你的直觉已经对了一半。本质就一句话：',
+      '',
+      '**`ClipQueueService` 自己既不会剪网页，也不会刷新界面。它只是个“调度员”。**',
+      '',
+      '## `clipService`:干活的“手”',
+      '',
+      '1. **真正执行剪藏** — `pump()` 里：',
+      '   ```ts',
+      '   const res = await this.deps.clipService.clipUrl({ url: next.url });',
+      '   ```',
+      '',
+      "写成 `Pick<ClipService, 'clipUrl' | 'cancelActiveClip'>` 而不是 [`ClipService`](https://example.com)。",
+      '',
+      '嵌套重复标记：**outer **inner****',
+      '',
+      '```mermaid',
+      'sequenceDiagram',
+      '    participant UI as 渲染进程',
+      '    participant Q as ClipQueueService',
+      '    UI->>Q: 入队 3 个 URL',
+      '```',
+    ].join('\n');
+
+    const { doc, out } = roundtrip(inputMd);
+    expect(doc.content?.some((n) => n.type === 'codeBlock')).toBe(true);
+    expect(out).toContain('**`ClipQueueService`');
+    expect(out).toContain('```ts');
+    expect(out).toContain('```mermaid\nsequenceDiagram');
+    expect(out).not.toContain('\\`\\`\\`ts');
+    expect(out).not.toContain('\\`\\`\\`mermaid');
   });
 });

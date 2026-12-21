@@ -202,4 +202,30 @@ describe('architecture Markdown paste parse', () => {
     expect(codeBlocks.every((node: DocNode) => node.attrs?.['language'] === 'mermaid')).toBe(true);
     expect(blocks.some((node: DocNode) => node.type === 'table')).toBe(true);
   });
+
+  it('classifies ClipQueueService Markdown with bold+code, ts fence, and mermaid sequenceDiagram as markdown', () => {
+    const clipQueueMd = [
+      '**`ClipQueueService` 自己既不会剪网页，也不会刷新界面。**',
+      '',
+      '## `clipService`:干活的“手”',
+      '',
+      '1. **真正执行剪藏** — `pump()` 里：',
+      '   ```ts',
+      '   const res = await this.deps.clipService.clipUrl({ url: next.url });',
+      '   ```',
+      '',
+      '```mermaid',
+      'sequenceDiagram',
+      '    UI->>Q: 入队',
+      '```',
+    ].join('\n');
+
+    expect(classifyPastedClipboard(clipQueueMd, '').kind).toBe('markdown');
+    expect(
+      classifyPastedClipboard(
+        clipQueueMd,
+        '<p><strong><code>ClipQueueService</code></strong></p><svg><text>UI</text></svg>',
+      ).kind,
+    ).toBe('markdown');
+  });
 });
