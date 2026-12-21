@@ -4,7 +4,10 @@ import { z } from 'zod';
 import {
   BlobsIngestImageResultSchema,
   CleanupBlobsResultSchema,
+  ClipEnqueueResultSchema,
   ClipProgressEventSchema,
+  ClipQueueUpdateEventSchema,
+  ClipTaskDtoSchema,
   DesktopAuthStateSchema,
   DesktopDocDtoSchema,
   DesktopDocSummaryDtoSchema,
@@ -68,6 +71,37 @@ const bridge: ClipopoDesktopBridge = {
     ipcRenderer.on(IPC_CHANNELS.CLIP_PROGRESS, handler);
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.CLIP_PROGRESS, handler);
+    };
+  },
+  enqueueClips: async (input) =>
+    parseTypedEnvelope(
+      ClipEnqueueResultSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.CLIP_ENQUEUE, input),
+    ),
+  listClipTasks: async () =>
+    parseTypedEnvelope(
+      z.array(ClipTaskDtoSchema),
+      await ipcRenderer.invoke(IPC_CHANNELS.CLIP_LIST_TASKS),
+    ),
+  cancelClipTask: async (taskId) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.CLIP_CANCEL_TASK, { taskId })),
+  retryClipTask: async (taskId) =>
+    parseTypedEnvelope(
+      ClipTaskDtoSchema.nullable(),
+      await ipcRenderer.invoke(IPC_CHANNELS.CLIP_RETRY_TASK, { taskId }),
+    ),
+  dismissClipTask: async (taskId) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.CLIP_DISMISS_TASK, { taskId })),
+  onClipQueueUpdate: (listener) => {
+    const handler = (_event: unknown, payload: unknown): void => {
+      const parsed = ClipQueueUpdateEventSchema.safeParse(payload);
+      if (parsed.success) {
+        listener(parsed.data);
+      }
+    };
+    ipcRenderer.on(IPC_CHANNELS.CLIP_QUEUE_UPDATE, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.CLIP_QUEUE_UPDATE, handler);
     };
   },
   getAuthState: async () =>

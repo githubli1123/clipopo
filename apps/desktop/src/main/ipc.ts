@@ -5,6 +5,7 @@ import {
   IPC_CHANNELS,
   type Ack,
 } from '../shared/ipc.js';
+import type { ClipQueueService } from './clip/clip-queue-service.js';
 import type { ClipService } from './clip/clip-service.js';
 import type { LocalStore } from './db/local-store.js';
 import { registerDocAndClipHandlers } from './ipc-docs.js';
@@ -26,6 +27,7 @@ export interface DesktopIpcServices {
   readonly casStore: CasBlobStore;
   readonly mdMirror: MdMirrorService;
   readonly clipService: ClipService;
+  readonly clipQueue: ClipQueueService;
   readonly cloudClient: CloudApiClient;
   readonly syncEngine: SyncEngine;
   readonly authProfileStore: AuthProfileStore;
@@ -62,6 +64,7 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
     casStore: services.casStore,
     mdMirror: services.mdMirror,
     clipService: services.clipService,
+    clipQueue: services.clipQueue,
     syncEngine: services.syncEngine,
   });
 

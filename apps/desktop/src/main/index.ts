@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import { app, BrowserWindow, safeStorage, shell } from 'electron';
+import { ClipQueueService } from './clip/clip-queue-service.js';
 import { ClipService } from './clip/clip-service.js';
 import { createElectronCapturer } from './clip/electron-capturer.js';
 import { LocalStore } from './db/local-store.js';
@@ -139,6 +140,7 @@ registerProcessCrashHandlers(logger);
 
 let activeLocalStore: LocalStore | null = null;
 let activeSyncEngine: SyncEngine | null = null;
+let activeClipQueue: ClipQueueService | null = null;
 let activeMainWindow: BrowserWindow | null = null;
 let startupGcTimer: NodeJS.Timeout | null = null;
 
@@ -188,8 +190,19 @@ void app
       },
     });
 
+    const clipQueue = new ClipQueueService({
+      clipService,
+      logger,
+      onUpdate: (event) => {
+        if (activeMainWindow && !activeMainWindow.isDestroyed()) {
+          activeMainWindow.webContents.send(IPC_CHANNELS.CLIP_QUEUE_UPDATE, event);
+        }
+      },
+    });
+
     activeLocalStore = localStore;
     activeSyncEngine = syncEngine;
+    activeClipQueue = clipQueue;
 
     registerBlobProtocolHandler(casStore, { resolver: cloudBlobResolver, logger });
     registerIpcHandlers(logger, {
@@ -197,6 +210,7 @@ void app
       casStore,
       mdMirror,
       clipService,
+      clipQueue,
       cloudClient,
       syncEngine,
       authProfileStore,
@@ -245,6 +259,7 @@ app.on('before-quit', () => {
     clearTimeout(startupGcTimer);
     startupGcTimer = null;
   }
+  activeClipQueue?.dispose();
   activeSyncEngine?.stop();
   activeLocalStore?.close();
 });

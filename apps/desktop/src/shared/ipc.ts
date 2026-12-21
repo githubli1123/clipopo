@@ -7,6 +7,12 @@ import {
 } from '@clipopo/shared';
 import { z } from 'zod';
 import type {
+  ClipEnqueueInput,
+  ClipEnqueueResult,
+  ClipQueueUpdateEvent,
+  ClipTaskDto,
+} from './clip-queue-schemas.js';
+import type {
   AuthLoginInput,
   AuthRegisterInput,
   BlobsIngestImageInput,
@@ -30,6 +36,8 @@ import type {
   SyncStatusDto,
 } from './ipc-schemas.js';
 
+export * from './clip-queue-schemas.js';
+export * from './clip-urls.js';
 export * from './ipc-schemas.js';
 
 export const IPC_CHANNELS = {
@@ -44,6 +52,12 @@ export const IPC_CHANNELS = {
   CLIP_START: 'clipopo:clip:start',
   CLIP_CANCEL: 'clipopo:clip:cancel',
   CLIP_PROGRESS: 'clipopo:clip:progress',
+  CLIP_ENQUEUE: 'clipopo:clip:enqueue',
+  CLIP_LIST_TASKS: 'clipopo:clip:list-tasks',
+  CLIP_CANCEL_TASK: 'clipopo:clip:cancel-task',
+  CLIP_RETRY_TASK: 'clipopo:clip:retry-task',
+  CLIP_DISMISS_TASK: 'clipopo:clip:dismiss-task',
+  CLIP_QUEUE_UPDATE: 'clipopo:clip:queue-update',
   AUTH_GET_SESSION: 'clipopo:auth:get-session',
   AUTH_REGISTER: 'clipopo:auth:register',
   AUTH_LOGIN: 'clipopo:auth:login',
@@ -101,6 +115,12 @@ export interface ClipopoDesktopBridge {
   clipUrl(input: ClipStartInput): Promise<ResultEnvelope<DesktopDocDto>>;
   cancelClip?(): Promise<ResultEnvelope<Ack>>;
   onClipProgress?(listener: (event: ClipProgressEvent) => void): () => void;
+  enqueueClips(input: ClipEnqueueInput): Promise<ResultEnvelope<ClipEnqueueResult>>;
+  listClipTasks(): Promise<ResultEnvelope<ClipTaskDto[]>>;
+  cancelClipTask(taskId: string): Promise<ResultEnvelope<Ack>>;
+  retryClipTask(taskId: string): Promise<ResultEnvelope<ClipTaskDto | null>>;
+  dismissClipTask(taskId: string): Promise<ResultEnvelope<Ack>>;
+  onClipQueueUpdate(listener: (event: ClipQueueUpdateEvent) => void): () => void;
   getAuthState(): Promise<ResultEnvelope<DesktopAuthState>>;
   register(input: AuthRegisterInput): Promise<ResultEnvelope<DesktopAuthState>>;
   login(input: AuthLoginInput): Promise<ResultEnvelope<DesktopAuthState>>;

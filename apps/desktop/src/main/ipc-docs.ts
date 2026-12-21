@@ -2,7 +2,9 @@ import type { LoggerPort } from '@clipopo/core';
 import { throwAppError, toAppException } from '@clipopo/shared';
 import {
   BlobsIngestImageInputSchema,
+  ClipEnqueueInputSchema,
   ClipStartInputSchema,
+  ClipTaskIdInputSchema,
   DocsCreateNoteInputSchema,
   DocsGetInputSchema,
   DocsListInputSchema,
@@ -14,6 +16,7 @@ import {
   type DesktopDocDto,
   type DesktopDocSummaryDto,
 } from '../shared/ipc.js';
+import type { ClipQueueService } from './clip/clip-queue-service.js';
 import type { ClipService } from './clip/clip-service.js';
 import type { LocalStore } from './db/local-store.js';
 import type { LocalDocument, LocalDocumentSummary } from './db/types.js';
@@ -58,9 +61,10 @@ export function registerDocAndClipHandlers(deps: {
   readonly casStore: CasBlobStore;
   readonly mdMirror: MdMirrorService;
   readonly clipService: ClipService;
+  readonly clipQueue: ClipQueueService;
   readonly syncEngine: SyncEngine;
 }): void {
-  const { logger, localStore, casStore, mdMirror, clipService, syncEngine } = deps;
+  const { logger, localStore, casStore, mdMirror, clipService, clipQueue, syncEngine } = deps;
 
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.DOCS_LIST,
@@ -185,6 +189,51 @@ export function registerDocAndClipHandlers(deps: {
     inputSchema: EmptyIpcInputSchema,
     handler: (): Ack => {
       clipService.cancelActiveClip();
+      return { accepted: true };
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.CLIP_ENQUEUE,
+    logger,
+    inputSchema: ClipEnqueueInputSchema,
+    handler: ({ input }) =>
+      clipQueue.enqueue({
+        urls: input.urls,
+        syncPolicy: input.syncPolicy,
+      }),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.CLIP_LIST_TASKS,
+    logger,
+    inputSchema: EmptyIpcInputSchema,
+    handler: () => clipQueue.listTasks(),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.CLIP_CANCEL_TASK,
+    logger,
+    inputSchema: ClipTaskIdInputSchema,
+    handler: ({ input }): Ack => {
+      clipQueue.cancelTask(input.taskId);
+      return { accepted: true };
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.CLIP_RETRY_TASK,
+    logger,
+    inputSchema: ClipTaskIdInputSchema,
+    handler: ({ input }) => clipQueue.retryTask(input.taskId),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.CLIP_DISMISS_TASK,
+    logger,
+    inputSchema: ClipTaskIdInputSchema,
+    handler: ({ input }): Ack => {
+      clipQueue.dismissTask(input.taskId);
       return { accepted: true };
     },
   });

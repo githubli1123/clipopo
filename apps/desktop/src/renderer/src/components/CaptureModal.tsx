@@ -1,42 +1,43 @@
-import { extractHttpUrlFromInput, type SyncPolicy } from '@clipopo/shared';
+import type { SyncPolicy } from '@clipopo/shared';
 import { X } from 'lucide-react';
 import { useState, type FormEvent, type JSX } from 'react';
-import type { ClipStartInput, DocsCreateNoteInput } from '../../../shared/ipc.js';
-import { useClipProgress } from '../hooks/useClipProgress.js';
+import { extractHttpUrlsFromBatchInput, type DocsCreateNoteInput } from '../../../shared/ipc.js';
 
 interface CaptureModalProps {
-  readonly clipping: boolean;
+  readonly activeTaskCount: number;
   readonly onClose: () => void;
-  readonly onClipUrl: (input: ClipStartInput) => Promise<boolean>;
+  readonly onEnqueueClips: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
   readonly onCreateNote: (input: DocsCreateNoteInput) => Promise<boolean>;
 }
 
 export function CaptureModal(props: CaptureModalProps): JSX.Element {
-  const { clipping, onClose, onClipUrl, onCreateNote } = props;
+  const { activeTaskCount, onClose, onEnqueueClips, onCreateNote } = props;
   const [tab, setTab] = useState<'clip' | 'note'>('clip');
-  const [url, setUrl] = useState('');
+  const [urlInput, setUrlInput] = useState('');
   const [urlError, setUrlError] = useState<string | null>(null);
-  const [canceling, setCanceling] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [noteTitle, setNoteTitle] = useState('');
   const [syncPolicy, setSyncPolicy] = useState<SyncPolicy>('inherit');
-  const progress = useClipProgress(clipping);
+
+  const detectedUrls = urlInput.trim() ? extractHttpUrlsFromBatchInput(urlInput) : [];
 
   async function handleClipSubmit(e: FormEvent): Promise<void> {
     e.preventDefault();
-    const extracted = extractHttpUrlFromInput(url);
-    if (!extracted) {
+    const extracted = extractHttpUrlsFromBatchInput(urlInput);
+    if (extracted.length === 0) {
       setUrlError('未识别到有效的 http/https 链接，请粘贴网页 URL 或包含链接的分享文案');
       return;
     }
     setUrlError(null);
-    setCanceling(false);
-    const ok = await onClipUrl({ url: extracted, syncPolicy });
-    if (ok) onClose();
-  }
-
-  async function handleCancelClip(): Promise<void> {
-    setCanceling(true);
-    await window.clipopoBridge?.cancelClip?.().catch(() => undefined);
+    setSubmitting(true);
+    try {
+      const ok = await onEnqueueClips(extracted, syncPolicy);
+      if (ok) {
+        onClose();
+      }
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function handleNoteSubmit(e: FormEvent): Promise<void> {
@@ -52,11 +53,11 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
   }
 
   return (
-    <div className="modal-backdrop" onClick={clipping ? undefined : onClose}>
+    <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="sidebar-head">
           <span style={{ fontWeight: 700, fontSize: 13 }}>快捷采集与新建</span>
-          <button type="button" className="icon-btn" disabled={clipping} onClick={onClose}>
+          <button type="button" className="icon-btn" onClick={onClose}>
             <X size={16} />
           </button>
         </div>
@@ -66,7 +67,6 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
             <button
               type="button"
               className={`segmented-tab ${tab === 'clip' ? 'active' : ''}`}
-              disabled={clipping}
               onClick={() => setTab('clip')}
             >
               网页剪藏
@@ -74,7 +74,6 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
             <button
               type="button"
               className={`segmented-tab ${tab === 'note' ? 'active' : ''}`}
-              disabled={clipping}
               onClick={() => setTab('note')}
             >
               新建空白笔记
@@ -87,34 +86,42 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
               style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 12 }}
             >
               <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontWeight: 600 }}>网页 URL 或分享文案</span>
-                <input
-                  type="text"
+                <span style={{ fontWeight: 600 }}>网页 URL 或分享文案（支持多行批量）</span>
+                <textarea
+                  rows={4}
                   required
-                  disabled={clipping}
-                  value={url}
+                  value={urlInput}
                   onChange={(e) => {
-                    setUrl(e.target.value);
+                    setUrlInput(e.target.value);
                     if (urlError) setUrlError(null);
                   }}
-                  placeholder="粘贴网页链接，或直接粘贴小红书/知乎/公众号分享文案..."
+                  placeholder={
+                    '粘贴网页链接、小红书/知乎/公众号分享文案，\n或每行一个链接一次加入后台队列...'
+                  }
                   style={{
                     padding: '8px 10px',
                     borderRadius: 8,
                     border: '1px solid var(--border)',
                     background: 'var(--bg)',
                     outline: 'none',
+                    resize: 'vertical',
+                    lineHeight: 1.5,
                   }}
                 />
+                {detectedUrls.length > 0 && (
+                  <span style={{ color: 'var(--muted)', fontSize: 11 }}>
+                    已识别 {detectedUrls.length} 条有效链接，提交后立即关闭弹窗并在后台按顺序采集
+                    {activeTaskCount > 0 ? `（当前队列已有 ${activeTaskCount} 项）` : ''}
+                  </span>
+                )}
               </label>
 
-              {urlError && <div style={{ color: '#d93025', fontSize: 12 }}>{urlError}</div>}
+              {urlError && <div style={{ color: 'var(--danger)', fontSize: 12 }}>{urlError}</div>}
 
               <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <span style={{ fontWeight: 600 }}>同步策略</span>
                 <select
                   value={syncPolicy}
-                  disabled={clipping}
                   onChange={(e) => setSyncPolicy(e.target.value as SyncPolicy)}
                   style={{
                     padding: '7px 10px',
@@ -129,46 +136,12 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
                 </select>
               </label>
 
-              {clipping && (
-                <div
-                  className={`capture-progress-box ${
-                    progress?.stage === 'waiting_user' ? 'waiting-user' : ''
-                  }`}
-                >
-                  <span className="prose-media-badge">
-                    {progress?.stage === 'waiting_user'
-                      ? '等待交互'
-                      : progress?.stage === 'extracting'
-                        ? '提取内容'
-                        : progress?.stage === 'archiving'
-                          ? '归档媒体'
-                          : '加载页面'}
-                  </span>
-                  <span style={{ flex: 1, lineHeight: 1.45 }}>
-                    {canceling
-                      ? '正在取消当前采集...'
-                      : (progress?.message ?? '正在打开页面并等待正文就绪...')}
-                  </span>
-                </div>
-              )}
-
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 4 }}>
-                {clipping ? (
-                  <button
-                    type="button"
-                    className="pill-btn"
-                    disabled={canceling}
-                    onClick={() => void handleCancelClip()}
-                  >
-                    {canceling ? '取消中...' : '取消采集'}
-                  </button>
-                ) : (
-                  <button type="button" className="pill-btn" onClick={onClose}>
-                    取消
-                  </button>
-                )}
-                <button type="submit" className="primary-btn" disabled={clipping}>
-                  {clipping ? '采集中...' : '开始采集'}
+                <button type="button" className="pill-btn" onClick={onClose}>
+                  取消
+                </button>
+                <button type="submit" className="primary-btn" disabled={submitting}>
+                  {detectedUrls.length > 1 ? `加入队列 (${detectedUrls.length})` : '开始后台采集'}
                 </button>
               </div>
             </form>

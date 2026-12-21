@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { JSX } from 'react';
 import type {
+  ClipTaskDto,
   DesktopAuthState,
   DesktopDocSummaryDto,
   DesktopSettingsDto,
@@ -20,7 +21,9 @@ import { domainLabelFromUrl } from '../utils/markdown.js';
 
 interface SidebarProps {
   readonly docs: readonly DesktopDocSummaryDto[];
+  readonly clipTasks: readonly ClipTaskDto[];
   readonly activeDocId: string | null;
+  readonly activeTaskId: string | null;
   readonly filterKind: DocFilterKind;
   readonly searchQuery: string;
   readonly authState: DesktopAuthState | null;
@@ -29,11 +32,33 @@ interface SidebarProps {
   readonly syncing: boolean;
   readonly onCollapse: () => void;
   readonly onSelectDoc: (id: string) => void;
+  readonly onSelectTask: (taskId: string) => void;
   readonly onFilterChange: (kind: DocFilterKind) => void;
   readonly onSearchChange: (q: string) => void;
   readonly onOpenCapture: () => void;
   readonly onOpenAuthModal: (tab: 'auth' | 'mirror') => void;
   readonly onSyncNow: () => void;
+}
+
+function taskStatusMeta(task: ClipTaskDto): {
+  readonly dotColor: string;
+  readonly pulsing: boolean;
+  readonly label: string;
+} {
+  if (task.status === 'failed') {
+    return { dotColor: 'var(--danger)', pulsing: false, label: '失败' };
+  }
+  if (task.status === 'queued') {
+    return {
+      dotColor: 'var(--muted)',
+      pulsing: false,
+      label: task.queuePosition > 0 ? `排队 #${String(task.queuePosition)}` : '排队',
+    };
+  }
+  if (task.stage === 'waiting_user') {
+    return { dotColor: 'var(--warning)', pulsing: true, label: '需验证' };
+  }
+  return { dotColor: 'var(--accent)', pulsing: true, label: '采集中' };
 }
 
 function statusColor(doc: DesktopDocSummaryDto): string {
@@ -54,7 +79,9 @@ function statusColor(doc: DesktopDocSummaryDto): string {
 export function Sidebar(props: SidebarProps): JSX.Element {
   const {
     docs,
+    clipTasks,
     activeDocId,
+    activeTaskId,
     filterKind,
     searchQuery,
     authState,
@@ -63,6 +90,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     syncing,
     onCollapse,
     onSelectDoc,
+    onSelectTask,
     onFilterChange,
     onSearchChange,
     onOpenCapture,
@@ -71,6 +99,10 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   } = props;
 
   const filtered = docs.filter((doc) => filterKind === 'all' || doc.kind === filterKind);
+  const visibleTasks = filterKind === 'note' ? [] : clipTasks;
+  const activeQueueCount = clipTasks.filter(
+    (t) => t.status === 'running' || t.status === 'queued',
+  ).length;
 
   const clipCount = docs.filter((d) => d.kind === 'article_clip').length;
   const noteCount = docs.filter((d) => d.kind === 'note').length;
@@ -95,7 +127,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
       <div className="sidebar-controls">
         <button type="button" className="primary-btn" onClick={onOpenCapture}>
           <Plus size={14} />
-          <span>采集 / 新建</span>
+          <span>{activeQueueCount > 0 ? `采集 / 新建 · ${activeQueueCount}` : '采集 / 新建'}</span>
         </button>
 
         <div className="search-box">
@@ -135,7 +167,42 @@ export function Sidebar(props: SidebarProps): JSX.Element {
       </div>
 
       <div className="doc-list">
-        {filtered.length === 0 ? (
+        {visibleTasks.map((task) => {
+          const domain = domainLabelFromUrl(task.url, 'article_clip');
+          const status = taskStatusMeta(task);
+          return (
+            <button
+              key={`task-${task.id}`}
+              type="button"
+              className={`doc-item ${task.id === activeTaskId ? 'active' : ''}`}
+              onClick={() => onSelectTask(task.id)}
+              title={task.message}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <span className="domain-badge">{domain.badge}</span>
+                <span
+                  style={{
+                    fontSize: 12,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {task.displayTitle}
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                <span className="task-item-tag">{status.label}</span>
+                <span
+                  className={`status-dot ${status.pulsing ? 'pulsing' : ''}`}
+                  style={{ background: status.dotColor }}
+                />
+              </div>
+            </button>
+          );
+        })}
+
+        {filtered.length === 0 && visibleTasks.length === 0 ? (
           <div
             style={{
               padding: '28px 10px',
@@ -153,7 +220,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
               <button
                 key={doc.id}
                 type="button"
-                className={`doc-item ${doc.id === activeDocId ? 'active' : ''}`}
+                className={`doc-item ${!activeTaskId && doc.id === activeDocId ? 'active' : ''}`}
                 onClick={() => onSelectDoc(doc.id)}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>

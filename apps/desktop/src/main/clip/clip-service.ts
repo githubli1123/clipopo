@@ -55,12 +55,16 @@ export class ClipService {
     return true;
   }
 
-  async clipUrl(input: ClipUrlInput): Promise<Result<LocalDocument, AppError>> {
+  async clipUrl(
+    input: ClipUrlInput,
+    runOptions?: { readonly onProgress?: (event: ClipProgressEvent) => void },
+  ): Promise<Result<LocalDocument, AppError>> {
     if (this.busy) {
       return err(
         createAppError('CONFLICT', 'Another clip task is in progress', { retryable: true }),
       );
     }
+    const emitProgress = runOptions?.onProgress ?? this.deps.onProgress;
 
     const extractedUrl = extractHttpUrlFromInput(input.url);
     if (!extractedUrl) {
@@ -95,13 +99,13 @@ export class ClipService {
 
       const captured = await this.deps.capturer.capture(parsedUrl.href, {
         signal: abortController.signal,
-        onProgress: this.deps.onProgress,
+        onProgress: emitProgress,
       });
       if (abortController.signal.aborted) {
         return err(createAppError('FORBIDDEN', '剪藏已取消', { retryable: true }));
       }
 
-      this.deps.onProgress?.({
+      emitProgress?.({
         stage: 'archiving',
         message: '正在清洗正文并归档离线媒体...',
       });

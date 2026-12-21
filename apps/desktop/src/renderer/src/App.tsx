@@ -1,17 +1,30 @@
 import { useRef, useState, type JSX } from 'react';
 import { AuthSettingsModal } from './components/AuthSettingsModal.js';
 import { CaptureModal } from './components/CaptureModal.js';
+import { ClipTaskView } from './components/ClipTaskView.js';
 import { DocumentCanvas } from './components/DocumentCanvas.js';
 import { HeaderBar } from './components/HeaderBar.js';
 import { RightOutlinePanel } from './components/RightOutlinePanel.js';
 import { Sidebar } from './components/Sidebar.js';
 import { useClipopoApp } from './hooks/useClipopoApp.js';
+import { useClipQueue } from './hooks/useClipQueue.js';
 import { useGlobalErrorReporter } from './hooks/useGlobalErrorReporter.js';
 
 export function App(): JSX.Element {
   useGlobalErrorReporter();
 
   const app = useClipopoApp();
+  const clipQueue = useClipQueue({
+    hasActiveDoc: app.activeDoc !== null,
+    onTaskCompleted: (docId, title, shouldSelect) => {
+      if (shouldSelect) {
+        app.setActiveId(docId);
+      }
+      void app.refreshAll();
+      app.showToast(`剪藏完成：「${title}」`);
+    },
+    showToast: app.showToast,
+  });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [wideMode, setWideMode] = useState(false);
@@ -31,6 +44,7 @@ export function App(): JSX.Element {
     if (editMode && flushEditRef.current) {
       void flushEditRef.current().then((saved) => {
         if (saved) {
+          clipQueue.setActiveTaskId(null);
           app.setActiveId(id);
           setEditMode(false);
         } else {
@@ -40,7 +54,24 @@ export function App(): JSX.Element {
       });
       return;
     }
+    clipQueue.setActiveTaskId(null);
     app.setActiveId(id);
+    setEditMode(false);
+  }
+
+  function handleSelectTask(taskId: string): void {
+    if (editMode && flushEditRef.current) {
+      void flushEditRef.current().then((saved) => {
+        if (saved) {
+          clipQueue.setActiveTaskId(taskId);
+          setEditMode(false);
+        } else {
+          app.showToast('保存失败，已留在编辑现场，请重试后再切换条目');
+        }
+      });
+      return;
+    }
+    clipQueue.setActiveTaskId(taskId);
     setEditMode(false);
   }
 
@@ -70,7 +101,9 @@ export function App(): JSX.Element {
       {!sidebarCollapsed && (
         <Sidebar
           docs={app.docs}
+          clipTasks={clipQueue.tasks}
           activeDocId={app.activeDoc?.id ?? null}
+          activeTaskId={clipQueue.activeTaskId}
           filterKind={app.filterKind}
           searchQuery={app.searchQuery}
           authState={app.authState}
@@ -79,6 +112,7 @@ export function App(): JSX.Element {
           syncing={app.syncing}
           onCollapse={() => setSidebarCollapsed(true)}
           onSelectDoc={handleSelectDoc}
+          onSelectTask={handleSelectTask}
           onFilterChange={app.setFilterKind}
           onSearchChange={app.setSearchQuery}
           onOpenCapture={() => setCaptureOpen(true)}
@@ -89,7 +123,7 @@ export function App(): JSX.Element {
 
       <div className="main-col">
         <HeaderBar
-          doc={app.activeDoc}
+          doc={clipQueue.activeTask ? null : app.activeDoc}
           sidebarCollapsed={sidebarCollapsed}
           inspectorOpen={inspectorOpen}
           wideMode={wideMode}
@@ -125,6 +159,14 @@ export function App(): JSX.Element {
             >
               加载工作区...
             </div>
+          ) : clipQueue.activeTask ? (
+            <ClipTaskView
+              task={clipQueue.activeTask}
+              onCancel={(id) => void clipQueue.cancelClipTask(id)}
+              onRetry={(id) => void clipQueue.retryClipTask(id)}
+              onDismiss={(id) => void clipQueue.dismissClipTask(id)}
+              onCopyUrl={(url) => handleCopyText(url, '链接')}
+            />
           ) : (
             <DocumentCanvas
               key={app.activeDoc?.id ?? 'empty'}
@@ -146,7 +188,7 @@ export function App(): JSX.Element {
             />
           )}
 
-          {inspectorOpen && (
+          {inspectorOpen && !clipQueue.activeTask && (
             <RightOutlinePanel doc={app.activeDoc} onClose={() => setInspectorOpen(false)} />
           )}
         </div>
@@ -154,12 +196,17 @@ export function App(): JSX.Element {
 
       {captureOpen && (
         <CaptureModal
-          clipping={app.clipping}
+          activeTaskCount={
+            clipQueue.tasks.filter((t) => t.status === 'running' || t.status === 'queued').length
+          }
           onClose={() => setCaptureOpen(false)}
-          onClipUrl={app.clipUrl}
+          onEnqueueClips={clipQueue.enqueueClips}
           onCreateNote={async (input) => {
             const ok = await app.createNote(input);
-            if (ok) setEditMode(true);
+            if (ok) {
+              clipQueue.setActiveTaskId(null);
+              setEditMode(true);
+            }
             return ok;
           }}
         />
