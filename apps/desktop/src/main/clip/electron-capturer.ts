@@ -43,9 +43,12 @@ export interface CapturedPage {
   readonly captureProfile?: CaptureProfile;
   readonly metaHints?: CaptureMetaHints;
   readonly mediaHints?: readonly CaptureMediaHint[];
+  readonly screenshotPng?: Uint8Array;
 }
 
-export type PageCaptureRunOptions = GateWaitOptions;
+export interface PageCaptureRunOptions extends GateWaitOptions {
+  readonly captureScreenshot?: boolean;
+}
 
 export interface PageCapturer {
   capture(url: string, options?: PageCaptureRunOptions): Promise<CapturedPage>;
@@ -214,11 +217,23 @@ export function createElectronCapturer(
           throw new Error('Failed to capture DOM from target page');
         }
         const finalUrl = win.webContents.getURL() || pageUrl;
-        const result = mergeHints(
+        let screenshotPng: Uint8Array | undefined;
+        if (options?.captureScreenshot && !win.isDestroyed()) {
+          try {
+            const shot = await win.webContents.capturePage();
+            if (!shot.isEmpty()) {
+              screenshotPng = new Uint8Array(shot.toPNG());
+            }
+          } catch (error: unknown) {
+            logger.warn('failed to capture debug screenshot', { error });
+          }
+        }
+        const merged = mergeHints(
           collected as { html: string; metaHints?: unknown; mediaHints?: unknown },
           stateSnap,
           finalUrl,
         );
+        const result: CapturedPage = screenshotPng ? { ...merged, screenshotPng } : merged;
         logger.info('page capture completed', {
           initialUrl: pageUrl,
           finalUrl,

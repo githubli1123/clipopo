@@ -15,6 +15,9 @@
 
 ### 关键变更
 
+- **桌面端剪藏开发期 Debug Dump 快照落盘（`apps/desktop`）**：
+  - 在 `apps/desktop/src/main/env.ts` 新增 `CLIPOPO_DEBUG_DUMP_CLIP` 开关与 `resolveDebugDumpEnabled`（开发态默认开启、打包版默认关闭，支持环境变量显式覆盖）。
+  - 新增 `apps/desktop/src/main/clip/clip-debug-dumper.ts` 并在 `electron-capturer.ts` / `clip-service.ts` / `index.ts` 接入：每次剪藏（无论成功还是清洗/异常失败）在 `<userData>/debug-clips/<时间戳>-<域名>-<短ID>/` 落盘 `captured.html`、`debug-report.json`（含 `cleanSource`、`rule`、`diagnostics`、`metaHints`/`mediaHints` 及媒体归档明细）、`output.md` 与 `page.png` 窗口截图（自动保留最近 20 次并在主进程日志输出 `dumpDir` 路径，零 UI 与 IPC 改动）。
 - **桌面端后台串行采集队列与任务状态视图（`apps/desktop`）**：
   - 新增纯内存串行 FIFO 调度器 `ClipQueueService`（`apps/desktop/src/main/clip/clip-queue-service.ts`）与批量 URL 解析工具 `clip-urls.ts`，支持多条链接/分享文案入队、队列内自动去重、单任务实时进度推送（`CLIP_QUEUE_UPDATE`）、单独取消排队/运行中任务、失败重试与移除，并在退出时安全中止采集窗口（不提前写入 `documents` 表，不污染云同步、镜像与全文搜索）。
   - 升级 `CaptureModal` 为多行 `<textarea>`，提交后立刻关闭弹窗后台运行；在 `Sidebar` 顶部融合展示排队中/采集中/需验证/失败任务项；新增 `ClipTaskView` 展示阶段进度条与操作按钮；入队不打断当前阅读，仅当正停在任务状态页时在完成后自动无缝切换为正式文章。

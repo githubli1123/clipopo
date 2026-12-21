@@ -8,6 +8,7 @@ import { LocalStore } from '../db/local-store.js';
 import { MdMirrorService } from '../mirror/md-mirror.js';
 import { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { CloudApiClient } from '../sync/cloud-client.js';
+import type { ClipDebugDumpPayload } from './clip-debug-dumper.js';
 import { ClipService } from './clip-service.js';
 import type { PageCapturer } from './electron-capturer.js';
 
@@ -347,6 +348,72 @@ describe('ClipService', () => {
       expect(liveAsset?.motionBlobHash).toBeTruthy();
       expect(res.value.assetHashes).toHaveLength(2);
       expect(res.value.contentMd).toContain('media://m1');
+    } finally {
+      localStore.close();
+    }
+  });
+
+  it('requests captureScreenshot and dumps both successful and failed clips when debugDumper is enabled', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clipopo-clipsvc-dump-'));
+    tempDirs.push(dir);
+    const logger = createNoopLogger();
+    const localStore = new LocalStore(join(dir, 'clipopo.db'));
+    const casStore = new CasBlobStore(join(dir, 'blobs'), localStore);
+    const mdMirror = new MdMirrorService(localStore, casStore, logger);
+    const dumpCalls: ClipDebugDumpPayload[] = [];
+    const dumpMock = vi.fn((payload: ClipDebugDumpPayload) => {
+      dumpCalls.push(payload);
+      return Promise.resolve(join(dir, 'debug-clips', 'sample'));
+    });
+    const screenshotPng = new Uint8Array([137, 80, 78, 71]);
+
+    const captureMock = vi.fn((url: string) =>
+      Promise.resolve({
+        finalUrl: url,
+        html: url.includes('empty')
+          ? '<html><body></body></html>'
+          : '<html><head><title>Debug Clip</title></head><body><div id="js_content"><p>Debug body text</p></div></body></html>',
+        screenshotPng,
+      }),
+    );
+
+    const service = new ClipService({
+      localStore,
+      casStore,
+      mdMirror,
+      cloudClient: {} as CloudApiClient,
+      capturer: { capture: captureMock },
+      imageFetcher: { fetchImage: vi.fn(() => Promise.resolve(null)) },
+      logger,
+      debugDumper: { dump: dumpMock },
+    });
+
+    try {
+      const okRes = await service.clipUrl({
+        url: 'https://mp.weixin.qq.com/s/debug-ok',
+        syncPolicy: 'local_only',
+      });
+      expect(okRes.ok).toBe(true);
+      expect(captureMock).toHaveBeenCalledWith(
+        'https://mp.weixin.qq.com/s/debug-ok',
+        expect.objectContaining({ captureScreenshot: true }),
+      );
+      expect(dumpCalls).toHaveLength(1);
+      expect(dumpCalls[0]?.finalUrl).toBe('https://mp.weixin.qq.com/s/debug-ok');
+      expect(dumpCalls[0]?.cleanSource).toBe('local');
+      expect(dumpCalls[0]?.screenshotPng).toBe(screenshotPng);
+      expect(dumpCalls[0]?.outputMarkdown).toContain('Debug body text');
+
+      const failRes = await service.clipUrl({
+        url: 'https://mp.weixin.qq.com/s/empty',
+        syncPolicy: 'local_only',
+      });
+      expect(failRes.ok).toBe(false);
+      expect(dumpCalls).toHaveLength(2);
+      expect(dumpCalls[1]?.finalUrl).toBe('https://mp.weixin.qq.com/s/empty');
+      expect(dumpCalls[1]?.cleanSource).toBe('local');
+      expect(dumpCalls[1]?.error?.code).toBe('INVALID_INPUT');
+      expect(dumpCalls[1]?.outputMarkdown).toBeUndefined();
     } finally {
       localStore.close();
     }

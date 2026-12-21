@@ -2,12 +2,13 @@ import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import { app, BrowserWindow, safeStorage, shell } from 'electron';
+import { createClipDebugDumper } from './clip/clip-debug-dumper.js';
 import { ClipQueueService } from './clip/clip-queue-service.js';
 import { ClipService } from './clip/clip-service.js';
 import { createElectronCapturer } from './clip/electron-capturer.js';
 import { LocalStore } from './db/local-store.js';
 import { createElectronSafeStorageCodec } from './db/secret-codec.js';
-import { loadDesktopEnv } from './env.js';
+import { loadDesktopEnv, resolveDebugDumpEnabled } from './env.js';
 import { IPC_CHANNELS } from '../shared/ipc.js';
 import { registerIpcHandlers } from './ipc.js';
 import { createFileLogger } from './logger.js';
@@ -174,6 +175,12 @@ void app
         return cached.length > 0 ? cached : getDefaultSiteSpecs();
       },
     });
+    const debugDumper = resolveDebugDumpEnabled(env.debugDumpClip, app.isPackaged)
+      ? createClipDebugDumper({
+          rootDir: join(userDataDir, 'debug-clips'),
+          logger,
+        })
+      : undefined;
     const clipService = new ClipService({
       localStore,
       casStore,
@@ -182,6 +189,7 @@ void app
       capturer,
       imageFetcher,
       logger,
+      debugDumper,
       onDocumentChanged: () => syncEngine.schedulePush(),
       onProgress: (event) => {
         if (activeMainWindow && !activeMainWindow.isDestroyed()) {

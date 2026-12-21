@@ -21,7 +21,8 @@ import type { LocalDocument } from '../db/types.js';
 import type { MdMirrorService } from '../mirror/md-mirror.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { CloudApiClient } from '../sync/cloud-client.js';
-import type { ImageFetcher, PageCapturer } from './electron-capturer.js';
+import type { ClipDebugDumper } from './clip-debug-dumper.js';
+import type { CapturedPage, ImageFetcher, PageCapturer } from './electron-capturer.js';
 import { archiveMediaAssets } from './media-archiver.js';
 
 export interface ClipUrlInput {
@@ -37,6 +38,7 @@ export interface ClipServiceDeps {
   readonly capturer: PageCapturer;
   readonly imageFetcher: ImageFetcher;
   readonly logger: LoggerPort;
+  readonly debugDumper?: ClipDebugDumper;
   readonly onDocumentChanged?: () => void;
   readonly onProgress?: (event: ClipProgressEvent) => void;
 }
@@ -90,6 +92,10 @@ export class ClipService {
     this.busy = true;
     const abortController = new AbortController();
     this.activeAbortController = abortController;
+    let captured: CapturedPage | null = null;
+    let capturedAt = '';
+    let cleanSource: 'cloud' | 'local' | undefined;
+    let cleanResult: CleanResult | undefined;
     try {
       const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
       const effective = resolveEffectiveSyncPolicy(
@@ -97,9 +103,10 @@ export class ClipService {
         this.deps.localStore.getDefaultSyncPolicy(),
       );
 
-      const captured = await this.deps.capturer.capture(parsedUrl.href, {
+      captured = await this.deps.capturer.capture(parsedUrl.href, {
         signal: abortController.signal,
         onProgress: emitProgress,
+        captureScreenshot: Boolean(this.deps.debugDumper),
       });
       if (abortController.signal.aborted) {
         return err(createAppError('FORBIDDEN', '剪藏已取消', { retryable: true }));
@@ -110,17 +117,33 @@ export class ClipService {
         message: '正在清洗正文并归档离线媒体...',
       });
 
+      capturedAt = new Date().toISOString();
       const cleanReq: CleanRequest = {
         url: captured.finalUrl,
         html: captured.html,
-        capturedAt: new Date().toISOString(),
+        capturedAt,
         ...(captured.captureProfile ? { captureProfile: captured.captureProfile } : {}),
         ...(captured.metaHints ? { metaHints: captured.metaHints } : {}),
         ...(captured.mediaHints ? { mediaHints: [...captured.mediaHints] } : {}),
       };
 
-      const cleanResult = await this.cleanWithPolicy(cleanReq, effective);
+      const cleaned = await this.cleanWithPolicy(cleanReq, effective);
+      cleanSource = cleaned.source;
+      cleanResult = cleaned.result;
       if (cleanResult.status !== 'ok') {
+        await this.deps.debugDumper?.dump({
+          inputUrl: parsedUrl.href,
+          capturedAt,
+          finalUrl: captured.finalUrl,
+          captureProfile: captured.captureProfile,
+          html: captured.html,
+          screenshotPng: captured.screenshotPng,
+          metaHints: captured.metaHints,
+          mediaHints: captured.mediaHints,
+          cleanSource,
+          cleanResult,
+          error: { code: 'INVALID_INPUT', message: cleanResult.message },
+        });
         return err(createAppError('INVALID_INPUT', cleanResult.message, { retryable: false }));
       }
 
@@ -151,23 +174,50 @@ export class ClipService {
       if (effective === 'cloud_sync') {
         this.deps.onDocumentChanged?.();
       }
+      await this.deps.debugDumper?.dump({
+        inputUrl: parsedUrl.href,
+        capturedAt,
+        finalUrl: captured.finalUrl,
+        captureProfile: captured.captureProfile,
+        html: captured.html,
+        screenshotPng: captured.screenshotPng,
+        metaHints: captured.metaHints,
+        mediaHints: captured.mediaHints,
+        cleanSource,
+        cleanResult,
+        mediaManifest,
+        outputMarkdown: contentMd,
+        documentId: doc.id,
+      });
       return ok(doc);
     } catch (error: unknown) {
-      if (error instanceof AppException || isAppError(error)) {
-        return err(
-          createAppError(error.code, error.message, {
-            retryable: error.retryable,
-            cause: error,
-          }),
-        );
+      const appErr =
+        error instanceof AppException || isAppError(error)
+          ? createAppError(error.code, error.message, {
+              retryable: error.retryable,
+              cause: error,
+            })
+          : createAppError(
+              'INTERNAL_ERROR',
+              error instanceof Error ? error.message : 'Article clip failed',
+              { retryable: false, cause: error },
+            );
+      if (captured) {
+        await this.deps.debugDumper?.dump({
+          inputUrl: parsedUrl.href,
+          capturedAt: capturedAt || new Date().toISOString(),
+          finalUrl: captured.finalUrl,
+          captureProfile: captured.captureProfile,
+          html: captured.html,
+          screenshotPng: captured.screenshotPng,
+          metaHints: captured.metaHints,
+          mediaHints: captured.mediaHints,
+          cleanSource,
+          cleanResult,
+          error: { code: appErr.code, message: appErr.message },
+        });
       }
-      return err(
-        createAppError(
-          'INTERNAL_ERROR',
-          error instanceof Error ? error.message : 'Article clip failed',
-          { retryable: false, cause: error },
-        ),
-      );
+      return err(appErr);
     } finally {
       this.activeAbortController = null;
       this.busy = false;
@@ -177,12 +227,12 @@ export class ClipService {
   private async cleanWithPolicy(
     cleanReq: CleanRequest,
     effectivePolicy: 'local_only' | 'cloud_sync',
-  ): Promise<CleanResult> {
+  ): Promise<{ readonly result: CleanResult; readonly source: 'cloud' | 'local' }> {
     const session = this.deps.localStore.getAuthSession();
     if (effectivePolicy === 'cloud_sync' && session) {
       const cloudRes = await this.deps.cloudClient.clean(session, cleanReq);
       if (cloudRes.ok) {
-        return cloudRes.value;
+        return { result: cloudRes.value, source: 'cloud' };
       }
       this.deps.logger.warn('cloud clean unavailable, falling back to local clip-engine', {
         code: cloudRes.error.code,
@@ -192,6 +242,6 @@ export class ClipService {
 
     const cached = this.deps.localStore.getCachedSiteSpecsList();
     const specs = cached.length > 0 ? cached : getDefaultSiteSpecs();
-    return await clipDocument(cleanReq, specs);
+    return { result: await clipDocument(cleanReq, specs), source: 'local' };
   }
 }
