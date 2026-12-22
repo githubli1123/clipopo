@@ -26,6 +26,8 @@ export interface ResolvedVideoSource {
   readonly webpageUrl?: string;
   readonly directAudioUrl?: string;
   readonly directVideoUrl?: string;
+  readonly directVideoConfirmedMuxed?: boolean;
+  readonly fallbackVideoUrls?: readonly string[];
   readonly manifestUrl?: string;
   readonly dashPair?: { readonly videoUrl: string; readonly audioUrl: string };
   readonly captureHeaders?: Readonly<Record<string, string>>;

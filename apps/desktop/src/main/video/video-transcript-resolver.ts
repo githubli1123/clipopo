@@ -130,6 +130,7 @@ export async function resolveVideoTranscript(
     };
   }
 
+  let lastDiagnostic: string | undefined;
   if (allowAsr && asrConfig && !signal?.aborted) {
     onProgress?.('downloading', '未找到平台字幕，正在提取音轨用于语音转写...');
     let audioPath: string | null = null;
@@ -157,6 +158,7 @@ export async function resolveVideoTranscript(
         if (asrTranscript.segments.length > 0) return asrTranscript;
         return asrTranscript;
       } else {
+        lastDiagnostic = audioRes.error.message;
         deps.logger.warn('audio download for ASR failed', {
           taskId,
           code: audioRes.error.code,
@@ -170,7 +172,12 @@ export async function resolveVideoTranscript(
     }
   }
 
-  return { source: 'none', language: null, segments: [] };
+  return {
+    source: 'none',
+    language: null,
+    segments: [],
+    ...(lastDiagnostic ? { diagnostic: lastDiagnostic } : {}),
+  };
 }
 
 function transcriptSourceLabel(source: VideoTranscriptSource): string {

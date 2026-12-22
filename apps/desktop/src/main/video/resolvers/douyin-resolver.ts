@@ -35,8 +35,14 @@ export const douyinResolver: VideoSourceResolver = {
       ...(captured.thumbnailUrl ? { thumbnailUrl: captured.thumbnailUrl } : {}),
       webpageUrl: captured.finalUrl,
       ...(captured.directVideoUrl ? { directVideoUrl: captured.directVideoUrl } : {}),
+      ...(captured.directVideoConfirmedMuxed ? { directVideoConfirmedMuxed: true } : {}),
+      ...(captured.fallbackVideoUrls?.length
+        ? { fallbackVideoUrls: captured.fallbackVideoUrls }
+        : {}),
+      ...(captured.directAudioUrl ? { directAudioUrl: captured.directAudioUrl } : {}),
       ...(captured.manifestUrl ? { manifestUrl: captured.manifestUrl } : {}),
       ...(captured.dashPair ? { dashPair: captured.dashPair } : {}),
+      ...(captured.subtitles ? { capturedSubtitles: captured.subtitles } : {}),
       captureHeaders: captured.headers,
       ...(!hasStream ? { isMetadataFallbackOnly: true } : {}),
       refererUrl: 'https://www.douyin.com/',

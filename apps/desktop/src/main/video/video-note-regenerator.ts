@@ -104,7 +104,7 @@ export async function runRegenerateVideoNote(
 
   if (transcript.segments.length === 0 && isHttpUrl(asset.sourceUrl) && !signal?.aborted) {
     const ytDlpOpts = await rt.buildYtDlpOpts(asset.sourceUrl, undefined, signal);
-    transcript = await rt.resolveTranscriptForUrl({
+    const remoteTranscript = await rt.resolveTranscriptForUrl({
       taskId: input.taskId,
       url: asset.sourceUrl,
       platform: asset.provider ?? 'generic',
@@ -113,6 +113,21 @@ export async function runRegenerateVideoNote(
       signal,
       onProgress,
     });
+    if (remoteTranscript.segments.length > 0) {
+      transcript = remoteTranscript;
+    } else {
+      const mergedDiagnostic = [
+        ...new Set(
+          [transcript.diagnostic, remoteTranscript.diagnostic]
+            .map((d) => d?.trim())
+            .filter((d): d is string => Boolean(d)),
+        ),
+      ].join('；');
+      transcript = {
+        ...transcript,
+        ...(mergedDiagnostic ? { diagnostic: mergedDiagnostic } : {}),
+      };
+    }
   }
 
   const built = await buildVideoNoteContent(

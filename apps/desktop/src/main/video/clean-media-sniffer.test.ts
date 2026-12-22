@@ -45,12 +45,50 @@ describe('clean-media-sniffer', () => {
 
   it('unescapes HTML/JSON media URLs, deduplicates by path, and prefers mp4 over manifest', () => {
     const html = `
-      "url":"https:\\u002F\\u002Fcdn.example.com\\u002Fclip.mp4?sig=1",
+      "url":"https:\\u002F\\u002Fcdn.example.com\\u002Fclip.mp4?sig=1&amp;v=1",
       "dup":"https:\\/\\/cdn.example.com\\/clip.mp4?sig=2",
       "hls":"https://cdn.example.com/live.m3u8"
     `;
     const list = extractCleanMediaFromHtml(html);
     expect(list).toHaveLength(2);
+    expect(list[0]?.url).toContain('sig=1&v=1');
     expect(pickBestCleanMedia(list).video?.kind).toBe('mp4');
+  });
+
+  it('classifies Douyin audio/video_only streams and builds dashPair & fallbackVideoUrls', () => {
+    const audioUrl = 'https://v26-web.douyinvod.com/abc/video/tos?mime_type=audio_mp4&a=1';
+    const videoOnlyUrl =
+      'https://v26-web.douyinvod.com/abc/video/tos?mime_type=video_mp4&is_dash=1';
+    const altVideoUrl = 'https://v26-web.douyinvod.com/def/video/tos?mime_type=video_mp4';
+
+    expect(isCleanMediaCandidateUrl(audioUrl)?.kind).toBe('audio');
+    expect(
+      isCleanMediaCandidateUrl('https://cdn.example.com/stream', 'audio/mp4; codecs="mp4a"')?.kind,
+    ).toBe('audio');
+    expect(isCleanMediaCandidateUrl(videoOnlyUrl)?.kind).toBe('video_only');
+    expect(isCleanMediaCandidateUrl(altVideoUrl)?.kind).toBe('mp4');
+
+    const picked = pickBestCleanMedia([
+      { kind: 'video_only', url: videoOnlyUrl },
+      { kind: 'audio', url: audioUrl },
+      { kind: 'mp4', url: altVideoUrl },
+    ]);
+    expect(picked.dashPair).toEqual({ videoUrl: videoOnlyUrl, audioUrl });
+    expect(picked.video?.url).toBe(altVideoUrl);
+    expect(picked.fallbackVideoUrls).toEqual([videoOnlyUrl]);
+
+    const pairedDouyin = pickBestCleanMedia([
+      { kind: 'mp4', url: altVideoUrl },
+      { kind: 'audio', url: audioUrl },
+    ]);
+    expect(pairedDouyin.dashPair).toEqual({ videoUrl: altVideoUrl, audioUrl });
+
+    const html = `"v":"https:\\u002F\\u002Fv26-web.douyinvod.com\\u002Fxyz\\u002Fplay?mime_type=video_mp4&amp;a=1"`;
+    expect(extractCleanMediaFromHtml(html)).toEqual([
+      {
+        kind: 'mp4',
+        url: 'https://v26-web.douyinvod.com/xyz/play?mime_type=video_mp4&a=1',
+      },
+    ]);
   });
 });

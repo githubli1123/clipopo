@@ -22,13 +22,24 @@ import {
   ensureClipSession,
   getClipSessionCookieHeader,
   registerClipBeforeRequestObserver,
+  registerClipResponseHeaderObserver,
 } from '../clip/clip-session.js';
+import {
+  inspectPageDom,
+  tryExtractBilibiliPageSubtitles,
+  type PageInspectPayload,
+} from './browser-video-dom.js';
 import {
   extractCleanMediaFromHtml,
   isCleanMediaCandidateUrl,
   pickBestCleanMedia,
   type CleanMediaCandidate,
 } from './clean-media-sniffer.js';
+import {
+  extractDouyinStreamsFromJson,
+  isGenericDouyinTitle,
+  type DouyinPageStreams,
+} from './douyin-page-streams.js';
 import type { VideoProgressCallback } from './video-transcript-resolver.js';
 
 export interface BrowserCapturedVideo {
@@ -36,6 +47,8 @@ export interface BrowserCapturedVideo {
   readonly title: string;
   readonly thumbnailUrl?: string;
   readonly directVideoUrl?: string;
+  readonly directVideoConfirmedMuxed?: boolean;
+  readonly fallbackVideoUrls?: readonly string[];
   readonly directAudioUrl?: string;
   readonly manifestUrl?: string;
   readonly dashPair?: { readonly videoUrl: string; readonly audioUrl: string };
@@ -44,15 +57,6 @@ export interface BrowserCapturedVideo {
     readonly language: string | null;
     readonly segments: readonly VideoTranscriptSegment[];
   };
-}
-
-interface PageInspectPayload {
-  readonly title?: string;
-  readonly poster?: string;
-  readonly videoSrc?: string;
-  readonly html?: string;
-  readonly dashVideo?: string;
-  readonly dashAudio?: string;
 }
 
 function defaultRefererForUrl(rawUrl: string): string {
@@ -67,75 +71,36 @@ function defaultRefererForUrl(rawUrl: string): string {
   return rawUrl;
 }
 
-async function inspectPageDom(win: BrowserWindow): Promise<PageInspectPayload> {
-  if (win.isDestroyed()) return {};
-  const raw = (await win.webContents
-    .executeJavaScript(
-      `(() => {
-      const ogImg = document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
-      const v = document.querySelector('video');
-      const vSrc = v ? (v.currentSrc || v.src || (v.querySelector('source') && v.querySelector('source').src) || '') : '';
-      const dash = window.__playinfo__?.data?.dash || window.__playinfo__?.dash;
-      const videos = Array.isArray(dash?.video) ? dash.video : [];
-      const audios = Array.isArray(dash?.audio) ? dash.audio : [];
-      return {
-        title: document.title || '',
-        poster: ogImg,
-        videoSrc: vSrc && !vSrc.startsWith('blob:') ? vSrc : '',
-        html: document.documentElement?.innerHTML?.slice(0, 400000) || '',
-        dashVideo: videos.length ? (videos[videos.length - 1]?.baseUrl || videos[videos.length - 1]?.base_url || '') : '',
-        dashAudio: audios.length ? (audios[0]?.baseUrl || audios[0]?.base_url || '') : '',
-      };
-    })()`,
-    )
-    .catch(() => null)) as unknown;
-  return raw && typeof raw === 'object' ? raw : {};
+function parseDouyinPageStreams(dom: PageInspectPayload, finalUrl: string): DouyinPageStreams {
+  const idMatch = /\/(?:video|note)\/(\d+)/.exec(finalUrl);
+  const videoId = idMatch?.[1];
+  for (const raw of [dom.renderData, dom.routerData]) {
+    if (!raw) continue;
+    const extracted = extractDouyinStreamsFromJson(raw, videoId);
+    if (extracted.muxedVideoUrls.length > 0 || extracted.dashPair || extracted.title) {
+      return extracted;
+    }
+  }
+  return { muxedVideoUrls: [] };
 }
 
-async function tryExtractBilibiliPageSubtitles(win: BrowserWindow): Promise<{
-  readonly language: string | null;
-  readonly segments: readonly VideoTranscriptSegment[];
-} | null> {
-  if (win.isDestroyed()) return null;
-  const raw = (await win.webContents
-    .executeJavaScript(
-      `(async () => {
-      try {
-        const bvidMatch = location.href.match(/BV([0-9A-Za-z]+)/i);
-        if (!bvidMatch) return null;
-        const bvid = 'BV' + bvidMatch[1];
-        const pMatch = location.href.match(/[?&]p=(\\d+)/);
-        const state = window.__INITIAL_STATE__;
-        const pages = state?.videoData?.pages || [];
-        const pIdx = pMatch ? Math.max(0, Number(pMatch[1]) - 1) : 0;
-        const cid = pages[pIdx]?.cid || pages[0]?.cid || state?.videoData?.cid;
-        if (!cid) return null;
-        const resp = await fetch('https://api.bilibili.com/x/player/wbi/v2?bvid=' + bvid + '&cid=' + cid, { credentials: 'include' });
-        const data = await resp.json();
-        const subs = data?.data?.subtitle?.subtitles || [];
-        if (!subs.length) return null;
-        const isZh = (s) => (s.lan || '').toLowerCase().startsWith('zh') || s.lan === 'ai-zh';
-        const track = subs.find((s) => isZh(s) && !s.ai_type) || subs.find(isZh) || subs[0];
-        if (!track?.subtitle_url) return null;
-        const subUrl = track.subtitle_url.startsWith('//') ? 'https:' + track.subtitle_url : track.subtitle_url;
-        const body = await (await fetch(subUrl)).json();
-        const segments = (body.body || [])
-          .map((b) => ({ startSec: Math.max(0, Number(b.from || 0)), endSec: Math.max(0, Number(b.to || 0)), text: String(b.content || '').trim() }))
-          .filter((s) => s.text.length > 0);
-        return segments.length ? { language: track.lan || 'zh', segments } : null;
-      } catch {
-        return null;
-      }
-    })()`,
-    )
-    .catch(() => null)) as unknown;
-  if (!raw || typeof raw !== 'object') return null;
-  const payload = raw as { language?: unknown; segments?: unknown };
-  if (!Array.isArray(payload.segments) || payload.segments.length === 0) return null;
-  return {
-    language: typeof payload.language === 'string' ? payload.language : null,
-    segments: payload.segments as VideoTranscriptSegment[],
-  };
+function recordSniffedCandidate(
+  map: Map<string, CleanMediaCandidate>,
+  reqUrl: string,
+  contentType?: string,
+): void {
+  const candidate = isCleanMediaCandidateUrl(reqUrl, contentType);
+  if (!candidate) return;
+  const prev = map.get(candidate.url);
+  if (!prev) {
+    map.set(candidate.url, candidate);
+    return;
+  }
+  if (candidate.kind === 'audio' && prev.kind !== 'audio') {
+    map.set(candidate.url, candidate);
+  } else if (candidate.kind === 'video_only' && prev.kind === 'mp4') {
+    map.set(candidate.url, candidate);
+  }
 }
 
 export async function captureVideoViaBrowser(
@@ -173,14 +138,17 @@ export async function captureVideoViaBrowser(
   win.webContents.setUserAgent(userAgent);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
-  const sniffed: CleanMediaCandidate[] = [];
-  const seen = new Set<string>();
+  const sniffedByUrl = new Map<string, CleanMediaCandidate>();
   const unsubSniff = registerClipBeforeRequestObserver(clipSes, win.webContents.id, (reqUrl) => {
-    const candidate = isCleanMediaCandidateUrl(reqUrl);
-    if (!candidate || seen.has(candidate.url)) return;
-    seen.add(candidate.url);
-    sniffed.push(candidate);
+    recordSniffedCandidate(sniffedByUrl, reqUrl);
   });
+  const unsubHeaders = registerClipResponseHeaderObserver(
+    clipSes,
+    win.webContents.id,
+    (reqUrl, contentType) => {
+      recordSniffedCandidate(sniffedByUrl, reqUrl, contentType);
+    },
+  );
   const onAbort = (): void => {
     if (!win.isDestroyed()) win.destroy();
   };
@@ -210,49 +178,96 @@ export async function captureVideoViaBrowser(
     const dom = await inspectPageDom(win);
     const finalUrl = win.isDestroyed() ? url : win.webContents.getURL() || url;
     const isBili = /bilibili\.com/i.test(finalUrl);
+    const isDouyin = /(?:douyin|iesdouyin)\.com/i.test(finalUrl);
     const subtitles = isBili ? await tryExtractBilibiliPageSubtitles(win) : null;
+    const douyinStreams: DouyinPageStreams = isDouyin
+      ? parseDouyinPageStreams(dom, finalUrl)
+      : { muxedVideoUrls: [] };
     const domCandidates = extractCleanMediaFromHtml(dom.html ?? '');
+    for (const perfUrl of dom.perfUrls ?? []) {
+      const c = isCleanMediaCandidateUrl(perfUrl);
+      if (c) domCandidates.push(c);
+    }
     if (dom.videoSrc) {
       const direct = isCleanMediaCandidateUrl(dom.videoSrc);
       if (direct) domCandidates.unshift(direct);
     }
 
-    const hasDash = Boolean(dom.dashVideo && dom.dashAudio);
-    if (
-      !hasDash &&
-      !pickBestCleanMedia([...sniffed, ...domCandidates]).video &&
-      !win.isDestroyed()
-    ) {
+    const hasDomDash = Boolean(dom.dashVideo && dom.dashAudio);
+    const hasDouyinStructured = Boolean(douyinStreams.muxedVideoUrls[0] || douyinStreams.dashPair);
+    const initialBest = pickBestCleanMedia([...sniffedByUrl.values(), ...domCandidates], {
+      preferDashPairing: isDouyin,
+    });
+    const shouldWaitForAudio =
+      !hasDomDash &&
+      !hasDouyinStructured &&
+      !win.isDestroyed() &&
+      (!initialBest.video ||
+        ((isDouyin || initialBest.video.kind === 'video_only') && !initialBest.audio));
+    if (shouldWaitForAudio) {
       await win.webContents
         .executeJavaScript(
           `document.querySelectorAll('video').forEach((v) => { v.muted = true; v.play().catch(() => {}); }); true`,
         )
         .catch(() => false);
       const started = Date.now();
+      let firstVideoAt: number | null = initialBest.video ? started : null;
       while (Date.now() - started < 8_000 && !signal?.aborted && !win.isDestroyed()) {
-        if (pickBestCleanMedia(sniffed).video) break;
+        const cur = pickBestCleanMedia([...sniffedByUrl.values(), ...domCandidates], {
+          preferDashPairing: isDouyin,
+        });
+        if (cur.video && firstVideoAt === null) firstVideoAt = Date.now();
+        if (cur.video && cur.audio) break;
+        if (cur.video && !isDouyin && cur.video.kind !== 'video_only') break;
+        if (firstVideoAt !== null && Date.now() - firstVideoAt >= 3_500) break;
         await sleep(500);
       }
     }
     assertNotAborted(signal);
 
-    const best = pickBestCleanMedia([...sniffed, ...domCandidates]);
+    const best = pickBestCleanMedia([...sniffedByUrl.values(), ...domCandidates], {
+      preferDashPairing: isDouyin,
+    });
     const cookie = await getClipSessionCookieHeader(finalUrl);
     const headers: Record<string, string> = {
       'User-Agent': userAgent,
       Referer: defaultRefererForUrl(finalUrl),
       ...(cookie ? { Cookie: cookie } : {}),
     };
-    const title = dom.title?.trim() || finalUrl;
+    const rawTitle = dom.title?.trim() || '';
+    const title =
+      isDouyin && isGenericDouyinTitle(rawTitle) && douyinStreams.title
+        ? douyinStreams.title
+        : rawTitle || dom.ogTitle?.trim() || douyinStreams.title || finalUrl;
+    const poster = [dom.poster, douyinStreams.poster].find((p) => p && isSafeExternalUrl(p));
+    const dashPair =
+      hasDomDash && dom.dashVideo && dom.dashAudio
+        ? { videoUrl: dom.dashVideo, audioUrl: dom.dashAudio }
+        : (douyinStreams.dashPair ?? best.dashPair);
+    const primaryMuxed = douyinStreams.muxedVideoUrls[0];
+    const directVideoUrl =
+      primaryMuxed ??
+      (best.video?.kind === 'mp4' || (best.video?.kind === 'video_only' && !dashPair)
+        ? best.video.url
+        : undefined);
+    const fallbackVideoUrls = [
+      ...new Set([
+        ...douyinStreams.muxedVideoUrls.slice(1),
+        ...(best.fallbackVideoUrls ?? []),
+        ...(primaryMuxed && best.video?.url ? [best.video.url] : []),
+      ]),
+    ]
+      .filter((u) => u !== directVideoUrl)
+      .slice(0, 4);
 
     return ok({
       finalUrl,
       title,
-      ...(dom.poster && isSafeExternalUrl(dom.poster) ? { thumbnailUrl: dom.poster } : {}),
-      ...(hasDash && dom.dashVideo && dom.dashAudio
-        ? { dashPair: { videoUrl: dom.dashVideo, audioUrl: dom.dashAudio } }
-        : {}),
-      ...(best.video?.kind === 'mp4' ? { directVideoUrl: best.video.url } : {}),
+      ...(poster ? { thumbnailUrl: poster } : {}),
+      ...(dashPair ? { dashPair } : {}),
+      ...(directVideoUrl ? { directVideoUrl } : {}),
+      ...(primaryMuxed ? { directVideoConfirmedMuxed: true } : {}),
+      ...(fallbackVideoUrls.length > 0 ? { fallbackVideoUrls } : {}),
       ...(best.video?.kind === 'manifest' ? { manifestUrl: best.video.url } : {}),
       ...(best.audio ? { directAudioUrl: best.audio.url } : {}),
       headers,
@@ -271,6 +286,7 @@ export async function captureVideoViaBrowser(
     );
   } finally {
     unsubSniff();
+    unsubHeaders();
     signal?.removeEventListener('abort', onAbort);
     if (!win.isDestroyed()) win.destroy();
   }

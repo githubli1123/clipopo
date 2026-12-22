@@ -133,6 +133,9 @@ export async function runClipVideoUrl(
 
   let tempMediaPath: string | null = null;
   let mediaBlobHash: string | null = null;
+  let effectiveDurationSec = meta.durationSec;
+  let effectiveWidth = meta.width;
+  let effectiveHeight = meta.height;
   let archiveState: MediaAsset['archiveState'] =
     decision.action === 'needs_confirm' ? 'needs_confirm' : 'metadata_only';
   let contentMd: string;
@@ -201,6 +204,9 @@ export async function runClipVideoUrl(
       );
       tempMediaPath = capOut.tempMediaPath;
       mediaBlobHash = capOut.mediaBlobHash;
+      effectiveDurationSec = effectiveDurationSec ?? capOut.probed?.durationSec;
+      effectiveWidth = effectiveWidth ?? capOut.probed?.width;
+      effectiveHeight = effectiveHeight ?? capOut.probed?.height;
       if (mediaBlobHash) ingestedHashes.push(mediaBlobHash);
       if (capOut.archiveState !== 'metadata_only') {
         archiveState = capOut.archiveState;
@@ -269,7 +275,7 @@ export async function runClipVideoUrl(
         taskId: input.taskId,
         title: meta.title,
         mediaId: 'v1',
-        durationSec: meta.durationSec,
+        durationSec: effectiveDurationSec,
         sourceUrl: meta.webpageUrl ?? effectiveUrl,
         transcript,
         noteStyle: settings.noteStyle,
@@ -310,9 +316,9 @@ export async function runClipVideoUrl(
         ? 'audio/mp4'
         : 'audio/mpeg'
       : 'video/mp4',
-    ...(meta.durationSec !== undefined ? { durationSec: meta.durationSec } : {}),
-    ...(meta.width !== undefined ? { width: meta.width } : {}),
-    ...(meta.height !== undefined ? { height: meta.height } : {}),
+    ...(effectiveDurationSec !== undefined ? { durationSec: effectiveDurationSec } : {}),
+    ...(effectiveWidth !== undefined ? { width: effectiveWidth } : {}),
+    ...(effectiveHeight !== undefined ? { height: effectiveHeight } : {}),
     ...(meta.thumbnailUrl ? { posterUrl: meta.thumbnailUrl } : {}),
     role: 'content',
     archiveState,

@@ -36,6 +36,19 @@ const guardedSessions = new WeakSet<Session>();
 type BeforeRequestObserver = (url: string, resourceType: string) => void;
 const beforeRequestObservers = new WeakMap<Session, Map<number, Set<BeforeRequestObserver>>>();
 
+type ResponseHeaderObserver = (url: string, contentType: string, statusCode: number) => void;
+const responseHeaderObservers = new WeakMap<Session, Map<number, Set<ResponseHeaderObserver>>>();
+
+function extractContentTypeHeader(headers: Record<string, string[]> | undefined): string {
+  if (!headers) return '';
+  for (const [key, values] of Object.entries(headers)) {
+    if (key.toLowerCase() === 'content-type' && values.length > 0) {
+      return values[0] ?? '';
+    }
+  }
+  return '';
+}
+
 export function registerClipBeforeRequestObserver(
   ses: Session,
   webContentsId: number,
@@ -63,6 +76,45 @@ export function registerClipBeforeRequestObserver(
   let list = byWc.get(webContentsId);
   if (!list) {
     list = new Set<BeforeRequestObserver>();
+    byWc.set(webContentsId, list);
+  }
+  list.add(observer);
+  return () => {
+    const current = byWc.get(webContentsId);
+    if (!current) return;
+    current.delete(observer);
+    if (current.size === 0) {
+      byWc.delete(webContentsId);
+    }
+  };
+}
+
+export function registerClipResponseHeaderObserver(
+  ses: Session,
+  webContentsId: number,
+  observer: ResponseHeaderObserver,
+): () => void {
+  let byWc = responseHeaderObservers.get(ses);
+  if (!byWc) {
+    byWc = new Map<number, Set<ResponseHeaderObserver>>();
+    responseHeaderObservers.set(ses, byWc);
+    ses.webRequest.onResponseStarted({ urls: ['*://*/*'] }, (details) => {
+      const observers = byWc?.get(details.webContentsId ?? -1);
+      if (!observers || observers.size === 0) return;
+      const contentType = extractContentTypeHeader(details.responseHeaders);
+      for (const fn of observers) {
+        try {
+          fn(details.url, contentType, details.statusCode);
+        } catch {
+          // Observer failures must never stall network responses
+        }
+      }
+    });
+  }
+
+  let list = byWc.get(webContentsId);
+  if (!list) {
+    list = new Set<ResponseHeaderObserver>();
     byWc.set(webContentsId, list);
   }
   list.add(observer);

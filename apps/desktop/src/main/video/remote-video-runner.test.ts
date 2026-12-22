@@ -619,4 +619,83 @@ describe('RemoteVideoRunner', () => {
     expect(res.value.contentMd).toContain('未启用 BYOK 语音转写');
     expect(extractKeyframeAt).toHaveBeenCalledTimes(4);
   });
+
+  it('preserves local hasAudio=false diagnostic when remote fallback in regenerateVideoNote fails', async () => {
+    const ingestedVideo = await casStore.ingest({
+      kind: 'byte_stream',
+      mimeType: 'video/mp4',
+      stream: (async function* () {
+        await Promise.resolve();
+        yield Buffer.from('silent-douyin-bytes');
+      })(),
+    });
+    expect(ingestedVideo.ok).toBe(true);
+    if (!ingestedVideo.ok) return;
+    const vHash = ingestedVideo.value.hash;
+
+    const doc = localStore.createDocument({
+      kind: 'video_note',
+      title: 'Silent Douyin',
+      contentMd: 'old',
+      assetHashes: [vHash],
+      mediaManifest: [
+        {
+          id: 'v1',
+          kind: 'video',
+          provider: 'douyin',
+          sourceUrl: 'https://www.douyin.com/video/7675710487983639859',
+          blobHash: vHash,
+          durationSec: 90,
+          status: 'local',
+          archiveState: 'archived',
+        },
+      ],
+      syncPolicy: 'local_only',
+    });
+
+    const runner = new RemoteVideoRunner({
+      localStore,
+      casStore,
+      mdMirror,
+      ytDlp: {
+        dumpMetadata: vi.fn(),
+        downloadSubtitles: vi.fn().mockResolvedValue(ok(null)),
+        downloadVideo: vi.fn(),
+        downloadAudio: vi
+          .fn()
+          .mockResolvedValue(err(createAppError('INTERNAL_ERROR', '该视频需要登录凭证'))),
+      },
+      ffmpegService: {
+        extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi
+          .fn()
+          .mockResolvedValue(ok({ durationSec: 90, hasVideo: true, hasAudio: false })),
+      },
+      imageFetcher: { fetchImage: vi.fn() },
+      transcriptCache,
+      settingsStore: {
+        getSettings: () => VideoClipSettingsSchema.parse({ noteStyle: 'concise' }),
+        getProxyUrl: () => '',
+        getResolvedLlmConfig: () => null,
+        getResolvedAsrConfig: () => ({
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'sk-asr',
+          model: 'paraformer-v2',
+        }),
+      },
+      logger: createNoopLogger(),
+      tempDir: join(rootDir, 'tmp'),
+      exportNetscapeCookies: () => Promise.resolve(null),
+      getCookieHeader: () => Promise.resolve(''),
+    });
+
+    const res = await runner.regenerateVideoNote({ taskId: 'regen-diag', docId: doc.id });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.contentMd).toContain('不包含音轨');
+    expect(res.value.contentMd).toContain('该视频需要登录凭证');
+  });
 });

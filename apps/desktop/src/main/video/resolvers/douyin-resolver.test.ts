@@ -39,6 +39,13 @@ describe('douyinResolver & lean L4 attachLocalMediaToDocument', () => {
         title: 'Douyin Demo',
         thumbnailUrl: 'https://img.example.com/p.jpg',
         directVideoUrl: 'https://v26-web.douyinvod.com/clip.mp4',
+        directVideoConfirmedMuxed: true,
+        directAudioUrl: 'https://v26-web.douyinvod.com/audio.m4a',
+        fallbackVideoUrls: ['https://v26-web.douyinvod.com/clip-alt.mp4'],
+        dashPair: {
+          videoUrl: 'https://v26-web.douyinvod.com/dash-v.mp4',
+          audioUrl: 'https://v26-web.douyinvod.com/audio.m4a',
+        },
         headers: { Referer: 'https://www.douyin.com/' },
       }),
     );
@@ -56,6 +63,13 @@ describe('douyinResolver & lean L4 attachLocalMediaToDocument', () => {
     if (!res.ok) return;
     expect(res.value.videoId).toBe('7400000000000000001');
     expect(res.value.directVideoUrl).toBe('https://v26-web.douyinvod.com/clip.mp4');
+    expect(res.value.directVideoConfirmedMuxed).toBe(true);
+    expect(res.value.directAudioUrl).toBe('https://v26-web.douyinvod.com/audio.m4a');
+    expect(res.value.fallbackVideoUrls).toEqual(['https://v26-web.douyinvod.com/clip-alt.mp4']);
+    expect(res.value.dashPair).toEqual({
+      videoUrl: 'https://v26-web.douyinvod.com/dash-v.mp4',
+      audioUrl: 'https://v26-web.douyinvod.com/audio.m4a',
+    });
     expect(res.value.isMetadataFallbackOnly).toBeUndefined();
 
     const captureMiss = vi.fn().mockResolvedValueOnce(

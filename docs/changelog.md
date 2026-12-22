@@ -15,6 +15,11 @@
 
 ### 关键变更
 
+- **视频剪藏：抖音 L2 音视频分离配对、回放 `ffprobe` 校验与诊断保留（`apps/desktop`）**：
+  - 增强 `clean-media-sniffer.ts`：识别 `audio`（优先于 `mp4`/VOD CDN 域名，含 `Content-Type: audio/*`、`mime_type=audio*`）与 `video_only`，支持 HTML `&amp;` 与 ByteDance VOD 无后缀直链反转义提取，并在 `pickBestCleanMedia` 中自动配对 `dashPair` 与输出 `fallbackVideoUrls`。
+  - 新增纯函数 `douyin-page-streams.ts`（解析 `#RENDER_DATA` / `window._ROUTER_DATA` 中的 `play_addr` / `bit_rate` / `bit_rate_audio` / `video_model.dynamic_video` Base64 流及标题/封面）；`clip-session.ts` 新增共享 `registerClipResponseHeaderObserver`；`browser-video-capture.ts` 结合响应头升级音频候选、在未见音轨时延迟等待伴生音频流，并优先透传 muxed MP4 / `dashPair`。
+  - 拆出 `remote-media-stream.ts`（`ffmpeg -map 0:v:0 -map 1:a:0 -c copy` 失败时自动回退 AAC 转码）；`remote-media-materializer.ts` 回放下载后使用 `ffprobe` 校验 `hasAudio`，纯画面流自动尝试 `dashPair` / `directAudioUrl` 合流或备选直链，仍无音轨则拒绝按完整 MP4 归档并保留诊断；`extractMonoAudio` 失败时透传 `音轨提取失败：...`。
+  - `video-transcript-resolver.ts` 透传 `yt-dlp` 音频下载失败原因，`video-note-regenerator.ts` 远端回退无结果时合并去重本地与远端诊断，避免覆盖已有 `hasAudio: false` 提示。
 - **视频剪藏 Phase 3 (Wave 3B)：L2 浏览器干净嗅探、抖音/小红书兼容与精简 L4 本地视频关联（`apps/desktop`）**：
   - 新增纯函数过滤器 `clean-media-sniffer.ts`（严格过滤 `.m4s` / `range=` / `v2/range/prot` 等残片与静态资源，仅保留 `.m3u8` / `.mpd` / 完整 `.mp4` 与音频流）及 `clip-session.ts` 共享 `onBeforeRequest` 多路分发器。
   - 新增 `browser-video-capture.ts`（复用 `persist:webclip` 与 `capture-gates.ts` 人机验证/登录墙，支持 B 站 `__playinfo__` DASH 与页面内字幕、静音播放嗅探与 HTML 反转义扫描）和 `remote-media-materializer.ts`（带 Cookie/Referer/UA 回放下载与 `ffmpeg -c copy` 无损合流）。
