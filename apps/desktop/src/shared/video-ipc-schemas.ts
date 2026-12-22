@@ -19,6 +19,15 @@ export const VideoJobStatusSchema = z.enum(['queued', 'running', 'failed']);
 
 export type VideoJobStatus = z.infer<typeof VideoJobStatusSchema>;
 
+export const VideoJobTraceEntrySchema = z.object({
+  stage: VideoJobStageSchema,
+  method: z.string().min(1),
+  detail: z.string().min(1),
+  ts: z.string().min(1),
+});
+
+export type VideoJobTraceEntry = z.infer<typeof VideoJobTraceEntrySchema>;
+
 export const VideoJobDtoSchema = z.object({
   id: z.string().min(1),
   sourceKind: z.enum(['local_file', 'url', 'embedded_backfill', 'regenerate_note']),
@@ -30,6 +39,7 @@ export const VideoJobDtoSchema = z.object({
   status: VideoJobStatusSchema,
   stage: VideoJobStageSchema,
   message: z.string().min(1),
+  steps: z.array(VideoJobTraceEntrySchema).default([]),
   queuePosition: z.number().int().nonnegative(),
   error: z.string().nullable(),
   createdAt: z.string().min(1),
@@ -202,3 +212,16 @@ export const AiTestConnectionResultSchema = z.object({
 });
 
 export type AiTestConnectionResult = z.infer<typeof AiTestConnectionResultSchema>;
+
+export const TranscriptCacheStatsSchema = z.object({
+  count: z.number().int().nonnegative(),
+  totalBytes: z.number().int().nonnegative(),
+});
+
+export type TranscriptCacheStats = z.infer<typeof TranscriptCacheStatsSchema>;
+
+export const ClearTranscriptCacheResultSchema = z.object({
+  removedCount: z.number().int().nonnegative(),
+});
+
+export type ClearTranscriptCacheResult = z.infer<typeof ClearTranscriptCacheResultSchema>;

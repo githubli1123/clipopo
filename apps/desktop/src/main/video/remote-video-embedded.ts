@@ -17,10 +17,12 @@ import {
   type Result,
   type VideoAutoArchiveAction,
 } from '@clipopo/shared';
+import type { VideoJobStage } from '../../shared/ipc.js';
 import type { ImageFetcher } from '../clip/clip-session.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
 import type { MdMirrorService } from '../mirror/md-mirror.js';
+import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
 import { toByteStream, type CasBlobStore } from '../storage/cas-blob-store.js';
 import type { FfmpegService } from './ffmpeg-service.js';
 import type { OpenAiAsrConfig, OpenAiLlmConfig } from './openai-providers.js';
@@ -113,6 +115,7 @@ export interface BackfillEmbeddedVideoInput {
 export interface RemoteVideoRunOptions {
   readonly signal?: AbortSignal;
   readonly onProgress?: VideoProgressCallback;
+  readonly onTrace?: (stage: VideoJobStage, method: string, detail: string) => void;
 }
 
 export function isHttpUrl(raw: string): boolean {
@@ -339,6 +342,7 @@ export async function runReleaseArchivedVideo(
       }),
     );
   }
+  const oldBlobHash = asset.blobHash;
   const nextManifest = doc.mediaManifest.map((m, i) =>
     i === targetIdx
       ? {
@@ -350,5 +354,14 @@ export async function runReleaseArchivedVideo(
       : m,
   );
   const updated = rt.deps.localStore.updateDocument(doc.id, { mediaManifest: nextManifest });
-  return persistDocAndNotify(rt, updated);
+  const result = await persistDocAndNotify(rt, updated);
+  if (result.ok && oldBlobHash) {
+    await reclaimUnreferencedBlobsNow({
+      localStore: rt.deps.localStore,
+      casStore: rt.deps.casStore,
+      logger: rt.deps.logger,
+      hashes: [oldBlobHash],
+    });
+  }
+  return result;
 }

@@ -16,6 +16,7 @@ import type { VideoJobStage } from '../../shared/ipc.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
 import type { MdMirrorService } from '../mirror/md-mirror.js';
+import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import { guessMimeFromPath } from '../storage/mime.js';
 import type { FfmpegService, ProbedMediaInfo } from './ffmpeg-service.js';
@@ -26,6 +27,7 @@ import {
   type OpenAiAsrConfig,
   type OpenAiLlmConfig,
 } from './openai-providers.js';
+import type { VideoTraceCallback } from './resolvers/registry.js';
 import type { VideoSettingsStore } from './video-settings-store.js';
 import type { VideoTranscriptCache } from './video-transcript-cache.js';
 import { buildVideoNoteContent, type ResolvedTranscript } from './video-transcript-resolver.js';
@@ -40,6 +42,7 @@ export interface LocalVideoImportInput {
 export interface LocalVideoImportRunOptions {
   readonly signal?: AbortSignal;
   readonly onProgress?: (stage: VideoJobStage, message: string) => void;
+  readonly onTrace?: VideoTraceCallback;
 }
 
 export interface LocalVideoImporterDeps {
@@ -77,7 +80,7 @@ export class LocalVideoImporter {
     input: LocalVideoImportInput,
     runOptions?: LocalVideoImportRunOptions,
   ): Promise<Result<LocalDocument, AppError>> {
-    const { signal, onProgress } = runOptions ?? {};
+    const { signal, onProgress, onTrace } = runOptions ?? {};
     if (signal?.aborted) {
       return err(createAppError('FORBIDDEN', '视频导入已取消', { retryable: true }));
     }
@@ -148,6 +151,20 @@ export class LocalVideoImporter {
     }
     const mediaHash = ingestRes.value.hash;
     const assetHashes: string[] = [mediaHash];
+    const cancelAndReclaim = async (): Promise<Result<LocalDocument, AppError>> => {
+      await reclaimUnreferencedBlobsNow({
+        localStore: this.deps.localStore,
+        casStore: this.deps.casStore,
+        logger: this.deps.logger,
+        hashes: assetHashes,
+      });
+      return err(createAppError('FORBIDDEN', '视频导入已取消', { retryable: true }));
+    };
+    onTrace?.(
+      'archiving',
+      'cas_ingest',
+      `已归档媒体 ${Math.max(1, Math.round(fileSize / 1024 / 1024))} MB`,
+    );
 
     let posterBlobHash: string | null = null;
     if (isVideo && (probed === null || probed.hasVideo) && !signal?.aborted) {
@@ -173,7 +190,7 @@ export class LocalVideoImporter {
             assetHashes.push(posterBlobHash);
           }
         } else if (signal?.aborted || coverRes.error.code === 'FORBIDDEN') {
-          return err(createAppError('FORBIDDEN', '视频导入已取消', { retryable: true }));
+          return await cancelAndReclaim();
         } else {
           this.deps.logger.warn('cover frame extraction skipped', {
             filePath: input.filePath,
@@ -186,7 +203,7 @@ export class LocalVideoImporter {
     }
 
     if (signal?.aborted) {
-      return err(createAppError('FORBIDDEN', '视频导入已取消', { retryable: true }));
+      return await cancelAndReclaim();
     }
 
     const title = input.title?.trim() || defaultTitleFromPath(input.filePath);
@@ -232,6 +249,7 @@ export class LocalVideoImporter {
         llmConfig,
         signal,
         onProgress,
+        onTrace,
       },
       {
         casStore: this.deps.casStore,
@@ -243,7 +261,7 @@ export class LocalVideoImporter {
     );
     assetHashes.push(...built.extraAssetHashes);
     if (signal?.aborted) {
-      return err(createAppError('FORBIDDEN', '视频导入已取消', { retryable: true }));
+      return await cancelAndReclaim();
     }
 
     const asset: MediaAsset = {

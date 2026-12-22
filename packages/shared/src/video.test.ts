@@ -11,6 +11,7 @@ import {
   evaluateVideoAutoArchive,
   formatVideoTimestamp,
   formatVideoTimestampLink,
+  normalizeBilibiliVideoUrl,
   parseVideoTimestampHash,
 } from './index.js';
 
@@ -147,6 +148,11 @@ describe('@clipopo/shared video contracts and helpers', () => {
     expect(classifyClipUrl('https://www.xiaohongshu.com/explore/6b2008b1')).toEqual({
       kind: 'article',
     });
+    expect(classifyClipUrl('https://www.xiaoyuzhoufm.com/episode/65abc123def456')).toEqual({
+      kind: 'video',
+      platform: 'xiaoyuzhou',
+      videoId: '65abc123def456',
+    });
     expect(classifyClipUrl('https://xhslink.com/o/6q8Lri9pGMr')).toEqual({ kind: 'article' });
     expect(classifyClipUrl('https://openai.com/zh-Hans-CN/index/meet-skydive/')).toEqual({
       kind: 'article',
@@ -181,6 +187,16 @@ describe('@clipopo/shared video contracts and helpers', () => {
       'https://example.com/post',
     );
     expect(buildPlatformTimestampUrl('javascript:alert(1)', 10)).toBeNull();
+
+    expect(
+      normalizeBilibiliVideoUrl(
+        'https://www.bilibili.com/video/BV1xx411c7mD/?spm_id_from=333.1007&vd_source=abc&p=2',
+      ),
+    ).toBe('https://www.bilibili.com/video/BV1xx411c7mD?p=2');
+    expect(
+      normalizeBilibiliVideoUrl('https://m.bilibili.com/video/BV1xx411c7mD?p=1&from=search'),
+    ).toBe('https://www.bilibili.com/video/BV1xx411c7mD');
+    expect(normalizeBilibiliVideoUrl('https://b23.tv/abc123')).toBe('https://b23.tv/abc123');
   });
 
   it('evaluates auto-archive decisions across presets and safety valves', () => {

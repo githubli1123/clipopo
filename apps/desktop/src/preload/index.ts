@@ -4,7 +4,10 @@ import { z } from 'zod';
 import {
   AiTestConnectionResultSchema,
   BlobsIngestImageResultSchema,
+  BrowserClearCookiesResultSchema,
+  BrowserCookieSiteSchema,
   CleanupBlobsResultSchema,
+  ClearTranscriptCacheResultSchema,
   ClipEnqueueResultSchema,
   ClipProgressEventSchema,
   ClipQueueUpdateEventSchema,
@@ -21,6 +24,7 @@ import {
   SavedAuthProfileDtoSchema,
   SyncRunSummarySchema,
   SyncStatusDtoSchema,
+  TranscriptCacheStatsSchema,
   VideoEnqueueLocalResultSchema,
   VideoJobDtoSchema,
   VideoPickFilesResultSchema,
@@ -254,6 +258,28 @@ const bridge: ClipopoDesktopBridge = {
     parseTypedEnvelope(
       AiTestConnectionResultSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_TEST_AI_CONNECTION, input),
+    ),
+  getTranscriptCacheStats: async () =>
+    parseTypedEnvelope(
+      TranscriptCacheStatsSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_GET_TRANSCRIPT_CACHE_STATS),
+    ),
+  clearTranscriptCache: async () =>
+    parseTypedEnvelope(
+      ClearTranscriptCacheResultSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_CLEAR_TRANSCRIPT_CACHE),
+    ),
+  listBrowserCookieSites: async () =>
+    parseTypedEnvelope(
+      z.array(BrowserCookieSiteSchema),
+      await ipcRenderer.invoke(IPC_CHANNELS.BROWSER_LIST_COOKIE_SITES),
+    ),
+  openBrowserWindow: async (input) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.BROWSER_OPEN_WINDOW, input)),
+  clearBrowserCookies: async (input) =>
+    parseTypedEnvelope(
+      BrowserClearCookiesResultSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.BROWSER_CLEAR_COOKIES, input),
     ),
 };
 

@@ -88,4 +88,24 @@ export class VideoTranscriptCache {
     }
     this.db.prepare('DELETE FROM video_transcript_cache WHERE source_key = ?').run(key);
   }
+
+  getStats(): { readonly count: number; readonly totalBytes: number } {
+    const row = this.db
+      .prepare(
+        'SELECT COUNT(*) AS cnt, COALESCE(SUM(LENGTH(segments_json)), 0) AS bytes FROM video_transcript_cache',
+      )
+      .get();
+    const count = typeof row?.['cnt'] === 'number' ? row['cnt'] : Number(row?.['cnt'] ?? 0);
+    const totalBytes =
+      typeof row?.['bytes'] === 'number' ? row['bytes'] : Number(row?.['bytes'] ?? 0);
+    return {
+      count: Number.isFinite(count) ? count : 0,
+      totalBytes: Number.isFinite(totalBytes) ? totalBytes : 0,
+    };
+  }
+
+  clearAll(): number {
+    const result = this.db.prepare('DELETE FROM video_transcript_cache').run();
+    return Number(result.changes ?? 0);
+  }
 }

@@ -15,6 +15,7 @@ import {
 } from '@clipopo/shared';
 import { runProcess } from './process-runner.js';
 import { parseSubtitleContent } from './subtitle-parser.js';
+import { formatYtDlpError } from './ytdlp-progress.js';
 
 export interface YtDlpVideoMeta {
   readonly id: string;
@@ -184,7 +185,7 @@ export class YtDlpService {
       }
       if (res.timedOut || res.exitCode !== 0 || !res.stdout.trim()) {
         return err(
-          createAppError('INTERNAL_ERROR', res.stderr.trim() || 'yt-dlp metadata fetch failed', {
+          createAppError('INTERNAL_ERROR', formatYtDlpError(res.stderr, '视频元数据获取'), {
             retryable: false,
           }),
         );
@@ -330,9 +331,18 @@ export class YtDlpService {
       await mkdir(outDir, { recursive: true });
       const res = await this.run({
         command: binPath,
-        args: [...baseArgs, ...formatArgs, '--print', 'after_move:filepath', '--no-simulate', url],
+        args: [
+          ...baseArgs,
+          '--newline',
+          ...formatArgs,
+          '--print',
+          'after_move:filepath',
+          '--no-simulate',
+          url,
+        ],
         timeoutMs: 30 * 60_000,
         signal: opts.signal,
+        onStdoutLine: opts.onProgressLine,
         onStderrLine: opts.onProgressLine,
       });
       if (res.aborted) {
@@ -345,7 +355,7 @@ export class YtDlpService {
       const outputPath = lines[lines.length - 1];
       if (res.timedOut || res.exitCode !== 0 || !outputPath) {
         return err(
-          createAppError('INTERNAL_ERROR', res.stderr.trim() || `${label}失败`, {
+          createAppError('INTERNAL_ERROR', formatYtDlpError(res.stderr, label), {
             retryable: false,
           }),
         );

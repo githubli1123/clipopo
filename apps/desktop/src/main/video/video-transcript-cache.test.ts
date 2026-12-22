@@ -30,6 +30,22 @@ describe('VideoTranscriptCache', () => {
 
       cache.remove('bilibili:BV1xx:1');
       expect(cache.get('bilibili:BV1xx:1')).toBeNull();
+
+      cache.set({
+        sourceKey: 'k1',
+        sourceType: 'asr',
+        segments: [{ startSec: 0, endSec: 2, text: '你好' }],
+      });
+      cache.set({
+        sourceKey: 'k2',
+        sourceType: 'platform_subtitle',
+        segments: [{ startSec: 0, endSec: 2, text: '世界' }],
+      });
+      const stats = cache.getStats();
+      expect(stats.count).toBe(2);
+      expect(stats.totalBytes).toBeGreaterThan(0);
+      expect(cache.clearAll()).toBe(2);
+      expect(cache.getStats()).toEqual({ count: 0, totalBytes: 0 });
     } finally {
       store.close();
     }

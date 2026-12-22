@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type { SyncPolicy, VideoNoteStyle } from '@clipopo/shared';
-import type { VideoJobDto, VideoJobStage, VideoJobStatus } from '../../shared/ipc.js';
+import type {
+  VideoJobDto,
+  VideoJobStage,
+  VideoJobStatus,
+  VideoJobTraceEntry,
+} from '../../shared/ipc.js';
 
 export interface MutableVideoJob {
   readonly id: string;
@@ -19,6 +24,7 @@ export interface MutableVideoJob {
   status: VideoJobStatus;
   stage: VideoJobStage;
   message: string;
+  steps: VideoJobTraceEntry[];
   queuePosition: number;
   error: string | null;
   readonly createdAt: string;
@@ -37,6 +43,7 @@ export function toVideoJobDto(job: MutableVideoJob): VideoJobDto {
     status: job.status,
     stage: job.stage,
     message: job.message,
+    steps: job.steps,
     queuePosition: job.queuePosition,
     error: job.error,
     createdAt: job.createdAt,
@@ -82,6 +89,7 @@ export function buildLocalFileJobs(
       status: 'queued',
       stage: 'queued',
       message: '排队等待导入...',
+      steps: [],
       queuePosition: 0,
       error: null,
       createdAt: now,
@@ -120,6 +128,7 @@ export function buildVideoUrlJobs(
       status: 'queued',
       stage: 'queued',
       message: '排队等待解析视频...',
+      steps: [],
       queuePosition: 0,
       error: null,
       createdAt: now,
@@ -150,6 +159,7 @@ export function buildEmbeddedBackfillJob(input: {
     status: 'queued',
     stage: 'queued',
     message: '排队等待处理内嵌视频...',
+    steps: [],
     queuePosition: 0,
     error: null,
     createdAt: now,
@@ -176,6 +186,7 @@ export function buildRegenerateNoteJob(input: {
     status: 'queued',
     stage: 'queued',
     message: '排队等待重新生成笔记...',
+    steps: [],
     queuePosition: 0,
     error: null,
     createdAt: now,

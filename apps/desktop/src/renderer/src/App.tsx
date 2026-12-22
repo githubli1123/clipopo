@@ -219,6 +219,14 @@ export function App(): JSX.Element {
               onDismiss={(id) => void videoQueue.dismissVideoJob(id)}
               onCopySource={(text) => handleCopyText(text, '来源信息')}
               onOpenDoc={handleSelectDoc}
+              onOpenBrowser={(url) => {
+                const target = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+                void window.clipopoBridge?.openBrowserWindow({ url: target }).then((res) => {
+                  if (res && !res.ok) {
+                    app.showToast(res.error.message);
+                  }
+                });
+              }}
             />
           ) : (
             <DocumentCanvas

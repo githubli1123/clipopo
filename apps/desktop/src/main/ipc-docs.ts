@@ -22,6 +22,7 @@ import type { LocalStore } from './db/local-store.js';
 import type { LocalDocument, LocalDocumentSummary } from './db/types.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 import type { MdMirrorService } from './mirror/md-mirror.js';
+import { reclaimUnreferencedBlobsNow } from './storage/blob-gc.js';
 import { toByteStream, type CasBlobStore } from './storage/cas-blob-store.js';
 import type { SyncEngine } from './sync/sync-engine.js';
 
@@ -155,9 +156,23 @@ export function registerDocAndClipHandlers(deps: {
     logger,
     inputSchema: DocsGetInputSchema,
     handler: async ({ input }): Promise<Ack> => {
+      const existing = localStore.getDocument(input.id);
+      const mediaHashes = existing
+        ? existing.mediaManifest
+            .filter((m) => m.kind === 'video' || m.kind === 'audio')
+            .map((m) => m.blobHash)
+        : [];
       const deleted = localStore.softDeleteDocument(input.id);
       if (!deleted) {
         throwAppError('NOT_FOUND', 'Document not found', { retryable: false });
+      }
+      if (mediaHashes.length > 0) {
+        await reclaimUnreferencedBlobsNow({
+          localStore,
+          casStore,
+          logger,
+          hashes: mediaHashes,
+        });
       }
       await mdMirror.syncDocument(deleted);
       if (deleted.syncStatus === 'pending_upload') {

@@ -43,6 +43,7 @@ export function VideoSettingsSection(props: { readonly state: VideoSettingsState
   const [draftMultiThreshold, setDraftMultiThreshold] = useState<string | null>(null);
   const [draftProxy, setDraftProxy] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [cacheNotice, setCacheNotice] = useState<string | null>(null);
 
   if (state.loading) {
     return <div style={{ color: 'var(--muted)', fontSize: 13 }}>正在加载视频设置...</div>;
@@ -198,6 +199,45 @@ export function VideoSettingsSection(props: { readonly state: VideoSettingsState
           }}
           placeholder="例如：http://127.0.0.1:7890（留空则直连/使用系统默认）"
         />
+      </div>
+
+      <div className="settings-card">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+          }}
+        >
+          <div>
+            <div className="settings-card-title" style={{ marginBottom: 4 }}>
+              本地字幕缓存
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+              {state.transcriptCacheStats
+                ? `已缓存 ${String(state.transcriptCacheStats.count)} 条字幕，约 ${(state.transcriptCacheStats.totalBytes / 1024).toFixed(1)} KB（重总结可直接复用以省转写费用）`
+                : '用于避免重复调用语音转写接口'}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="pill-btn"
+            disabled={!state.transcriptCacheStats || state.transcriptCacheStats.count === 0}
+            onClick={() => {
+              void state.clearTranscriptCache().then((removed) => {
+                if (removed !== null) {
+                  setCacheNotice(`已清空 ${String(removed)} 条本地字幕缓存`);
+                }
+              });
+            }}
+          >
+            清空字幕缓存
+          </button>
+        </div>
+        {cacheNotice && (
+          <div style={{ color: 'var(--success)', fontSize: 12, marginTop: 8 }}>{cacheNotice}</div>
+        )}
       </div>
 
       {state.error && <div style={{ color: 'var(--danger)', fontSize: 12 }}>{state.error}</div>}

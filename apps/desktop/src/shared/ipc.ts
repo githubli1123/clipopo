@@ -8,6 +8,12 @@ import {
 } from '@clipopo/shared';
 import { z } from 'zod';
 import type {
+  BrowserClearCookiesInput,
+  BrowserClearCookiesResult,
+  BrowserCookieSite,
+  BrowserOpenWindowInput,
+} from './browser-ipc-schemas.js';
+import type {
   ClipEnqueueInput,
   ClipEnqueueResult,
   ClipQueueUpdateEvent,
@@ -39,6 +45,8 @@ import type {
 import type {
   AiTestConnectionInput,
   AiTestConnectionResult,
+  ClearTranscriptCacheResult,
+  TranscriptCacheStats,
   VideoEnqueueLocalInput,
   VideoEnqueueLocalResult,
   VideoEnqueueUrlsInput,
@@ -51,6 +59,7 @@ import type {
   VideoUpdateSettingsInput,
 } from './video-ipc-schemas.js';
 
+export * from './browser-ipc-schemas.js';
 export * from './clip-queue-schemas.js';
 export * from './clip-urls.js';
 export * from './ipc-schemas.js';
@@ -105,6 +114,11 @@ export const IPC_CHANNELS = {
   VIDEO_UPDATE_SETTINGS: 'clipopo:video:update-settings',
   VIDEO_PROBE_TOOLCHAIN: 'clipopo:video:probe-toolchain',
   VIDEO_TEST_AI_CONNECTION: 'clipopo:video:test-ai-connection',
+  VIDEO_GET_TRANSCRIPT_CACHE_STATS: 'clipopo:video:get-transcript-cache-stats',
+  VIDEO_CLEAR_TRANSCRIPT_CACHE: 'clipopo:video:clear-transcript-cache',
+  BROWSER_LIST_COOKIE_SITES: 'clipopo:browser:list-cookie-sites',
+  BROWSER_OPEN_WINDOW: 'clipopo:browser:open-window',
+  BROWSER_CLEAR_COOKIES: 'clipopo:browser:clear-cookies',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -185,4 +199,11 @@ export interface ClipopoDesktopBridge {
   updateVideoSettings(input: VideoUpdateSettingsInput): Promise<ResultEnvelope<VideoSettingsDto>>;
   probeVideoToolchain(): Promise<ResultEnvelope<ToolchainStatus>>;
   testAiConnection(input: AiTestConnectionInput): Promise<ResultEnvelope<AiTestConnectionResult>>;
+  getTranscriptCacheStats(): Promise<ResultEnvelope<TranscriptCacheStats>>;
+  clearTranscriptCache(): Promise<ResultEnvelope<ClearTranscriptCacheResult>>;
+  listBrowserCookieSites(): Promise<ResultEnvelope<BrowserCookieSite[]>>;
+  openBrowserWindow(input: BrowserOpenWindowInput): Promise<ResultEnvelope<Ack>>;
+  clearBrowserCookies(
+    input: BrowserClearCookiesInput,
+  ): Promise<ResultEnvelope<BrowserClearCookiesResult>>;
 }

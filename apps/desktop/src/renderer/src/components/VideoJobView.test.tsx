@@ -14,6 +14,14 @@ function createJob(overrides: Partial<VideoJobDto> = {}): VideoJobDto {
     status: 'running',
     stage: 'summarizing',
     message: 'AI 思考中（已思考 320 字）...',
+    steps: [
+      {
+        stage: 'subtitles',
+        method: 'cache_hit',
+        detail: '命中本地字幕缓存（345 段）',
+        ts: '2026-12-22T07:00:05.000Z',
+      },
+    ],
     queuePosition: 0,
     error: null,
     createdAt: '2026-12-22T07:00:00.000Z',
@@ -39,6 +47,8 @@ describe('VideoJobView', () => {
     expect(html).toContain('重新总结：merged');
     expect(html).toContain('处理中');
     expect(html).toContain('AI 思考中（已思考 320 字）...');
+    expect(html).toContain('执行轨迹');
+    expect(html).toContain('cache_hit');
     expect(html).toContain('AI 总结');
     expect(html).toContain('返回原文档');
     expect(html).toContain('取消任务');

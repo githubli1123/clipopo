@@ -8,6 +8,7 @@ import {
 import type { ClipQueueService } from './clip/clip-queue-service.js';
 import type { ClipService } from './clip/clip-service.js';
 import type { LocalStore } from './db/local-store.js';
+import { registerBrowserHandlers } from './ipc-browser.js';
 import { registerDocAndClipHandlers } from './ipc-docs.js';
 import { registerAuthSyncAndSettingsHandlers } from './ipc-sync.js';
 import { registerVideoHandlers } from './ipc-video.js';
@@ -21,6 +22,7 @@ import type { RemoteVideoRunner } from './video/remote-video-runner.js';
 import type { ToolchainResolver } from './video/toolchain-resolver.js';
 import type { VideoJobQueue } from './video/video-job-queue.js';
 import type { VideoSettingsStore } from './video/video-settings-store.js';
+import type { VideoTranscriptCache } from './video/video-transcript-cache.js';
 
 const systemClock: ClockPort = {
   nowIso: () => new Date().toISOString(),
@@ -37,6 +39,7 @@ export interface DesktopIpcServices {
   readonly remoteVideoRunner: RemoteVideoRunner;
   readonly videoSettingsStore: VideoSettingsStore;
   readonly toolchainResolver: ToolchainResolver;
+  readonly transcriptCache?: Pick<VideoTranscriptCache, 'getStats' | 'clearAll'>;
   readonly cloudClient: CloudApiClient;
   readonly syncEngine: SyncEngine;
   readonly authProfileStore: AuthProfileStore;
@@ -96,5 +99,8 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
     remoteVideoRunner: services.remoteVideoRunner,
     videoSettingsStore: services.videoSettingsStore,
     toolchainResolver: services.toolchainResolver,
+    transcriptCache: services.transcriptCache,
   });
+
+  registerBrowserHandlers({ logger });
 }

@@ -11,6 +11,7 @@ export interface ProcessRunOptions {
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
   readonly maxOutputBytes?: number;
+  readonly onStdoutLine?: (line: string) => void;
   readonly onStderrLine?: (line: string) => void;
 }
 
@@ -68,6 +69,7 @@ export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult
     let stderrBytes = 0;
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
+    let stdoutLineBuf = '';
     let stderrLineBuf = '';
     let timer: NodeJS.Timeout | null = null;
 
@@ -93,6 +95,10 @@ export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult
       }
       settled = true;
       cleanup();
+      if (stdoutLineBuf && options.onStdoutLine) {
+        options.onStdoutLine(stdoutLineBuf);
+        stdoutLineBuf = '';
+      }
       if (stderrLineBuf && options.onStderrLine) {
         options.onStderrLine(stderrLineBuf);
         stderrLineBuf = '';
@@ -124,15 +130,24 @@ export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult
     }
 
     child.stdout?.on('data', (chunk: Buffer) => {
-      if (stdoutBytes >= maxBytes) {
-        return;
+      if (stdoutBytes < maxBytes) {
+        const slice =
+          stdoutBytes + chunk.byteLength > maxBytes
+            ? chunk.subarray(0, maxBytes - stdoutBytes)
+            : chunk;
+        stdoutBytes += slice.byteLength;
+        stdoutChunks.push(slice);
       }
-      const slice =
-        stdoutBytes + chunk.byteLength > maxBytes
-          ? chunk.subarray(0, maxBytes - stdoutBytes)
-          : chunk;
-      stdoutBytes += slice.byteLength;
-      stdoutChunks.push(slice);
+      if (options.onStdoutLine) {
+        stdoutLineBuf += chunk.toString('utf8');
+        const lines = stdoutLineBuf.split(/\r?\n/);
+        stdoutLineBuf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (line.length > 0) {
+            options.onStdoutLine(line);
+          }
+        }
+      }
     });
 
     child.stderr?.on('data', (chunk: Buffer) => {

@@ -35,6 +35,7 @@ export interface VideoSubsystem {
   readonly toolchainResolver: ToolchainResolver;
   readonly remoteVideoRunner: RemoteVideoRunner;
   readonly videoQueue: VideoJobQueue;
+  readonly transcriptCache: VideoTranscriptCache;
 }
 
 export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
@@ -91,5 +92,6 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
     toolchainResolver,
     remoteVideoRunner,
     videoQueue,
+    transcriptCache,
   };
 }

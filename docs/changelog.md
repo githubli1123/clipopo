@@ -15,6 +15,13 @@
 
 ### 关键变更
 
+- **视频剪藏 Phase 3 (Wave 3A)：策略层解析器（B站/YouTube/Vimeo/小宇宙）、内置浏览器与站点 Cookie 设置、内存 Trace 与即时资源回收（`packages/shared` · `packages/core` · `apps/desktop`）**：
+  - `@clipopo/shared`：`VideoPlatformSchema` 与 `classifyClipUrl` 新增 `xiaoyuzhou`（`xiaoyuzhoufm.com/episode/...`）；新增纯函数 `normalizeBilibiliVideoUrl`（保留 `?p=N`、清洗追踪参数）。
+  - `@clipopo/core`：预留多模态视频理解扩展点（`LlmImageInput`、`VisualContextProvider` 与 `LlmCompletionRequest.images?`，零运行时开销）。
+  - 即时回收与字幕缓存管理：`blob-gc.ts` 新增 `reclaimUnreferencedBlobsNow`；中途取消导入/采集、释放原片及删除视频/音频文档时立即回收无引用的本地 CAS 文件；`VideoTranscriptCache` 新增 `getStats()` / `clearAll()` 并在设置页提供「清空字幕缓存」。
+  - 内存步骤 Trace：`VideoJobDto.steps` 仅驻留内存（上限 24 条）并同步写入 `clipopo.log`（不入 SQLite），`VideoJobView` 展示「执行轨迹」及失败后的「内置浏览器登录/验证」快捷入口。
+  - 新增「内置浏览器与站点 Cookie」设置分区（`browser-session-manager.ts`、`ipc-browser.ts`、`useBrowserSession.ts`、`BrowserSettingsSection.tsx`）：支持快捷打开 B 站/YouTube/抖音/小红书或任意域名完成登录/人机验证，按域名真实聚合展示 `persist:webclip` Cookie 并支持单站或全部清理。
+  - 新增 `ytdlp-progress.ts`（`--newline` 实时解析下载百分比与速度、常见 403/412/登录/代理/DRM 中文错误引导）与 `apps/desktop/src/main/video/resolvers/` 策略注册表（`bilibili` / `youtube` / `xiaoyuzhou` / `generic-ytdlp`），重构 `RemoteVideoRunner` 支持小宇宙直链纯音频播客解析与下载。
 - **视频剪藏：可点击视频任务状态页与完成后自动跳转正文（`apps/desktop`）**：
   - 新增 `VideoJobView.tsx`（复用 `ClipTaskView` 视觉规范），按任务类型（`local_file` / `url` / `embedded_backfill` / `regenerate_note`）展示 5 步阶段进度条、来源复制、实时流式进度/错误信息、取消/重试/移除及「返回原文档」按钮。
   - 扩展 `useVideoQueue` 管理 `activeJobId`；点击 `SidebarVideoJobs` 条目可在主画布查看实时状态（操作按钮阻止冒泡），当任务成功完成且正停留在任务状态页或无打开文档时自动无缝切换为生成的文档内容。

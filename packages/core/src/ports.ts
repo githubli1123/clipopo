@@ -85,6 +85,20 @@ export interface LlmStreamProgress {
   readonly reasoningChars: number;
 }
 
+export interface LlmImageInput {
+  readonly mimeType: string;
+  readonly base64: string;
+  readonly caption?: string;
+}
+
+export interface VisualContextProvider {
+  extractVisualContext(input: {
+    readonly videoFilePath: string;
+    readonly durationSec?: number;
+    readonly signal?: AbortSignalLike;
+  }): Promise<Result<readonly LlmImageInput[], AppError>>;
+}
+
 export interface LlmCompletionRequest {
   readonly systemPrompt: string;
   readonly userPrompt: string;
@@ -94,6 +108,7 @@ export interface LlmCompletionRequest {
   readonly idleTimeoutMs?: number;
   readonly stream?: boolean;
   readonly signal?: AbortSignalLike;
+  readonly images?: readonly LlmImageInput[];
   readonly onStreamProgress?: (progress: LlmStreamProgress) => void;
 }
 

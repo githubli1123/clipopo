@@ -221,24 +221,29 @@ void app
       },
     });
 
-    const { videoSettingsStore, toolchainResolver, remoteVideoRunner, videoQueue } =
-      createVideoSubsystem({
-        userDataDir,
-        resourcesPath: process.resourcesPath,
-        toolOverrides: env.toolOverrides,
-        localStore,
-        secretCodec,
-        casStore,
-        mdMirror,
-        imageFetcher,
-        logger,
-        onDocumentChanged: () => syncEngine.schedulePush(),
-        onQueueUpdate: (event) => {
-          if (activeMainWindow && !activeMainWindow.isDestroyed()) {
-            activeMainWindow.webContents.send(IPC_CHANNELS.VIDEO_QUEUE_UPDATE, event);
-          }
-        },
-      });
+    const {
+      videoSettingsStore,
+      toolchainResolver,
+      remoteVideoRunner,
+      videoQueue,
+      transcriptCache,
+    } = createVideoSubsystem({
+      userDataDir,
+      resourcesPath: process.resourcesPath,
+      toolOverrides: env.toolOverrides,
+      localStore,
+      secretCodec,
+      casStore,
+      mdMirror,
+      imageFetcher,
+      logger,
+      onDocumentChanged: () => syncEngine.schedulePush(),
+      onQueueUpdate: (event) => {
+        if (activeMainWindow && !activeMainWindow.isDestroyed()) {
+          activeMainWindow.webContents.send(IPC_CHANNELS.VIDEO_QUEUE_UPDATE, event);
+        }
+      },
+    });
 
     activeLocalStore = localStore;
     activeSyncEngine = syncEngine;
@@ -256,6 +261,7 @@ void app
       remoteVideoRunner,
       videoSettingsStore,
       toolchainResolver,
+      transcriptCache,
       cloudClient,
       syncEngine,
       authProfileStore,

@@ -5,7 +5,11 @@ import type { LoggerPort } from '@clipopo/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LocalStore } from '../db/local-store.js';
 import type { DesktopAuthSession } from '../db/types.js';
-import { DEFAULT_BLOB_GC_GRACE_MS, runLocalBlobGc } from './blob-gc.js';
+import {
+  DEFAULT_BLOB_GC_GRACE_MS,
+  reclaimUnreferencedBlobsNow,
+  runLocalBlobGc,
+} from './blob-gc.js';
 import { CasBlobStore, toByteStream } from './cas-blob-store.js';
 
 function createNoopLogger(): LoggerPort {
@@ -125,6 +129,47 @@ describe('runLocalBlobGc', () => {
       expect(await cas.has(aBlob.value.hash)).toEqual({ ok: true, value: true });
       expect(await cas.has(deletedBlob.value.hash)).toEqual({ ok: true, value: false });
       expect(await cas.has(orphanBlob.value.hash)).toEqual({ ok: true, value: false });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('reclaims unreferenced blobs immediately while protecting active references', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clipopo-reclaim-'));
+    tempDirs.push(dir);
+    const store = new LocalStore(join(dir, 'clipopo.db'));
+    const cas = new CasBlobStore(join(dir, 'blobs'), store);
+    const logger = createNoopLogger();
+    try {
+      const kept = await cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'video/mp4',
+        stream: toByteStream(new Uint8Array([9, 9, 9])),
+      });
+      const dropped = await cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'video/mp4',
+        stream: toByteStream(new Uint8Array([8, 8, 8])),
+      });
+      if (!kept.ok || !dropped.ok) throw new Error('ingest failed');
+
+      store.createDocument({
+        id: 'doc-keep',
+        kind: 'video_note',
+        title: 'Keep',
+        contentMd: '',
+        assetHashes: [kept.value.hash],
+      });
+
+      const removed = await reclaimUnreferencedBlobsNow({
+        localStore: store,
+        casStore: cas,
+        logger,
+        hashes: [kept.value.hash, dropped.value.hash, null],
+      });
+      expect(removed).toBe(1);
+      expect(await cas.has(kept.value.hash)).toEqual({ ok: true, value: true });
+      expect(await cas.has(dropped.value.hash)).toEqual({ ok: true, value: false });
     } finally {
       store.close();
     }

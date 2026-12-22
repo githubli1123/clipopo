@@ -1,5 +1,5 @@
 import type { EffectiveSyncPolicy } from '@clipopo/shared';
-import { Film, FolderSync, Sparkles, User, Wrench, X } from 'lucide-react';
+import { Film, FolderSync, Globe, Sparkles, User, Wrench, X } from 'lucide-react';
 import { useState, type JSX } from 'react';
 import type {
   AuthLoginInput,
@@ -13,10 +13,11 @@ import { useVideoSettings } from '../../hooks/useVideoSettings.js';
 import { MirrorSettingsTab } from '../MirrorSettingsTab.js';
 import { AccountSettingsSection } from './AccountSettingsSection.js';
 import { AiProvidersSettingsSection } from './AiProvidersSettingsSection.js';
+import { BrowserSettingsSection } from './BrowserSettingsSection.js';
 import { ToolchainSettingsSection } from './ToolchainSettingsSection.js';
 import { VideoSettingsSection } from './VideoSettingsSection.js';
 
-export type SettingsSectionId = 'account' | 'sync' | 'video' | 'ai' | 'toolchain';
+export type SettingsSectionId = 'account' | 'sync' | 'browser' | 'video' | 'ai' | 'toolchain';
 
 interface NavItemMeta {
   readonly id: SettingsSectionId;
@@ -37,6 +38,12 @@ const NAV_ITEMS: readonly NavItemMeta[] = [
     label: '同步与镜像',
     description: '全局默认同步策略、Obsidian 单向导出与本地缓存清理',
     icon: <FolderSync size={15} />,
+  },
+  {
+    id: 'browser',
+    label: '内置浏览器与站点 Cookie',
+    description: '管理登录态、人机验证凭证与访客 Cookie（图文与视频剪藏共享）',
+    icon: <Globe size={15} />,
   },
   {
     id: 'video',
@@ -148,6 +155,7 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
               </div>
             )}
 
+            {section === 'browser' && <BrowserSettingsSection />}
             {section === 'video' && <VideoSettingsSection state={videoState} />}
             {section === 'ai' && <AiProvidersSettingsSection state={videoState} />}
             {section === 'toolchain' && <ToolchainSettingsSection state={videoState} />}

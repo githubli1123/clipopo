@@ -11,6 +11,38 @@ export interface BlobGcResult {
   readonly skippedRecentCount: number;
 }
 
+export async function reclaimUnreferencedBlobsNow(deps: {
+  readonly localStore: Pick<LocalStore, 'getReferencedBlobHashesAllAccounts'>;
+  readonly casStore: Pick<CasBlobStore, 'remove'>;
+  readonly logger: LoggerPort;
+  readonly hashes: readonly (string | null | undefined)[];
+}): Promise<number> {
+  const candidates = [
+    ...new Set(deps.hashes.map((h) => h?.trim().toLowerCase() ?? '').filter((h) => h.length > 0)),
+  ];
+  if (candidates.length === 0) {
+    return 0;
+  }
+  const referenced = deps.localStore.getReferencedBlobHashesAllAccounts();
+  let removedCount = 0;
+  for (const hash of candidates) {
+    if (referenced.has(hash)) {
+      continue;
+    }
+    const removed = await deps.casStore.remove(hash as BlobHash);
+    if (removed.ok) {
+      removedCount += 1;
+    }
+  }
+  if (removedCount > 0) {
+    deps.logger.info('reclaimed unreferenced blobs immediately', {
+      removedCount,
+      candidateCount: candidates.length,
+    });
+  }
+  return removedCount;
+}
+
 export async function runLocalBlobGc(deps: {
   readonly localStore: LocalStore;
   readonly casStore: CasBlobStore;

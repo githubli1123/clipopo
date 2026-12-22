@@ -24,6 +24,7 @@ import type { RemoteVideoRunner } from './video/remote-video-runner.js';
 import type { ToolchainResolver } from './video/toolchain-resolver.js';
 import type { VideoJobQueue } from './video/video-job-queue.js';
 import type { VideoSettingsStore } from './video/video-settings-store.js';
+import type { VideoTranscriptCache } from './video/video-transcript-cache.js';
 
 function toVideoSettingsDto(store: VideoSettingsStore): VideoSettingsDto {
   return {
@@ -41,6 +42,7 @@ export function registerVideoHandlers(deps: {
   readonly remoteVideoRunner: RemoteVideoRunner;
   readonly videoSettingsStore: VideoSettingsStore;
   readonly toolchainResolver: ToolchainResolver;
+  readonly transcriptCache?: Pick<VideoTranscriptCache, 'getStats' | 'clearAll'>;
 }): void {
   const {
     logger,
@@ -49,6 +51,7 @@ export function registerVideoHandlers(deps: {
     remoteVideoRunner,
     videoSettingsStore,
     toolchainResolver,
+    transcriptCache,
   } = deps;
 
   registerSafeIpcHandler({
@@ -278,5 +281,19 @@ export function registerVideoHandlers(deps: {
           }
         : { ok: false, message: res.error.message, latencyMs: 0 };
     },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.VIDEO_GET_TRANSCRIPT_CACHE_STATS,
+    logger,
+    inputSchema: EmptyIpcInputSchema,
+    handler: () => transcriptCache?.getStats() ?? { count: 0, totalBytes: 0 },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.VIDEO_CLEAR_TRANSCRIPT_CACHE,
+    logger,
+    inputSchema: EmptyIpcInputSchema,
+    handler: () => ({ removedCount: transcriptCache?.clearAll() ?? 0 }),
   });
 }

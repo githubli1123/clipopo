@@ -4,6 +4,7 @@ import type {
   AiProvidersPublicDto,
   AiTestConnectionInput,
   AiTestConnectionResult,
+  TranscriptCacheStats,
   VideoToolOverrides,
   VideoUpdateSettingsInput,
 } from '../../../shared/ipc.js';
@@ -15,6 +16,7 @@ export interface VideoSettingsState {
   readonly proxyUrl: string;
   readonly aiProviders: AiProvidersPublicDto | null;
   readonly toolchain: ToolchainStatus | null;
+  readonly transcriptCacheStats: TranscriptCacheStats | null;
   readonly loading: boolean;
   readonly probing: boolean;
   readonly saving: boolean;
@@ -24,6 +26,7 @@ export interface VideoSettingsState {
   readonly saveAllSettings: (input: VideoUpdateSettingsInput) => Promise<boolean>;
   readonly reprobeToolchain: () => Promise<void>;
   readonly testAiConnection: (input: AiTestConnectionInput) => Promise<void>;
+  readonly clearTranscriptCache: () => Promise<number | null>;
 }
 
 export function useVideoSettings(): VideoSettingsState {
@@ -32,6 +35,9 @@ export function useVideoSettings(): VideoSettingsState {
   const [proxyUrl, setProxyUrl] = useState('');
   const [aiProviders, setAiProviders] = useState<AiProvidersPublicDto | null>(null);
   const [toolchain, setToolchain] = useState<ToolchainStatus | null>(null);
+  const [transcriptCacheStats, setTranscriptCacheStats] = useState<TranscriptCacheStats | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
   const [probing, setProbing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -65,8 +71,12 @@ export function useVideoSettings(): VideoSettingsState {
       return undefined;
     }
 
-    void Promise.all([bridge.getVideoSettings(), bridge.probeVideoToolchain()])
-      .then(([settingsRes, probeRes]) => {
+    void Promise.all([
+      bridge.getVideoSettings(),
+      bridge.probeVideoToolchain(),
+      bridge.getTranscriptCacheStats(),
+    ])
+      .then(([settingsRes, probeRes, cacheRes]) => {
         if (cancelled) return;
         if (settingsRes.ok) {
           setSettings(settingsRes.value.settings);
@@ -78,6 +88,9 @@ export function useVideoSettings(): VideoSettingsState {
         }
         if (probeRes.ok) {
           setToolchain(probeRes.value);
+        }
+        if (cacheRes.ok) {
+          setTranscriptCacheStats(cacheRes.value);
         }
       })
       .catch((err: unknown) => {
@@ -151,12 +164,29 @@ export function useVideoSettings(): VideoSettingsState {
     }
   }, []);
 
+  const clearTranscriptCache = useCallback(async (): Promise<number | null> => {
+    setError(null);
+    try {
+      const res = await requireBridge().clearTranscriptCache();
+      if (!res.ok) {
+        setError(res.error.message);
+        return null;
+      }
+      setTranscriptCacheStats({ count: 0, totalBytes: 0 });
+      return res.value.removedCount;
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : '清空字幕缓存失败');
+      return null;
+    }
+  }, []);
+
   return {
     settings,
     toolOverrides,
     proxyUrl,
     aiProviders,
     toolchain,
+    transcriptCacheStats,
     loading,
     probing,
     saving,
@@ -166,5 +196,6 @@ export function useVideoSettings(): VideoSettingsState {
     saveAllSettings,
     reprobeToolchain,
     testAiConnection,
+    clearTranscriptCache,
   };
 }

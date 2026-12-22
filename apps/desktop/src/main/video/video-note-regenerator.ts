@@ -40,7 +40,7 @@ export async function runRegenerateVideoNote(
     );
   }
 
-  const { signal, onProgress } = runOptions ?? {};
+  const { signal, onProgress, onTrace } = runOptions ?? {};
   const settings = rt.deps.settingsStore.getSettings();
   const noteStyle: VideoNoteStyle = input.noteStyle ?? settings.noteStyle;
   const videoFilePath = asset.blobHash
@@ -128,6 +128,7 @@ export async function runRegenerateVideoNote(
       llmConfig: rt.deps.settingsStore.getResolvedLlmConfig(true),
       signal,
       onProgress,
+      onTrace,
     },
     {
       casStore: rt.deps.casStore,

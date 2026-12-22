@@ -1,0 +1,302 @@
+import { rm } from 'node:fs/promises';
+import {
+  classifyClipUrl,
+  createAppError,
+  err,
+  evaluateVideoAutoArchive,
+  ok,
+  resolveEffectiveSyncPolicy,
+  type AppError,
+  type MediaAsset,
+  type Result,
+  type SyncPolicy,
+  type VideoAutoArchiveAction,
+} from '@clipopo/shared';
+import type { LocalDocument } from '../db/types.js';
+import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
+import { processDirectAudioSource } from './remote-audio-download.js';
+import {
+  buildSourceKey,
+  isHttpUrl,
+  type RemoteVideoRunOptions,
+  type RemoteVideoRuntime,
+} from './remote-video-embedded.js';
+import { pickVideoSourceResolver, type VideoTraceCallback } from './resolvers/registry.js';
+import {
+  buildVideoNoteContent,
+  type ResolvedTranscript,
+  type VideoProgressCallback,
+} from './video-transcript-resolver.js';
+import type { YtDlpRequestOptions } from './ytdlp-service.js';
+
+export interface ClipVideoUrlInput {
+  readonly taskId: string;
+  readonly url: string;
+  readonly syncPolicy?: SyncPolicy;
+  readonly forceArchive?: boolean;
+}
+
+export interface ClipVideoUrlRuntime extends RemoteVideoRuntime {
+  readonly buildYtDlpOptsWithProgress: (
+    url: string,
+    refererUrl?: string,
+    signal?: AbortSignal,
+    onProgress?: VideoProgressCallback,
+  ) => Promise<YtDlpRequestOptions>;
+  readonly resolveTranscriptWithTrace: (params: {
+    readonly taskId: string;
+    readonly url: string;
+    readonly platform: string;
+    readonly videoId?: string;
+    readonly durationSec?: number;
+    readonly allowAsr: boolean;
+    readonly ytDlpOpts: YtDlpRequestOptions;
+    readonly signal?: AbortSignal;
+    readonly onProgress?: VideoProgressCallback;
+    readonly onTrace?: VideoTraceCallback;
+  }) => Promise<ResolvedTranscript>;
+}
+
+export async function runClipVideoUrl(
+  rt: ClipVideoUrlRuntime,
+  input: ClipVideoUrlInput,
+  runOptions?: RemoteVideoRunOptions,
+): Promise<Result<LocalDocument, AppError>> {
+  const url = input.url.trim();
+  if (!isHttpUrl(url)) {
+    return err(createAppError('INVALID_INPUT', '仅支持 http/https 视频链接', { retryable: false }));
+  }
+  const { signal, onProgress, onTrace } = runOptions ?? {};
+  const route = classifyClipUrl(url);
+  const resolver = pickVideoSourceResolver(url, route);
+  const settings = rt.deps.settingsStore.getSettings();
+  const llmConfig = rt.deps.settingsStore.getResolvedLlmConfig(true);
+  const asrConfig = rt.deps.settingsStore.getResolvedAsrConfig(true);
+  const ytDlpOpts = await rt.buildYtDlpOptsWithProgress(url, undefined, signal, onProgress);
+
+  onProgress?.('probing', '正在探测媒体元数据...');
+  const metaRes = await resolver.resolveMetadata({
+    url,
+    route,
+    ytDlp: rt.deps.ytDlp,
+    ytDlpOpts,
+    getCookieHeader: rt.getCookieHeader,
+    logger: rt.deps.logger,
+    signal,
+    onTrace,
+  });
+  if (!metaRes.ok) return metaRes;
+  const meta = metaRes.value;
+  const platform = meta.platform;
+  const videoId = meta.videoId;
+  const effectiveUrl = meta.normalizedUrl;
+  const sourceKey = buildSourceKey(effectiveUrl, platform, videoId);
+  const decision = input.forceArchive
+    ? { action: 'archive' as VideoAutoArchiveAction }
+    : evaluateVideoAutoArchive({
+        preset: settings.preset,
+        role: 'content',
+        contentVideoCountInPage: 1,
+        estimatedBytes: meta.filesizeApprox,
+        durationSec: meta.durationSec,
+        valves: settings.safetyValves,
+      });
+
+  const ingestedHashes: string[] = [];
+  const cancelAndReclaim = async (): Promise<Result<LocalDocument, AppError>> => {
+    await reclaimUnreferencedBlobsNow({
+      localStore: rt.deps.localStore,
+      casStore: rt.deps.casStore,
+      logger: rt.deps.logger,
+      hashes: ingestedHashes,
+    });
+    return err(createAppError('FORBIDDEN', '视频剪藏已取消', { retryable: true }));
+  };
+
+  const posterBlobHash = await rt.archivePoster(meta.thumbnailUrl, effectiveUrl);
+  if (posterBlobHash) ingestedHashes.push(posterBlobHash);
+
+  let tempMediaPath: string | null = null;
+  let mediaBlobHash: string | null = null;
+  let archiveState: MediaAsset['archiveState'] =
+    decision.action === 'needs_confirm' ? 'needs_confirm' : 'metadata_only';
+  let contentMd: string;
+  const extraAssetHashes: string[] = [];
+
+  try {
+    let transcript: ResolvedTranscript = { source: 'none', language: null, segments: [] };
+    if (meta.isAudioOnly && meta.directAudioUrl) {
+      const audioOut = await processDirectAudioSource(
+        {
+          taskId: input.taskId,
+          meta,
+          sourceKey,
+          shouldArchive: decision.action === 'archive',
+          allowAsr: settings.preset !== 'lightweight' || Boolean(input.forceArchive),
+          asrConfig,
+          signal,
+          onProgress,
+          onTrace,
+        },
+        {
+          tempDir: rt.tempDir,
+          casStore: rt.deps.casStore,
+          ffmpegService: rt.deps.ffmpegService,
+          transcriptCache: rt.deps.transcriptCache,
+          createAsr: rt.createAsr,
+          logger: rt.deps.logger,
+        },
+      );
+      tempMediaPath = audioOut.tempMediaPath;
+      mediaBlobHash = audioOut.mediaBlobHash;
+      if (mediaBlobHash) ingestedHashes.push(mediaBlobHash);
+      if (audioOut.archiveState !== 'metadata_only') {
+        archiveState = audioOut.archiveState;
+      }
+      transcript = audioOut.transcript;
+    } else {
+      transcript = await rt.resolveTranscriptWithTrace({
+        taskId: input.taskId,
+        url: effectiveUrl,
+        platform,
+        videoId,
+        durationSec: meta.durationSec,
+        allowAsr: settings.preset !== 'lightweight' || Boolean(input.forceArchive),
+        ytDlpOpts: {
+          ...ytDlpOpts,
+          ...(meta.refererUrl ? { refererUrl: meta.refererUrl } : {}),
+        },
+        signal,
+        onProgress,
+        onTrace,
+      });
+
+      const shouldDownloadVideo =
+        decision.action === 'archive' ||
+        (decision.action === 'download_and_discard' &&
+          Boolean(llmConfig) &&
+          transcript.segments.length > 0);
+      if (shouldDownloadVideo && !signal?.aborted) {
+        const dl = await rt.downloadAndIngestVideo(
+          effectiveUrl,
+          `${input.taskId}-video`,
+          settings.safetyValves.qualityCap,
+          {
+            ...ytDlpOpts,
+            ...(meta.refererUrl ? { refererUrl: meta.refererUrl } : {}),
+          },
+          decision.action === 'archive',
+          onProgress,
+        );
+        tempMediaPath = dl.tempPath;
+        if (decision.action === 'archive') {
+          mediaBlobHash = dl.blobHash;
+          archiveState = dl.blobHash ? 'archived' : 'failed';
+        }
+        if (mediaBlobHash) {
+          ingestedHashes.push(mediaBlobHash);
+        }
+        if (mediaBlobHash && transcript.segments.length > 0 && transcript.source !== 'none') {
+          rt.deps.transcriptCache.set({
+            sourceKey: `media:${mediaBlobHash}`,
+            sourceType: transcript.source,
+            language: transcript.language,
+            segments: transcript.segments,
+          });
+        }
+      }
+    }
+
+    if (signal?.aborted) {
+      return await cancelAndReclaim();
+    }
+
+    const built = await buildVideoNoteContent(
+      {
+        taskId: input.taskId,
+        title: meta.title,
+        mediaId: 'v1',
+        durationSec: meta.durationSec,
+        sourceUrl: meta.webpageUrl ?? effectiveUrl,
+        transcript,
+        noteStyle: settings.noteStyle,
+        videoFilePath: meta.isAudioOnly ? null : tempMediaPath,
+        llmConfig,
+        signal,
+        onProgress,
+        onTrace,
+      },
+      {
+        casStore: rt.deps.casStore,
+        ffmpegService: rt.deps.ffmpegService,
+        createLlm: rt.createLlm,
+        logger: rt.deps.logger,
+        tempDir: rt.tempDir,
+      },
+    );
+    contentMd = built.contentMd;
+    extraAssetHashes.push(...built.extraAssetHashes);
+    ingestedHashes.push(...built.extraAssetHashes);
+    if (signal?.aborted) {
+      return await cancelAndReclaim();
+    }
+  } finally {
+    if (tempMediaPath) {
+      await rm(tempMediaPath, { force: true }).catch(() => undefined);
+    }
+  }
+
+  const asset: MediaAsset = {
+    id: 'v1',
+    kind: meta.isAudioOnly ? 'audio' : 'video',
+    provider: platform,
+    sourceUrl: meta.webpageUrl ?? effectiveUrl,
+    title: meta.title,
+    mimeType: meta.isAudioOnly
+      ? tempMediaPath?.endsWith('.m4a')
+        ? 'audio/mp4'
+        : 'audio/mpeg'
+      : 'video/mp4',
+    ...(meta.durationSec !== undefined ? { durationSec: meta.durationSec } : {}),
+    ...(meta.width !== undefined ? { width: meta.width } : {}),
+    ...(meta.height !== undefined ? { height: meta.height } : {}),
+    ...(meta.thumbnailUrl ? { posterUrl: meta.thumbnailUrl } : {}),
+    role: 'content',
+    archiveState,
+    blobHash: mediaBlobHash,
+    posterBlobHash,
+    status: mediaBlobHash ? 'local' : 'remote_only',
+  };
+
+  const assetHashes = [
+    ...new Set([
+      ...(mediaBlobHash ? [mediaBlobHash] : []),
+      ...(posterBlobHash ? [posterBlobHash] : []),
+      ...extraAssetHashes,
+    ]),
+  ];
+  const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
+  const effective = resolveEffectiveSyncPolicy(
+    requestedPolicy,
+    rt.deps.localStore.getDefaultSyncPolicy(),
+  );
+
+  const doc = rt.deps.localStore.createDocument({
+    kind: 'video_note',
+    title: meta.title,
+    contentMd,
+    tags: [],
+    sourceUrl: meta.webpageUrl ?? url,
+    author: meta.uploader ?? null,
+    clipRule: `video:${platform}`,
+    assetHashes,
+    mediaManifest: [asset],
+    syncPolicy: requestedPolicy,
+  });
+
+  await rt.deps.mdMirror.syncDocument(doc);
+  if (effective === 'cloud_sync') {
+    rt.deps.onDocumentChanged?.();
+  }
+  return ok(doc);
+}

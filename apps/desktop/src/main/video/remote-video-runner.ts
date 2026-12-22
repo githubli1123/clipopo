@@ -1,20 +1,7 @@
-import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AsrPort, LlmPort } from '@clipopo/core';
-import {
-  classifyClipUrl,
-  createAppError,
-  err,
-  evaluateVideoAutoArchive,
-  ok,
-  resolveEffectiveSyncPolicy,
-  type AppError,
-  type MediaAsset,
-  type Result,
-  type SyncPolicy,
-  type VideoAutoArchiveAction,
-} from '@clipopo/shared';
+import type { AppError, Result } from '@clipopo/shared';
 import {
   exportClipSessionNetscapeCookies,
   getClipSessionCookieHeader,
@@ -27,38 +14,36 @@ import {
   type OpenAiLlmConfig,
 } from './openai-providers.js';
 import {
+  runClipVideoUrl,
+  type ClipVideoUrlInput,
+  type ClipVideoUrlRuntime,
+} from './remote-video-clipper.js';
+import {
   archiveRemotePoster,
   buildSourceKey,
-  isHttpUrl,
   runEmbeddedVideoBackfill,
   runReleaseArchivedVideo,
   type BackfillEmbeddedVideoInput,
   type RemoteVideoRunnerDeps,
   type RemoteVideoRunOptions,
-  type RemoteVideoRuntime,
 } from './remote-video-embedded.js';
+import type { VideoTraceCallback } from './resolvers/registry.js';
 import { runRegenerateVideoNote, type RegenerateVideoNoteInput } from './video-note-regenerator.js';
 import {
-  buildVideoNoteContent,
   resolveVideoTranscript,
   type ResolvedTranscript,
   type VideoProgressCallback,
 } from './video-transcript-resolver.js';
+import { parseYtDlpProgressLine } from './ytdlp-progress.js';
 import type { YtDlpRequestOptions } from './ytdlp-service.js';
 
 export type {
   BackfillEmbeddedVideoInput,
+  ClipVideoUrlInput,
   RegenerateVideoNoteInput,
   RemoteVideoRunnerDeps,
   RemoteVideoRunOptions,
 };
-
-export interface ClipVideoUrlInput {
-  readonly taskId: string;
-  readonly url: string;
-  readonly syncPolicy?: SyncPolicy;
-  readonly forceArchive?: boolean;
-}
 
 export class RemoteVideoRunner {
   private readonly tempDir: string;
@@ -66,7 +51,7 @@ export class RemoteVideoRunner {
   private readonly exportNetscapeCookies: (url: string) => Promise<string | null>;
   private readonly createLlm: (config: OpenAiLlmConfig) => LlmPort;
   private readonly createAsr: (config: OpenAiAsrConfig) => AsrPort;
-  private readonly runtime: RemoteVideoRuntime;
+  private readonly runtime: ClipVideoUrlRuntime;
 
   constructor(private readonly deps: RemoteVideoRunnerDeps) {
     this.tempDir = deps.tempDir ?? join(tmpdir(), 'clipopo-video-remote');
@@ -82,11 +67,14 @@ export class RemoteVideoRunner {
       createLlm: this.createLlm,
       createAsr: this.createAsr,
       buildYtDlpOpts: (url, refererUrl, signal) => this.buildYtDlpOpts(url, refererUrl, signal),
+      buildYtDlpOptsWithProgress: (url, refererUrl, signal, onProgress) =>
+        this.buildYtDlpOpts(url, refererUrl, signal, onProgress),
       archivePoster: (thumb, referer) =>
         archiveRemotePoster(deps.imageFetcher, deps.casStore, thumb, referer),
       downloadAndIngestVideo: (url, prefix, qualityCap, opts, shouldIngest, onProgress) =>
         this.downloadAndIngestVideo(url, prefix, qualityCap, opts, shouldIngest, onProgress),
       resolveTranscriptForUrl: (params) => this.resolveTranscriptForUrl(params),
+      resolveTranscriptWithTrace: (params) => this.resolveTranscriptForUrl(params),
     };
   }
 
@@ -94,6 +82,7 @@ export class RemoteVideoRunner {
     url: string,
     refererUrl?: string,
     signal?: AbortSignal,
+    onProgress?: VideoProgressCallback,
   ): Promise<YtDlpRequestOptions> {
     const netscapeCookies = await this.exportNetscapeCookies(url);
     const proxyUrl = this.deps.settingsStore.getProxyUrl();
@@ -102,6 +91,16 @@ export class RemoteVideoRunner {
       ...(netscapeCookies ? { netscapeCookies } : {}),
       ...(proxyUrl ? { proxyUrl } : {}),
       ...(signal ? { signal } : {}),
+      ...(onProgress
+        ? {
+            onProgressLine: (line: string) => {
+              const label = parseYtDlpProgressLine(line);
+              if (label) {
+                onProgress('downloading', label);
+              }
+            },
+          }
+        : {}),
     };
   }
 
@@ -157,6 +156,7 @@ export class RemoteVideoRunner {
     readonly ytDlpOpts: YtDlpRequestOptions;
     readonly signal?: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
+    readonly onTrace?: VideoTraceCallback;
   }): Promise<ResolvedTranscript> {
     return resolveVideoTranscript(
       {
@@ -170,6 +170,7 @@ export class RemoteVideoRunner {
         ytDlpOpts: params.ytDlpOpts,
         signal: params.signal,
         onProgress: params.onProgress,
+        onTrace: params.onTrace,
       },
       {
         ytDlp: this.deps.ytDlp,
@@ -183,169 +184,11 @@ export class RemoteVideoRunner {
     );
   }
 
-  async clipVideoUrl(
+  clipVideoUrl(
     input: ClipVideoUrlInput,
     runOptions?: RemoteVideoRunOptions,
   ): Promise<Result<LocalDocument, AppError>> {
-    const url = input.url.trim();
-    if (!isHttpUrl(url)) {
-      return err(
-        createAppError('INVALID_INPUT', '仅支持 http/https 视频链接', { retryable: false }),
-      );
-    }
-    const { signal, onProgress } = runOptions ?? {};
-    const route = classifyClipUrl(url);
-    const platform = route.kind === 'video' ? route.platform : 'generic';
-    const videoId = route.kind === 'video' ? route.videoId : undefined;
-    const settings = this.deps.settingsStore.getSettings();
-    const llmConfig = this.deps.settingsStore.getResolvedLlmConfig(true);
-    const ytDlpOpts = await this.buildYtDlpOpts(url, undefined, signal);
-
-    onProgress?.('probing', '正在探测视频元数据...');
-    const metaRes = await this.deps.ytDlp.dumpMetadata(url, ytDlpOpts);
-    if (!metaRes.ok) return metaRes;
-    const meta = metaRes.value;
-    const decision = input.forceArchive
-      ? { action: 'archive' as VideoAutoArchiveAction }
-      : evaluateVideoAutoArchive({
-          preset: settings.preset,
-          role: 'content',
-          contentVideoCountInPage: 1,
-          estimatedBytes: meta.filesizeApprox,
-          durationSec: meta.durationSec,
-          valves: settings.safetyValves,
-        });
-
-    const posterBlobHash = await this.runtime.archivePoster(meta.thumbnailUrl, url);
-    const transcript = await this.resolveTranscriptForUrl({
-      taskId: input.taskId,
-      url,
-      platform,
-      videoId,
-      durationSec: meta.durationSec,
-      allowAsr: settings.preset !== 'lightweight' || Boolean(input.forceArchive),
-      ytDlpOpts,
-      signal,
-      onProgress,
-    });
-
-    const shouldDownloadVideo =
-      decision.action === 'archive' ||
-      (decision.action === 'download_and_discard' &&
-        Boolean(llmConfig) &&
-        transcript.segments.length > 0);
-
-    let tempVideoPath: string | null = null;
-    let videoBlobHash: string | null = null;
-    let archiveState: MediaAsset['archiveState'] =
-      decision.action === 'needs_confirm' ? 'needs_confirm' : 'metadata_only';
-    let contentMd: string;
-    const extraAssetHashes: string[] = [];
-
-    try {
-      if (shouldDownloadVideo && !signal?.aborted) {
-        const dl = await this.downloadAndIngestVideo(
-          url,
-          `${input.taskId}-video`,
-          settings.safetyValves.qualityCap,
-          ytDlpOpts,
-          decision.action === 'archive',
-          onProgress,
-        );
-        tempVideoPath = dl.tempPath;
-        if (decision.action === 'archive') {
-          videoBlobHash = dl.blobHash;
-          archiveState = dl.blobHash ? 'archived' : 'failed';
-          if (dl.blobHash && transcript.segments.length > 0 && transcript.source !== 'none') {
-            this.deps.transcriptCache.set({
-              sourceKey: `media:${dl.blobHash}`,
-              sourceType: transcript.source,
-              language: transcript.language,
-              segments: transcript.segments,
-            });
-          }
-        }
-      }
-
-      const built = await buildVideoNoteContent(
-        {
-          taskId: input.taskId,
-          title: meta.title,
-          mediaId: 'v1',
-          durationSec: meta.durationSec,
-          sourceUrl: meta.webpageUrl ?? url,
-          transcript,
-          noteStyle: settings.noteStyle,
-          videoFilePath: tempVideoPath,
-          llmConfig,
-          signal,
-          onProgress,
-        },
-        {
-          casStore: this.deps.casStore,
-          ffmpegService: this.deps.ffmpegService,
-          createLlm: this.createLlm,
-          logger: this.deps.logger,
-          tempDir: this.tempDir,
-        },
-      );
-      contentMd = built.contentMd;
-      extraAssetHashes.push(...built.extraAssetHashes);
-    } finally {
-      if (tempVideoPath) {
-        await rm(tempVideoPath, { force: true }).catch(() => undefined);
-      }
-    }
-
-    const asset: MediaAsset = {
-      id: 'v1',
-      kind: 'video',
-      provider: platform,
-      sourceUrl: meta.webpageUrl ?? url,
-      title: meta.title,
-      mimeType: 'video/mp4',
-      ...(meta.durationSec !== undefined ? { durationSec: meta.durationSec } : {}),
-      ...(meta.width !== undefined ? { width: meta.width } : {}),
-      ...(meta.height !== undefined ? { height: meta.height } : {}),
-      ...(meta.thumbnailUrl ? { posterUrl: meta.thumbnailUrl } : {}),
-      role: 'content',
-      archiveState,
-      blobHash: videoBlobHash,
-      posterBlobHash,
-      status: videoBlobHash ? 'local' : 'remote_only',
-    };
-
-    const assetHashes = [
-      ...new Set([
-        ...(videoBlobHash ? [videoBlobHash] : []),
-        ...(posterBlobHash ? [posterBlobHash] : []),
-        ...extraAssetHashes,
-      ]),
-    ];
-    const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
-    const effective = resolveEffectiveSyncPolicy(
-      requestedPolicy,
-      this.deps.localStore.getDefaultSyncPolicy(),
-    );
-
-    const doc = this.deps.localStore.createDocument({
-      kind: 'video_note',
-      title: meta.title,
-      contentMd,
-      tags: [],
-      sourceUrl: meta.webpageUrl ?? url,
-      author: meta.uploader ?? null,
-      clipRule: `video:${platform}`,
-      assetHashes,
-      mediaManifest: [asset],
-      syncPolicy: requestedPolicy,
-    });
-
-    await this.deps.mdMirror.syncDocument(doc);
-    if (effective === 'cloud_sync') {
-      this.deps.onDocumentChanged?.();
-    }
-    return ok(doc);
+    return runClipVideoUrl(this.runtime, input, runOptions);
   }
 
   backfillEmbeddedVideo(

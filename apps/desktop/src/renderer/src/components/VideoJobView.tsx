@@ -4,6 +4,7 @@ import {
   Copy,
   FileText,
   Film,
+  Globe,
   Loader2,
   RotateCcw,
   Trash2,
@@ -19,6 +20,7 @@ interface VideoJobViewProps {
   readonly onDismiss: (jobId: string) => void;
   readonly onCopySource: (text: string) => void;
   readonly onOpenDoc?: (docId: string) => void;
+  readonly onOpenBrowser?: (url: string) => void;
 }
 
 interface StageStepDef {
@@ -91,10 +93,15 @@ function syncPolicyLabel(policy: VideoJobDto['syncPolicy']): string {
 }
 
 export function VideoJobView(props: VideoJobViewProps): JSX.Element {
-  const { job, onCancel, onRetry, onDismiss, onCopySource, onOpenDoc } = props;
+  const { job, onCancel, onRetry, onDismiss, onCopySource, onOpenDoc, onOpenBrowser } = props;
   const steps = stepsForKind(job.sourceKind);
   const activeIdx = activeStepIndex(steps, job.stage);
   const { docId } = job;
+  const canOpenBrowser =
+    job.status === 'failed' &&
+    job.sourceKind === 'url' &&
+    Boolean(onOpenBrowser) &&
+    job.sourceLabel.includes('.');
 
   return (
     <div className="canvas-scroll">
@@ -199,6 +206,40 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
             </span>
           </div>
 
+          {job.steps.length > 0 && (
+            <div
+              style={{
+                border: '1px solid var(--border)',
+                borderRadius: 8,
+                background: 'var(--surface)',
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>执行轨迹</div>
+              {job.steps.map((entry, idx) => (
+                <div
+                  key={`${entry.ts}-${String(idx)}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'baseline',
+                    gap: 8,
+                    fontSize: 12,
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <span style={{ color: 'var(--muted)', fontFamily: 'monospace', fontSize: 11 }}>
+                    {entry.ts.slice(11, 19)}
+                  </span>
+                  <span className="profile-badge">{entry.method}</span>
+                  <span style={{ flex: 1, wordBreak: 'break-word' }}>{entry.detail}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div
             style={{
               display: 'flex',
@@ -208,12 +249,24 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
               paddingTop: 4,
             }}
           >
-            {docId && onOpenDoc ? (
-              <button type="button" className="pill-btn" onClick={() => onOpenDoc(docId)}>
-                <FileText size={13} />
-                <span>返回原文档</span>
-              </button>
-            ) : null}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {docId && onOpenDoc ? (
+                <button type="button" className="pill-btn" onClick={() => onOpenDoc(docId)}>
+                  <FileText size={13} />
+                  <span>返回原文档</span>
+                </button>
+              ) : null}
+              {canOpenBrowser && onOpenBrowser ? (
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => onOpenBrowser(job.sourceLabel)}
+                >
+                  <Globe size={13} />
+                  <span>内置浏览器登录/验证</span>
+                </button>
+              ) : null}
+            </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               {job.status === 'failed' ? (

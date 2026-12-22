@@ -36,6 +36,10 @@ export interface VideoJobQueueDeps {
   readonly onUpdate?: (event: VideoQueueUpdateEvent) => void;
 }
 
+const MAX_TRACE_ENTRIES = 24;
+
+export type VideoJobTraceCallback = (stage: VideoJobStage, method: string, detail: string) => void;
+
 export class VideoJobQueue {
   private jobs: MutableVideoJob[] = [];
   private readonly canceledJobIds = new Set<string>();
@@ -162,6 +166,7 @@ export class VideoJobQueue {
     job.stage = 'queued';
     job.error = null;
     job.message = '排队等待重试...';
+    job.steps = [];
     job.updatedAt = new Date().toISOString();
     this.pushJobs([job]);
     return toVideoJobDto(job);
@@ -208,11 +213,12 @@ export class VideoJobQueue {
     job: MutableVideoJob,
     signal: AbortSignal,
     onProgress: (stage: VideoJobStage, message: string) => void,
+    onTrace: VideoJobTraceCallback,
   ): Promise<Result<LocalDocument, AppError>> {
     if (job.sourceKind === 'local_file') {
       return this.deps.localImporter.importLocalFile(
         { taskId: job.id, filePath: job.filePath ?? '', syncPolicy: job.syncPolicy },
-        { signal, onProgress },
+        { signal, onProgress, onTrace },
       );
     }
     if (!this.deps.remoteRunner) {
@@ -223,13 +229,13 @@ export class VideoJobQueue {
     if (job.sourceKind === 'url') {
       return this.deps.remoteRunner.clipVideoUrl(
         { taskId: job.id, url: job.url ?? '', syncPolicy: job.syncPolicy },
-        { signal, onProgress },
+        { signal, onProgress, onTrace },
       );
     }
     if (job.sourceKind === 'regenerate_note') {
       return this.deps.remoteRunner.regenerateVideoNote(
         { taskId: job.id, docId: job.docId ?? '', noteStyle: job.noteStyle },
-        { signal, onProgress },
+        { signal, onProgress, onTrace },
       );
     }
     return this.deps.remoteRunner.backfillEmbeddedVideo(
@@ -239,7 +245,7 @@ export class VideoJobQueue {
         mediaId: job.mediaId ?? '',
         forceArchive: job.forceArchive,
       },
-      { signal, onProgress },
+      { signal, onProgress, onTrace },
     );
   }
 
@@ -260,15 +266,29 @@ export class VideoJobQueue {
         this.recomputeQueuePositions();
         this.emitUpdate();
 
-        const res = await this.runJob(next, abortController.signal, (stage, message) => {
-          if (this.disposed || this.canceledJobIds.has(next.id) || next.status !== 'running') {
-            return;
-          }
-          next.stage = stage;
-          next.message = message;
-          next.updatedAt = new Date().toISOString();
-          this.emitUpdate();
-        });
+        const res = await this.runJob(
+          next,
+          abortController.signal,
+          (stage, message) => {
+            if (this.disposed || this.canceledJobIds.has(next.id) || next.status !== 'running') {
+              return;
+            }
+            next.stage = stage;
+            next.message = message;
+            next.updatedAt = new Date().toISOString();
+            this.emitUpdate();
+          },
+          (stage, method, detail) => {
+            if (this.disposed || this.canceledJobIds.has(next.id) || next.status !== 'running') {
+              return;
+            }
+            const ts = new Date().toISOString();
+            next.steps = [...next.steps, { stage, method, detail, ts }].slice(-MAX_TRACE_ENTRIES);
+            next.updatedAt = ts;
+            this.deps.logger.info('video job step', { jobId: next.id, stage, method, detail });
+            this.emitUpdate();
+          },
+        );
 
         this.activeJobId = null;
         this.activeAbortController = null;

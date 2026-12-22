@@ -16,6 +16,7 @@ import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import { fetchBilibiliSubtitles } from './bilibili-subtitles.js';
 import type { FfmpegService } from './ffmpeg-service.js';
 import type { OpenAiAsrConfig, OpenAiLlmConfig } from './openai-providers.js';
+import type { VideoTraceCallback } from './resolvers/registry.js';
 import {
   ASR_CHUNK_SECONDS,
   MAX_SINGLE_ASR_BYTES,
@@ -61,6 +62,7 @@ export async function resolveVideoTranscript(
     readonly ytDlpOpts: YtDlpRequestOptions;
     readonly signal?: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
+    readonly onTrace?: VideoTraceCallback;
   },
   deps: TranscriptResolverDeps,
 ): Promise<ResolvedTranscript> {
@@ -75,10 +77,12 @@ export async function resolveVideoTranscript(
     ytDlpOpts,
     signal,
     onProgress,
+    onTrace,
   } = params;
 
   const cached = deps.transcriptCache.get(sourceKey);
   if (cached && cached.segments.length > 0) {
+    onTrace?.('subtitles', 'cache_hit', `命中本地字幕缓存（${String(cached.segments.length)} 段）`);
     return { source: cached.sourceType, language: cached.language, segments: cached.segments };
   }
 
@@ -90,6 +94,11 @@ export async function resolveVideoTranscript(
       signal,
     );
     if (bili && bili.segments.length > 0) {
+      onTrace?.(
+        'subtitles',
+        'bili_api',
+        `命中 B 站字幕（${bili.language ?? 'zh'}，${String(bili.segments.length)} 段）`,
+      );
       deps.transcriptCache.set({
         sourceKey,
         sourceType: 'platform_subtitle',
@@ -98,10 +107,16 @@ export async function resolveVideoTranscript(
       });
       return { source: 'platform_subtitle', language: bili.language, segments: bili.segments };
     }
+    onTrace?.('subtitles', 'bili_api_miss', '未命中 B 站直连字幕，尝试 yt-dlp');
   }
 
   const subRes = await deps.ytDlp.downloadSubtitles(url, deps.tempDir, `${taskId}-sub`, ytDlpOpts);
   if (subRes.ok && subRes.value && subRes.value.segments.length > 0) {
+    onTrace?.(
+      'subtitles',
+      'ytdlp_subs',
+      `命中平台字幕（${subRes.value.language}，${String(subRes.value.segments.length)} 段）`,
+    );
     deps.transcriptCache.set({
       sourceKey,
       sourceType: 'platform_subtitle',
@@ -182,6 +197,7 @@ export async function buildVideoNoteContent(
     readonly llmConfig: OpenAiLlmConfig | null;
     readonly signal?: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
+    readonly onTrace?: VideoTraceCallback;
   },
   deps: NoteBuilderDeps,
 ): Promise<{
@@ -201,6 +217,7 @@ export async function buildVideoNoteContent(
     llmConfig,
     signal,
     onProgress,
+    onTrace,
   } = params;
   const hasTimestamps = hasRealTranscriptTimestamps(transcript.segments);
 
@@ -244,6 +261,11 @@ export async function buildVideoNoteContent(
     });
 
     if (summaryRes.ok) {
+      onTrace?.(
+        'summarizing',
+        'llm_summary',
+        `AI 总结完成（${summaryRes.value.model}，${String(summaryRes.value.markdown.length)} 字）`,
+      );
       let summaryMd = summaryRes.value.markdown;
       let extraAssetHashes: string[] = [];
       let previewSection = '';
@@ -291,6 +313,11 @@ export async function buildVideoNoteContent(
 
     if (!signal?.aborted) {
       summaryDiagnostic = summaryRes.error.message;
+      onTrace?.(
+        'summarizing',
+        'llm_fallback',
+        `AI 总结失败，回退纯字幕：${summaryRes.error.message}`,
+      );
       deps.logger.warn('LLM video summary failed, falling back to offline timeline', {
         taskId,
         code: summaryRes.error.code,
