@@ -214,7 +214,7 @@ void app
       },
     });
 
-    const videoSettingsStore = new VideoSettingsStore(localStore);
+    const videoSettingsStore = new VideoSettingsStore(localStore, secretCodec);
     const toolchainResolver = new ToolchainResolver({
       userDataBinDir: join(userDataDir, 'bin'),
       bundledBinDir: join(process.resourcesPath, 'bin', `${process.platform}-${process.arch}`),

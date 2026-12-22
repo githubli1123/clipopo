@@ -82,9 +82,57 @@ export const VideoToolOverridesSchema = z.object({
 
 export type VideoToolOverrides = z.infer<typeof VideoToolOverridesSchema>;
 
+export const AiLlmPublicConfigSchema = z.object({
+  enabled: z.boolean(),
+  baseUrl: z.string(),
+  model: z.string(),
+  hasApiKey: z.boolean(),
+});
+
+export const AiAsrPublicConfigSchema = z.object({
+  enabled: z.boolean(),
+  baseUrl: z.string(),
+  model: z.string(),
+  language: z.string(),
+  hasApiKey: z.boolean(),
+});
+
+export const AiProvidersPublicDtoSchema = z.object({
+  llm: AiLlmPublicConfigSchema,
+  asr: AiAsrPublicConfigSchema,
+});
+
+export type AiProvidersPublicDto = z.infer<typeof AiProvidersPublicDtoSchema>;
+
+export const AiLlmUpdateInputSchema = z.object({
+  enabled: z.boolean(),
+  baseUrl: z.string().max(500),
+  model: z.string().max(200),
+  apiKey: z.string().max(500).optional(),
+  clearApiKey: z.boolean().optional(),
+});
+
+export const AiAsrUpdateInputSchema = z.object({
+  enabled: z.boolean(),
+  baseUrl: z.string().max(500),
+  model: z.string().max(200),
+  language: z.string().max(32).optional(),
+  apiKey: z.string().max(500).optional(),
+  clearApiKey: z.boolean().optional(),
+});
+
+export const AiProvidersUpdateInputSchema = z.object({
+  llm: AiLlmUpdateInputSchema.optional(),
+  asr: AiAsrUpdateInputSchema.optional(),
+});
+
+export type AiProvidersUpdateInput = z.infer<typeof AiProvidersUpdateInputSchema>;
+
 export const VideoSettingsDtoSchema = z.object({
   settings: VideoClipSettingsSchema,
   toolOverrides: VideoToolOverridesSchema,
+  proxyUrl: z.string(),
+  aiProviders: AiProvidersPublicDtoSchema,
 });
 
 export type VideoSettingsDto = z.infer<typeof VideoSettingsDtoSchema>;
@@ -92,6 +140,22 @@ export type VideoSettingsDto = z.infer<typeof VideoSettingsDtoSchema>;
 export const VideoUpdateSettingsInputSchema = z.object({
   settings: VideoClipSettingsSchema.optional(),
   toolOverrides: VideoToolOverridesSchema.optional(),
+  proxyUrl: z.string().max(500).optional(),
+  aiProviders: AiProvidersUpdateInputSchema.optional(),
 });
 
 export type VideoUpdateSettingsInput = z.infer<typeof VideoUpdateSettingsInputSchema>;
+
+export const AiTestConnectionInputSchema = z.object({
+  kind: z.enum(['llm', 'asr']),
+});
+
+export type AiTestConnectionInput = z.infer<typeof AiTestConnectionInputSchema>;
+
+export const AiTestConnectionResultSchema = z.object({
+  ok: z.boolean(),
+  message: z.string(),
+  latencyMs: z.number().int().nonnegative(),
+});
+
+export type AiTestConnectionResult = z.infer<typeof AiTestConnectionResultSchema>;

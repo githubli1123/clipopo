@@ -179,7 +179,7 @@ describe('LocalStore (node:sqlite)', () => {
       store1.close();
     }
 
-    // Re-opening must be idempotent and keep PRAGMA user_version = 2
+    // Re-opening must be idempotent and keep PRAGMA user_version = 3
     const store2 = new LocalStore(dbPath);
     try {
       store2.setAuthSession(makeSession('u-a', 'a@example.com'));
@@ -191,7 +191,7 @@ describe('LocalStore (node:sqlite)', () => {
     const checkDb = new DatabaseSync(dbPath);
     const uv = checkDb.prepare('PRAGMA user_version').get();
     checkDb.close();
-    expect(uv?.['user_version']).toBe(2);
+    expect(uv?.['user_version']).toBe(3);
   });
 
   it('isolates documents and cursors across accounts and reconciles inherit policies', () => {

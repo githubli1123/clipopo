@@ -15,6 +15,12 @@
 
 ### 关键变更
 
+- **视频剪藏 Phase 2 (Wave 2A)：Antigravity 风格设置页、BYOK 加密配置、SQLite `v3` 转写缓存与字幕/yt-dlp 引擎（`apps/desktop`）**：
+  - 桌面端 SQLite 升级至 `v3`（`migrations.ts`），新增仅本地落盘的 `video_transcript_cache` 表与 `VideoTranscriptCache`；`clip-session.ts` 新增 `getClipSessionCookieHeader` 与 `exportClipSessionNetscapeCookies` 复用登录态 Cookie。
+  - 参考 `bilinote-ts` 以符合 `clipopo` 分层与严格 TS 规范重写核心后端引擎（`apps/desktop/src/main/video/`）：`subtitle-parser.ts`（VTT/SRT/JSON3 + 滚动字幕去重）、`bilibili-subtitles.ts`（`b23.tv` 跳转、分 P `cid`、人工中文优先）、`ytdlp-service.ts`（显式 `--ignore-config` / `--ffmpeg-location` / `--js-runtimes` / `--referer` / `--proxy` / 临时 Cookie 清理、H.264 优先画质选择器）、`openai-providers.ts`（原生 `fetch` 零新依赖实现 `LlmPort` / `AsrPort`，兼容 `o1/o3` `temperature` 去参重试与连接测试）。
+  - 扩展 `VideoSettingsStore`（`safeStorage` 加密存储 BYOK LLM/ASR API Key + 网络代理）、`video-ipc-schemas.ts`、`ipc-video.ts`（新增 `VIDEO_TEST_AI_CONNECTION`）与 `useVideoSettings.ts`。
+  - 新增双栏宽敞设置页面 `SettingsPage`（`account` / `sync` / `video` / `ai` / `toolchain` 五大分区，支持三档预设卡片、防爆安全阀阈值、代理与 BYOK 密钥配置/测试连接、工具链状态与路径覆盖），整体退役旧 `AuthSettingsModal.tsx` 与 `VideoSettingsTab.tsx` 并在 `Sidebar` 底部补齐设置入口。
+  - 补全 `subtitle-parser`、`bilibili-subtitles`、`ytdlp-service`、`openai-providers` 与 `video-transcript-cache` 单测，并更新 `local-store.test.ts` 的 `user_version = 3` 断言。
 - **视频剪藏 Phase 1：跨平台 Runner 底座、本地视频导入与装饰性动图分流（`packages/capture-engine` · `packages/clip-engine` · `apps/desktop`）**：
   - 扩展 `packages/capture-engine`（`profiles.ts`、`snapshot-collector.ts`）与 `packages/clip-engine`（`media-pass.ts`）：新增 `wistia`/`loom` 嵌入主机支持，标注 `<video>` 时长（`durationSec`）并区分装饰性循环短片（`role: 'decorative'`）与内容型视频（`role: 'content'`、`archiveState: 'metadata_only'`）；`media-archiver.ts` 对装饰性短片静默归档入本地 CAS，渲染层 `MarkdownMedia.tsx` 以静音循环形式播放。
   - 在 `apps/desktop/src/main/video/` 落地 Local Video Runner 底座：`process-runner.ts`（Win `taskkill /T /F` / macOS 进程组强杀、`windowsHide: true`、`PYTHONUTF8=1`、超时与 `AbortSignal`）、`video-settings-store.ts`、`toolchain-resolver.ts`（`override` > `user_data` > `bundled` > `path` 四级解析、macOS `chmod 755` 自检、含 `js-runtime`）、`ffmpeg-service.ts`、`local-video-importer.ts`（流式入 CAS + 封面抽取 + 无 `ffprobe`/`ffmpeg` 优雅降级）及与文章队列解耦的 `video-job-queue.ts`；在 `env.ts` 集中提供工具覆盖路径与子进程基础环境变量。

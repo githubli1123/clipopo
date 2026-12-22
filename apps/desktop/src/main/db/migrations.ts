@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 function readUserVersion(db: DatabaseSync): number {
   const row = db.prepare('PRAGMA user_version').get();
@@ -102,12 +102,27 @@ function applyV2(db: DatabaseSync): void {
   }
 }
 
+function applyV3(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS video_transcript_cache (
+      source_key TEXT PRIMARY KEY,
+      source_type TEXT NOT NULL,
+      language TEXT,
+      segments_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+  `);
+}
+
 export function runLocalStoreMigrations(db: DatabaseSync): void {
   const version = readUserVersion(db);
   if (version < 1) {
     runMigration(db, 1, () => applyV1(db));
   }
+  if (version < 2) {
+    runMigration(db, 2, () => applyV2(db));
+  }
   if (version < CURRENT_SCHEMA_VERSION) {
-    runMigration(db, CURRENT_SCHEMA_VERSION, () => applyV2(db));
+    runMigration(db, CURRENT_SCHEMA_VERSION, () => applyV3(db));
   }
 }

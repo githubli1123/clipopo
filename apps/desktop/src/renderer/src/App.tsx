@@ -1,10 +1,10 @@
 import { useRef, useState, type JSX } from 'react';
-import { AuthSettingsModal } from './components/AuthSettingsModal.js';
 import { CaptureModal } from './components/CaptureModal.js';
 import { ClipTaskView } from './components/ClipTaskView.js';
 import { DocumentCanvas } from './components/DocumentCanvas.js';
 import { HeaderBar } from './components/HeaderBar.js';
 import { RightOutlinePanel } from './components/RightOutlinePanel.js';
+import { SettingsPage, type SettingsSectionId } from './components/settings/SettingsPage.js';
 import { Sidebar } from './components/Sidebar.js';
 import { useClipopoApp } from './hooks/useClipopoApp.js';
 import { useClipQueue } from './hooks/useClipQueue.js';
@@ -43,7 +43,7 @@ export function App(): JSX.Element {
   const [editMode, setEditMode] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [captureOpen, setCaptureOpen] = useState(false);
-  const [authModalTab, setAuthModalTab] = useState<'auth' | 'mirror' | 'video' | null>(null);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(null);
   const flushEditRef = useRef<(() => Promise<boolean>) | null>(null);
 
   function handleToggleTheme(): void {
@@ -128,7 +128,7 @@ export function App(): JSX.Element {
           onFilterChange={app.setFilterKind}
           onSearchChange={app.setSearchQuery}
           onOpenCapture={() => setCaptureOpen(true)}
-          onOpenAuthModal={(tab) => setAuthModalTab(tab)}
+          onOpenSettings={(section) => setSettingsSection(section)}
           onSyncNow={() => void app.syncNow()}
         />
       )}
@@ -225,13 +225,13 @@ export function App(): JSX.Element {
         />
       )}
 
-      {authModalTab && (
-        <AuthSettingsModal
-          initialTab={authModalTab}
+      {settingsSection && (
+        <SettingsPage
+          initialSection={settingsSection}
           authState={app.authState}
           settings={app.settings}
           authProfiles={app.authProfiles}
-          onClose={() => setAuthModalTab(null)}
+          onClose={() => setSettingsSection(null)}
           onRegister={app.register}
           onLogin={app.login}
           onLoginWithProfile={app.loginWithProfile}

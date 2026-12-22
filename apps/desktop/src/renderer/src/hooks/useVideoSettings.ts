@@ -1,30 +1,43 @@
 import type { ToolchainStatus, VideoClipSettings } from '@clipopo/shared';
 import { useCallback, useEffect, useState } from 'react';
-import type { VideoToolOverrides } from '../../../shared/ipc.js';
+import type {
+  AiProvidersPublicDto,
+  AiTestConnectionResult,
+  VideoToolOverrides,
+  VideoUpdateSettingsInput,
+} from '../../../shared/ipc.js';
 import { requireBridge } from './clipopoAppActions.js';
 
 export interface VideoSettingsState {
   readonly settings: VideoClipSettings | null;
   readonly toolOverrides: VideoToolOverrides;
+  readonly proxyUrl: string;
+  readonly aiProviders: AiProvidersPublicDto | null;
   readonly toolchain: ToolchainStatus | null;
   readonly loading: boolean;
   readonly probing: boolean;
   readonly saving: boolean;
+  readonly testingKind: 'llm' | 'asr' | null;
+  readonly testResults: Readonly<Partial<Record<'llm' | 'asr', AiTestConnectionResult>>>;
   readonly error: string | null;
-  readonly saveSettings: (
-    nextSettings: VideoClipSettings,
-    nextOverrides: VideoToolOverrides,
-  ) => Promise<boolean>;
+  readonly saveAllSettings: (input: VideoUpdateSettingsInput) => Promise<boolean>;
   readonly reprobeToolchain: () => Promise<void>;
+  readonly testAiConnection: (kind: 'llm' | 'asr') => Promise<void>;
 }
 
 export function useVideoSettings(): VideoSettingsState {
   const [settings, setSettings] = useState<VideoClipSettings | null>(null);
   const [toolOverrides, setToolOverrides] = useState<VideoToolOverrides>({});
+  const [proxyUrl, setProxyUrl] = useState('');
+  const [aiProviders, setAiProviders] = useState<AiProvidersPublicDto | null>(null);
   const [toolchain, setToolchain] = useState<ToolchainStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [probing, setProbing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [testingKind, setTestingKind] = useState<'llm' | 'asr' | null>(null);
+  const [testResults, setTestResults] = useState<
+    Partial<Record<'llm' | 'asr', AiTestConnectionResult>>
+  >({});
   const [error, setError] = useState<string | null>(null);
 
   const reprobeToolchain = useCallback(async (): Promise<void> => {
@@ -57,6 +70,8 @@ export function useVideoSettings(): VideoSettingsState {
         if (settingsRes.ok) {
           setSettings(settingsRes.value.settings);
           setToolOverrides(settingsRes.value.toolOverrides);
+          setProxyUrl(settingsRes.value.proxyUrl);
+          setAiProviders(settingsRes.value.aiProviders);
         } else {
           setError(settingsRes.error.message);
         }
@@ -66,7 +81,7 @@ export function useVideoSettings(): VideoSettingsState {
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : '加载视频设置失败');
+          setError(err instanceof Error ? err.message : '加载设置失败');
         }
       })
       .finally(() => {
@@ -80,28 +95,26 @@ export function useVideoSettings(): VideoSettingsState {
     };
   }, []);
 
-  const saveSettings = useCallback(
-    async (
-      nextSettings: VideoClipSettings,
-      nextOverrides: VideoToolOverrides,
-    ): Promise<boolean> => {
+  const saveAllSettings = useCallback(
+    async (input: VideoUpdateSettingsInput): Promise<boolean> => {
       setSaving(true);
       setError(null);
       try {
-        const res = await requireBridge().updateVideoSettings({
-          settings: nextSettings,
-          toolOverrides: nextOverrides,
-        });
+        const res = await requireBridge().updateVideoSettings(input);
         if (!res.ok) {
           setError(res.error.message);
           return false;
         }
         setSettings(res.value.settings);
         setToolOverrides(res.value.toolOverrides);
-        await reprobeToolchain();
+        setProxyUrl(res.value.proxyUrl);
+        setAiProviders(res.value.aiProviders);
+        if (input.toolOverrides) {
+          await reprobeToolchain();
+        }
         return true;
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : '保存视频设置失败');
+        setError(err instanceof Error ? err.message : '保存设置失败');
         return false;
       } finally {
         setSaving(false);
@@ -110,15 +123,46 @@ export function useVideoSettings(): VideoSettingsState {
     [reprobeToolchain],
   );
 
+  const testAiConnection = useCallback(async (kind: 'llm' | 'asr'): Promise<void> => {
+    setTestingKind(kind);
+    try {
+      const res = await requireBridge().testAiConnection({ kind });
+      if (res.ok) {
+        setTestResults((prev) => ({ ...prev, [kind]: res.value }));
+      } else {
+        setTestResults((prev) => ({
+          ...prev,
+          [kind]: { ok: false, message: res.error.message, latencyMs: 0 },
+        }));
+      }
+    } catch (err: unknown) {
+      setTestResults((prev) => ({
+        ...prev,
+        [kind]: {
+          ok: false,
+          message: err instanceof Error ? err.message : '连接测试失败',
+          latencyMs: 0,
+        },
+      }));
+    } finally {
+      setTestingKind(null);
+    }
+  }, []);
+
   return {
     settings,
     toolOverrides,
+    proxyUrl,
+    aiProviders,
     toolchain,
     loading,
     probing,
     saving,
+    testingKind,
+    testResults,
     error,
-    saveSettings,
+    saveAllSettings,
     reprobeToolchain,
+    testAiConnection,
   };
 }

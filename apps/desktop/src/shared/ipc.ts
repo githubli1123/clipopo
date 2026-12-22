@@ -37,6 +37,8 @@ import type {
   SyncStatusDto,
 } from './ipc-schemas.js';
 import type {
+  AiTestConnectionInput,
+  AiTestConnectionResult,
   VideoEnqueueLocalInput,
   VideoEnqueueLocalResult,
   VideoJobDto,
@@ -95,6 +97,7 @@ export const IPC_CHANNELS = {
   VIDEO_GET_SETTINGS: 'clipopo:video:get-settings',
   VIDEO_UPDATE_SETTINGS: 'clipopo:video:update-settings',
   VIDEO_PROBE_TOOLCHAIN: 'clipopo:video:probe-toolchain',
+  VIDEO_TEST_AI_CONNECTION: 'clipopo:video:test-ai-connection',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -170,4 +173,5 @@ export interface ClipopoDesktopBridge {
   getVideoSettings(): Promise<ResultEnvelope<VideoSettingsDto>>;
   updateVideoSettings(input: VideoUpdateSettingsInput): Promise<ResultEnvelope<VideoSettingsDto>>;
   probeVideoToolchain(): Promise<ResultEnvelope<ToolchainStatus>>;
+  testAiConnection(input: AiTestConnectionInput): Promise<ResultEnvelope<AiTestConnectionResult>>;
 }

@@ -6,6 +6,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings,
   UserCheck,
 } from 'lucide-react';
 import type { JSX } from 'react';
@@ -18,6 +19,7 @@ import type {
 } from '../../../shared/ipc.js';
 import type { DocFilterKind } from '../hooks/useClipopoApp.js';
 import { domainLabelFromUrl } from '../utils/markdown.js';
+import type { SettingsSectionId } from './settings/SettingsPage.js';
 
 interface SidebarProps {
   readonly docs: readonly DesktopDocSummaryDto[];
@@ -36,7 +38,7 @@ interface SidebarProps {
   readonly onFilterChange: (kind: DocFilterKind) => void;
   readonly onSearchChange: (q: string) => void;
   readonly onOpenCapture: () => void;
-  readonly onOpenAuthModal: (tab: 'auth' | 'mirror') => void;
+  readonly onOpenSettings: (section: SettingsSectionId) => void;
   readonly onSyncNow: () => void;
 }
 
@@ -94,7 +96,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     onFilterChange,
     onSearchChange,
     onOpenCapture,
-    onOpenAuthModal,
+    onOpenSettings,
     onSyncNow,
   } = props;
 
@@ -251,7 +253,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
       </div>
 
       <div className="sidebar-dock">
-        <button type="button" className="dock-row" onClick={() => onOpenAuthModal('auth')}>
+        <button type="button" className="dock-row" onClick={() => onOpenSettings('account')}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
             {authState?.authenticated ? <UserCheck size={14} /> : <Cloud size={14} />}
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -284,13 +286,23 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             type="button"
             className="dock-row"
             style={{ width: 'auto' }}
-            onClick={() => onOpenAuthModal('mirror')}
+            onClick={() => onOpenSettings('sync')}
             title="Obsidian 单向 MD 镜像设置"
           >
             <FolderSync size={13} />
             <span style={{ color: settings?.mirrorEnabled ? 'var(--success)' : 'var(--muted)' }}>
               {settings?.mirrorEnabled ? 'MD开' : 'MD关'}
             </span>
+          </button>
+
+          <button
+            type="button"
+            className="dock-row"
+            style={{ width: 'auto', padding: '0 8px' }}
+            onClick={() => onOpenSettings('video')}
+            title="打开设置"
+          >
+            <Settings size={13} />
           </button>
         </div>
       </div>

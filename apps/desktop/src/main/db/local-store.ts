@@ -362,4 +362,7 @@ export class LocalStore {
   setKv(key: string, value: string): void {
     this.kv.setKv(key, value);
   }
+  getDatabase(): DatabaseSync {
+    return this.db;
+  }
 }
