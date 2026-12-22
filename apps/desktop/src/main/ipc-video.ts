@@ -5,6 +5,7 @@ import {
   AiTestConnectionInputSchema,
   EmptyIpcInputSchema,
   IPC_CHANNELS,
+  VideoAttachLocalMediaInputSchema,
   VideoEnqueueLocalInputSchema,
   VideoEnqueueUrlsInputSchema,
   VideoJobIdInputSchema,
@@ -132,6 +133,23 @@ export function registerVideoHandlers(deps: {
       const res = await remoteVideoRunner.releaseArchivedVideo({
         docId: input.docId,
         mediaId: input.mediaId,
+      });
+      if (!res.ok) {
+        throw toAppException(res.error);
+      }
+      return toDocDto(res.value);
+    },
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.VIDEO_ATTACH_LOCAL_MEDIA,
+    logger,
+    inputSchema: VideoAttachLocalMediaInputSchema,
+    handler: async ({ input }) => {
+      const res = await remoteVideoRunner.attachLocalMedia({
+        docId: input.docId,
+        mediaId: input.mediaId,
+        filePath: input.filePath,
       });
       if (!res.ok) {
         throw toAppException(res.error);

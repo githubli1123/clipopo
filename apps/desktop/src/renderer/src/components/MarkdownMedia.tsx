@@ -15,6 +15,7 @@ interface MarkdownMediaProps {
   readonly mediaById: ReadonlyMap<string, MediaAsset>;
   readonly onArchiveMedia?: (mediaId: string) => void;
   readonly onReleaseMedia?: (mediaId: string) => void;
+  readonly onAttachLocalMedia?: (mediaId: string) => void;
 }
 
 function providerLabel(provider?: string): string {
@@ -47,6 +48,7 @@ export function MarkdownMedia({
   mediaById,
   onArchiveMedia,
   onReleaseMedia,
+  onAttachLocalMedia,
 }: MarkdownMediaProps): JSX.Element | null {
   const [playingMotionSrc, setPlayingMotionSrc] = useState<string | null>(null);
   const [failedMotionSrc, setFailedMotionSrc] = useState<string | null>(null);
@@ -238,6 +240,15 @@ export function MarkdownMedia({
             onClick={() => onArchiveMedia(asset.id)}
           >
             <span>{asset.archiveState === 'failed' ? '重试离线保存' : '离线保存原片'}</span>
+          </button>
+        )}
+        {onAttachLocalMedia && (asset.kind === 'video' || asset.kind === 'embed') && (
+          <button
+            type="button"
+            className="prose-media-live-btn"
+            onClick={() => onAttachLocalMedia(asset.id)}
+          >
+            <span>关联本地视频</span>
           </button>
         )}
         {safeExternalUrl && (

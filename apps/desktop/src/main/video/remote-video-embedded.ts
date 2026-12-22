@@ -4,6 +4,7 @@ import {
   type AsrPort,
   type LlmPort,
   type LoggerPort,
+  type ToolchainResolverPort,
 } from '@clipopo/core';
 import {
   classifyClipUrl,
@@ -22,8 +23,9 @@ import type { ImageFetcher } from '../clip/clip-session.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
 import type { MdMirrorService } from '../mirror/md-mirror.js';
-import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
+import { releaseArchivedVideoFromDocument } from './video-attach-local.js';
 import { toByteStream, type CasBlobStore } from '../storage/cas-blob-store.js';
+import type { BrowserCapturedVideo } from './browser-video-capture.js';
 import type { FfmpegService } from './ffmpeg-service.js';
 import type { OpenAiAsrConfig, OpenAiLlmConfig } from './openai-providers.js';
 import type { VideoSettingsStore } from './video-settings-store.js';
@@ -50,7 +52,14 @@ export interface RemoteVideoRunnerDeps {
     | 'extractMonoAudio'
     | 'splitAudioIntoChunks'
     | 'probeMedia'
-  >;
+  > &
+    Partial<Pick<FfmpegService, 'extractCoverFrame'>>;
+  readonly toolchain?: ToolchainResolverPort;
+  readonly captureViaBrowser?: (params: {
+    readonly url: string;
+    readonly signal?: AbortSignal;
+    readonly onProgress?: VideoProgressCallback;
+  }) => Promise<Result<BrowserCapturedVideo, AppError>>;
   readonly imageFetcher: Pick<ImageFetcher, 'fetchImage'>;
   readonly transcriptCache: Pick<VideoTranscriptCache, 'get' | 'set'>;
   readonly settingsStore: Pick<
@@ -322,46 +331,18 @@ export async function runEmbeddedVideoBackfill(
   return updateAsset(patch, nextContentMd);
 }
 
-export async function runReleaseArchivedVideo(
+export function runReleaseArchivedVideo(
   rt: RemoteVideoRuntime,
   input: { readonly docId: string; readonly mediaId: string },
 ): Promise<Result<LocalDocument, AppError>> {
-  const doc = rt.deps.localStore.getDocument(input.docId);
-  if (!doc) {
-    return err(createAppError('NOT_FOUND', '文档不存在', { retryable: false }));
-  }
-  const targetIdx = doc.mediaManifest.findIndex((m) => m.id === input.mediaId);
-  const asset = targetIdx >= 0 ? doc.mediaManifest[targetIdx] : undefined;
-  if (!asset) {
-    return err(createAppError('NOT_FOUND', '未找到对应的视频资源', { retryable: false }));
-  }
-  if (!isHttpUrl(asset.sourceUrl)) {
-    return err(
-      createAppError('INVALID_INPUT', '本地导入的视频无远程源链接，不支持释放原片', {
-        retryable: false,
-      }),
-    );
-  }
-  const oldBlobHash = asset.blobHash;
-  const nextManifest = doc.mediaManifest.map((m, i) =>
-    i === targetIdx
-      ? {
-          ...m,
-          blobHash: null,
-          status: 'remote_only' as const,
-          archiveState: 'metadata_only' as const,
-        }
-      : m,
-  );
-  const updated = rt.deps.localStore.updateDocument(doc.id, { mediaManifest: nextManifest });
-  const result = await persistDocAndNotify(rt, updated);
-  if (result.ok && oldBlobHash) {
-    await reclaimUnreferencedBlobsNow({
+  return releaseArchivedVideoFromDocument(
+    {
       localStore: rt.deps.localStore,
       casStore: rt.deps.casStore,
+      mdMirror: rt.deps.mdMirror,
       logger: rt.deps.logger,
-      hashes: [oldBlobHash],
-    });
-  }
-  return result;
+      onDocumentChanged: rt.deps.onDocumentChanged,
+    },
+    input,
+  );
 }

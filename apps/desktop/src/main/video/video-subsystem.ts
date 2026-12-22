@@ -73,6 +73,7 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
     mdMirror: deps.mdMirror,
     ytDlp,
     ffmpegService,
+    toolchain: toolchainResolver,
     imageFetcher: deps.imageFetcher,
     transcriptCache,
     settingsStore: videoSettingsStore,

@@ -20,6 +20,7 @@ export interface DocumentCanvasProps {
   readonly onOpenCapture: () => void;
   readonly onArchiveMedia?: (docId: string, mediaId: string) => void;
   readonly onReleaseMedia?: (docId: string, mediaId: string) => void;
+  readonly onAttachLocalMedia?: (docId: string, mediaId: string) => void;
   readonly onRegenerateNote?: (docId: string, noteStyle: VideoNoteStyle) => void;
   readonly onError?: (message: string) => void;
   readonly flushRef?: RefObject<(() => Promise<boolean>) | null>;
@@ -50,6 +51,7 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
     onOpenCapture,
     onArchiveMedia,
     onReleaseMedia,
+    onAttachLocalMedia,
     onRegenerateNote,
     onError,
     flushRef,
@@ -201,6 +203,9 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
               }
               onReleaseMedia={
                 onReleaseMedia ? (mediaId) => onReleaseMedia(doc.id, mediaId) : undefined
+              }
+              onAttachLocalMedia={
+                onAttachLocalMedia ? (mediaId) => onAttachLocalMedia(doc.id, mediaId) : undefined
               }
             />
           </DocumentErrorBoundary>

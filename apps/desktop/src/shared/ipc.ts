@@ -47,6 +47,7 @@ import type {
   AiTestConnectionResult,
   ClearTranscriptCacheResult,
   TranscriptCacheStats,
+  VideoAttachLocalMediaInput,
   VideoEnqueueLocalInput,
   VideoEnqueueLocalResult,
   VideoEnqueueUrlsInput,
@@ -104,6 +105,7 @@ export const IPC_CHANNELS = {
   VIDEO_ENQUEUE_URLS: 'clipopo:video:enqueue-urls',
   VIDEO_ARCHIVE_MEDIA: 'clipopo:video:archive-media',
   VIDEO_RELEASE_MEDIA: 'clipopo:video:release-media',
+  VIDEO_ATTACH_LOCAL_MEDIA: 'clipopo:video:attach-local-media',
   VIDEO_REGENERATE_NOTE: 'clipopo:video:regenerate-note',
   VIDEO_LIST_JOBS: 'clipopo:video:list-jobs',
   VIDEO_CANCEL_JOB: 'clipopo:video:cancel-job',
@@ -189,6 +191,7 @@ export interface ClipopoDesktopBridge {
   enqueueVideoUrls(input: VideoEnqueueUrlsInput): Promise<ResultEnvelope<VideoEnqueueLocalResult>>;
   archiveVideoMedia(input: VideoMediaActionInput): Promise<ResultEnvelope<VideoJobDto | null>>;
   releaseVideoMedia(input: VideoMediaActionInput): Promise<ResultEnvelope<DesktopDocDto>>;
+  attachLocalVideoMedia(input: VideoAttachLocalMediaInput): Promise<ResultEnvelope<DesktopDocDto>>;
   regenerateVideoNote(input: VideoRegenerateNoteInput): Promise<ResultEnvelope<VideoJobDto | null>>;
   listVideoJobs(): Promise<ResultEnvelope<VideoJobDto[]>>;
   cancelVideoJob(jobId: string): Promise<ResultEnvelope<Ack>>;

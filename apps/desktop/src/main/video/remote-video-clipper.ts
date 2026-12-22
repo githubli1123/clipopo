@@ -21,6 +21,10 @@ import {
   type RemoteVideoRunOptions,
   type RemoteVideoRuntime,
 } from './remote-video-embedded.js';
+import {
+  buildSourceFromBrowserCapture,
+  processCapturedVideoSource,
+} from './remote-media-materializer.js';
 import { pickVideoSourceResolver, type VideoTraceCallback } from './resolvers/registry.js';
 import {
   buildVideoNoteContent,
@@ -75,16 +79,27 @@ export async function runClipVideoUrl(
   const ytDlpOpts = await rt.buildYtDlpOptsWithProgress(url, undefined, signal, onProgress);
 
   onProgress?.('probing', '正在探测媒体元数据...');
-  const metaRes = await resolver.resolveMetadata({
+  const browserCaptureFn = rt.deps.captureViaBrowser
+    ? (targetUrl: string) => rt.deps.captureViaBrowser!({ url: targetUrl, signal, onProgress })
+    : undefined;
+  let metaRes = await resolver.resolveMetadata({
     url,
     route,
     ytDlp: rt.deps.ytDlp,
     ytDlpOpts,
     getCookieHeader: rt.getCookieHeader,
+    captureViaBrowser: browserCaptureFn,
     logger: rt.deps.logger,
     signal,
     onTrace,
   });
+  if (!metaRes.ok && !signal?.aborted && resolver.id !== 'douyin' && browserCaptureFn) {
+    onTrace?.('probing', 'l2_browser_fallback', `直连解析失败，尝试内置浏览器 L2 捕获`);
+    const capRes = await browserCaptureFn(url);
+    if (capRes.ok) {
+      metaRes = ok(buildSourceFromBrowserCapture(capRes.value, route));
+    }
+  }
   if (!metaRes.ok) return metaRes;
   const meta = metaRes.value;
   const platform = meta.platform;
@@ -125,7 +140,14 @@ export async function runClipVideoUrl(
 
   try {
     let transcript: ResolvedTranscript = { source: 'none', language: null, segments: [] };
-    if (meta.isAudioOnly && meta.directAudioUrl) {
+    if (meta.isMetadataFallbackOnly) {
+      transcript = {
+        source: 'none',
+        language: null,
+        segments: [],
+        diagnostic: '该视频受站点限制或加密，已保存元数据卡片；可点击「关联本地视频」挂载本地文件',
+      };
+    } else if (meta.isAudioOnly && meta.directAudioUrl) {
       const audioOut = await processDirectAudioSource(
         {
           taskId: input.taskId,
@@ -154,10 +176,41 @@ export async function runClipVideoUrl(
         archiveState = audioOut.archiveState;
       }
       transcript = audioOut.transcript;
+    } else if (meta.directVideoUrl || meta.dashPair) {
+      const capOut = await processCapturedVideoSource(
+        {
+          taskId: input.taskId,
+          meta,
+          sourceKey,
+          shouldArchive: decision.action === 'archive',
+          allowAsr: settings.preset !== 'lightweight' || Boolean(input.forceArchive),
+          asrConfig,
+          signal,
+          onProgress,
+          onTrace,
+        },
+        {
+          tempDir: rt.tempDir,
+          casStore: rt.deps.casStore,
+          ffmpegService: rt.deps.ffmpegService,
+          toolchain: rt.deps.toolchain,
+          transcriptCache: rt.deps.transcriptCache,
+          createAsr: rt.createAsr,
+          logger: rt.deps.logger,
+        },
+      );
+      tempMediaPath = capOut.tempMediaPath;
+      mediaBlobHash = capOut.mediaBlobHash;
+      if (mediaBlobHash) ingestedHashes.push(mediaBlobHash);
+      if (capOut.archiveState !== 'metadata_only') {
+        archiveState = capOut.archiveState;
+      }
+      transcript = capOut.transcript;
     } else {
+      const ytTargetUrl = meta.manifestUrl ?? effectiveUrl;
       transcript = await rt.resolveTranscriptWithTrace({
         taskId: input.taskId,
-        url: effectiveUrl,
+        url: ytTargetUrl,
         platform,
         videoId,
         durationSec: meta.durationSec,
@@ -178,7 +231,7 @@ export async function runClipVideoUrl(
           transcript.segments.length > 0);
       if (shouldDownloadVideo && !signal?.aborted) {
         const dl = await rt.downloadAndIngestVideo(
-          effectiveUrl,
+          ytTargetUrl,
           `${input.taskId}-video`,
           settings.safetyValves.qualityCap,
           {

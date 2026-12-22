@@ -76,6 +76,14 @@ export const VideoMediaActionInputSchema = z.object({
 
 export type VideoMediaActionInput = z.infer<typeof VideoMediaActionInputSchema>;
 
+export const VideoAttachLocalMediaInputSchema = z.object({
+  docId: z.string().min(1).max(128),
+  mediaId: z.string().min(1).max(128),
+  filePath: z.string().min(1).max(1000),
+});
+
+export type VideoAttachLocalMediaInput = z.infer<typeof VideoAttachLocalMediaInputSchema>;
+
 export const VideoRegenerateNoteInputSchema = z.object({
   docId: z.string().min(1).max(128),
   noteStyle: VideoNoteStyleSchema.optional(),

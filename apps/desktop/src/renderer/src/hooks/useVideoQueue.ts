@@ -18,6 +18,7 @@ export interface VideoQueueState {
   readonly enqueueVideoUrls: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
   readonly archiveVideoMedia: (docId: string, mediaId: string) => Promise<boolean>;
   readonly releaseVideoMedia: (docId: string, mediaId: string) => Promise<DesktopDocDto | null>;
+  readonly attachLocalVideoMedia: (docId: string, mediaId: string) => Promise<DesktopDocDto | null>;
   readonly regenerateVideoNote: (docId: string, noteStyle?: VideoNoteStyle) => Promise<boolean>;
   readonly cancelVideoJob: (jobId: string) => Promise<void>;
   readonly retryVideoJob: (jobId: string) => Promise<void>;
@@ -193,6 +194,34 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
     [showToast],
   );
 
+  const attachLocalVideoMedia = useCallback(
+    async (docId: string, mediaId: string): Promise<DesktopDocDto | null> =>
+      runGuarded(
+        async () => {
+          const bridge = requireBridge();
+          const picked = await bridge.pickLocalVideoFiles();
+          if (!picked.ok) {
+            showToast(picked.error.message);
+            return null;
+          }
+          const filePath = picked.value.canceled ? undefined : picked.value.filePaths[0];
+          if (!filePath) {
+            return null;
+          }
+          const res = await bridge.attachLocalVideoMedia({ docId, mediaId, filePath });
+          if (!res.ok) {
+            showToast(res.error.message);
+            return null;
+          }
+          showToast('已关联本地视频，可离线播放');
+          return res.value;
+        },
+        showToast,
+        null,
+      ),
+    [showToast],
+  );
+
   const regenerateVideoNote = useCallback(
     async (docId: string, noteStyle?: VideoNoteStyle): Promise<boolean> =>
       runGuarded(
@@ -276,6 +305,7 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
     enqueueVideoUrls,
     archiveVideoMedia,
     releaseVideoMedia,
+    attachLocalVideoMedia,
     regenerateVideoNote,
     cancelVideoJob,
     retryVideoJob,

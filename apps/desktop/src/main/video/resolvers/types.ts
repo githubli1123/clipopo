@@ -7,6 +7,7 @@ import type {
   VideoTranscriptSegment,
 } from '@clipopo/shared';
 import type { VideoJobStage } from '../../../shared/ipc.js';
+import type { BrowserCapturedVideo } from '../browser-video-capture.js';
 import type { YtDlpRequestOptions, YtDlpService } from '../ytdlp-service.js';
 
 export type VideoTraceCallback = (stage: VideoJobStage, method: string, detail: string) => void;
@@ -24,7 +25,13 @@ export interface ResolvedVideoSource {
   readonly height?: number;
   readonly webpageUrl?: string;
   readonly directAudioUrl?: string;
+  readonly directVideoUrl?: string;
+  readonly manifestUrl?: string;
+  readonly dashPair?: { readonly videoUrl: string; readonly audioUrl: string };
+  readonly captureHeaders?: Readonly<Record<string, string>>;
+  readonly capturedSubtitles?: FastSubtitleResult;
   readonly isAudioOnly?: boolean;
+  readonly isMetadataFallbackOnly?: boolean;
   readonly refererUrl?: string;
 }
 
@@ -34,6 +41,7 @@ export interface VideoSourceResolverContext {
   readonly ytDlp: Pick<YtDlpService, 'dumpMetadata'>;
   readonly ytDlpOpts: YtDlpRequestOptions;
   readonly getCookieHeader: (url: string) => Promise<string>;
+  readonly captureViaBrowser?: (url: string) => Promise<Result<BrowserCapturedVideo, AppError>>;
   readonly logger: LoggerPort;
   readonly fetchImpl?: typeof fetch;
   readonly signal?: AbortSignal;

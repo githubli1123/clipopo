@@ -8,6 +8,7 @@ import {
 } from '../clip/clip-session.js';
 import type { LocalDocument } from '../db/types.js';
 import { createAsrAdapter } from './asr-factory.js';
+import { captureVideoViaBrowser } from './browser-video-capture.js';
 import {
   OpenAiCompatibleLlmAdapter,
   type OpenAiAsrConfig,
@@ -28,6 +29,7 @@ import {
   type RemoteVideoRunOptions,
 } from './remote-video-embedded.js';
 import type { VideoTraceCallback } from './resolvers/registry.js';
+import { attachLocalMediaToDocument, type AttachLocalMediaInput } from './video-attach-local.js';
 import { runRegenerateVideoNote, type RegenerateVideoNoteInput } from './video-note-regenerator.js';
 import {
   resolveVideoTranscript,
@@ -38,6 +40,7 @@ import { parseYtDlpProgressLine } from './ytdlp-progress.js';
 import type { YtDlpRequestOptions } from './ytdlp-service.js';
 
 export type {
+  AttachLocalMediaInput,
   BackfillEmbeddedVideoInput,
   ClipVideoUrlInput,
   RegenerateVideoNoteInput,
@@ -60,8 +63,11 @@ export class RemoteVideoRunner {
     this.createLlm =
       deps.createLlm ?? ((cfg) => new OpenAiCompatibleLlmAdapter(cfg, undefined, deps.logger));
     this.createAsr = deps.createAsr ?? ((cfg) => createAsrAdapter(cfg));
+    const captureViaBrowser =
+      deps.captureViaBrowser ??
+      ((params) => captureVideoViaBrowser(params, { logger: deps.logger }));
     this.runtime = {
-      deps,
+      deps: { ...deps, captureViaBrowser },
       tempDir: this.tempDir,
       getCookieHeader: this.getCookieHeader,
       createLlm: this.createLlm,
@@ -210,5 +216,20 @@ export class RemoteVideoRunner {
     runOptions?: RemoteVideoRunOptions,
   ): Promise<Result<LocalDocument, AppError>> {
     return runRegenerateVideoNote(this.runtime, input, runOptions);
+  }
+
+  attachLocalMedia(input: AttachLocalMediaInput): Promise<Result<LocalDocument, AppError>> {
+    return attachLocalMediaToDocument(
+      {
+        localStore: this.deps.localStore,
+        casStore: this.deps.casStore,
+        mdMirror: this.deps.mdMirror,
+        ffmpegService: this.deps.ffmpegService,
+        logger: this.deps.logger,
+        tempDir: this.tempDir,
+        onDocumentChanged: this.deps.onDocumentChanged,
+      },
+      input,
+    );
   }
 }

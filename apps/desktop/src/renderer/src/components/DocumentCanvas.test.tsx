@@ -254,12 +254,19 @@ describe('MarkdownMedia & DocumentCanvas', () => {
           mediaById={mediaById}
           onReleaseMedia={vi.fn()}
         />
-        <MarkdownMedia src="media://m2" alt="Bili" mediaById={mediaById} onArchiveMedia={vi.fn()} />
+        <MarkdownMedia
+          src="media://m2"
+          alt="Bili"
+          mediaById={mediaById}
+          onArchiveMedia={vi.fn()}
+          onAttachLocalMedia={vi.fn()}
+        />
       </div>,
     );
     expect(mediaHtml).toContain('释放原片');
     expect(mediaHtml).toContain('待确认归档');
     expect(mediaHtml).toContain('离线保存原片');
+    expect(mediaHtml).toContain('关联本地视频');
 
     const docHtml = renderToStaticMarkup(
       <DocumentCanvas

@@ -15,6 +15,12 @@
 
 ### 关键变更
 
+- **视频剪藏 Phase 3 (Wave 3B)：L2 浏览器干净嗅探、抖音/小红书兼容与精简 L4 本地视频关联（`apps/desktop`）**：
+  - 新增纯函数过滤器 `clean-media-sniffer.ts`（严格过滤 `.m4s` / `range=` / `v2/range/prot` 等残片与静态资源，仅保留 `.m3u8` / `.mpd` / 完整 `.mp4` 与音频流）及 `clip-session.ts` 共享 `onBeforeRequest` 多路分发器。
+  - 新增 `browser-video-capture.ts`（复用 `persist:webclip` 与 `capture-gates.ts` 人机验证/登录墙，支持 B 站 `__playinfo__` DASH 与页面内字幕、静音播放嗅探与 HTML 反转义扫描）和 `remote-media-materializer.ts`（带 Cookie/Referer/UA 回放下载与 `ffmpeg -c copy` 无损合流）。
+  - 新增 `resolvers/douyin-resolver.ts`（口令短链提取 + L2 捕获 + L4 元数据卡片兜底），并在 `remote-video-clipper.ts` 为其他平台挂载 `yt-dlp` 失败后的 L2 自动回退。
+  - `ElectronCapturer` 同步挂载轻量干净视频嗅探：小红书图文笔记保持不变，视频笔记自动挂入 `mediaManifest` 走后台回填管线。
+  - 新增精简 L4「关联本地视频」（`VIDEO_ATTACH_LOCAL_MEDIA`、`video-attach-local.ts` 与 `MarkdownMedia.tsx` 按钮）：仅将本地文件流式入 CAS 并补探测元数据更新 `mediaManifest`，不自动跑 AI 总结或 Agent。
 - **视频剪藏 Phase 3 (Wave 3A)：策略层解析器（B站/YouTube/Vimeo/小宇宙）、内置浏览器与站点 Cookie 设置、内存 Trace 与即时资源回收（`packages/shared` · `packages/core` · `apps/desktop`）**：
   - `@clipopo/shared`：`VideoPlatformSchema` 与 `classifyClipUrl` 新增 `xiaoyuzhou`（`xiaoyuzhoufm.com/episode/...`）；新增纯函数 `normalizeBilibiliVideoUrl`（保留 `?p=N`、清洗追踪参数）。
   - `@clipopo/core`：预留多模态视频理解扩展点（`LlmImageInput`、`VisualContextProvider` 与 `LlmCompletionRequest.images?`，零运行时开销）。

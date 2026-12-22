@@ -33,6 +33,49 @@ export interface ImageFetcher {
 
 const guardedSessions = new WeakSet<Session>();
 
+type BeforeRequestObserver = (url: string, resourceType: string) => void;
+const beforeRequestObservers = new WeakMap<Session, Map<number, Set<BeforeRequestObserver>>>();
+
+export function registerClipBeforeRequestObserver(
+  ses: Session,
+  webContentsId: number,
+  observer: BeforeRequestObserver,
+): () => void {
+  let byWc = beforeRequestObservers.get(ses);
+  if (!byWc) {
+    byWc = new Map<number, Set<BeforeRequestObserver>>();
+    beforeRequestObservers.set(ses, byWc);
+    ses.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
+      const observers = byWc?.get(details.webContentsId ?? -1);
+      if (observers && observers.size > 0) {
+        for (const fn of observers) {
+          try {
+            fn(details.url, details.resourceType);
+          } catch {
+            // Observer failures must never stall network requests
+          }
+        }
+      }
+      callback({});
+    });
+  }
+
+  let list = byWc.get(webContentsId);
+  if (!list) {
+    list = new Set<BeforeRequestObserver>();
+    byWc.set(webContentsId, list);
+  }
+  list.add(observer);
+  return () => {
+    const current = byWc.get(webContentsId);
+    if (!current) return;
+    current.delete(observer);
+    if (current.size === 0) {
+      byWc.delete(webContentsId);
+    }
+  };
+}
+
 export function sanitizeElectronUserAgent(rawUa: string, chromeVersion?: string): string {
   const cleaned = rawUa
     .replace(/\s+Electron\/[^\s]+/gi, '')

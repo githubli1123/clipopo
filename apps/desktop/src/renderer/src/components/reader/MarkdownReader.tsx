@@ -14,6 +14,7 @@ interface MarkdownReaderProps {
   readonly onSeekTimestamp?: (seconds: number) => void;
   readonly onArchiveMedia?: (mediaId: string) => void;
   readonly onReleaseMedia?: (mediaId: string) => void;
+  readonly onAttachLocalMedia?: (mediaId: string) => void;
 }
 
 interface ReaderContext {
@@ -21,6 +22,7 @@ interface ReaderContext {
   readonly onSeekTimestamp?: (seconds: number) => void;
   readonly onArchiveMedia?: (mediaId: string) => void;
   readonly onReleaseMedia?: (mediaId: string) => void;
+  readonly onAttachLocalMedia?: (mediaId: string) => void;
   headingIndex: number;
 }
 
@@ -51,6 +53,7 @@ export const MarkdownReader = memo(function MarkdownReader(
     onSeekTimestamp: props.onSeekTimestamp,
     onArchiveMedia: props.onArchiveMedia,
     onReleaseMedia: props.onReleaseMedia,
+    onAttachLocalMedia: props.onAttachLocalMedia,
     headingIndex: 0,
   };
   return (
@@ -161,6 +164,7 @@ function MediaBlock(props: { node: DocNode; ctx: ReaderContext }): JSX.Element {
       mediaById={ctx.mediaById}
       onArchiveMedia={ctx.onArchiveMedia}
       onReleaseMedia={ctx.onReleaseMedia}
+      onAttachLocalMedia={ctx.onAttachLocalMedia}
     />
   );
   if (href) {
@@ -227,6 +231,7 @@ function RenderInline(props: { node: DocNode; ctx: ReaderContext }): ReactNode {
         mediaById={ctx.mediaById}
         onArchiveMedia={ctx.onArchiveMedia}
         onReleaseMedia={ctx.onReleaseMedia}
+        onAttachLocalMedia={ctx.onAttachLocalMedia}
       />
     );
   }

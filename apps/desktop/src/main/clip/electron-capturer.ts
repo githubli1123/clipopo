@@ -27,9 +27,15 @@ import {
 } from './capture-gates.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import {
+  isCleanMediaCandidateUrl,
+  pickBestCleanMedia,
+  type CleanMediaCandidate,
+} from '../video/clean-media-sniffer.js';
+import {
   CLIP_PARTITION,
   createClipImageFetcher,
   ensureClipSession,
+  registerClipBeforeRequestObserver,
   type FetchedImageBytes,
   type ImageFetcher,
   type MediaFetchOptions,
@@ -168,6 +174,19 @@ export function createElectronCapturer(
         }
       });
 
+      const sniffedVideos: CleanMediaCandidate[] = [];
+      const seenSniffed = new Set<string>();
+      const unsubSniff = registerClipBeforeRequestObserver(
+        clipSes,
+        win.webContents.id,
+        (reqUrl) => {
+          const candidate = isCleanMediaCandidateUrl(reqUrl);
+          if (!candidate || candidate.kind === 'audio' || seenSniffed.has(candidate.url)) return;
+          seenSniffed.add(candidate.url);
+          sniffedVideos.push(candidate);
+        },
+      );
+
       const onAbort = (): void => {
         if (!win.isDestroyed()) win.destroy();
       };
@@ -233,7 +252,17 @@ export function createElectronCapturer(
           stateSnap,
           finalUrl,
         );
-        const result: CapturedPage = screenshotPng ? { ...merged, screenshotPng } : merged;
+        const existingHints = merged.mediaHints ? [...merged.mediaHints] : [];
+        const hasVideoOrEmbed = existingHints.some((h) => h.kind === 'video' || h.kind === 'embed');
+        const sniffedBest = pickBestCleanMedia(sniffedVideos).video;
+        if (!hasVideoOrEmbed && sniffedBest) {
+          existingHints.push({ kind: 'video', url: sniffedBest.url, role: 'content' });
+        }
+        const withSniffed: CapturedPage =
+          existingHints.length > 0 ? { ...merged, mediaHints: existingHints } : merged;
+        const result: CapturedPage = screenshotPng
+          ? { ...withSniffed, screenshotPng }
+          : withSniffed;
         logger.info('page capture completed', {
           initialUrl: pageUrl,
           finalUrl,
@@ -243,6 +272,7 @@ export function createElectronCapturer(
         });
         return result;
       } finally {
+        unsubSniff();
         options?.signal?.removeEventListener('abort', onAbort);
         if (!win.isDestroyed()) win.destroy();
       }

@@ -252,6 +252,13 @@ export function App(): JSX.Element {
                   }
                 });
               }}
+              onAttachLocalMedia={(docId, mediaId) => {
+                void videoQueue.attachLocalVideoMedia(docId, mediaId).then((updated) => {
+                  if (updated) {
+                    void app.refreshAll();
+                  }
+                });
+              }}
               onRegenerateNote={(docId, noteStyle) => {
                 void videoQueue.regenerateVideoNote(docId, noteStyle);
               }}
