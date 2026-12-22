@@ -95,7 +95,18 @@ export function AiProvidersSettingsSection(props: {
             type="button"
             className="pill-btn"
             disabled={state.testingKind !== null}
-            onClick={() => void state.testAiConnection('llm')}
+            onClick={() =>
+              void state.testAiConnection({
+                kind: 'llm',
+                baseUrl: effLlmBaseUrl,
+                model: effLlmModel,
+                ...(clearLlmKey
+                  ? { apiKey: '' }
+                  : llmApiKey.trim()
+                    ? { apiKey: llmApiKey.trim() }
+                    : {}),
+              })
+            }
           >
             {state.testingKind === 'llm' ? '测试中...' : '测试连接'}
           </button>
@@ -182,7 +193,18 @@ export function AiProvidersSettingsSection(props: {
             type="button"
             className="pill-btn"
             disabled={state.testingKind !== null}
-            onClick={() => void state.testAiConnection('asr')}
+            onClick={() =>
+              void state.testAiConnection({
+                kind: 'asr',
+                baseUrl: effAsrBaseUrl,
+                model: effAsrModel,
+                ...(clearAsrKey
+                  ? { apiKey: '' }
+                  : asrApiKey.trim()
+                    ? { apiKey: asrApiKey.trim() }
+                    : {}),
+              })
+            }
           >
             {state.testingKind === 'asr' ? '测试中...' : '测试连接'}
           </button>
@@ -264,7 +286,7 @@ export function AiProvidersSettingsSection(props: {
 
       <div style={{ fontSize: 12, color: 'var(--muted)' }}>
         未启用或未配置 Key
-        时，视频笔记会自动降级为离线结构化字幕时间轴，不影响采集与播放。请先保存后再点击「测试连接」。
+        时，视频笔记会自动降级为离线结构化字幕时间轴，不影响采集与播放。填写后可直接点击「测试连接」，验证通过后再保存。
       </div>
 
       {state.error && <div style={{ color: 'var(--danger)', fontSize: 12 }}>{state.error}</div>}

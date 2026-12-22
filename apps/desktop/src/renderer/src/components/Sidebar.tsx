@@ -16,14 +16,17 @@ import type {
   DesktopDocSummaryDto,
   DesktopSettingsDto,
   SyncStatusDto,
+  VideoJobDto,
 } from '../../../shared/ipc.js';
 import type { DocFilterKind } from '../hooks/useClipopoApp.js';
 import { domainLabelFromUrl } from '../utils/markdown.js';
 import type { SettingsSectionId } from './settings/SettingsPage.js';
+import { SidebarVideoJobs } from './SidebarVideoJobs.js';
 
 interface SidebarProps {
   readonly docs: readonly DesktopDocSummaryDto[];
   readonly clipTasks: readonly ClipTaskDto[];
+  readonly videoJobs: readonly VideoJobDto[];
   readonly activeDocId: string | null;
   readonly activeTaskId: string | null;
   readonly filterKind: DocFilterKind;
@@ -35,6 +38,9 @@ interface SidebarProps {
   readonly onCollapse: () => void;
   readonly onSelectDoc: (id: string) => void;
   readonly onSelectTask: (taskId: string) => void;
+  readonly onCancelVideoJob: (jobId: string) => void;
+  readonly onRetryVideoJob: (jobId: string) => void;
+  readonly onDismissVideoJob: (jobId: string) => void;
   readonly onFilterChange: (kind: DocFilterKind) => void;
   readonly onSearchChange: (q: string) => void;
   readonly onOpenCapture: () => void;
@@ -82,6 +88,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   const {
     docs,
     clipTasks,
+    videoJobs,
     activeDocId,
     activeTaskId,
     filterKind,
@@ -93,6 +100,9 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     onCollapse,
     onSelectDoc,
     onSelectTask,
+    onCancelVideoJob,
+    onRetryVideoJob,
+    onDismissVideoJob,
     onFilterChange,
     onSearchChange,
     onOpenCapture,
@@ -102,9 +112,10 @@ export function Sidebar(props: SidebarProps): JSX.Element {
 
   const filtered = docs.filter((doc) => filterKind === 'all' || doc.kind === filterKind);
   const visibleTasks = filterKind === 'note' ? [] : clipTasks;
-  const activeQueueCount = clipTasks.filter(
-    (t) => t.status === 'running' || t.status === 'queued',
-  ).length;
+  const visibleVideoJobs = filterKind === 'note' ? [] : videoJobs;
+  const activeQueueCount =
+    clipTasks.filter((t) => t.status === 'running' || t.status === 'queued').length +
+    videoJobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
 
   const clipCount = docs.filter((d) => d.kind === 'article_clip').length;
   const noteCount = docs.filter((d) => d.kind === 'note').length;
@@ -204,7 +215,14 @@ export function Sidebar(props: SidebarProps): JSX.Element {
           );
         })}
 
-        {filtered.length === 0 && visibleTasks.length === 0 ? (
+        <SidebarVideoJobs
+          jobs={visibleVideoJobs}
+          onCancelJob={onCancelVideoJob}
+          onRetryJob={onRetryVideoJob}
+          onDismissJob={onDismissVideoJob}
+        />
+
+        {filtered.length === 0 && visibleTasks.length === 0 && visibleVideoJobs.length === 0 ? (
           <div
             style={{
               padding: '28px 10px',

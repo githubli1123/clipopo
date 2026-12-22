@@ -1,6 +1,6 @@
 import type { SyncPolicy } from '@clipopo/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { VideoJobDto } from '../../../shared/ipc.js';
+import type { DesktopDocDto, VideoJobDto } from '../../../shared/ipc.js';
 import { requireBridge, runGuarded } from './clipopoAppActions.js';
 
 export interface UseVideoQueueOptions {
@@ -12,6 +12,9 @@ export interface UseVideoQueueOptions {
 export interface VideoQueueState {
   readonly jobs: VideoJobDto[];
   readonly pickAndImportLocalVideos: (syncPolicy: SyncPolicy) => Promise<boolean>;
+  readonly enqueueVideoUrls: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
+  readonly archiveVideoMedia: (docId: string, mediaId: string) => Promise<boolean>;
+  readonly releaseVideoMedia: (docId: string, mediaId: string) => Promise<DesktopDocDto | null>;
   readonly cancelVideoJob: (jobId: string) => Promise<void>;
   readonly retryVideoJob: (jobId: string) => Promise<void>;
   readonly dismissVideoJob: (jobId: string) => Promise<void>;
@@ -65,7 +68,7 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
           !hasActiveDocRef.current,
         );
       } else if (event.failed) {
-        showToastRef.current(`视频导入失败：「${event.failed.title}」`);
+        showToastRef.current(`视频任务失败：「${event.failed.title}」`);
       }
     });
 
@@ -108,6 +111,67 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
         },
         showToast,
         false,
+      ),
+    [showToast],
+  );
+
+  const enqueueVideoUrls = useCallback(
+    async (urls: string[], syncPolicy: SyncPolicy): Promise<boolean> =>
+      runGuarded(
+        async () => {
+          const res = await requireBridge().enqueueVideoUrls({ urls, syncPolicy });
+          if (!res.ok) {
+            showToast(res.error.message);
+            return false;
+          }
+          const { enqueued, skippedDuplicates } = res.value;
+          const dupNote =
+            skippedDuplicates > 0 ? `，跳过 ${String(skippedDuplicates)} 个重复项` : '';
+          showToast(
+            enqueued.length === 1
+              ? `已加入视频笔记队列${dupNote}`
+              : `已加入视频笔记队列（${String(enqueued.length)} 个${dupNote}）`,
+          );
+          return enqueued.length > 0 || skippedDuplicates > 0;
+        },
+        showToast,
+        false,
+      ),
+    [showToast],
+  );
+
+  const archiveVideoMedia = useCallback(
+    async (docId: string, mediaId: string): Promise<boolean> =>
+      runGuarded(
+        async () => {
+          const res = await requireBridge().archiveVideoMedia({ docId, mediaId });
+          if (!res.ok) {
+            showToast(res.error.message);
+            return false;
+          }
+          showToast(res.value ? '已加入后台离线保存队列' : '该视频已在下载队列中');
+          return true;
+        },
+        showToast,
+        false,
+      ),
+    [showToast],
+  );
+
+  const releaseVideoMedia = useCallback(
+    async (docId: string, mediaId: string): Promise<DesktopDocDto | null> =>
+      runGuarded(
+        async () => {
+          const res = await requireBridge().releaseVideoMedia({ docId, mediaId });
+          if (!res.ok) {
+            showToast(res.error.message);
+            return null;
+          }
+          showToast('已释放本地原片，笔记与封面已保留');
+          return res.value;
+        },
+        showToast,
+        null,
       ),
     [showToast],
   );
@@ -162,6 +226,9 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
   return {
     jobs,
     pickAndImportLocalVideos,
+    enqueueVideoUrls,
+    archiveVideoMedia,
+    releaseVideoMedia,
     cancelVideoJob,
     retryVideoJob,
     dismissVideoJob,

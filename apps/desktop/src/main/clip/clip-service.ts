@@ -40,6 +40,7 @@ export interface ClipServiceDeps {
   readonly logger: LoggerPort;
   readonly debugDumper?: ClipDebugDumper;
   readonly onDocumentChanged?: () => void;
+  readonly onEmbeddedVideosDiscovered?: (doc: LocalDocument, mediaIds: readonly string[]) => void;
   readonly onProgress?: (event: ClipProgressEvent) => void;
 }
 
@@ -173,6 +174,17 @@ export class ClipService {
       await this.deps.mdMirror.syncDocument(doc);
       if (effective === 'cloud_sync') {
         this.deps.onDocumentChanged?.();
+      }
+      const embeddedVideoIds = doc.mediaManifest
+        .filter(
+          (m) =>
+            (m.kind === 'video' || m.kind === 'embed') &&
+            m.role !== 'decorative' &&
+            /^https?:\/\//i.test(m.sourceUrl),
+        )
+        .map((m) => m.id);
+      if (embeddedVideoIds.length > 0) {
+        this.deps.onEmbeddedVideosDiscovered?.(doc, embeddedVideoIds);
       }
       await this.deps.debugDumper?.dump({
         inputUrl: parsedUrl.href,

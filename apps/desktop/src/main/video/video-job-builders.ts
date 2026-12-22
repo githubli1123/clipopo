@@ -1,0 +1,157 @@
+import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
+import type { SyncPolicy } from '@clipopo/shared';
+import type { VideoJobDto, VideoJobStage, VideoJobStatus } from '../../shared/ipc.js';
+
+export interface MutableVideoJob {
+  readonly id: string;
+  readonly sourceKind: 'local_file' | 'url' | 'embedded_backfill';
+  readonly dedupeKey: string;
+  readonly filePath?: string;
+  readonly url?: string;
+  readonly docId?: string;
+  readonly mediaId?: string;
+  readonly forceArchive?: boolean;
+  readonly sourceLabel: string;
+  readonly displayTitle: string;
+  readonly syncPolicy: SyncPolicy;
+  status: VideoJobStatus;
+  stage: VideoJobStage;
+  message: string;
+  queuePosition: number;
+  error: string | null;
+  readonly createdAt: string;
+  updatedAt: string;
+}
+
+export function toVideoJobDto(job: MutableVideoJob): VideoJobDto {
+  return {
+    id: job.id,
+    sourceKind: job.sourceKind,
+    ...(job.docId ? { docId: job.docId } : {}),
+    ...(job.mediaId ? { mediaId: job.mediaId } : {}),
+    sourceLabel: job.sourceLabel,
+    displayTitle: job.displayTitle,
+    syncPolicy: job.syncPolicy,
+    status: job.status,
+    stage: job.stage,
+    message: job.message,
+    queuePosition: job.queuePosition,
+    error: job.error,
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt,
+  };
+}
+
+function shortUrlLabel(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.hostname}${parsed.pathname}`.slice(0, 64);
+  } catch {
+    return rawUrl.slice(0, 64);
+  }
+}
+
+export function buildLocalFileJobs(
+  filePaths: readonly string[],
+  syncPolicy: SyncPolicy,
+  activeKeys: Set<string>,
+): { readonly created: MutableVideoJob[]; readonly skippedDuplicates: number } {
+  const created: MutableVideoJob[] = [];
+  let skippedDuplicates = 0;
+  for (const rawPath of filePaths) {
+    const normalized = rawPath.trim();
+    if (!normalized) continue;
+    const dedupeKey = `file:${normalized}`;
+    if (activeKeys.has(dedupeKey)) {
+      skippedDuplicates += 1;
+      continue;
+    }
+    activeKeys.add(dedupeKey);
+    const name = basename(normalized) || normalized;
+    const now = new Date().toISOString();
+    created.push({
+      id: randomUUID(),
+      sourceKind: 'local_file',
+      dedupeKey,
+      filePath: normalized,
+      sourceLabel: name,
+      displayTitle: name,
+      syncPolicy,
+      status: 'queued',
+      stage: 'queued',
+      message: '排队等待导入...',
+      queuePosition: 0,
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  return { created, skippedDuplicates };
+}
+
+export function buildVideoUrlJobs(
+  urls: readonly string[],
+  syncPolicy: SyncPolicy,
+  activeKeys: Set<string>,
+): { readonly created: MutableVideoJob[]; readonly skippedDuplicates: number } {
+  const created: MutableVideoJob[] = [];
+  let skippedDuplicates = 0;
+  for (const rawUrl of urls) {
+    const normalized = rawUrl.trim();
+    if (!normalized) continue;
+    const dedupeKey = `url:${normalized}`;
+    if (activeKeys.has(dedupeKey)) {
+      skippedDuplicates += 1;
+      continue;
+    }
+    activeKeys.add(dedupeKey);
+    const label = shortUrlLabel(normalized);
+    const now = new Date().toISOString();
+    created.push({
+      id: randomUUID(),
+      sourceKind: 'url',
+      dedupeKey,
+      url: normalized,
+      sourceLabel: label,
+      displayTitle: label,
+      syncPolicy,
+      status: 'queued',
+      stage: 'queued',
+      message: '排队等待解析视频...',
+      queuePosition: 0,
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  return { created, skippedDuplicates };
+}
+
+export function buildEmbeddedBackfillJob(input: {
+  readonly docId: string;
+  readonly mediaId: string;
+  readonly displayTitle?: string;
+  readonly forceArchive?: boolean;
+}): MutableVideoJob {
+  const label = input.displayTitle?.trim() || `${input.docId}:${input.mediaId}`;
+  const now = new Date().toISOString();
+  return {
+    id: randomUUID(),
+    sourceKind: 'embedded_backfill',
+    dedupeKey: `emb:${input.docId}:${input.mediaId}`,
+    docId: input.docId,
+    mediaId: input.mediaId,
+    forceArchive: input.forceArchive,
+    sourceLabel: label,
+    displayTitle: input.forceArchive ? `离线保存：${label}` : `回填视频：${label}`,
+    syncPolicy: 'inherit',
+    status: 'queued',
+    stage: 'queued',
+    message: '排队等待处理内嵌视频...',
+    queuePosition: 0,
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}

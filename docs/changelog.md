@@ -15,6 +15,12 @@
 
 ### 关键变更
 
+- **视频剪藏 Phase 2 (Wave 2B)：端到端 Runner 串联、统一 URL 分流、内嵌视频回填、时间戳跳转与可逆归档（`apps/desktop`）**：
+  - 扩展视频 IPC 与 preload 契约（`video-ipc-schemas.ts`、`ipc.ts`、`preload/index.ts`），新增 `VIDEO_ENQUEUE_URLS`、`VIDEO_ARCHIVE_MEDIA`、`VIDEO_RELEASE_MEDIA`，扩展任务阶段与来源类型（`local_file` / `url` / `embedded_backfill`）。
+  - 新增 `video-transcript-resolver.ts`（转写缓存命中 → B站直连字幕 → `yt-dlp` 字幕 → `notes_only`/`full_archive` 按需音轨提取 + SHA-256 去重 ASR，以及 BYOK LLM 总结与 `[Screenshot-MM:SS]` 关键帧抽帧入 CAS）、`remote-video-runner.ts` / `remote-video-embedded.ts`（独立视频笔记与内嵌视频异步回填、`needs_confirm` 安全阀、DRM/403 失败隔离、`releaseArchivedVideo` 可逆释放原片）和 `video-subsystem.ts` 装配工厂。
+  - 扩展 `VideoJobQueue`（抽取 `video-job-builders.ts` 保持单文件简洁）调度本地导入、视频 URL 与内嵌回填三类任务；`ClipService` 在保存 `article_clip` 后通过 `onEmbeddedVideosDiscovered` 触发非阻塞后台回填。
+  - 渲染层打通完整体验：`CaptureModal` 自动按 `classifyClipUrl` 分流网页与视频链接；新增 `SidebarVideoJobs` 展示视频队列进度与操作；`MarkdownReader` / `DocumentCanvas` 支持 `[MM:SS](#t=秒)` 点击定位本地 `<video>` 或跳转平台深链接；`MarkdownMedia` 在归档/待确认卡片提供「离线保存原片」与「释放原片」按钮（向后兼容既有 SSR 断言）。
+  - 新增 `remote-video-runner.test.ts` 并补全 `video-job-queue.test.ts` 与 `DocumentCanvas.test.tsx` 测试用例。
 - **视频剪藏 Phase 2 (Wave 2A)：Antigravity 风格设置页、BYOK 加密配置、SQLite `v3` 转写缓存与字幕/yt-dlp 引擎（`apps/desktop`）**：
   - 桌面端 SQLite 升级至 `v3`（`migrations.ts`），新增仅本地落盘的 `video_transcript_cache` 表与 `VideoTranscriptCache`；`clip-session.ts` 新增 `getClipSessionCookieHeader` 与 `exportClipSessionNetscapeCookies` 复用登录态 Cookie。
   - 参考 `bilinote-ts` 以符合 `clipopo` 分层与严格 TS 规范重写核心后端引擎（`apps/desktop/src/main/video/`）：`subtitle-parser.ts`（VTT/SRT/JSON3 + 滚动字幕去重）、`bilibili-subtitles.ts`（`b23.tv` 跳转、分 P `cid`、人工中文优先）、`ytdlp-service.ts`（显式 `--ignore-config` / `--ffmpeg-location` / `--js-runtimes` / `--referer` / `--proxy` / 临时 Cookie 清理、H.264 优先画质选择器）、`openai-providers.ts`（原生 `fetch` 零新依赖实现 `LlmPort` / `AsrPort`，兼容 `o1/o3` `temperature` 去参重试与连接测试）。

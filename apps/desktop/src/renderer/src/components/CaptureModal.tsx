@@ -1,4 +1,4 @@
-import type { SyncPolicy } from '@clipopo/shared';
+import { classifyClipUrl, type SyncPolicy } from '@clipopo/shared';
 import { Film, X } from 'lucide-react';
 import { useState, type FormEvent, type JSX } from 'react';
 import { extractHttpUrlsFromBatchInput, type DocsCreateNoteInput } from '../../../shared/ipc.js';
@@ -7,13 +7,20 @@ interface CaptureModalProps {
   readonly activeTaskCount: number;
   readonly onClose: () => void;
   readonly onEnqueueClips: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
+  readonly onEnqueueVideoUrls: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
   readonly onPickAndImportLocalVideos: (syncPolicy: SyncPolicy) => Promise<boolean>;
   readonly onCreateNote: (input: DocsCreateNoteInput) => Promise<boolean>;
 }
 
 export function CaptureModal(props: CaptureModalProps): JSX.Element {
-  const { activeTaskCount, onClose, onEnqueueClips, onPickAndImportLocalVideos, onCreateNote } =
-    props;
+  const {
+    activeTaskCount,
+    onClose,
+    onEnqueueClips,
+    onEnqueueVideoUrls,
+    onPickAndImportLocalVideos,
+    onCreateNote,
+  } = props;
   const [tab, setTab] = useState<'clip' | 'video' | 'note'>('clip');
   const [urlInput, setUrlInput] = useState('');
   const [urlError, setUrlError] = useState<string | null>(null);
@@ -22,6 +29,8 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
   const [syncPolicy, setSyncPolicy] = useState<SyncPolicy>('inherit');
 
   const detectedUrls = urlInput.trim() ? extractHttpUrlsFromBatchInput(urlInput) : [];
+  const videoUrls = detectedUrls.filter((u) => classifyClipUrl(u).kind === 'video');
+  const articleUrls = detectedUrls.filter((u) => classifyClipUrl(u).kind !== 'video');
 
   async function handleClipSubmit(e: FormEvent): Promise<void> {
     e.preventDefault();
@@ -30,11 +39,20 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
       setUrlError('未识别到有效的 http/https 链接，请粘贴网页 URL 或包含链接的分享文案');
       return;
     }
+    const targetVideos = extracted.filter((u) => classifyClipUrl(u).kind === 'video');
+    const targetArticles = extracted.filter((u) => classifyClipUrl(u).kind !== 'video');
     setUrlError(null);
     setSubmitting(true);
     try {
-      const ok = await onEnqueueClips(extracted, syncPolicy);
-      if (ok) {
+      const results = await Promise.all([
+        targetArticles.length > 0
+          ? onEnqueueClips(targetArticles, syncPolicy)
+          : Promise.resolve(false),
+        targetVideos.length > 0
+          ? onEnqueueVideoUrls(targetVideos, syncPolicy)
+          : Promise.resolve(false),
+      ]);
+      if (results.some(Boolean)) {
         onClose();
       }
     } finally {
@@ -119,7 +137,11 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
                 />
                 {detectedUrls.length > 0 && (
                   <span style={{ color: 'var(--muted)', fontSize: 11 }}>
-                    已识别 {detectedUrls.length} 条有效链接，提交后立即关闭弹窗并在后台按顺序采集
+                    {videoUrls.length > 0 && articleUrls.length > 0
+                      ? `已识别 ${articleUrls.length} 条网页链接、${videoUrls.length} 条视频链接（自动走视频笔记流水线）`
+                      : videoUrls.length > 0
+                        ? `已识别 ${videoUrls.length} 条视频链接，将自动走视频笔记流水线`
+                        : `已识别 ${articleUrls.length} 条有效链接，提交后立即关闭弹窗并在后台按顺序采集`}
                     {activeTaskCount > 0 ? `（当前队列已有 ${activeTaskCount} 项）` : ''}
                   </span>
                 )}

@@ -17,6 +17,7 @@ import type { AuthProfileStore } from './storage/auth-profile-store.js';
 import type { CasBlobStore } from './storage/cas-blob-store.js';
 import type { CloudApiClient } from './sync/cloud-client.js';
 import type { SyncEngine } from './sync/sync-engine.js';
+import type { RemoteVideoRunner } from './video/remote-video-runner.js';
 import type { ToolchainResolver } from './video/toolchain-resolver.js';
 import type { VideoJobQueue } from './video/video-job-queue.js';
 import type { VideoSettingsStore } from './video/video-settings-store.js';
@@ -33,6 +34,7 @@ export interface DesktopIpcServices {
   readonly clipService: ClipService;
   readonly clipQueue: ClipQueueService;
   readonly videoQueue: VideoJobQueue;
+  readonly remoteVideoRunner: RemoteVideoRunner;
   readonly videoSettingsStore: VideoSettingsStore;
   readonly toolchainResolver: ToolchainResolver;
   readonly cloudClient: CloudApiClient;
@@ -90,6 +92,7 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
   registerVideoHandlers({
     logger,
     videoQueue: services.videoQueue,
+    remoteVideoRunner: services.remoteVideoRunner,
     videoSettingsStore: services.videoSettingsStore,
     toolchainResolver: services.toolchainResolver,
   });

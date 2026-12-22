@@ -13,6 +13,8 @@ interface MarkdownMediaProps {
   readonly src?: string | Blob;
   readonly alt?: string;
   readonly mediaById: ReadonlyMap<string, MediaAsset>;
+  readonly onArchiveMedia?: (mediaId: string) => void;
+  readonly onReleaseMedia?: (mediaId: string) => void;
 }
 
 function providerLabel(provider?: string): string {
@@ -24,7 +26,28 @@ function providerLabel(provider?: string): string {
   return provider;
 }
 
-export function MarkdownMedia({ src, alt, mediaById }: MarkdownMediaProps): JSX.Element | null {
+function archiveStateLabel(state?: MediaAsset['archiveState']): string | null {
+  switch (state) {
+    case 'needs_confirm':
+      return '待确认归档';
+    case 'downloading':
+      return '下载归档中...';
+    case 'failed':
+      return '归档失败';
+    case 'archived':
+    case 'metadata_only':
+    case undefined:
+      return null;
+  }
+}
+
+export function MarkdownMedia({
+  src,
+  alt,
+  mediaById,
+  onArchiveMedia,
+  onReleaseMedia,
+}: MarkdownMediaProps): JSX.Element | null {
   const [playingMotionSrc, setPlayingMotionSrc] = useState<string | null>(null);
   const [failedMotionSrc, setFailedMotionSrc] = useState<string | null>(null);
   const [motionRetryState, setMotionRetryState] = useState<{
@@ -152,7 +175,16 @@ export function MarkdownMedia({ src, alt, mediaById }: MarkdownMediaProps): JSX.
         />
         <span className="prose-media-meta">
           <Film size={14} />
-          <span>{label}</span>
+          <span className="prose-media-title">{label}</span>
+          {onReleaseMedia && safeExternalUrl && (
+            <button
+              type="button"
+              className="prose-media-live-btn"
+              onClick={() => onReleaseMedia(asset.id)}
+            >
+              <span>释放原片</span>
+            </button>
+          )}
         </span>
       </span>
     );
@@ -177,6 +209,13 @@ export function MarkdownMedia({ src, alt, mediaById }: MarkdownMediaProps): JSX.
         ? '音频资源（离线缓存预留）'
         : '视频资源（离线缓存预留）';
 
+  const statePill = archiveStateLabel(asset.archiveState);
+  const canArchive =
+    Boolean(onArchiveMedia) &&
+    Boolean(safeExternalUrl) &&
+    (asset.kind === 'video' || asset.kind === 'embed') &&
+    asset.archiveState !== 'downloading';
+
   return (
     <span className="prose-media-card">
       {posterSrc && (
@@ -190,7 +229,17 @@ export function MarkdownMedia({ src, alt, mediaById }: MarkdownMediaProps): JSX.
       )}
       <span className="prose-media-meta">
         <span className="prose-media-badge">{badgeText}</span>
+        {statePill && <span className="prose-media-badge">{statePill}</span>}
         <span className="prose-media-title">{label}</span>
+        {canArchive && onArchiveMedia && (
+          <button
+            type="button"
+            className="prose-media-live-btn"
+            onClick={() => onArchiveMedia(asset.id)}
+          >
+            <span>{asset.archiveState === 'failed' ? '重试离线保存' : '离线保存原片'}</span>
+          </button>
+        )}
         {safeExternalUrl && (
           <a
             href={safeExternalUrl}

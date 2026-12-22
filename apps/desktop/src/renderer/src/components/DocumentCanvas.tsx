@@ -1,6 +1,6 @@
-import type { MediaAsset } from '@clipopo/shared';
+import { buildPlatformTimestampUrl, type MediaAsset } from '@clipopo/shared';
 import { Plus } from 'lucide-react';
-import { useCallback, useMemo, useState, type JSX, type RefObject } from 'react';
+import { useCallback, useMemo, useRef, useState, type JSX, type RefObject } from 'react';
 import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
 import { extractHeadingsFromMarkdown, type MarkdownHeading } from '../markdown-codec/index.js';
 import { DocumentPropertiesCard } from './DocumentPropertiesCard.js';
@@ -18,6 +18,8 @@ export interface DocumentCanvasProps {
   readonly onExitEdit: () => void;
   readonly onUpdateTags: (tags: string[]) => void;
   readonly onOpenCapture: () => void;
+  readonly onArchiveMedia?: (docId: string, mediaId: string) => void;
+  readonly onReleaseMedia?: (docId: string, mediaId: string) => void;
   readonly onError?: (message: string) => void;
   readonly flushRef?: RefObject<(() => Promise<boolean>) | null>;
 }
@@ -45,10 +47,13 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
     onExitEdit,
     onUpdateTags,
     onOpenCapture,
+    onArchiveMedia,
+    onReleaseMedia,
     onError,
     flushRef,
   } = props;
 
+  const canvasRef = useRef<HTMLDivElement | null>(null);
   const [sourceView, setSourceView] = useState(false);
   const [editHeadings, setEditHeadings] = useState<readonly MarkdownHeading[]>([]);
 
@@ -66,6 +71,31 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
   const handleEditHeadingsChange = useCallback((next: readonly MarkdownHeading[]) => {
     setEditHeadings(next);
   }, []);
+
+  const handleSeekTimestamp = useCallback(
+    (seconds: number) => {
+      const videoEl = canvasRef.current?.querySelector<HTMLVideoElement>(
+        'video.prose-media-video[controls]',
+      );
+      if (videoEl) {
+        videoEl.currentTime = seconds;
+        void videoEl.play().catch(() => undefined);
+        videoEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      const fallbackUrl =
+        doc?.sourceUrl ??
+        doc?.mediaManifest?.find(
+          (m) => (m.kind === 'video' || m.kind === 'embed') && /^https?:\/\//i.test(m.sourceUrl),
+        )?.sourceUrl;
+      if (!fallbackUrl) return;
+      const targetUrl = buildPlatformTimestampUrl(fallbackUrl, seconds);
+      if (targetUrl) {
+        window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      }
+    },
+    [doc],
+  );
 
   if (!doc) {
     return (
@@ -90,7 +120,7 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
   const domain = domainLabelFromUrl(doc.sourceUrl, doc.kind);
 
   return (
-    <div className="canvas-scroll">
+    <div ref={canvasRef} className="canvas-scroll">
       {headings.length > 0 && (
         <div className="mini-toc">
           <div className="mini-toc-dashes">
@@ -153,7 +183,17 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
           />
         ) : (
           <DocumentErrorBoundary contentMd={doc.contentMd}>
-            <MarkdownReader markdown={doc.contentMd} mediaById={mediaById} />
+            <MarkdownReader
+              markdown={doc.contentMd}
+              mediaById={mediaById}
+              onSeekTimestamp={handleSeekTimestamp}
+              onArchiveMedia={
+                onArchiveMedia ? (mediaId) => onArchiveMedia(doc.id, mediaId) : undefined
+              }
+              onReleaseMedia={
+                onReleaseMedia ? (mediaId) => onReleaseMedia(doc.id, mediaId) : undefined
+              }
+            />
           </DocumentErrorBoundary>
         )}
       </div>

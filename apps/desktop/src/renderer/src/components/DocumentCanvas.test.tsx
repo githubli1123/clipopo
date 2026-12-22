@@ -214,4 +214,67 @@ describe('MarkdownMedia & DocumentCanvas', () => {
     expect(editHtml).toContain('源码视图');
     expect(editHtml).toContain('完成编辑');
   });
+
+  it('renders #t=<sec> timestamp links as interactive seek anchors and shows archive/release buttons when callbacks are provided', () => {
+    const vHash = 'c'.repeat(64);
+    const pHash = 'd'.repeat(64);
+    const mediaById = new Map<string, MediaAsset>([
+      [
+        'm1',
+        {
+          id: 'm1',
+          kind: 'video',
+          sourceUrl: 'https://www.youtube.com/watch?v=abc',
+          blobHash: vHash,
+          posterBlobHash: pHash,
+          status: 'local',
+          archiveState: 'archived',
+        },
+      ],
+      [
+        'm2',
+        {
+          id: 'm2',
+          kind: 'embed',
+          provider: 'bilibili',
+          sourceUrl: 'https://www.bilibili.com/video/BV1xx411c7mD',
+          title: 'B站待确认',
+          blobHash: null,
+          status: 'remote_only',
+          archiveState: 'needs_confirm',
+        },
+      ],
+    ]);
+
+    const mediaHtml = renderToStaticMarkup(
+      <div>
+        <MarkdownMedia
+          src="media://m1"
+          alt="Local"
+          mediaById={mediaById}
+          onReleaseMedia={vi.fn()}
+        />
+        <MarkdownMedia src="media://m2" alt="Bili" mediaById={mediaById} onArchiveMedia={vi.fn()} />
+      </div>,
+    );
+    expect(mediaHtml).toContain('释放原片');
+    expect(mediaHtml).toContain('待确认归档');
+    expect(mediaHtml).toContain('离线保存原片');
+
+    const docHtml = renderToStaticMarkup(
+      <DocumentCanvas
+        doc={createDoc('Jump to [01:23](#t=83) for details')}
+        settings={null}
+        wideMode={false}
+        editMode={false}
+        onAutoSave={vi.fn(() => Promise.resolve(true))}
+        onExitEdit={vi.fn()}
+        onUpdateTags={vi.fn()}
+        onOpenCapture={vi.fn()}
+      />,
+    );
+    expect(docHtml).toContain('class="prose-timestamp-link"');
+    expect(docHtml).toContain('href="#t=83"');
+    expect(docHtml).not.toContain('href="#t=83" target="_blank"');
+  });
 });

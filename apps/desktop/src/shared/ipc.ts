@@ -41,7 +41,9 @@ import type {
   AiTestConnectionResult,
   VideoEnqueueLocalInput,
   VideoEnqueueLocalResult,
+  VideoEnqueueUrlsInput,
   VideoJobDto,
+  VideoMediaActionInput,
   VideoPickFilesResult,
   VideoQueueUpdateEvent,
   VideoSettingsDto,
@@ -89,6 +91,9 @@ export const IPC_CHANNELS = {
   BLOBS_INGEST_IMAGE: 'clipopo:blobs:ingest-image',
   VIDEO_PICK_LOCAL_FILES: 'clipopo:video:pick-local-files',
   VIDEO_ENQUEUE_LOCAL: 'clipopo:video:enqueue-local',
+  VIDEO_ENQUEUE_URLS: 'clipopo:video:enqueue-urls',
+  VIDEO_ARCHIVE_MEDIA: 'clipopo:video:archive-media',
+  VIDEO_RELEASE_MEDIA: 'clipopo:video:release-media',
   VIDEO_LIST_JOBS: 'clipopo:video:list-jobs',
   VIDEO_CANCEL_JOB: 'clipopo:video:cancel-job',
   VIDEO_RETRY_JOB: 'clipopo:video:retry-job',
@@ -165,6 +170,9 @@ export interface ClipopoDesktopBridge {
   enqueueLocalVideos(
     input: VideoEnqueueLocalInput,
   ): Promise<ResultEnvelope<VideoEnqueueLocalResult>>;
+  enqueueVideoUrls(input: VideoEnqueueUrlsInput): Promise<ResultEnvelope<VideoEnqueueLocalResult>>;
+  archiveVideoMedia(input: VideoMediaActionInput): Promise<ResultEnvelope<VideoJobDto | null>>;
+  releaseVideoMedia(input: VideoMediaActionInput): Promise<ResultEnvelope<DesktopDocDto>>;
   listVideoJobs(): Promise<ResultEnvelope<VideoJobDto[]>>;
   cancelVideoJob(jobId: string): Promise<ResultEnvelope<Ack>>;
   retryVideoJob(jobId: string): Promise<ResultEnvelope<VideoJobDto | null>>;

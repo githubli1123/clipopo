@@ -111,4 +111,120 @@ describe('openai-providers', () => {
     if (!res2.ok) return;
     expect(res2.value.segments).toEqual([{ startSec: 0, endSec: 0, text: 'plain transcript' }]);
   });
+
+  it('retries ASR transcription with minimal file + model fields on HTTP 400 (e.g. SiliconFlow SenseVoiceSmall)', async () => {
+    const audioFile = join(rootDir, 'audio-sf.mp3');
+    await writeFile(audioFile, Buffer.from('fake-mp3-bytes'));
+
+    const sentFields: string[][] = [];
+    const fetchImpl = vi.fn<typeof fetch>((_input, init) => {
+      const form = init?.body as FormData;
+      sentFields.push([...form.keys()]);
+      if (sentFields.length === 1) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ message: 'Unsupported response_format' }), { status: 400 }),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ text: 'siliconflow ok' })));
+    });
+
+    const asr = new OpenAiCompatibleAsrAdapter(
+      {
+        baseUrl: 'https://api.siliconflow.cn/v1',
+        apiKey: 'sk-sf',
+        model: 'FunAudioLLM/SenseVoiceSmall',
+        language: 'zh',
+      },
+      fetchImpl,
+    );
+    const res = await asr.transcribe({ audioFilePath: audioFile });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.segments).toEqual([{ startSec: 0, endSec: 0, text: 'siliconflow ok' }]);
+    expect(sentFields[0]).toContain('response_format');
+    expect(sentFields[0]).toContain('language');
+    expect(sentFields[1]).toEqual(['file', 'model']);
+  });
+
+  it('retries LLM completion without max_tokens when reasoning_content exhausts token budget', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn<typeof fetch>((_input, init) => {
+      const bodyStr = typeof init?.body === 'string' ? init.body : '{}';
+      bodies.push(JSON.parse(bodyStr) as Record<string, unknown>);
+      if (bodies.length === 1) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              model: 'kimi-k3.1-pro',
+              choices: [
+                {
+                  finish_reason: 'length',
+                  message: { content: '', reasoning_content: 'Thinking about ping...' },
+                },
+              ],
+            }),
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            model: 'kimi-k3.1-pro',
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: { content: 'OK', reasoning_content: 'Done.' },
+              },
+            ],
+          }),
+        ),
+      );
+    });
+
+    const adapter = new OpenAiCompatibleLlmAdapter(
+      { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', model: 'kimi-k3.1-pro' },
+      fetchImpl,
+    );
+    const res = await adapter.complete({
+      systemPrompt: 'Reply with OK.',
+      userPrompt: 'ping',
+      maxTokens: 16,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.content).toBe('OK');
+    expect(bodies[0]?.['max_tokens']).toBe(16);
+    expect('max_tokens' in (bodies[1] ?? {})).toBe(false);
+  });
+
+  it('omits max_tokens in testConnection and extracts text from array content parts', async () => {
+    let sentBody: Record<string, unknown> = {};
+    const fetchImpl = vi.fn<typeof fetch>((_input, init) => {
+      sentBody = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<
+        string,
+        unknown
+      >;
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            model: 'kimi-k3.1-pro',
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: { content: [{ type: 'text', text: 'OK' }] },
+              },
+            ],
+          }),
+        ),
+      );
+    });
+
+    const adapter = new OpenAiCompatibleLlmAdapter(
+      { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', model: 'kimi-k3.1-pro' },
+      fetchImpl,
+    );
+    const res = await adapter.testConnection();
+    expect(res.ok).toBe(true);
+    expect('max_tokens' in sentBody).toBe(false);
+  });
 });

@@ -1,7 +1,17 @@
 import { VideoClipSettingsSchema } from '@clipopo/shared';
 import { z } from 'zod';
 
-export const VideoJobStageSchema = z.enum(['queued', 'probing', 'archiving', 'extracting']);
+export const VideoJobStageSchema = z.enum([
+  'queued',
+  'probing',
+  'subtitles',
+  'downloading',
+  'transcribing',
+  'summarizing',
+  'screenshotting',
+  'archiving',
+  'extracting',
+]);
 
 export type VideoJobStage = z.infer<typeof VideoJobStageSchema>;
 
@@ -11,7 +21,9 @@ export type VideoJobStatus = z.infer<typeof VideoJobStatusSchema>;
 
 export const VideoJobDtoSchema = z.object({
   id: z.string().min(1),
-  sourceKind: z.enum(['local_file', 'url']),
+  sourceKind: z.enum(['local_file', 'url', 'embedded_backfill']),
+  docId: z.string().min(1).optional(),
+  mediaId: z.string().min(1).optional(),
   sourceLabel: z.string().min(1),
   displayTitle: z.string().min(1),
   syncPolicy: z.enum(['inherit', 'local_only', 'cloud_sync']),
@@ -39,6 +51,20 @@ export const VideoEnqueueLocalInputSchema = z.object({
 });
 
 export type VideoEnqueueLocalInput = z.infer<typeof VideoEnqueueLocalInputSchema>;
+
+export const VideoEnqueueUrlsInputSchema = z.object({
+  urls: z.array(z.string().min(1).max(2000)).min(1).max(20),
+  syncPolicy: z.enum(['inherit', 'local_only', 'cloud_sync']).default('inherit'),
+});
+
+export type VideoEnqueueUrlsInput = z.infer<typeof VideoEnqueueUrlsInputSchema>;
+
+export const VideoMediaActionInputSchema = z.object({
+  docId: z.string().min(1).max(128),
+  mediaId: z.string().min(1).max(128),
+});
+
+export type VideoMediaActionInput = z.infer<typeof VideoMediaActionInputSchema>;
 
 export const VideoEnqueueLocalResultSchema = z.object({
   enqueued: z.array(VideoJobDtoSchema),
@@ -148,6 +174,9 @@ export type VideoUpdateSettingsInput = z.infer<typeof VideoUpdateSettingsInputSc
 
 export const AiTestConnectionInputSchema = z.object({
   kind: z.enum(['llm', 'asr']),
+  baseUrl: z.string().max(500).optional(),
+  model: z.string().max(200).optional(),
+  apiKey: z.string().max(500).optional(),
 });
 
 export type AiTestConnectionInput = z.infer<typeof AiTestConnectionInputSchema>;

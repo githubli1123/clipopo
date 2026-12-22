@@ -33,7 +33,7 @@ export function App(): JSX.Element {
         app.setActiveId(docId);
       }
       void app.refreshAll();
-      app.showToast(`视频导入完成：「${title}」`);
+      app.showToast(`视频任务完成：「${title}」`);
     },
     showToast: app.showToast,
   });
@@ -114,6 +114,7 @@ export function App(): JSX.Element {
         <Sidebar
           docs={app.docs}
           clipTasks={clipQueue.tasks}
+          videoJobs={videoQueue.jobs}
           activeDocId={app.activeDoc?.id ?? null}
           activeTaskId={clipQueue.activeTaskId}
           filterKind={app.filterKind}
@@ -125,6 +126,9 @@ export function App(): JSX.Element {
           onCollapse={() => setSidebarCollapsed(true)}
           onSelectDoc={handleSelectDoc}
           onSelectTask={handleSelectTask}
+          onCancelVideoJob={(id) => void videoQueue.cancelVideoJob(id)}
+          onRetryVideoJob={(id) => void videoQueue.retryVideoJob(id)}
+          onDismissVideoJob={(id) => void videoQueue.dismissVideoJob(id)}
           onFilterChange={app.setFilterKind}
           onSearchChange={app.setSearchQuery}
           onOpenCapture={() => setCaptureOpen(true)}
@@ -195,6 +199,14 @@ export function App(): JSX.Element {
                 void app.updateDoc({ id: app.activeDoc.id, tags });
               }}
               onOpenCapture={() => setCaptureOpen(true)}
+              onArchiveMedia={(docId, mediaId) => void videoQueue.archiveVideoMedia(docId, mediaId)}
+              onReleaseMedia={(docId, mediaId) => {
+                void videoQueue.releaseVideoMedia(docId, mediaId).then((updated) => {
+                  if (updated) {
+                    void app.refreshAll();
+                  }
+                });
+              }}
               onError={app.showToast}
               flushRef={flushEditRef}
             />
@@ -209,10 +221,12 @@ export function App(): JSX.Element {
       {captureOpen && (
         <CaptureModal
           activeTaskCount={
-            clipQueue.tasks.filter((t) => t.status === 'running' || t.status === 'queued').length
+            clipQueue.tasks.filter((t) => t.status === 'running' || t.status === 'queued').length +
+            videoQueue.jobs.filter((j) => j.status === 'running' || j.status === 'queued').length
           }
           onClose={() => setCaptureOpen(false)}
           onEnqueueClips={clipQueue.enqueueClips}
+          onEnqueueVideoUrls={videoQueue.enqueueVideoUrls}
           onPickAndImportLocalVideos={videoQueue.pickAndImportLocalVideos}
           onCreateNote={async (input) => {
             const ok = await app.createNote(input);

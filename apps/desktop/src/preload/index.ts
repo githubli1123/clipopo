@@ -189,6 +189,21 @@ const bridge: ClipopoDesktopBridge = {
       VideoEnqueueLocalResultSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_ENQUEUE_LOCAL, input),
     ),
+  enqueueVideoUrls: async (input) =>
+    parseTypedEnvelope(
+      VideoEnqueueLocalResultSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_ENQUEUE_URLS, input),
+    ),
+  archiveVideoMedia: async (input) =>
+    parseTypedEnvelope(
+      VideoJobDtoSchema.nullable(),
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_ARCHIVE_MEDIA, input),
+    ),
+  releaseVideoMedia: async (input) =>
+    parseTypedEnvelope(
+      DesktopDocDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_RELEASE_MEDIA, input),
+    ),
   listVideoJobs: async () =>
     parseTypedEnvelope(
       z.array(VideoJobDtoSchema),

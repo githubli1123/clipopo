@@ -1,4 +1,4 @@
-import type { MediaAsset } from '@clipopo/shared';
+import { parseVideoTimestampHash, type MediaAsset } from '@clipopo/shared';
 import { memo, type JSX, type ReactNode } from 'react';
 import { markdownToDocJson, type DocNode } from '../../markdown-codec/index.js';
 import { MarkdownMedia } from '../MarkdownMedia.js';
@@ -10,10 +10,16 @@ import { ReaderCodeBlock } from './ReaderCodeBlock.js';
 interface MarkdownReaderProps {
   readonly markdown: string;
   readonly mediaById: ReadonlyMap<string, MediaAsset>;
+  readonly onSeekTimestamp?: (seconds: number) => void;
+  readonly onArchiveMedia?: (mediaId: string) => void;
+  readonly onReleaseMedia?: (mediaId: string) => void;
 }
 
 interface ReaderContext {
   readonly mediaById: ReadonlyMap<string, MediaAsset>;
+  readonly onSeekTimestamp?: (seconds: number) => void;
+  readonly onArchiveMedia?: (mediaId: string) => void;
+  readonly onReleaseMedia?: (mediaId: string) => void;
   headingIndex: number;
 }
 
@@ -26,7 +32,13 @@ export const MarkdownReader = memo(function MarkdownReader(
   props: MarkdownReaderProps,
 ): JSX.Element {
   const doc = markdownToDocJson(props.markdown);
-  const ctx: ReaderContext = { mediaById: props.mediaById, headingIndex: 0 };
+  const ctx: ReaderContext = {
+    mediaById: props.mediaById,
+    onSeekTimestamp: props.onSeekTimestamp,
+    onArchiveMedia: props.onArchiveMedia,
+    onReleaseMedia: props.onReleaseMedia,
+    headingIndex: 0,
+  };
   return (
     <div className="prose prose-editor-host">
       {(doc.content ?? []).map((node, index) => (
@@ -132,7 +144,15 @@ function MediaBlock(props: { node: DocNode; ctx: ReaderContext }): JSX.Element {
   const hrefMark = (node.marks ?? []).find((mark) => mark.type === 'link');
   const markHref = typeof hrefMark?.attrs?.['href'] === 'string' ? hrefMark.attrs['href'] : '';
   const href = attrHref || markHref || undefined;
-  const media = <MarkdownMedia src={src} alt={alt} mediaById={ctx.mediaById} />;
+  const media = (
+    <MarkdownMedia
+      src={src}
+      alt={alt}
+      mediaById={ctx.mediaById}
+      onArchiveMedia={ctx.onArchiveMedia}
+      onReleaseMedia={ctx.onReleaseMedia}
+    />
+  );
   if (href) {
     return (
       <a href={href} target="_blank" rel="noreferrer noopener" className="prose-media-block">
@@ -187,7 +207,7 @@ function renderInline(nodes: readonly DocNode[], ctx: ReaderContext): ReactNode[
 function RenderInline(props: { node: DocNode; ctx: ReaderContext }): ReactNode {
   const { node, ctx } = props;
   if (node.type === 'text') {
-    return <span>{applyMarks(node.text ?? '', node.marks ?? [])}</span>;
+    return <span>{applyMarks(node.text ?? '', node.marks ?? [], ctx)}</span>;
   }
   if (node.type === 'inlineImage') {
     return (
@@ -195,6 +215,8 @@ function RenderInline(props: { node: DocNode; ctx: ReaderContext }): ReactNode {
         src={attrStr(node, 'src') || undefined}
         alt={attrStr(node, 'alt') || undefined}
         mediaById={ctx.mediaById}
+        onArchiveMedia={ctx.onArchiveMedia}
+        onReleaseMedia={ctx.onReleaseMedia}
       />
     );
   }
@@ -215,6 +237,7 @@ function RenderInline(props: { node: DocNode; ctx: ReaderContext }): ReactNode {
 function applyMarks(
   text: string,
   marks: readonly { type: string; attrs?: Record<string, unknown> }[],
+  ctx: ReaderContext,
 ): ReactNode {
   let current: ReactNode = text;
   for (const mark of marks) {
@@ -242,11 +265,27 @@ function applyMarks(
         break;
       case 'link': {
         const href = typeof mark.attrs?.['href'] === 'string' ? mark.attrs['href'] : '';
-        current = (
-          <a href={href} target="_blank" rel="noreferrer noopener">
-            {current}
-          </a>
-        );
+        const timestampSec = parseVideoTimestampHash(href);
+        if (timestampSec !== null) {
+          current = (
+            <a
+              href={href}
+              className="prose-timestamp-link"
+              onClick={(e) => {
+                e.preventDefault();
+                ctx.onSeekTimestamp?.(timestampSec);
+              }}
+            >
+              {current}
+            </a>
+          );
+        } else {
+          current = (
+            <a href={href} target="_blank" rel="noreferrer noopener">
+              {current}
+            </a>
+          );
+        }
         break;
       }
       default:

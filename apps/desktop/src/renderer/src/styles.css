@@ -581,6 +581,32 @@ button {
   text-decoration: underline;
 }
 
+.prose a.prose-timestamp-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.prose a.prose-timestamp-link:hover {
+  text-decoration: none;
+  filter: brightness(0.95);
+}
+
+.sidebar-video-job {
+  cursor: default;
+}
+
+.sidebar-video-job .icon-btn {
+  padding: 2px;
+}
+
 .prose table {
   width: 100%;
   border-collapse: collapse;

@@ -122,4 +122,46 @@ describe('VideoJobQueue', () => {
     expect(aborted).toBe(true);
     expect(queue.dismissJob('missing')).toBe(false);
   });
+
+  it('dispatches and deduplicates video URLs and embedded backfill jobs', async () => {
+    const clipVideoUrl = vi
+      .fn()
+      .mockImplementation((input: { taskId: string; url: string }) =>
+        Promise.resolve(ok(makeDoc(input.taskId, `url:${input.url}`))),
+      );
+    const backfillEmbeddedVideo = vi
+      .fn()
+      .mockImplementation((input: { taskId: string; docId: string; mediaId: string }) =>
+        Promise.resolve(ok(makeDoc(input.taskId, `emb:${input.docId}:${input.mediaId}`))),
+      );
+
+    const queue = new VideoJobQueue({
+      localImporter: { importLocalFile: vi.fn() },
+      remoteRunner: { clipVideoUrl, backfillEmbeddedVideo },
+      logger: createNoopLogger(),
+    });
+
+    const urlRes = queue.enqueueVideoUrls({
+      urls: [
+        'https://www.bilibili.com/video/BV1xx411c7mD',
+        'https://www.bilibili.com/video/BV1xx411c7mD',
+      ],
+    });
+    expect(urlRes.enqueued).toHaveLength(1);
+    expect(urlRes.skippedDuplicates).toBe(1);
+
+    const emb1 = queue.enqueueEmbeddedBackfill({
+      docId: 'd1',
+      mediaId: 'm1',
+      displayTitle: 'Post',
+    });
+    const embDup = queue.enqueueEmbeddedBackfill({ docId: 'd1', mediaId: 'm1' });
+    expect(emb1).not.toBeNull();
+    expect(embDup).toBeNull();
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(clipVideoUrl).toHaveBeenCalledTimes(1);
+    expect(backfillEmbeddedVideo).toHaveBeenCalledTimes(1);
+    expect(queue.listJobs()).toEqual([]);
+  });
 });

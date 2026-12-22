@@ -24,11 +24,8 @@ import { CasBlobStore } from './storage/cas-blob-store.js';
 import { CloudBlobResolver } from './storage/cloud-blob-resolver.js';
 import { CloudApiClient } from './sync/cloud-client.js';
 import { SyncEngine } from './sync/sync-engine.js';
-import { FfmpegService } from './video/ffmpeg-service.js';
-import { LocalVideoImporter } from './video/local-video-importer.js';
-import { ToolchainResolver } from './video/toolchain-resolver.js';
-import { VideoJobQueue } from './video/video-job-queue.js';
-import { VideoSettingsStore } from './video/video-settings-store.js';
+import { createVideoSubsystem } from './video/video-subsystem.js';
+import type { VideoJobQueue } from './video/video-job-queue.js';
 
 const env = loadDesktopEnv();
 if (env.debugInstance) {
@@ -197,6 +194,16 @@ void app
       logger,
       debugDumper,
       onDocumentChanged: () => syncEngine.schedulePush(),
+      onEmbeddedVideosDiscovered: (doc, mediaIds) => {
+        for (const mediaId of mediaIds) {
+          activeVideoQueue?.enqueueEmbeddedBackfill({
+            docId: doc.id,
+            mediaId,
+            displayTitle: doc.title,
+            forceArchive: false,
+          });
+        }
+      },
       onProgress: (event) => {
         if (activeMainWindow && !activeMainWindow.isDestroyed()) {
           activeMainWindow.webContents.send(IPC_CHANNELS.CLIP_PROGRESS, event);
@@ -214,35 +221,24 @@ void app
       },
     });
 
-    const videoSettingsStore = new VideoSettingsStore(localStore, secretCodec);
-    const toolchainResolver = new ToolchainResolver({
-      userDataBinDir: join(userDataDir, 'bin'),
-      bundledBinDir: join(process.resourcesPath, 'bin', `${process.platform}-${process.arch}`),
-      envOverrides: env.toolOverrides,
-      getUserOverrides: () => videoSettingsStore.getToolOverrides(),
-    });
-    const ffmpegService = new FfmpegService({
-      toolchain: toolchainResolver,
-      logger,
-    });
-    const localVideoImporter = new LocalVideoImporter({
-      localStore,
-      casStore,
-      mdMirror,
-      ffmpegService,
-      logger,
-      tempDir: join(userDataDir, 'tmp-video'),
-      onDocumentChanged: () => syncEngine.schedulePush(),
-    });
-    const videoQueue = new VideoJobQueue({
-      localImporter: localVideoImporter,
-      logger,
-      onUpdate: (event) => {
-        if (activeMainWindow && !activeMainWindow.isDestroyed()) {
-          activeMainWindow.webContents.send(IPC_CHANNELS.VIDEO_QUEUE_UPDATE, event);
-        }
-      },
-    });
+    const { videoSettingsStore, toolchainResolver, remoteVideoRunner, videoQueue } =
+      createVideoSubsystem({
+        userDataDir,
+        resourcesPath: process.resourcesPath,
+        toolOverrides: env.toolOverrides,
+        localStore,
+        secretCodec,
+        casStore,
+        mdMirror,
+        imageFetcher,
+        logger,
+        onDocumentChanged: () => syncEngine.schedulePush(),
+        onQueueUpdate: (event) => {
+          if (activeMainWindow && !activeMainWindow.isDestroyed()) {
+            activeMainWindow.webContents.send(IPC_CHANNELS.VIDEO_QUEUE_UPDATE, event);
+          }
+        },
+      });
 
     activeLocalStore = localStore;
     activeSyncEngine = syncEngine;
@@ -257,6 +253,7 @@ void app
       clipService,
       clipQueue,
       videoQueue,
+      remoteVideoRunner,
       videoSettingsStore,
       toolchainResolver,
       cloudClient,

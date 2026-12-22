@@ -47,7 +47,7 @@ function toDocSummaryDto(doc: LocalDocumentSummary): DesktopDocSummaryDto {
   };
 }
 
-function toDocDto(doc: LocalDocument): DesktopDocDto {
+export function toDocDto(doc: LocalDocument): DesktopDocDto {
   return {
     ...toDocSummaryDto(doc),
     contentMd: doc.contentMd,

@@ -2,6 +2,7 @@ import type { ToolchainStatus, VideoClipSettings } from '@clipopo/shared';
 import { useCallback, useEffect, useState } from 'react';
 import type {
   AiProvidersPublicDto,
+  AiTestConnectionInput,
   AiTestConnectionResult,
   VideoToolOverrides,
   VideoUpdateSettingsInput,
@@ -22,7 +23,7 @@ export interface VideoSettingsState {
   readonly error: string | null;
   readonly saveAllSettings: (input: VideoUpdateSettingsInput) => Promise<boolean>;
   readonly reprobeToolchain: () => Promise<void>;
-  readonly testAiConnection: (kind: 'llm' | 'asr') => Promise<void>;
+  readonly testAiConnection: (input: AiTestConnectionInput) => Promise<void>;
 }
 
 export function useVideoSettings(): VideoSettingsState {
@@ -123,10 +124,11 @@ export function useVideoSettings(): VideoSettingsState {
     [reprobeToolchain],
   );
 
-  const testAiConnection = useCallback(async (kind: 'llm' | 'asr'): Promise<void> => {
+  const testAiConnection = useCallback(async (input: AiTestConnectionInput): Promise<void> => {
+    const { kind } = input;
     setTestingKind(kind);
     try {
-      const res = await requireBridge().testAiConnection({ kind });
+      const res = await requireBridge().testAiConnection(input);
       if (res.ok) {
         setTestResults((prev) => ({ ...prev, [kind]: res.value }));
       } else {

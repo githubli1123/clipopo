@@ -61,6 +61,25 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function extractMessageText(content: unknown): string {
+  if (typeof content === 'string') {
+    return content.trim();
+  }
+  if (Array.isArray(content)) {
+    const parts: string[] = [];
+    for (const part of content as readonly unknown[]) {
+      if (part && typeof part === 'object') {
+        const text = (part as { readonly text?: unknown }).text;
+        if (typeof text === 'string' && text.trim()) {
+          parts.push(text.trim());
+        }
+      }
+    }
+    return parts.join('\n').trim();
+  }
+  return '';
+}
+
 export class OpenAiCompatibleLlmAdapter implements LlmPort {
   private readonly fetchImpl: typeof fetch;
 
@@ -80,6 +99,7 @@ export class OpenAiCompatibleLlmAdapter implements LlmPort {
 
     const endpoint = `${baseUrl}/chat/completions`;
     let includeTemperature = this.config.temperature !== undefined;
+    let includeMaxTokens = Boolean(request.maxTokens);
 
     for (let attempt = 0; attempt < 3; attempt++) {
       const payload: Record<string, unknown> = {
@@ -89,7 +109,7 @@ export class OpenAiCompatibleLlmAdapter implements LlmPort {
           { role: 'user', content: request.userPrompt },
         ],
         ...(includeTemperature ? { temperature: this.config.temperature } : {}),
-        ...(request.maxTokens ? { max_tokens: request.maxTokens } : {}),
+        ...(includeMaxTokens && request.maxTokens ? { max_tokens: request.maxTokens } : {}),
       };
 
       try {
@@ -105,15 +125,36 @@ export class OpenAiCompatibleLlmAdapter implements LlmPort {
 
         if (resp.ok) {
           const data = (await resp.json()) as {
-            readonly choices?: readonly { readonly message?: { readonly content?: unknown } }[];
+            readonly choices?: readonly {
+              readonly finish_reason?: unknown;
+              readonly message?: {
+                readonly content?: unknown;
+                readonly reasoning_content?: unknown;
+              };
+            }[];
             readonly model?: unknown;
           };
-          const content = data.choices?.[0]?.message?.content;
-          if (typeof content !== 'string' || !content.trim()) {
-            return err(createAppError('INTERNAL_ERROR', 'LLM 返回空内容', { retryable: false }));
+          const choice = data.choices?.[0];
+          const text = extractMessageText(choice?.message?.content);
+          const reasoning =
+            typeof choice?.message?.reasoning_content === 'string'
+              ? choice.message.reasoning_content.trim()
+              : '';
+          if (!text && reasoning && includeMaxTokens && choice?.finish_reason === 'length') {
+            includeMaxTokens = false;
+            continue;
+          }
+          if (!text) {
+            return err(
+              createAppError(
+                'INTERNAL_ERROR',
+                reasoning ? 'LLM 思考过程耗尽输出预算，正文字段为空' : 'LLM 返回空内容',
+                { retryable: false },
+              ),
+            );
           }
           return ok({
-            content,
+            content: text,
             model: typeof data.model === 'string' && data.model ? data.model : model,
           });
         }
@@ -152,7 +193,6 @@ export class OpenAiCompatibleLlmAdapter implements LlmPort {
     const res = await this.complete({
       systemPrompt: 'Reply with OK.',
       userPrompt: 'ping',
-      maxTokens: 16,
     });
     if (!res.ok) {
       return res;
@@ -183,21 +223,30 @@ export class OpenAiCompatibleAsrAdapter implements AsrPort {
     try {
       const buf = await readFile(request.audioFilePath);
       const blob = new Blob([new Uint8Array(buf)], { type: request.mimeType ?? 'audio/mpeg' });
-      const form = new FormData();
-      form.append('file', blob, basename(request.audioFilePath));
-      form.append('model', model);
-      form.append('response_format', 'verbose_json');
+      const fileName = basename(request.audioFilePath);
       const language = request.language?.trim() || this.config.language?.trim();
-      if (language) {
-        form.append('language', language);
-      }
+      const postTranscription = (includeOptionalFields: boolean): Promise<Response> => {
+        const form = new FormData();
+        form.append('file', blob, fileName);
+        form.append('model', model);
+        if (includeOptionalFields) {
+          form.append('response_format', 'verbose_json');
+          if (language) {
+            form.append('language', language);
+          }
+        }
+        return this.fetchImpl(`${baseUrl}/audio/transcriptions`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${this.config.apiKey.trim()}` },
+          body: form,
+          signal: AbortSignal.timeout(10 * 60_000),
+        });
+      };
 
-      const resp = await this.fetchImpl(`${baseUrl}/audio/transcriptions`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${this.config.apiKey.trim()}` },
-        body: form,
-        signal: AbortSignal.timeout(10 * 60_000),
-      });
+      let resp = await postTranscription(true);
+      if (resp.status === 400) {
+        resp = await postTranscription(false);
+      }
       if (!resp.ok) {
         const bodyText = await resp.text().catch(() => '');
         return err(mapHttpError(resp.status, bodyText, 'ASR'));

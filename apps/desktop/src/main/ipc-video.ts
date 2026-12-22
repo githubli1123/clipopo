@@ -1,21 +1,26 @@
 import type { LoggerPort } from '@clipopo/core';
+import { toAppException } from '@clipopo/shared';
 import { dialog } from 'electron';
 import {
   AiTestConnectionInputSchema,
   EmptyIpcInputSchema,
   IPC_CHANNELS,
   VideoEnqueueLocalInputSchema,
+  VideoEnqueueUrlsInputSchema,
   VideoJobIdInputSchema,
+  VideoMediaActionInputSchema,
   VideoUpdateSettingsInputSchema,
   type Ack,
   type AiTestConnectionResult,
   type VideoSettingsDto,
 } from '../shared/ipc.js';
+import { toDocDto } from './ipc-docs.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 import {
   OpenAiCompatibleAsrAdapter,
   OpenAiCompatibleLlmAdapter,
 } from './video/openai-providers.js';
+import type { RemoteVideoRunner } from './video/remote-video-runner.js';
 import type { ToolchainResolver } from './video/toolchain-resolver.js';
 import type { VideoJobQueue } from './video/video-job-queue.js';
 import type { VideoSettingsStore } from './video/video-settings-store.js';
@@ -32,10 +37,11 @@ function toVideoSettingsDto(store: VideoSettingsStore): VideoSettingsDto {
 export function registerVideoHandlers(deps: {
   readonly logger: LoggerPort;
   readonly videoQueue: VideoJobQueue;
+  readonly remoteVideoRunner: RemoteVideoRunner;
   readonly videoSettingsStore: VideoSettingsStore;
   readonly toolchainResolver: ToolchainResolver;
 }): void {
-  const { logger, videoQueue, videoSettingsStore, toolchainResolver } = deps;
+  const { logger, videoQueue, remoteVideoRunner, videoSettingsStore, toolchainResolver } = deps;
 
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.VIDEO_PICK_LOCAL_FILES,
@@ -79,6 +85,45 @@ export function registerVideoHandlers(deps: {
         filePaths: input.filePaths,
         syncPolicy: input.syncPolicy,
       }),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.VIDEO_ENQUEUE_URLS,
+    logger,
+    inputSchema: VideoEnqueueUrlsInputSchema,
+    handler: ({ input }) =>
+      videoQueue.enqueueVideoUrls({
+        urls: input.urls,
+        syncPolicy: input.syncPolicy,
+      }),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.VIDEO_ARCHIVE_MEDIA,
+    logger,
+    inputSchema: VideoMediaActionInputSchema,
+    handler: ({ input }) =>
+      videoQueue.enqueueEmbeddedBackfill({
+        docId: input.docId,
+        mediaId: input.mediaId,
+        forceArchive: true,
+      }),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.VIDEO_RELEASE_MEDIA,
+    logger,
+    inputSchema: VideoMediaActionInputSchema,
+    handler: async ({ input }) => {
+      const res = await remoteVideoRunner.releaseArchivedVideo({
+        docId: input.docId,
+        mediaId: input.mediaId,
+      });
+      if (!res.ok) {
+        throw toAppException(res.error);
+      }
+      return toDocDto(res.value);
+    },
   });
 
   registerSafeIpcHandler({
@@ -156,15 +201,23 @@ export function registerVideoHandlers(deps: {
     inputSchema: AiTestConnectionInputSchema,
     handler: async ({ input }): Promise<AiTestConnectionResult> => {
       if (input.kind === 'llm') {
-        const config = videoSettingsStore.getResolvedLlmConfig(false);
-        if (!config) {
+        const stored = videoSettingsStore.getResolvedLlmConfig(false);
+        const baseUrl = (input.baseUrl ?? stored?.baseUrl ?? '').trim();
+        const model = (input.model ?? stored?.model ?? '').trim();
+        const apiKey =
+          input.apiKey !== undefined ? input.apiKey.trim() : (stored?.apiKey ?? '').trim();
+        if (!baseUrl || !model || !apiKey) {
           return {
             ok: false,
-            message: '请先填写并保存 LLM Base URL、模型与 API Key',
+            message: '请先填写完整的 LLM Base URL、模型与 API Key',
             latencyMs: 0,
           };
         }
-        const res = await new OpenAiCompatibleLlmAdapter(config).testConnection();
+        const res = await new OpenAiCompatibleLlmAdapter({
+          baseUrl,
+          apiKey,
+          model,
+        }).testConnection();
         return res.ok
           ? {
               ok: true,
@@ -173,11 +226,19 @@ export function registerVideoHandlers(deps: {
             }
           : { ok: false, message: res.error.message, latencyMs: 0 };
       }
-      const config = videoSettingsStore.getResolvedAsrConfig(false);
-      if (!config) {
-        return { ok: false, message: '请先填写并保存 ASR Base URL、模型与 API Key', latencyMs: 0 };
+      const stored = videoSettingsStore.getResolvedAsrConfig(false);
+      const baseUrl = (input.baseUrl ?? stored?.baseUrl ?? '').trim();
+      const model = (input.model ?? stored?.model ?? '').trim();
+      const apiKey =
+        input.apiKey !== undefined ? input.apiKey.trim() : (stored?.apiKey ?? '').trim();
+      if (!baseUrl || !model || !apiKey) {
+        return { ok: false, message: '请先填写完整的 ASR Base URL、模型与 API Key', latencyMs: 0 };
       }
-      const res = await new OpenAiCompatibleAsrAdapter(config).testConnection();
+      const res = await new OpenAiCompatibleAsrAdapter({
+        baseUrl,
+        apiKey,
+        model,
+      }).testConnection();
       return res.ok
         ? {
             ok: true,
