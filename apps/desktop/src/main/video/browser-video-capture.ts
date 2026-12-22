@@ -235,9 +235,18 @@ export async function captureVideoViaBrowser(
       ...(cookie ? { Cookie: cookie } : {}),
     };
     const rawTitle = dom.title?.trim() || '';
+    const cleanedMetaDesc = (dom.metaDesc ?? '')
+      .trim()
+      .replace(/\s*[-—–]\s*抖音\s*$/, '')
+      .slice(0, 80)
+      .trim();
     const title =
-      isDouyin && isGenericDouyinTitle(rawTitle) && douyinStreams.title
-        ? douyinStreams.title
+      isDouyin && isGenericDouyinTitle(rawTitle)
+        ? douyinStreams.title ||
+          dom.h1Title?.trim() ||
+          dom.ogTitle?.trim() ||
+          cleanedMetaDesc ||
+          finalUrl
         : rawTitle || dom.ogTitle?.trim() || douyinStreams.title || finalUrl;
     const poster = [dom.poster, douyinStreams.poster].find((p) => p && isSafeExternalUrl(p));
     const dashPair =
@@ -258,7 +267,7 @@ export async function captureVideoViaBrowser(
       ]),
     ]
       .filter((u) => u !== directVideoUrl)
-      .slice(0, 4);
+      .slice(0, 6);
 
     return ok({
       finalUrl,

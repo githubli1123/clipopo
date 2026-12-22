@@ -219,4 +219,178 @@ describe('processCapturedVideoSource', () => {
     expect(res.archiveState).toBe('archived');
     expect(res.transcript.diagnostic).toBe('音轨提取失败：codec not supported');
   });
+
+  it('pairs video-only directVideoUrl with audio-only fallbackVideoUrls[0] via ffmpeg remux', async () => {
+    const runSpy = vi.spyOn(processRunner, 'runProcess').mockImplementation(async (opts) => {
+      const outPath = opts.args[opts.args.length - 1];
+      if (outPath) {
+        await writeFile(outPath, Buffer.from('merged-douyin-mp4'));
+      }
+      return { exitCode: 0, stdout: '', stderr: '', timedOut: false, aborted: false };
+    });
+    const probeMedia = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ hasVideo: true, hasAudio: false, durationSec: 90.73 }))
+      .mockResolvedValueOnce(ok({ hasVideo: false, hasAudio: true, durationSec: 90.89 }))
+      .mockResolvedValueOnce(ok({ hasVideo: true, hasAudio: true, durationSec: 90.89 }));
+    const toolchain: ToolchainResolverPort = {
+      resolveToolPath: vi.fn().mockResolvedValue(ok('ffmpeg')),
+      isToolReady: vi.fn().mockResolvedValue(true),
+      probeTool: vi.fn().mockResolvedValue({
+        tool: 'ffmpeg',
+        available: true,
+        source: 'path',
+        path: 'ffmpeg',
+      }),
+    };
+
+    const res = await processCapturedVideoSource(
+      {
+        taskId: 't-dy-pair',
+        meta: {
+          normalizedUrl: 'https://www.douyin.com/video/7675710487983639859',
+          platform: 'douyin',
+          title: 'Douyin Paired',
+          directVideoUrl: 'https://v26-web.douyinvod.com/track-v',
+          fallbackVideoUrls: ['https://v26-web.douyinvod.com/track-a'],
+        },
+        sourceKey: 'url:dy-pair',
+        shouldArchive: true,
+        allowAsr: false,
+        asrConfig: null,
+      },
+      {
+        tempDir: join(rootDir, 'tmp'),
+        casStore,
+        ffmpegService: {
+          probeMedia,
+          extractMonoAudio: vi.fn(),
+          splitAudioIntoChunks: vi.fn(),
+        },
+        toolchain,
+        transcriptCache,
+        createAsr: vi.fn(),
+        logger: createNoopLogger(),
+        fetchImpl: createFakeFetch(new Uint8Array([1, 2, 3])),
+      },
+    );
+    expect(runSpy).toHaveBeenCalledTimes(1);
+    expect(probeMedia).toHaveBeenCalledTimes(3);
+    expect(res.archiveState).toBe('archived');
+    expect(res.mediaBlobHash).toBeTruthy();
+    expect(res.probed?.hasVideo).toBe(true);
+    expect(res.probed?.hasAudio).toBe(true);
+  });
+
+  it('never accepts audio-only first candidate; waits for video fallback and remuxes both', async () => {
+    const runSpy = vi.spyOn(processRunner, 'runProcess').mockImplementation(async (opts) => {
+      const outPath = opts.args[opts.args.length - 1];
+      if (outPath) {
+        await writeFile(outPath, Buffer.from('merged-reverse-mp4'));
+      }
+      return { exitCode: 0, stdout: '', stderr: '', timedOut: false, aborted: false };
+    });
+    const probeMedia = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ hasVideo: false, hasAudio: true, durationSec: 45.1 }))
+      .mockResolvedValueOnce(ok({ hasVideo: true, hasAudio: false, durationSec: 45.0 }))
+      .mockResolvedValueOnce(ok({ hasVideo: true, hasAudio: true, durationSec: 45.1 }));
+    const toolchain: ToolchainResolverPort = {
+      resolveToolPath: vi.fn().mockResolvedValue(ok('ffmpeg')),
+      isToolReady: vi.fn().mockResolvedValue(true),
+      probeTool: vi.fn().mockResolvedValue({
+        tool: 'ffmpeg',
+        available: true,
+        source: 'path',
+        path: 'ffmpeg',
+      }),
+    };
+
+    const res = await processCapturedVideoSource(
+      {
+        taskId: 't-dy-reverse',
+        meta: {
+          normalizedUrl: 'https://www.douyin.com/video/7675710487983639859',
+          platform: 'douyin',
+          title: 'Douyin Reverse',
+          directVideoUrl: 'https://v26-web.douyinvod.com/track-a',
+          fallbackVideoUrls: ['https://v26-web.douyinvod.com/track-v'],
+        },
+        sourceKey: 'url:dy-rev',
+        shouldArchive: true,
+        allowAsr: false,
+        asrConfig: null,
+      },
+      {
+        tempDir: join(rootDir, 'tmp'),
+        casStore,
+        ffmpegService: {
+          probeMedia,
+          extractMonoAudio: vi.fn(),
+          splitAudioIntoChunks: vi.fn(),
+        },
+        toolchain,
+        transcriptCache,
+        createAsr: vi.fn(),
+        logger: createNoopLogger(),
+        fetchImpl: createFakeFetch(new Uint8Array([4, 5, 6])),
+      },
+    );
+    expect(runSpy).toHaveBeenCalledTimes(1);
+    expect(probeMedia).toHaveBeenCalledTimes(3);
+    expect(res.archiveState).toBe('archived');
+    expect(res.probed?.hasVideo).toBe(true);
+    expect(res.probed?.hasAudio).toBe(true);
+  });
+
+  it('Option B: uses audio-only capture for ASR without archiving it as a fake video/mp4', async () => {
+    const traces: string[] = [];
+    const transcribe = vi.fn().mockResolvedValue(
+      ok({
+        language: 'zh',
+        segments: [{ startSec: 0, endSec: 5, text: '纯音频转写内容' }],
+      }),
+    );
+    const res = await processCapturedVideoSource(
+      {
+        taskId: 't-audio-only-opt-b',
+        meta: {
+          normalizedUrl: 'https://www.douyin.com/video/999',
+          platform: 'douyin',
+          title: 'Audio Only Fallback',
+          directVideoUrl: 'https://v26-web.douyinvod.com/only-audio',
+        },
+        sourceKey: 'url:audio-only',
+        shouldArchive: true,
+        allowAsr: true,
+        asrConfig: { baseUrl: 'https://a.example/v1', apiKey: 'k', model: 'm' },
+        onTrace: (_s, m) => traces.push(m),
+      },
+      {
+        tempDir: join(rootDir, 'tmp'),
+        casStore,
+        ffmpegService: {
+          probeMedia: vi
+            .fn()
+            .mockResolvedValue(ok({ hasVideo: false, hasAudio: true, durationSec: 30 })),
+          extractMonoAudio: vi.fn().mockImplementation(async (_in: string, outPath: string) => {
+            await writeFile(outPath, Buffer.from('mono-mp3'));
+            return ok(outPath);
+          }),
+          splitAudioIntoChunks: vi.fn(),
+        },
+        transcriptCache,
+        createAsr: () => ({ transcribe }),
+        logger: createNoopLogger(),
+        fetchImpl: createFakeFetch(new Uint8Array([7, 8, 9])),
+      },
+    );
+    expect(res.archiveState).toBe('failed');
+    expect(res.mediaBlobHash).toBeNull();
+    expect(res.tempMediaPath).toBeNull();
+    expect(traces).toContain('l2_audio_only');
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(res.transcript.source).toBe('asr');
+    expect(res.transcript.segments[0]?.text).toBe('纯音频转写内容');
+  });
 });

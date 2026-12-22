@@ -1,11 +1,5 @@
 import { rm } from 'node:fs/promises';
-import {
-  buildEmbeddedVideoDetailsBlock,
-  type AsrPort,
-  type LlmPort,
-  type LoggerPort,
-  type ToolchainResolverPort,
-} from '@clipopo/core';
+import { buildEmbeddedVideoDetailsBlock } from '@clipopo/core';
 import {
   classifyClipUrl,
   createAppError,
@@ -18,114 +12,24 @@ import {
   type Result,
   type VideoAutoArchiveAction,
 } from '@clipopo/shared';
-import type { VideoJobStage } from '../../shared/ipc.js';
 import type { ImageFetcher } from '../clip/clip-session.js';
-import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
-import type { MdMirrorService } from '../mirror/md-mirror.js';
-import { releaseArchivedVideoFromDocument } from './video-attach-local.js';
 import { toByteStream, type CasBlobStore } from '../storage/cas-blob-store.js';
-import type { BrowserCapturedVideo } from './browser-video-capture.js';
-import type { FfmpegService } from './ffmpeg-service.js';
-import type { OpenAiAsrConfig, OpenAiLlmConfig } from './openai-providers.js';
-import type { VideoSettingsStore } from './video-settings-store.js';
-import {
-  buildVideoNoteContent,
-  type ResolvedTranscript,
-  type VideoProgressCallback,
-} from './video-transcript-resolver.js';
-import type { VideoTranscriptCache } from './video-transcript-cache.js';
-import type { YtDlpRequestOptions, YtDlpService } from './ytdlp-service.js';
+import type {
+  BackfillEmbeddedVideoInput,
+  RemoteVideoRunOptions,
+  RemoteVideoRunnerDeps,
+  RemoteVideoRuntime,
+} from './remote-video-types.js';
+import { releaseArchivedVideoFromDocument } from './video-attach-local.js';
+import { buildVideoNoteContent, type ResolvedTranscript } from './video-transcript-resolver.js';
 
-export interface RemoteVideoRunnerDeps {
-  readonly localStore: LocalStore;
-  readonly casStore: CasBlobStore;
-  readonly mdMirror: MdMirrorService;
-  readonly ytDlp: Pick<
-    YtDlpService,
-    'dumpMetadata' | 'downloadSubtitles' | 'downloadVideo' | 'downloadAudio'
-  >;
-  readonly ffmpegService: Pick<
-    FfmpegService,
-    | 'extractKeyframeAt'
-    | 'extractEmbeddedSubtitle'
-    | 'extractMonoAudio'
-    | 'splitAudioIntoChunks'
-    | 'probeMedia'
-  > &
-    Partial<Pick<FfmpegService, 'extractCoverFrame'>>;
-  readonly toolchain?: ToolchainResolverPort;
-  readonly captureViaBrowser?: (params: {
-    readonly url: string;
-    readonly signal?: AbortSignal;
-    readonly onProgress?: VideoProgressCallback;
-  }) => Promise<Result<BrowserCapturedVideo, AppError>>;
-  readonly imageFetcher: Pick<ImageFetcher, 'fetchImage'>;
-  readonly transcriptCache: Pick<VideoTranscriptCache, 'get' | 'set'>;
-  readonly settingsStore: Pick<
-    VideoSettingsStore,
-    'getSettings' | 'getProxyUrl' | 'getResolvedLlmConfig' | 'getResolvedAsrConfig'
-  >;
-  readonly logger: LoggerPort;
-  readonly tempDir?: string;
-  readonly getCookieHeader?: (url: string) => Promise<string>;
-  readonly exportNetscapeCookies?: (url: string) => Promise<string | null>;
-  readonly createLlm?: (config: OpenAiLlmConfig) => LlmPort;
-  readonly createAsr?: (config: OpenAiAsrConfig) => AsrPort;
-  readonly onDocumentChanged?: () => void;
-}
-
-export interface RemoteVideoRuntime {
-  readonly deps: RemoteVideoRunnerDeps;
-  readonly tempDir: string;
-  readonly getCookieHeader: (url: string) => Promise<string>;
-  readonly createLlm: (config: OpenAiLlmConfig) => LlmPort;
-  readonly createAsr: (config: OpenAiAsrConfig) => AsrPort;
-  readonly buildYtDlpOpts: (
-    url: string,
-    refererUrl?: string,
-    signal?: AbortSignal,
-  ) => Promise<YtDlpRequestOptions>;
-  readonly archivePoster: (
-    thumbnailUrl: string | undefined,
-    refererUrl: string,
-  ) => Promise<string | null>;
-  readonly downloadAndIngestVideo: (
-    url: string,
-    filePrefix: string,
-    qualityCap: '720p' | '1080p' | 'best',
-    ytDlpOpts: YtDlpRequestOptions,
-    shouldIngest: boolean,
-    onProgress?: VideoProgressCallback,
-  ) => Promise<{
-    readonly tempPath: string | null;
-    readonly blobHash: string | null;
-    readonly failed: boolean;
-  }>;
-  readonly resolveTranscriptForUrl: (params: {
-    readonly taskId: string;
-    readonly url: string;
-    readonly platform: string;
-    readonly videoId?: string;
-    readonly allowAsr: boolean;
-    readonly ytDlpOpts: YtDlpRequestOptions;
-    readonly signal?: AbortSignal;
-    readonly onProgress?: VideoProgressCallback;
-  }) => Promise<ResolvedTranscript>;
-}
-
-export interface BackfillEmbeddedVideoInput {
-  readonly taskId: string;
-  readonly docId: string;
-  readonly mediaId: string;
-  readonly forceArchive?: boolean;
-}
-
-export interface RemoteVideoRunOptions {
-  readonly signal?: AbortSignal;
-  readonly onProgress?: VideoProgressCallback;
-  readonly onTrace?: (stage: VideoJobStage, method: string, detail: string) => void;
-}
+export type {
+  BackfillEmbeddedVideoInput,
+  RemoteVideoRunOptions,
+  RemoteVideoRunnerDeps,
+  RemoteVideoRuntime,
+};
 
 export function isHttpUrl(raw: string): boolean {
   return /^https?:\/\//i.test(raw.trim());
@@ -137,6 +41,10 @@ export function buildSourceKey(url: string, platform: string, videoId?: string):
 
 export function escapeSummaryTitle(raw: string): string {
   return raw.replace(/</g, '&lt;').replace(/>/g, '&gt;').trim() || '视频';
+}
+
+function isPlaceholderVideoNoteContent(contentMd: string): boolean {
+  return contentMd.includes('转写来源：暂无字幕') && contentMd.includes('暂无可用字幕或转写内容');
 }
 
 export async function archiveRemotePoster(
@@ -192,20 +100,30 @@ export async function runEmbeddedVideoBackfill(
   const updateAsset = (
     patch: Partial<MediaAsset>,
     nextContentMd?: string,
+    extraHashes: readonly string[] = [],
   ): Promise<Result<LocalDocument, AppError>> => {
     const manifest = doc.mediaManifest.map((m, i) => (i === targetIdx ? { ...m, ...patch } : m));
+    const mergedAssetHashes = [
+      ...new Set([
+        ...doc.assetHashes,
+        ...(patch.blobHash ? [patch.blobHash] : []),
+        ...(patch.posterBlobHash ? [patch.posterBlobHash] : []),
+        ...extraHashes,
+      ]),
+    ];
     const updated = rt.deps.localStore.updateDocument(doc.id, {
       mediaManifest: manifest,
+      assetHashes: mergedAssetHashes,
       ...(nextContentMd !== undefined ? { contentMd: nextContentMd } : {}),
     });
     return persistDocAndNotify(rt, updated);
   };
 
-  const { signal, onProgress } = runOptions ?? {};
+  const { signal, onProgress, onTrace } = runOptions ?? {};
   const settings = rt.deps.settingsStore.getSettings();
   const ytDlpOpts = await rt.buildYtDlpOpts(asset.sourceUrl, doc.sourceUrl ?? undefined, signal);
 
-  onProgress?.('probing', '正在探测内嵌视频信息...');
+  onProgress?.('probing', '正在探测视频元数据...');
   const metaRes = await rt.deps.ytDlp.dumpMetadata(asset.sourceUrl, ytDlpOpts);
   if (!metaRes.ok) {
     rt.deps.logger.warn('embedded video probe failed, marking failed gracefully', {
@@ -245,11 +163,15 @@ export async function runEmbeddedVideoBackfill(
     return updateAsset({ ...basePatch, archiveState: 'needs_confirm' });
   }
 
+  const isStandaloneVideoNote = doc.kind === 'video_note';
+  const shouldGenerateNotes = isStandaloneVideoNote
+    ? isPlaceholderVideoNoteContent(doc.contentMd)
+    : settings.preset !== 'lightweight' || Boolean(input.forceArchive);
+
   const route = classifyClipUrl(asset.sourceUrl);
   const platform = route.kind === 'video' ? route.platform : (asset.provider ?? 'generic');
   const videoId = route.kind === 'video' ? route.videoId : undefined;
-  const allowNotes = settings.preset !== 'lightweight' || Boolean(input.forceArchive);
-  const transcript: ResolvedTranscript = allowNotes
+  const transcript: ResolvedTranscript = shouldGenerateNotes
     ? await rt.resolveTranscriptForUrl({
         taskId: input.taskId,
         url: asset.sourceUrl,
@@ -263,6 +185,7 @@ export async function runEmbeddedVideoBackfill(
     : { source: 'none', language: null, segments: [] };
 
   let nextContentMd: string | undefined;
+  let extraAssetHashes: string[] = [];
   let patch: Partial<MediaAsset> = { ...basePatch, archiveState: 'metadata_only' };
   let tempVideoPath: string | null = null;
   try {
@@ -286,12 +209,20 @@ export async function runEmbeddedVideoBackfill(
             archiveState: 'archived',
           }
         : { ...basePatch, archiveState: 'failed' };
+      if (dl.blobHash && transcript.segments.length > 0 && transcript.source !== 'none') {
+        rt.deps.transcriptCache.set({
+          sourceKey: `media:${dl.blobHash}`,
+          sourceType: transcript.source,
+          language: transcript.language,
+          segments: transcript.segments,
+        });
+      }
     }
 
-    if (transcript.segments.length > 0) {
+    if (shouldGenerateNotes && transcript.segments.length > 0) {
       const displayTitle = asset.title || meta.title;
       const marker = `<summary>视频笔记与字幕：${escapeSummaryTitle(displayTitle)}</summary>`;
-      if (!doc.contentMd.includes(marker)) {
+      if (isStandaloneVideoNote || !doc.contentMd.includes(marker)) {
         const built = await buildVideoNoteContent(
           {
             taskId: input.taskId,
@@ -305,6 +236,7 @@ export async function runEmbeddedVideoBackfill(
             llmConfig: rt.deps.settingsStore.getResolvedLlmConfig(true),
             signal,
             onProgress,
+            onTrace,
           },
           {
             casStore: rt.deps.casStore,
@@ -314,12 +246,17 @@ export async function runEmbeddedVideoBackfill(
             tempDir: rt.tempDir,
           },
         );
-        const details = buildEmbeddedVideoDetailsBlock({
-          title: displayTitle,
-          ...(built.summaryMd ? { summaryMd: built.summaryMd } : {}),
-          segments: transcript.segments,
-        });
-        nextContentMd = `${doc.contentMd.trimEnd()}\n\n${details}`;
+        extraAssetHashes = built.extraAssetHashes;
+        if (isStandaloneVideoNote) {
+          nextContentMd = built.contentMd;
+        } else {
+          const details = buildEmbeddedVideoDetailsBlock({
+            title: displayTitle,
+            ...(built.summaryMd ? { summaryMd: built.summaryMd } : {}),
+            segments: transcript.segments,
+          });
+          nextContentMd = `${doc.contentMd.trimEnd()}\n\n${details}`;
+        }
       }
     }
   } finally {
@@ -328,7 +265,7 @@ export async function runEmbeddedVideoBackfill(
     }
   }
 
-  return updateAsset(patch, nextContentMd);
+  return updateAsset(patch, nextContentMd, extraAssetHashes);
 }
 
 export function runReleaseArchivedVideo(

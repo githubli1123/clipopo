@@ -15,7 +15,10 @@
 
 ### 关键变更
 
+- **视频剪藏：修复独立 `video_note`「离线保存原片」误追加底部折叠块并同步 `assetHashes`（`apps/desktop`）**：
+  - 拆出 `remote-video-types.ts` 保持单文件简洁；`remote-video-embedded.ts` 的 `runEmbeddedVideoBackfill` 按 `doc.kind` 分支：`video_note` 仅在占位态（「暂无字幕 / 暂无可用字幕或转写内容」）且拉取到字幕时直接用 `built.contentMd` 整篇替换，已有笔记时仅归档原片不重复拉取或改写正文；`article_clip` 保持底部 `<details>` 幂等追加；归档时同步将视频、封面及关键帧哈希写入 `assetHashes` 并按 `media:<hash>` 写入转写缓存。
 - **视频剪藏：抖音 L2 音视频分离配对、回放 `ffprobe` 校验与诊断保留（`apps/desktop`）**：
+  - 新增 `remote-media-selector.ts`：回放下载后严格按 `ffprobe` 真值做三态分拣（`muxed` / `video_only` / `audio_only`），绝不将纯音频轨误判为完整 `video/mp4`；画面轨与音频轨按时长差 `<= 3s` 自动配对并调用 `ffmpeg` 合流复验；仅捕获到纯音频流时采用 Option B——拒绝按视频归档，仍用于 ASR 与 AI 总结（放宽 `fallbackVideoUrls` 上限至 6 条并补充 `h1` / `meta[name="description"]` 抖音标题兜底）。
   - 增强 `clean-media-sniffer.ts`：识别 `audio`（优先于 `mp4`/VOD CDN 域名，含 `Content-Type: audio/*`、`mime_type=audio*`）与 `video_only`，支持 HTML `&amp;` 与 ByteDance VOD 无后缀直链反转义提取，并在 `pickBestCleanMedia` 中自动配对 `dashPair` 与输出 `fallbackVideoUrls`。
   - 新增纯函数 `douyin-page-streams.ts`（解析 `#RENDER_DATA` / `window._ROUTER_DATA` 中的 `play_addr` / `bit_rate` / `bit_rate_audio` / `video_model.dynamic_video` Base64 流及标题/封面）；`clip-session.ts` 新增共享 `registerClipResponseHeaderObserver`；`browser-video-capture.ts` 结合响应头升级音频候选、在未见音轨时延迟等待伴生音频流，并优先透传 muxed MP4 / `dashPair`。
   - 拆出 `remote-media-stream.ts`（`ffmpeg -map 0:v:0 -map 1:a:0 -c copy` 失败时自动回退 AAC 转码）；`remote-media-materializer.ts` 回放下载后使用 `ffprobe` 校验 `hasAudio`，纯画面流自动尝试 `dashPair` / `directAudioUrl` 合流或备选直链，仍无音轨则拒绝按完整 MP4 归档并保留诊断；`extractMonoAudio` 失败时透传 `音轨提取失败：...`。

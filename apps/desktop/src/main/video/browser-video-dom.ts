@@ -4,6 +4,8 @@ import type { BrowserWindow } from 'electron';
 export interface PageInspectPayload {
   readonly title?: string;
   readonly ogTitle?: string;
+  readonly h1Title?: string;
+  readonly metaDesc?: string;
   readonly poster?: string;
   readonly videoSrc?: string;
   readonly html?: string;
@@ -21,6 +23,8 @@ export async function inspectPageDom(win: BrowserWindow): Promise<PageInspectPay
       `(() => {
       const ogImg = document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
       const ogTitle = document.querySelector('meta[property="og:title"]')?.getAttribute('content') || '';
+      const metaDesc = document.querySelector('meta[name="description"]')?.getAttribute('content') || '';
+      const h1Title = document.querySelector('h1')?.textContent?.trim() || '';
       const v = document.querySelector('video');
       const vSrc = v ? (v.currentSrc || v.src || (v.querySelector('source') && v.querySelector('source').src) || '') : '';
       const dash = window.__playinfo__?.data?.dash || window.__playinfo__?.dash;
@@ -35,6 +39,8 @@ export async function inspectPageDom(win: BrowserWindow): Promise<PageInspectPay
       return {
         title: document.title || '',
         ogTitle,
+        h1Title,
+        metaDesc,
         poster: ogImg,
         videoSrc: vSrc && !vSrc.startsWith('blob:') ? vSrc : '',
         html: document.documentElement?.innerHTML?.slice(0, 400000) || '',

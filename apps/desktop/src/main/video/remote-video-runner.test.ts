@@ -698,4 +698,179 @@ describe('RemoteVideoRunner', () => {
     expect(res.value.contentMd).toContain('不包含音轨');
     expect(res.value.contentMd).toContain('该视频需要登录凭证');
   });
+
+  it('replaces placeholder video_note markdown instead of appending details block on forceArchive, and updates assetHashes', async () => {
+    const fakeVideoPath = join(rootDir, 'vn-archive.mp4');
+    await writeFile(fakeVideoPath, Buffer.from('vn-mp4-bytes'));
+    const videoDoc = localStore.createDocument({
+      kind: 'video_note',
+      title: 'Placeholder Note',
+      contentMd:
+        '![Placeholder Note](media://v1)\n\n> 时长：14:00\n> 转写来源：暂无字幕\n\n## 字幕与时间轴\n\n暂无可用字幕或转写内容。（原因：网络异常）',
+      sourceUrl: 'https://www.bilibili.com/video/BV1test',
+      mediaManifest: [
+        {
+          id: 'v1',
+          kind: 'video',
+          provider: 'bilibili',
+          sourceUrl: 'https://www.bilibili.com/video/BV1test',
+          title: 'Placeholder Note',
+          role: 'content',
+          archiveState: 'metadata_only',
+          blobHash: null,
+          status: 'remote_only',
+        },
+      ],
+      syncPolicy: 'local_only',
+    });
+
+    const llm: LlmPort = {
+      complete: vi.fn().mockResolvedValue(
+        ok({
+          content: '## 一句话核心摘要\n\n离线保存时补全的 AI 总结。\n\n[Screenshot-00:10]',
+          model: 'kimi-test',
+        }),
+      ),
+    };
+    const runner = new RemoteVideoRunner({
+      localStore,
+      casStore,
+      mdMirror,
+      ytDlp: {
+        dumpMetadata: vi
+          .fn()
+          .mockResolvedValue(ok({ id: 'BV1test', title: 'Placeholder Note', durationSec: 840 })),
+        downloadSubtitles: vi.fn().mockResolvedValue(
+          ok({
+            language: 'zh',
+            segments: [{ startSec: 10, endSec: 20, text: '补全的字幕内容' }],
+          }),
+        ),
+        downloadVideo: vi.fn().mockResolvedValue(ok(fakeVideoPath)),
+        downloadAudio: vi.fn(),
+      },
+      ffmpegService: {
+        extractKeyframeAt: vi
+          .fn()
+          .mockImplementation(async (_in: string, _sec: number, out: string) => {
+            await writeFile(out, Buffer.from('vn-kf'));
+            return ok(out);
+          }),
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi.fn(),
+      },
+      imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
+      transcriptCache,
+      settingsStore: {
+        getSettings: () => VideoClipSettingsSchema.parse({ preset: 'lightweight' }),
+        getProxyUrl: () => '',
+        getResolvedLlmConfig: () => ({
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'sk-test',
+          model: 'kimi-test',
+        }),
+        getResolvedAsrConfig: () => null,
+      },
+      logger: createNoopLogger(),
+      tempDir: join(rootDir, 'tmp'),
+      exportNetscapeCookies: () => Promise.resolve(null),
+      getCookieHeader: () => Promise.resolve(''),
+      createLlm: () => llm,
+    });
+
+    const res = await runner.backfillEmbeddedVideo({
+      taskId: 'vn-arch-1',
+      docId: videoDoc.id,
+      mediaId: 'v1',
+      forceArchive: true,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.mediaManifest[0]?.archiveState).toBe('archived');
+    expect(res.value.mediaManifest[0]?.blobHash).toBeTruthy();
+    expect(res.value.contentMd).toContain('离线保存时补全的 AI 总结。');
+    expect(res.value.contentMd).not.toContain('转写来源：暂无字幕');
+    expect(res.value.contentMd).not.toContain('<summary>视频笔记与字幕：');
+    expect(res.value.assetHashes).toContain(res.value.mediaManifest[0]?.blobHash);
+    expect(res.value.assetHashes).toHaveLength(2);
+    expect(
+      transcriptCache.get(`media:${res.value.mediaManifest[0]?.blobHash ?? ''}`)?.segments,
+    ).toHaveLength(1);
+  });
+
+  it('archives standalone video_note that already has notes without re-fetching subtitles or modifying markdown', async () => {
+    const fakeVideoPath = join(rootDir, 'vn-only-arch.mp4');
+    await writeFile(fakeVideoPath, Buffer.from('vn-only-bytes'));
+    const existingMd =
+      '![Existing Note](media://v1)\n\n> 时长：02:00\n> 转写来源：平台字幕\n\n## 一句话核心摘要\n\n已有笔记内容。';
+    const videoDoc = localStore.createDocument({
+      kind: 'video_note',
+      title: 'Existing Note',
+      contentMd: existingMd,
+      sourceUrl: 'https://www.youtube.com/watch?v=done1',
+      mediaManifest: [
+        {
+          id: 'v1',
+          kind: 'video',
+          provider: 'youtube',
+          sourceUrl: 'https://www.youtube.com/watch?v=done1',
+          title: 'Existing Note',
+          role: 'content',
+          archiveState: 'metadata_only',
+          blobHash: null,
+          status: 'remote_only',
+        },
+      ],
+      syncPolicy: 'local_only',
+    });
+
+    const downloadSubtitles = vi.fn();
+    const runner = new RemoteVideoRunner({
+      localStore,
+      casStore,
+      mdMirror,
+      ytDlp: {
+        dumpMetadata: vi
+          .fn()
+          .mockResolvedValue(ok({ id: 'done1', title: 'Existing Note', durationSec: 120 })),
+        downloadSubtitles,
+        downloadVideo: vi.fn().mockResolvedValue(ok(fakeVideoPath)),
+        downloadAudio: vi.fn(),
+      },
+      ffmpegService: {
+        extractKeyframeAt: vi.fn(),
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi.fn(),
+      },
+      imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
+      transcriptCache,
+      settingsStore: {
+        getSettings: () => VideoClipSettingsSchema.parse({ preset: 'lightweight' }),
+        getProxyUrl: () => '',
+        getResolvedLlmConfig: () => null,
+        getResolvedAsrConfig: () => null,
+      },
+      logger: createNoopLogger(),
+      tempDir: join(rootDir, 'tmp'),
+      exportNetscapeCookies: () => Promise.resolve(null),
+      getCookieHeader: () => Promise.resolve(''),
+    });
+
+    const res = await runner.backfillEmbeddedVideo({
+      taskId: 'vn-arch-2',
+      docId: videoDoc.id,
+      mediaId: 'v1',
+      forceArchive: true,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(downloadSubtitles).not.toHaveBeenCalled();
+    expect(res.value.contentMd).toBe(existingMd);
+    expect(res.value.mediaManifest[0]?.archiveState).toBe('archived');
+    expect(res.value.assetHashes).toEqual([res.value.mediaManifest[0]?.blobHash]);
+  });
 });

@@ -1,15 +1,15 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AsrPort, LoggerPort, ToolchainResolverPort } from '@clipopo/core';
-import type { AppError, MediaAsset, Result } from '@clipopo/shared';
+import type { MediaAsset } from '@clipopo/shared';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { FfmpegService, ProbedMediaInfo } from './ffmpeg-service.js';
 import type { OpenAiAsrConfig } from './openai-providers.js';
+import { materializeCapturedMedia } from './remote-media-selector.js';
 import {
   buildSourceFromBrowserCapture,
   downloadStreamToTemp,
   remuxDashPairToMp4,
-  remuxLocalStreamsToMp4,
 } from './remote-media-stream.js';
 import type { ResolvedVideoSource, VideoTraceCallback } from './resolvers/registry.js';
 import type { VideoTranscriptCache } from './video-transcript-cache.js';
@@ -21,183 +21,14 @@ import {
 
 export { buildSourceFromBrowserCapture, downloadStreamToTemp, remuxDashPairToMp4 };
 
-interface MaterializedMedia {
-  readonly path: string | null;
-  readonly probed: ProbedMediaInfo | null;
-  readonly method: 'dash_remux' | 'l2_replay';
-  readonly errorMessage?: string;
-}
-
 const NO_AUDIO_DIAGNOSTIC =
   '捕获到的视频流不包含音轨（可能是平台 DASH 纯画面流），未作为完整有声 MP4 归档；可重试剪藏或点击「关联本地视频」挂载含音轨的文件';
 
+const AUDIO_ONLY_DIAGNOSTIC =
+  '仅捕获到纯音频流（未捕获到画面轨），未按完整视频归档；可重试剪藏或点击「关联本地视频」挂载完整视频';
+
 const safeRemove = (p: string | null): Promise<void> =>
   p ? rm(p, { force: true }).catch(() => undefined) : Promise.resolve();
-
-async function materializeCapturedMedia(
-  params: {
-    readonly taskId: string;
-    readonly meta: ResolvedVideoSource;
-    readonly signal?: AbortSignal;
-    readonly onTrace?: VideoTraceCallback;
-  },
-  deps: {
-    readonly tempDir: string;
-    readonly ffmpegService: Pick<FfmpegService, 'probeMedia'>;
-    readonly toolchain?: ToolchainResolverPort;
-    readonly logger: LoggerPort;
-    readonly fetchImpl?: typeof fetch;
-  },
-): Promise<MaterializedMedia> {
-  const { taskId, meta, signal, onTrace } = params;
-  const probe = async (path: string): Promise<ProbedMediaInfo | null> => {
-    const res = await deps.ffmpegService.probeMedia(path, signal);
-    if (res.ok) return res.value;
-    deps.logger.warn('captured video ffprobe failed', { taskId, path, message: res.error.message });
-    return null;
-  };
-
-  let bestPath: string | null = null;
-  let bestProbed: ProbedMediaInfo | null = null;
-  let bestMethod: 'dash_remux' | 'l2_replay' = 'l2_replay';
-  let lastErr: string | undefined;
-
-  const commit = async (
-    path: string,
-    probed: ProbedMediaInfo | null,
-    method: 'dash_remux' | 'l2_replay',
-  ): Promise<boolean> => {
-    if (probed?.hasAudio !== false) {
-      await safeRemove(bestPath);
-      bestPath = path;
-      bestProbed = probed;
-      bestMethod = method;
-      return true;
-    }
-    if (!bestPath) {
-      bestPath = path;
-      bestProbed = probed;
-      bestMethod = method;
-    } else {
-      await safeRemove(path);
-    }
-    return false;
-  };
-
-  const tryDirect = async (url: string, suffix: string): Promise<boolean> => {
-    const outPath = join(deps.tempDir, `${taskId}-${suffix}.mp4`);
-    const dl = await downloadStreamToTemp({
-      url,
-      outPath,
-      headers: meta.captureHeaders,
-      signal,
-      fetchImpl: deps.fetchImpl,
-    });
-    if (!dl.ok) {
-      lastErr = dl.error.message;
-      return false;
-    }
-    return commit(dl.value, await probe(dl.value), 'l2_replay');
-  };
-
-  const tryDash = async (): Promise<boolean> => {
-    if (!meta.dashPair) return false;
-    const dl: Result<string, AppError> = await remuxDashPairToMp4({
-      taskId,
-      tempDir: deps.tempDir,
-      dashPair: meta.dashPair,
-      headers: meta.captureHeaders,
-      toolchain: deps.toolchain,
-      signal,
-      fetchImpl: deps.fetchImpl,
-    });
-    if (!dl.ok) {
-      lastErr = dl.error.message;
-      return false;
-    }
-    const probed = await probe(dl.value);
-    if (probed?.hasAudio !== false) return commit(dl.value, probed, 'dash_remux');
-    await safeRemove(dl.value);
-    return false;
-  };
-
-  const tryPairLocalWithAudio = async (): Promise<boolean> => {
-    if (!bestPath || !meta.directAudioUrl) return false;
-    const audioTmp = join(deps.tempDir, `${taskId}-cap-audio.m4a`);
-    const mergedTmp = join(deps.tempDir, `${taskId}-cap-paired.mp4`);
-    try {
-      const aDl = await downloadStreamToTemp({
-        url: meta.directAudioUrl,
-        outPath: audioTmp,
-        headers: meta.captureHeaders,
-        signal,
-        fetchImpl: deps.fetchImpl,
-      });
-      if (!aDl.ok) {
-        lastErr = aDl.error.message;
-        return false;
-      }
-      const remux = await remuxLocalStreamsToMp4({
-        videoPath: bestPath,
-        audioPath: aDl.value,
-        mergedPath: mergedTmp,
-        toolchain: deps.toolchain,
-        signal,
-      });
-      if (!remux.ok) {
-        lastErr = remux.error.message;
-        return false;
-      }
-      const probed = await probe(remux.value);
-      if (probed?.hasAudio !== false) {
-        onTrace?.('downloading', 'dash_remux', '已将捕获画面与独立音轨合流并通过音轨校验');
-        return commit(remux.value, probed, 'dash_remux');
-      }
-      await safeRemove(remux.value);
-      return false;
-    } finally {
-      await safeRemove(audioTmp);
-    }
-  };
-
-  const tryFallbacks = async (): Promise<boolean> => {
-    const urls = (meta.fallbackVideoUrls ?? [])
-      .filter((u) => u !== meta.directVideoUrl)
-      .slice(0, 2);
-    for (let i = 0; i < urls.length && !signal?.aborted; i++) {
-      const candidate = urls[i];
-      if (candidate && (await tryDirect(candidate, `fallback-${String(i)}`))) return true;
-    }
-    return false;
-  };
-
-  const directUrl = meta.directVideoUrl;
-  const steps: Array<() => Promise<boolean>> =
-    meta.directVideoConfirmedMuxed && directUrl
-      ? [() => tryDirect(directUrl, 'captured'), tryDash, tryPairLocalWithAudio, tryFallbacks]
-      : meta.dashPair
-        ? [
-            tryDash,
-            ...(directUrl ? [() => tryDirect(directUrl, 'captured')] : []),
-            tryPairLocalWithAudio,
-            tryFallbacks,
-          ]
-        : directUrl
-          ? [() => tryDirect(directUrl, 'captured'), tryPairLocalWithAudio, tryFallbacks]
-          : [];
-
-  for (const step of steps) {
-    if (signal?.aborted) break;
-    if (await step()) break;
-  }
-
-  return {
-    path: bestPath,
-    probed: bestProbed,
-    method: bestMethod,
-    ...(lastErr ? { errorMessage: lastErr } : {}),
-  };
-}
 
 export async function processCapturedVideoSource(
   params: {
@@ -262,13 +93,15 @@ export async function processCapturedVideoSource(
     );
   }
 
-  let tempMediaPath: string | null = null;
-  let mediaBlobHash: string | null = null;
-  let archiveState: MediaAsset['archiveState'] = 'metadata_only';
   const needVideo =
     shouldArchive || (transcript.segments.length === 0 && allowAsr && Boolean(asrConfig));
   if (!needVideo || signal?.aborted || (!meta.dashPair && !meta.directVideoUrl)) {
-    return { tempMediaPath, mediaBlobHash, archiveState, transcript };
+    return {
+      tempMediaPath: null,
+      mediaBlobHash: null,
+      archiveState: 'metadata_only',
+      transcript,
+    };
   }
 
   await mkdir(deps.tempDir, { recursive: true });
@@ -278,17 +111,43 @@ export async function processCapturedVideoSource(
     transcript.segments.length > 0
       ? transcript
       : { source: 'none', language: null, segments: [], diagnostic };
-  if (!materialized.path) {
-    return {
-      tempMediaPath,
-      mediaBlobHash,
-      archiveState: shouldArchive ? 'failed' : 'metadata_only',
-      transcript: failEmpty(materialized.errorMessage ?? '媒体流下载失败'),
-      probed: materialized.probed,
-    };
-  }
-  if (materialized.probed?.hasAudio === false) {
-    await safeRemove(materialized.path);
+
+  const runAsrOnFile = async (
+    mediaPath: string,
+    extraCacheKey?: string,
+  ): Promise<ResolvedTranscript> => {
+    if (transcript.segments.length > 0 || !allowAsr || !asrConfig || signal?.aborted) {
+      return transcript;
+    }
+    const audioPath = join(deps.tempDir, `${taskId}-cap-mono.mp3`);
+    try {
+      const audioRes = await deps.ffmpegService.extractMonoAudio(mediaPath, audioPath, signal);
+      const durationSec = meta.durationSec ?? materialized.probed?.durationSec;
+      if (audioRes.ok) {
+        return await transcribeAudioFileWithChunking(
+          {
+            taskId,
+            audioFilePath: audioPath,
+            cacheKeys: [sourceKey, ...(extraCacheKey ? [extraCacheKey] : [])],
+            asrConfig,
+            ...(durationSec !== undefined ? { durationSec } : {}),
+            signal,
+            onProgress,
+          },
+          deps,
+        );
+      }
+      deps.logger.warn('captured video mono audio extraction failed', {
+        taskId,
+        message: audioRes.error.message,
+      });
+      return failEmpty(`音轨提取失败：${audioRes.error.message}`);
+    } finally {
+      await safeRemove(audioPath);
+    }
+  };
+
+  if (materialized.kind === 'video_only') {
     deps.logger.warn('captured video lacks audio track, refusing to archive as complete mp4', {
       taskId,
       url: meta.normalizedUrl,
@@ -307,12 +166,52 @@ export async function processCapturedVideoSource(
     };
   }
 
-  tempMediaPath = materialized.path;
+  if (materialized.kind === 'audio_only' && materialized.path) {
+    deps.logger.warn('captured stream is audio-only without video track; using for ASR only', {
+      taskId,
+      url: meta.normalizedUrl,
+    });
+    onTrace?.(
+      'downloading',
+      'l2_audio_only',
+      '仅捕获到纯音频流（未匹配到画面轨），将用于语音转写与 AI 总结，不按完整视频归档',
+    );
+    try {
+      if (transcript.segments.length === 0 && allowAsr && asrConfig && !signal?.aborted) {
+        transcript = await runAsrOnFile(materialized.path);
+      } else {
+        transcript = failEmpty(AUDIO_ONLY_DIAGNOSTIC);
+      }
+    } finally {
+      await safeRemove(materialized.path);
+    }
+    return {
+      tempMediaPath: null,
+      mediaBlobHash: null,
+      archiveState: shouldArchive ? 'failed' : 'metadata_only',
+      transcript,
+      probed: materialized.probed,
+    };
+  }
+
+  if (materialized.kind === 'none' || !materialized.path) {
+    return {
+      tempMediaPath: null,
+      mediaBlobHash: null,
+      archiveState: shouldArchive ? 'failed' : 'metadata_only',
+      transcript: failEmpty(materialized.errorMessage ?? '媒体流下载失败'),
+      probed: materialized.probed,
+    };
+  }
+
+  const tempMediaPath = materialized.path;
+  let mediaBlobHash: string | null = null;
+  let archiveState: MediaAsset['archiveState'] = 'metadata_only';
   onTrace?.(
     'downloading',
     materialized.method,
-    materialized.probed?.hasAudio === true
-      ? '已获取完整有声 MP4（ffprobe 已校验含音轨）'
+    materialized.kind === 'muxed'
+      ? '已获取完整有声 MP4（ffprobe 已校验含画面与音轨）'
       : '已下载捕获 MP4',
   );
   if (shouldArchive) {
@@ -328,34 +227,9 @@ export async function processCapturedVideoSource(
       archiveState = 'failed';
     }
   }
-  if (transcript.segments.length === 0 && allowAsr && asrConfig && !signal?.aborted) {
-    const audioPath = join(deps.tempDir, `${taskId}-cap-mono.mp3`);
-    try {
-      const audioRes = await deps.ffmpegService.extractMonoAudio(tempMediaPath, audioPath, signal);
-      const durationSec = meta.durationSec ?? materialized.probed?.durationSec;
-      if (audioRes.ok) {
-        transcript = await transcribeAudioFileWithChunking(
-          {
-            taskId,
-            audioFilePath: audioPath,
-            cacheKeys: [sourceKey, ...(mediaBlobHash ? [`media:${mediaBlobHash}`] : [])],
-            asrConfig,
-            ...(durationSec !== undefined ? { durationSec } : {}),
-            signal,
-            onProgress,
-          },
-          deps,
-        );
-      } else {
-        deps.logger.warn('captured video mono audio extraction failed', {
-          taskId,
-          message: audioRes.error.message,
-        });
-        transcript = failEmpty(`音轨提取失败：${audioRes.error.message}`);
-      }
-    } finally {
-      await safeRemove(audioPath);
-    }
-  }
+  transcript = await runAsrOnFile(
+    tempMediaPath,
+    mediaBlobHash ? `media:${mediaBlobHash}` : undefined,
+  );
   return { tempMediaPath, mediaBlobHash, archiveState, transcript, probed: materialized.probed };
 }

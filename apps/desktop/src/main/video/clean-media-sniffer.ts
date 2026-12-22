@@ -145,7 +145,7 @@ export function pickBestCleanMedia(
     if (item.url === video?.url || seenFallback.has(item.url)) continue;
     seenFallback.add(item.url);
     fallbackVideoUrls.push(item.url);
-    if (fallbackVideoUrls.length >= 4) break;
+    if (fallbackVideoUrls.length >= 6) break;
   }
 
   return {
