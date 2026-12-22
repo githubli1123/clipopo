@@ -193,7 +193,9 @@ export class LocalVideoImporter {
     const settings = this.deps.settingsStore?.getSettings();
     const llmConfig = this.deps.settingsStore?.getResolvedLlmConfig(true) ?? null;
     const asrConfig = this.deps.settingsStore?.getResolvedAsrConfig(true) ?? null;
-    const createLlm = this.deps.createLlm ?? ((cfg) => new OpenAiCompatibleLlmAdapter(cfg));
+    const createLlm =
+      this.deps.createLlm ??
+      ((cfg) => new OpenAiCompatibleLlmAdapter(cfg, undefined, this.deps.logger));
     const createAsr = this.deps.createAsr ?? ((cfg) => createAsrAdapter(cfg));
 
     let transcript: ResolvedTranscript = { source: 'none', language: null, segments: [] };
@@ -240,6 +242,9 @@ export class LocalVideoImporter {
       },
     );
     assetHashes.push(...built.extraAssetHashes);
+    if (signal?.aborted) {
+      return err(createAppError('FORBIDDEN', '视频导入已取消', { retryable: true }));
+    }
 
     const asset: MediaAsset = {
       id: 'v1',

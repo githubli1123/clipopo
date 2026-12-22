@@ -57,14 +57,25 @@ export async function resolveVideoTranscript(
     readonly isBilibili: boolean;
     readonly allowAsr: boolean;
     readonly asrConfig: OpenAiAsrConfig | null;
+    readonly durationSec?: number;
     readonly ytDlpOpts: YtDlpRequestOptions;
     readonly signal?: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
   },
   deps: TranscriptResolverDeps,
 ): Promise<ResolvedTranscript> {
-  const { taskId, url, sourceKey, isBilibili, allowAsr, asrConfig, ytDlpOpts, signal, onProgress } =
-    params;
+  const {
+    taskId,
+    url,
+    sourceKey,
+    isBilibili,
+    allowAsr,
+    asrConfig,
+    durationSec,
+    ytDlpOpts,
+    signal,
+    onProgress,
+  } = params;
 
   const cached = deps.transcriptCache.get(sourceKey);
   if (cached && cached.segments.length > 0) {
@@ -122,6 +133,7 @@ export async function resolveVideoTranscript(
             audioFilePath: audioPath,
             cacheKeys: [sourceKey],
             asrConfig,
+            ...(durationSec !== undefined ? { durationSec } : {}),
             signal,
             onProgress,
           },
@@ -192,14 +204,43 @@ export async function buildVideoNoteContent(
   } = params;
   const hasTimestamps = hasRealTranscriptTimestamps(transcript.segments);
 
+  let summaryDiagnostic: string | undefined;
   if (llmConfig && transcript.segments.length > 0 && !signal?.aborted) {
-    onProgress?.('summarizing', '正在调用 AI 生成结构化中文视频笔记...');
     const summaryRes = await summarizeVideoTranscript(deps.createLlm(llmConfig), {
       title,
       segments: transcript.segments,
       style: noteStyle,
       includeScreenshots: Boolean(videoFilePath) && hasTimestamps,
       hasTimestamps,
+      ...(signal ? { signal } : {}),
+      onProgress: (info) => {
+        const prefix =
+          info.phase === 'chunk'
+            ? `第 ${String(info.current)}/${String(info.total)} 段 · `
+            : info.phase === 'merge'
+              ? '合并总结 · '
+              : '';
+        if (info.streamPhase === 'thinking') {
+          onProgress?.(
+            'summarizing',
+            `${prefix}AI 思考中（已思考 ${String(info.reasoningChars ?? 0)} 字）...`,
+          );
+        } else if (info.streamPhase === 'writing') {
+          onProgress?.(
+            'summarizing',
+            `${prefix}AI 撰写笔记中（已生成 ${String(info.contentChars ?? 0)} 字）...`,
+          );
+        } else if (info.phase === 'single') {
+          onProgress?.('summarizing', '正在调用 AI 生成结构化中文视频笔记...');
+        } else if (info.phase === 'chunk') {
+          onProgress?.(
+            'summarizing',
+            `正在调用 AI 总结第 ${String(info.current)}/${String(info.total)} 段...`,
+          );
+        } else {
+          onProgress?.('summarizing', `正在合并 ${String(info.total)} 段笔记为完整总结...`);
+        }
+      },
     });
 
     if (summaryRes.ok) {
@@ -248,11 +289,14 @@ export async function buildVideoNoteContent(
       };
     }
 
-    deps.logger.warn('LLM video summary failed, falling back to offline timeline', {
-      taskId,
-      code: summaryRes.error.code,
-      message: summaryRes.error.message,
-    });
+    if (!signal?.aborted) {
+      summaryDiagnostic = summaryRes.error.message;
+      deps.logger.warn('LLM video summary failed, falling back to offline timeline', {
+        taskId,
+        code: summaryRes.error.code,
+        message: summaryRes.error.message,
+      });
+    }
   }
 
   let extraAssetHashes: string[] = [];
@@ -264,6 +308,7 @@ export async function buildVideoNoteContent(
     transcriptSource: transcript.source,
     segments: transcript.segments,
     ...(transcript.diagnostic ? { diagnostic: transcript.diagnostic } : {}),
+    ...(summaryDiagnostic ? { summaryDiagnostic } : {}),
   });
   if (videoFilePath && durationSec && durationSec > 0 && !hasTimestamps && !signal?.aborted) {
     const pv = await extractUniformPreviewFrames(

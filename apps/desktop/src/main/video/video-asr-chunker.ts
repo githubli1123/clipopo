@@ -46,12 +46,13 @@ export async function transcribeAudioFileWithChunking(
     readonly audioFilePath: string;
     readonly cacheKeys: readonly string[];
     readonly asrConfig: OpenAiAsrConfig;
+    readonly durationSec?: number;
     readonly signal?: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
   },
   deps: AsrChunkingDeps,
 ): Promise<ResolvedTranscript> {
-  const { taskId, audioFilePath, cacheKeys, asrConfig, signal, onProgress } = params;
+  const { taskId, audioFilePath, cacheKeys, asrConfig, durationSec, signal, onProgress } = params;
   const audioHash = await sha256File(audioFilePath);
   const audioKey = `audio:${audioHash}`;
   const cachedAudio = deps.transcriptCache.get(audioKey);
@@ -80,6 +81,8 @@ export async function transcribeAudioFileWithChunking(
       audioFilePath,
       mimeType: 'audio/mpeg',
       ...(asrConfig.language ? { language: asrConfig.language } : {}),
+      ...(durationSec !== undefined ? { durationSec } : {}),
+      ...(signal ? { signal } : {}),
     });
     if (!res.ok || res.value.segments.length === 0) {
       if (!res.ok) {
@@ -129,6 +132,8 @@ export async function transcribeAudioFileWithChunking(
           audioFilePath: chunkPath,
           mimeType: 'audio/mpeg',
           ...(asrConfig.language ? { language: asrConfig.language } : {}),
+          durationSec: ASR_CHUNK_SECONDS,
+          ...(signal ? { signal } : {}),
         });
         if (!res.ok) {
           lastChunkError = res.error.message;

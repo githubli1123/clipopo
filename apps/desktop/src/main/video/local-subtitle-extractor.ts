@@ -201,6 +201,7 @@ export async function extractLocalVideoTranscript(
             audioFilePath: audioPath,
             cacheKeys: [cacheKey],
             asrConfig,
+            ...(probed?.durationSec !== undefined ? { durationSec: probed.durationSec } : {}),
             signal,
             onProgress,
           },

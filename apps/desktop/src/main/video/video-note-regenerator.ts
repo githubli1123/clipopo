@@ -138,6 +138,10 @@ export async function runRegenerateVideoNote(
     },
   );
 
+  if (signal?.aborted) {
+    return err(createAppError('FORBIDDEN', '重新总结已取消', { retryable: true }));
+  }
+
   const nextManifest =
     effectiveDurationSec !== undefined && asset.durationSec === undefined
       ? doc.mediaManifest.map((m, i) => (i === 0 ? { ...m, durationSec: effectiveDurationSec } : m))

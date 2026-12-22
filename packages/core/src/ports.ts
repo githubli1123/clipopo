@@ -73,11 +73,28 @@ export interface CloudBlobStoragePort {
   remove(storageKey: string): Promise<Result<void, AppError>>;
 }
 
+export interface AbortSignalLike {
+  readonly aborted: boolean;
+  addEventListener(type: 'abort', listener: () => void): void;
+  removeEventListener(type: 'abort', listener: () => void): void;
+}
+
+export interface LlmStreamProgress {
+  readonly phase: 'thinking' | 'writing';
+  readonly contentChars: number;
+  readonly reasoningChars: number;
+}
+
 export interface LlmCompletionRequest {
   readonly systemPrompt: string;
   readonly userPrompt: string;
   readonly model?: string;
   readonly maxTokens?: number;
+  readonly timeoutMs?: number;
+  readonly idleTimeoutMs?: number;
+  readonly stream?: boolean;
+  readonly signal?: AbortSignalLike;
+  readonly onStreamProgress?: (progress: LlmStreamProgress) => void;
 }
 
 export interface LlmCompletionResponse {
@@ -94,6 +111,9 @@ export interface AsrTranscriptionRequest {
   readonly mimeType?: string;
   readonly language?: string;
   readonly model?: string;
+  readonly durationSec?: number;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignalLike;
 }
 
 export interface AsrTranscriptionResponse {

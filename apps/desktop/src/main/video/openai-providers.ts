@@ -1,12 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import type {
-  AsrPort,
-  AsrTranscriptionRequest,
-  AsrTranscriptionResponse,
-  LlmCompletionRequest,
-  LlmCompletionResponse,
-  LlmPort,
+import {
+  computeAsrTimeoutMs,
+  type AsrPort,
+  type AsrTranscriptionRequest,
+  type AsrTranscriptionResponse,
 } from '@clipopo/core';
 import {
   createAppError,
@@ -16,15 +14,14 @@ import {
   type Result,
   type VideoTranscriptSegment,
 } from '@clipopo/shared';
-
-export interface OpenAiLlmConfig {
-  readonly baseUrl: string;
-  readonly apiKey: string;
-  readonly model: string;
-  readonly temperature?: number;
-}
-
 import type { AsrProtocol } from '../../shared/video-ipc-schemas.js';
+import { mapHttpError, normalizeBaseUrl, type ConnectionTestSuccess } from './openai-llm.js';
+
+export {
+  OpenAiCompatibleLlmAdapter,
+  type ConnectionTestSuccess,
+  type OpenAiLlmConfig,
+} from './openai-llm.js';
 
 export interface OpenAiAsrConfig {
   readonly protocol?: AsrProtocol;
@@ -32,176 +29,6 @@ export interface OpenAiAsrConfig {
   readonly apiKey: string;
   readonly model: string;
   readonly language?: string;
-}
-
-export interface ConnectionTestSuccess {
-  readonly model: string;
-  readonly latencyMs: number;
-}
-
-function normalizeBaseUrl(raw: string): string {
-  return raw.trim().replace(/\/+$/, '');
-}
-
-function mapHttpError(status: number, bodyText: string, label: string): AppError {
-  const detail = bodyText.trim().slice(0, 200);
-  if (status === 401 || status === 403) {
-    return createAppError('UNAUTHORIZED', `${label} 认证失败 (HTTP ${String(status)})`, {
-      retryable: false,
-    });
-  }
-  if (status === 429) {
-    return createAppError('RATE_LIMITED', `${label} 请求限流 (HTTP 429)`, { retryable: true });
-  }
-  return createAppError(
-    'INTERNAL_ERROR',
-    `${label} 请求失败 (HTTP ${String(status)})${detail ? `: ${detail}` : ''}`,
-    { retryable: status >= 500 },
-  );
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function extractMessageText(content: unknown): string {
-  if (typeof content === 'string') {
-    return content.trim();
-  }
-  if (Array.isArray(content)) {
-    const parts: string[] = [];
-    for (const part of content as readonly unknown[]) {
-      if (part && typeof part === 'object') {
-        const text = (part as { readonly text?: unknown }).text;
-        if (typeof text === 'string' && text.trim()) {
-          parts.push(text.trim());
-        }
-      }
-    }
-    return parts.join('\n').trim();
-  }
-  return '';
-}
-
-export class OpenAiCompatibleLlmAdapter implements LlmPort {
-  private readonly fetchImpl: typeof fetch;
-
-  constructor(
-    private readonly config: OpenAiLlmConfig,
-    fetchImpl?: typeof fetch,
-  ) {
-    this.fetchImpl = fetchImpl ?? fetch;
-  }
-
-  async complete(request: LlmCompletionRequest): Promise<Result<LlmCompletionResponse, AppError>> {
-    const baseUrl = normalizeBaseUrl(this.config.baseUrl);
-    const model = request.model?.trim() || this.config.model.trim();
-    if (!baseUrl || !this.config.apiKey.trim() || !model) {
-      return err(createAppError('INVALID_INPUT', 'LLM 配置不完整', { retryable: false }));
-    }
-
-    const endpoint = `${baseUrl}/chat/completions`;
-    let includeTemperature = this.config.temperature !== undefined;
-    let includeMaxTokens = Boolean(request.maxTokens);
-
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const payload: Record<string, unknown> = {
-        model,
-        messages: [
-          { role: 'system', content: request.systemPrompt },
-          { role: 'user', content: request.userPrompt },
-        ],
-        ...(includeTemperature ? { temperature: this.config.temperature } : {}),
-        ...(includeMaxTokens && request.maxTokens ? { max_tokens: request.maxTokens } : {}),
-      };
-
-      try {
-        const resp = await this.fetchImpl(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.config.apiKey.trim()}`,
-          },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(120_000),
-        });
-
-        if (resp.ok) {
-          const data = (await resp.json()) as {
-            readonly choices?: readonly {
-              readonly finish_reason?: unknown;
-              readonly message?: {
-                readonly content?: unknown;
-                readonly reasoning_content?: unknown;
-              };
-            }[];
-            readonly model?: unknown;
-          };
-          const choice = data.choices?.[0];
-          const text = extractMessageText(choice?.message?.content);
-          const reasoning =
-            typeof choice?.message?.reasoning_content === 'string'
-              ? choice.message.reasoning_content.trim()
-              : '';
-          if (!text && reasoning && includeMaxTokens && choice?.finish_reason === 'length') {
-            includeMaxTokens = false;
-            continue;
-          }
-          if (!text) {
-            return err(
-              createAppError(
-                'INTERNAL_ERROR',
-                reasoning ? 'LLM 思考过程耗尽输出预算，正文字段为空' : 'LLM 返回空内容',
-                { retryable: false },
-              ),
-            );
-          }
-          return ok({
-            content: text,
-            model: typeof data.model === 'string' && data.model ? data.model : model,
-          });
-        }
-
-        const bodyText = await resp.text().catch(() => '');
-        if (resp.status === 400 && includeTemperature && /temperature/i.test(bodyText)) {
-          includeTemperature = false;
-          continue;
-        }
-        const mapped = mapHttpError(resp.status, bodyText, 'LLM');
-        if (mapped.retryable && attempt < 2) {
-          await sleep(400 * (attempt + 1));
-          continue;
-        }
-        return err(mapped);
-      } catch (error: unknown) {
-        if (attempt < 2) {
-          await sleep(400 * (attempt + 1));
-          continue;
-        }
-        return err(
-          createAppError(
-            'INTERNAL_ERROR',
-            error instanceof Error ? error.message : 'LLM 网络请求失败',
-            { retryable: true, cause: error },
-          ),
-        );
-      }
-    }
-
-    return err(createAppError('INTERNAL_ERROR', 'LLM 请求重试耗尽', { retryable: true }));
-  }
-
-  async testConnection(): Promise<Result<ConnectionTestSuccess, AppError>> {
-    const start = Date.now();
-    const res = await this.complete({
-      systemPrompt: 'Reply with OK.',
-      userPrompt: 'ping',
-    });
-    if (!res.ok) {
-      return res;
-    }
-    return ok({ model: res.value.model, latencyMs: Date.now() - start });
-  }
 }
 
 export class OpenAiCompatibleAsrAdapter implements AsrPort {
@@ -223,6 +50,21 @@ export class OpenAiCompatibleAsrAdapter implements AsrPort {
     if (!baseUrl || !this.config.apiKey.trim() || !model) {
       return err(createAppError('INVALID_INPUT', 'ASR 配置不完整', { retryable: false }));
     }
+    if (request.signal?.aborted) {
+      return err(createAppError('FORBIDDEN', 'ASR 转写已取消', { retryable: true }));
+    }
+
+    const timeoutMs = request.timeoutMs ?? computeAsrTimeoutMs(request.durationSec);
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    const onExternalAbort = (): void => {
+      controller.abort();
+    };
+    request.signal?.addEventListener('abort', onExternalAbort);
 
     try {
       const buf = await readFile(request.audioFilePath);
@@ -243,7 +85,7 @@ export class OpenAiCompatibleAsrAdapter implements AsrPort {
           method: 'POST',
           headers: { Authorization: `Bearer ${this.config.apiKey.trim()}` },
           body: form,
-          signal: AbortSignal.timeout(10 * 60_000),
+          signal: controller.signal,
         });
       };
 
@@ -295,12 +137,27 @@ export class OpenAiCompatibleAsrAdapter implements AsrPort {
         model,
       });
     } catch (error: unknown) {
+      if (request.signal?.aborted) {
+        return err(createAppError('FORBIDDEN', 'ASR 转写已取消', { retryable: true }));
+      }
+      if (timedOut) {
+        return err(
+          createAppError(
+            'INTERNAL_ERROR',
+            `ASR 转写超时（超过 ${String(Math.round(timeoutMs / 1000))} 秒）`,
+            { retryable: true, cause: error },
+          ),
+        );
+      }
       return err(
         createAppError('INTERNAL_ERROR', error instanceof Error ? error.message : 'ASR 请求失败', {
           retryable: true,
           cause: error,
         }),
       );
+    } finally {
+      clearTimeout(timer);
+      request.signal?.removeEventListener('abort', onExternalAbort);
     }
   }
 

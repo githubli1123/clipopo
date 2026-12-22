@@ -6,10 +6,15 @@ import {
   buildEmbeddedVideoDetailsBlock,
   buildOfflineVideoNoteMarkdown,
   chunkTranscriptSegments,
+  computeAsrTimeoutMs,
+  computeLlmSummaryTimeoutMs,
+  DEFAULT_LLM_IDLE_TIMEOUT_MS,
+  DEFAULT_TRANSCRIPT_CHUNK_CHARS,
   hasRealTranscriptTimestamps,
   parseScreenshotMarkers,
   replaceScreenshotMarkers,
   summarizeVideoTranscript,
+  type SummarizeProgressInfo,
 } from './index.js';
 
 describe('@clipopo/core video helpers', () => {
@@ -246,5 +251,148 @@ describe('@clipopo/core video helpers', () => {
     const sysPrompt = complete.mock.calls[0]?.[0].systemPrompt ?? '';
     expect(sysPrompt).toContain('严禁编造');
     expect(sysPrompt).toContain('不要输出任何 `[Screenshot-...]` 截图标记。');
+  });
+
+  it('uses 32k default chunk size, emits progress phases, and stops on abort signal', async () => {
+    expect(DEFAULT_TRANSCRIPT_CHUNK_CHARS).toBe(32_000);
+
+    const singleProgress: SummarizeProgressInfo[] = [];
+    const singleLlm: LlmPort = {
+      complete: vi
+        .fn<LlmPort['complete']>()
+        .mockResolvedValueOnce(ok({ content: 'ok', model: 'm' })),
+    };
+    const singleRes = await summarizeVideoTranscript(singleLlm, {
+      title: 'Single Progress',
+      segments: [{ startSec: 0, endSec: 5, text: 'hello' }],
+      style: 'concise',
+      includeScreenshots: false,
+      onProgress: (info) => singleProgress.push(info),
+    });
+    expect(singleRes.ok).toBe(true);
+    expect(singleProgress).toEqual([{ phase: 'single', current: 1, total: 1 }]);
+
+    const multiProgress: SummarizeProgressInfo[] = [];
+    const multiLlm: LlmPort = {
+      complete: vi
+        .fn<LlmPort['complete']>()
+        .mockResolvedValueOnce(ok({ content: 'p1', model: 'm' }))
+        .mockResolvedValueOnce(ok({ content: 'p2', model: 'm' }))
+        .mockResolvedValueOnce(ok({ content: 'merged', model: 'm' })),
+    };
+    const multiRes = await summarizeVideoTranscript(multiLlm, {
+      title: 'Multi Progress',
+      segments: [
+        { startSec: 0, endSec: 10, text: 'A'.repeat(150) },
+        { startSec: 60, endSec: 70, text: 'B'.repeat(150) },
+      ],
+      style: 'concise',
+      includeScreenshots: false,
+      maxCharsPerChunk: 200,
+      onProgress: (info) => multiProgress.push(info),
+    });
+    expect(multiRes.ok).toBe(true);
+    expect(multiProgress).toEqual([
+      { phase: 'chunk', current: 1, total: 2 },
+      { phase: 'chunk', current: 2, total: 2 },
+      { phase: 'merge', current: 2, total: 2 },
+    ]);
+
+    const signalState = { aborted: false };
+    const signal = {
+      get aborted() {
+        return signalState.aborted;
+      },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    const abortComplete = vi.fn<LlmPort['complete']>().mockImplementationOnce(() => {
+      signalState.aborted = true;
+      return Promise.resolve(ok({ content: 'p1', model: 'm' }));
+    });
+    const abortRes = await summarizeVideoTranscript(
+      { complete: abortComplete },
+      {
+        title: 'Abort',
+        segments: [
+          { startSec: 0, endSec: 10, text: 'A'.repeat(150) },
+          { startSec: 60, endSec: 70, text: 'B'.repeat(150) },
+        ],
+        style: 'concise',
+        includeScreenshots: false,
+        maxCharsPerChunk: 200,
+        signal,
+      },
+    );
+    expect(abortRes.ok).toBe(false);
+    if (!abortRes.ok) {
+      expect(abortRes.error.code).toBe('FORBIDDEN');
+    }
+    expect(abortComplete).toHaveBeenCalledTimes(1);
+    expect(abortComplete.mock.calls[0]?.[0].signal).toBe(signal);
+  });
+
+  it('computes dynamic LLM/ASR timeouts, enables streaming with progress, and renders summary fallback banner', async () => {
+    expect(computeLlmSummaryTimeoutMs(0)).toBe(180_000);
+    expect(computeLlmSummaryTimeoutMs(15_770)).toBe(340_000);
+    expect(computeLlmSummaryTimeoutMs(100_000)).toBe(600_000);
+
+    expect(computeAsrTimeoutMs(undefined)).toBe(600_000);
+    expect(computeAsrTimeoutMs(30)).toBe(195_000);
+    expect(computeAsrTimeoutMs(2019)).toBe(1_189_500);
+    expect(computeAsrTimeoutMs(10_000)).toBe(1_800_000);
+
+    const progress: SummarizeProgressInfo[] = [];
+    const complete = vi.fn<LlmPort['complete']>().mockImplementationOnce((req) => {
+      expect(req.stream).toBe(true);
+      expect(req.idleTimeoutMs).toBe(DEFAULT_LLM_IDLE_TIMEOUT_MS);
+      expect(req.timeoutMs).toBeGreaterThanOrEqual(180_000);
+      req.onStreamProgress?.({ phase: 'thinking', contentChars: 0, reasoningChars: 120 });
+      req.onStreamProgress?.({ phase: 'writing', contentChars: 240, reasoningChars: 120 });
+      return Promise.resolve(ok({ content: 'done', model: 'm-stream' }));
+    });
+    const res = await summarizeVideoTranscript(
+      { complete },
+      {
+        title: 'Stream Demo',
+        segments: [{ startSec: 1, endSec: 5, text: '你好世界' }],
+        style: 'concise',
+        includeScreenshots: false,
+        onProgress: (info) => progress.push(info),
+      },
+    );
+    expect(res.ok).toBe(true);
+    expect(progress).toEqual([
+      { phase: 'single', current: 1, total: 1 },
+      {
+        phase: 'single',
+        current: 1,
+        total: 1,
+        streamPhase: 'thinking',
+        contentChars: 0,
+        reasoningChars: 120,
+      },
+      {
+        phase: 'single',
+        current: 1,
+        total: 1,
+        streamPhase: 'writing',
+        contentChars: 240,
+        reasoningChars: 120,
+      },
+    ]);
+
+    const fallbackMd = buildOfflineVideoNoteMarkdown({
+      title: 'Timeout Demo',
+      mediaId: 'v1',
+      durationSec: 120,
+      transcriptSource: 'asr',
+      segments: [{ startSec: 10, endSec: 15, text: '保留的字幕' }],
+      summaryDiagnostic: 'LLM 长时间无响应',
+    });
+    expect(fallbackMd).toContain(
+      '> AI 总结未完成：LLM 长时间无响应（已保留完整字幕，可点击重新生成）',
+    );
+    expect(fallbackMd).toContain('[00:10](#t=10) 保留的字幕');
   });
 });

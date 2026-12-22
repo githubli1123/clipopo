@@ -1,8 +1,23 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { LlmStreamProgress, LoggerPort } from '@clipopo/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpenAiCompatibleAsrAdapter, OpenAiCompatibleLlmAdapter } from './openai-providers.js';
+
+function createTestLogger() {
+  const info = vi.fn<LoggerPort['info']>();
+  const warn = vi.fn<LoggerPort['warn']>();
+  const logger: LoggerPort = {
+    debug: vi.fn(),
+    info,
+    warn,
+    error: vi.fn(),
+    fatal: vi.fn(),
+    child: () => logger,
+  };
+  return { logger, info, warn };
+}
 
 describe('openai-providers', () => {
   let rootDir = '';
@@ -273,5 +288,309 @@ describe('openai-providers', () => {
     );
     const res400 = await asr400.testConnection();
     expect(res400.ok).toBe(true);
+  });
+
+  it('does not retry on LLM timeout and logs warn with timeout message', async () => {
+    const { logger, warn } = createTestLogger();
+    const fetchImpl = vi.fn<typeof fetch>((_input, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+        });
+      });
+    });
+
+    const adapter = new OpenAiCompatibleLlmAdapter(
+      { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', model: 'kimi-k3.1-pro' },
+      fetchImpl,
+      logger,
+    );
+    const res = await adapter.complete({
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      timeoutMs: 30,
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error.message).toContain('LLM 响应总时长超时');
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      'LLM request timed out',
+      expect.objectContaining({ model: 'kimi-k3.1-pro', attempt: 1, timeoutMs: 30 }),
+    );
+  });
+
+  it('aborts in-flight LLM request immediately on external AbortSignal without retrying', async () => {
+    const { logger, info } = createTestLogger();
+    const controller = new AbortController();
+    const fetchImpl = vi.fn<typeof fetch>((_input, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('aborted', 'AbortError'));
+        });
+        setTimeout(() => controller.abort(), 15);
+      });
+    });
+
+    const adapter = new OpenAiCompatibleLlmAdapter(
+      { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', model: 'kimi-k3.1-pro' },
+      fetchImpl,
+      logger,
+    );
+    const res = await adapter.complete({
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      timeoutMs: 5_000,
+      signal: controller.signal,
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error.code).toBe('FORBIDDEN');
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(info).toHaveBeenCalledWith(
+      'LLM request aborted',
+      expect.objectContaining({ model: 'kimi-k3.1-pro', attempt: 1 }),
+    );
+  });
+
+  it('logs start and completion info for successful LLM requests', async () => {
+    const { logger, info } = createTestLogger();
+    const fetchImpl = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            model: 'kimi-k3.1-pro',
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: { content: '完成', reasoning_content: '思考中' },
+              },
+            ],
+          }),
+        ),
+      ),
+    );
+    const adapter = new OpenAiCompatibleLlmAdapter(
+      { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', model: 'kimi-k3.1-pro' },
+      fetchImpl,
+      logger,
+    );
+    const res = await adapter.complete({ systemPrompt: 'sys', userPrompt: 'usr' });
+    expect(res.ok).toBe(true);
+    expect(info).toHaveBeenCalledWith(
+      'LLM request started',
+      expect.objectContaining({ model: 'kimi-k3.1-pro', attempt: 1, promptChars: 6 }),
+    );
+    expect(info).toHaveBeenCalledWith(
+      'LLM request completed',
+      expect.objectContaining({
+        model: 'kimi-k3.1-pro',
+        attempt: 1,
+        responseChars: 2,
+        reasoningChars: 3,
+      }),
+    );
+  });
+
+  it('streams SSE reasoning + content deltas, resets idle timer, and emits progress', async () => {
+    const encoder = new TextEncoder();
+    const events: LlmStreamProgress[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(() => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'data: {"model":"kimi-k3.1-pro","choices":[{"delta":{"reasoning_content":"思考一下"}}]}\n\n',
+            ),
+          );
+          setTimeout(() => {
+            controller.enqueue(
+              encoder.encode('data: {"choices":[{"delta":{"content":"第一段"}}]}\n\n'),
+            );
+            setTimeout(() => {
+              controller.enqueue(
+                encoder.encode(
+                  'data: {"choices":[{"delta":{"content":"第二段"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+                ),
+              );
+              controller.close();
+            }, 35);
+          }, 35);
+        },
+      });
+      return Promise.resolve(
+        new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+      );
+    });
+
+    const adapter = new OpenAiCompatibleLlmAdapter(
+      { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', model: 'kimi-k3.1-pro' },
+      fetchImpl,
+    );
+    const res = await adapter.complete({
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      stream: true,
+      idleTimeoutMs: 60,
+      timeoutMs: 2_000,
+      onStreamProgress: (p) => events.push(p),
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.content).toBe('第一段第二段');
+    expect(events.some((e) => e.phase === 'thinking')).toBe(true);
+    expect(events.some((e) => e.phase === 'writing' && e.contentChars === 6)).toBe(true);
+  });
+
+  it('aborts stalled SSE stream on idle timeout without retrying', async () => {
+    const { logger, warn } = createTestLogger();
+    const fetchImpl = vi.fn<typeof fetch>((_input, init) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          init?.signal?.addEventListener('abort', () => {
+            controller.error(new DOMException('aborted', 'AbortError'));
+          });
+        },
+      });
+      return Promise.resolve(
+        new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+      );
+    });
+
+    const adapter = new OpenAiCompatibleLlmAdapter(
+      { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', model: 'kimi-k3.1-pro' },
+      fetchImpl,
+      logger,
+    );
+    const res = await adapter.complete({
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      stream: true,
+      idleTimeoutMs: 30,
+      timeoutMs: 5_000,
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error.message).toContain('LLM 长时间无响应');
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      'LLM request idle timed out',
+      expect.objectContaining({ model: 'kimi-k3.1-pro', idleTimeoutMs: 30 }),
+    );
+  });
+
+  it('falls back to non-streaming on HTTP 400 stream rejection and handles JSON response when stream=true', async () => {
+    const sentBodies: Array<Record<string, unknown>> = [];
+    const fetchFallback = vi.fn<typeof fetch>((_input, init) => {
+      sentBodies.push(
+        JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>,
+      );
+      if (sentBodies.length === 1) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: { message: 'stream is not supported' } }), {
+            status: 400,
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ model: 'm1', choices: [{ message: { content: 'fallback ok' } }] }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+      );
+    });
+
+    const adapter1 = new OpenAiCompatibleLlmAdapter(
+      { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', model: 'm1' },
+      fetchFallback,
+    );
+    const res1 = await adapter1.complete({ systemPrompt: 's', userPrompt: 'u', stream: true });
+    expect(res1.ok).toBe(true);
+    if (res1.ok) {
+      expect(res1.value.content).toBe('fallback ok');
+    }
+    expect(sentBodies[0]?.['stream']).toBe(true);
+    expect('stream' in (sentBodies[1] ?? {})).toBe(false);
+
+    const fetchJson = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ model: 'm1', choices: [{ message: { content: 'json ok' } }] }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+      ),
+    );
+    const adapter2 = new OpenAiCompatibleLlmAdapter(
+      { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test', model: 'm1' },
+      fetchJson,
+    );
+    const res2 = await adapter2.complete({ systemPrompt: 's', userPrompt: 'u', stream: true });
+    expect(res2.ok).toBe(true);
+    if (res2.ok) {
+      expect(res2.value.content).toBe('json ok');
+    }
+  });
+
+  it('respects AbortSignal and custom timeoutMs in OpenAiCompatibleAsrAdapter', async () => {
+    const audioFile = join(rootDir, 'audio-abort.mp3');
+    await writeFile(audioFile, Buffer.from('fake-mp3-bytes'));
+
+    const controller = new AbortController();
+    const fetchAbort = vi.fn<typeof fetch>((_input, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('aborted', 'AbortError'));
+        });
+        setTimeout(() => controller.abort(), 15);
+      });
+    });
+    const asr = new OpenAiCompatibleAsrAdapter(
+      { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-asr', model: 'whisper-1' },
+      fetchAbort,
+    );
+    const abortRes = await asr.transcribe({
+      audioFilePath: audioFile,
+      signal: controller.signal,
+      timeoutMs: 5_000,
+    });
+    expect(abortRes.ok).toBe(false);
+    if (!abortRes.ok) {
+      expect(abortRes.error.code).toBe('FORBIDDEN');
+    }
+
+    const fetchTimeout = vi.fn<typeof fetch>((_input, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('aborted', 'AbortError'));
+        });
+      });
+    });
+    const asrTimeout = new OpenAiCompatibleAsrAdapter(
+      { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-asr', model: 'whisper-1' },
+      fetchTimeout,
+    );
+    const timeoutRes = await asrTimeout.transcribe({
+      audioFilePath: audioFile,
+      timeoutMs: 25,
+    });
+    expect(timeoutRes.ok).toBe(false);
+    if (!timeoutRes.ok) {
+      expect(timeoutRes.error.message).toContain('ASR 转写超时');
+    }
   });
 });

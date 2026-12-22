@@ -8,10 +8,32 @@ import {
   type VideoNoteStyle,
   type VideoTranscriptSegment,
 } from '@clipopo/shared';
-import type { LlmPort } from '../ports.js';
+import type { AbortSignalLike, LlmPort } from '../ports.js';
 
-export const DEFAULT_TRANSCRIPT_CHUNK_CHARS = 12_000;
+export const DEFAULT_TRANSCRIPT_CHUNK_CHARS = 32_000;
+export const DEFAULT_LLM_IDLE_TIMEOUT_MS = 90_000;
 const MIN_CHUNK_CHARS = 200;
+
+export function computeLlmSummaryTimeoutMs(promptChars: number): number {
+  const chars = Number.isFinite(promptChars) && promptChars > 0 ? promptChars : 0;
+  return Math.min(600_000, Math.max(180_000, 180_000 + Math.ceil(chars / 1000) * 10_000));
+}
+
+export function computeAsrTimeoutMs(durationSec?: number): number {
+  if (durationSec === undefined || !Number.isFinite(durationSec) || durationSec <= 0) {
+    return 10 * 60_000;
+  }
+  return Math.min(30 * 60_000, Math.max(180_000, Math.round(durationSec * 500 + 180_000)));
+}
+
+export interface SummarizeProgressInfo {
+  readonly phase: 'single' | 'chunk' | 'merge';
+  readonly current: number;
+  readonly total: number;
+  readonly streamPhase?: 'thinking' | 'writing';
+  readonly contentChars?: number;
+  readonly reasoningChars?: number;
+}
 
 export interface SummarizeVideoTranscriptInput {
   readonly title: string;
@@ -21,6 +43,8 @@ export interface SummarizeVideoTranscriptInput {
   readonly hasTimestamps?: boolean;
   readonly maxCharsPerChunk?: number;
   readonly model?: string;
+  readonly signal?: AbortSignalLike;
+  readonly onProgress?: (info: SummarizeProgressInfo) => void;
 }
 
 export interface SummarizeVideoTranscriptOutput {
@@ -125,13 +149,45 @@ export async function summarizeVideoTranscript(
 
   const systemPrompt = buildSystemPrompt(input.style, input.includeScreenshots, hasTimestamps);
   const title = input.title.trim() || '视频';
+  const signalOpt = input.signal ? { signal: input.signal } : {};
+  const callLlm = (
+    phase: SummarizeProgressInfo['phase'],
+    current: number,
+    total: number,
+    userPrompt: string,
+  ) => {
+    input.onProgress?.({ phase, current, total });
+    return llm.complete({
+      systemPrompt,
+      userPrompt,
+      ...(input.model ? { model: input.model } : {}),
+      stream: true,
+      timeoutMs: computeLlmSummaryTimeoutMs(systemPrompt.length + userPrompt.length),
+      idleTimeoutMs: DEFAULT_LLM_IDLE_TIMEOUT_MS,
+      ...signalOpt,
+      onStreamProgress: (p) => {
+        input.onProgress?.({
+          phase,
+          current,
+          total,
+          streamPhase: p.phase,
+          contentChars: p.contentChars,
+          reasoningChars: p.reasoningChars,
+        });
+      },
+    });
+  };
 
   if (chunks.length === 1) {
-    const single = await llm.complete({
-      systemPrompt,
-      userPrompt: `视频标题：${title}\n\n字幕文本：\n${chunks[0] ?? ''}`,
-      ...(input.model ? { model: input.model } : {}),
-    });
+    if (input.signal?.aborted) {
+      return err(createAppError('FORBIDDEN', 'AI 总结已取消', { retryable: true }));
+    }
+    const single = await callLlm(
+      'single',
+      1,
+      1,
+      `视频标题：${title}\n\n字幕文本：\n${chunks[0] ?? ''}`,
+    );
     if (!single.ok) {
       return single;
     }
@@ -144,22 +200,30 @@ export async function summarizeVideoTranscript(
 
   const partials: string[] = [];
   for (let i = 0; i < chunks.length; i++) {
-    const partRes = await llm.complete({
-      systemPrompt,
-      userPrompt: `视频标题：${title}\n第 ${String(i + 1)} / ${String(chunks.length)} 段字幕：\n\n${chunks[i] ?? ''}`,
-      ...(input.model ? { model: input.model } : {}),
-    });
+    if (input.signal?.aborted) {
+      return err(createAppError('FORBIDDEN', 'AI 总结已取消', { retryable: true }));
+    }
+    const partRes = await callLlm(
+      'chunk',
+      i + 1,
+      chunks.length,
+      `视频标题：${title}\n第 ${String(i + 1)} / ${String(chunks.length)} 段字幕：\n\n${chunks[i] ?? ''}`,
+    );
     if (!partRes.ok) {
       return partRes;
     }
     partials.push(`### 分段 ${String(i + 1)}\n\n${partRes.value.content.trim()}`);
   }
 
-  const merged = await llm.complete({
-    systemPrompt,
-    userPrompt: `视频标题：${title}\n\n请将以下按顺序生成的分段笔记去重合并为一篇完整连贯的中文 Markdown 总结，严格保持既定结构：\n\n${partials.join('\n\n')}`,
-    ...(input.model ? { model: input.model } : {}),
-  });
+  if (input.signal?.aborted) {
+    return err(createAppError('FORBIDDEN', 'AI 总结已取消', { retryable: true }));
+  }
+  const merged = await callLlm(
+    'merge',
+    chunks.length,
+    chunks.length,
+    `视频标题：${title}\n\n请将以下按顺序生成的分段笔记去重合并为一篇完整连贯的中文 Markdown 总结，严格保持既定结构：\n\n${partials.join('\n\n')}`,
+  );
   if (!merged.ok) {
     return merged;
   }

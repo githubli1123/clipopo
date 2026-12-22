@@ -213,4 +213,68 @@ describe('DashScopeAsrAdapter & asr-factory', () => {
       { startSec: 4.2, endSec: 8, text: '第二句转写' },
     ]);
   });
+
+  it('stops polling immediately when AbortSignal fires and respects dynamic timeoutMs', async () => {
+    const audioFile = join(rootDir, 'cancel.mp3');
+    await writeFile(audioFile, Buffer.from('mp3-bytes'));
+
+    const controller = new AbortController();
+    let polls = 0;
+    const fetchImpl = vi.fn<typeof fetch>((url) => {
+      const target = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
+      if (target.includes('/uploads?action=getPolicy')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              data: {
+                policy: 'pol',
+                signature: 'sig',
+                upload_dir: 'dir',
+                upload_host: 'https://oss.example.com',
+                oss_access_key_id: 'ak',
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (target === 'https://oss.example.com') {
+        return Promise.resolve(new Response('', { status: 200 }));
+      }
+      if (target.endsWith('/services/audio/asr/transcription')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ output: { task_id: 'task-cancel' } }), { status: 200 }),
+        );
+      }
+      if (target.endsWith('/tasks/task-cancel')) {
+        polls += 1;
+        setTimeout(() => controller.abort(), 5);
+        return Promise.resolve(
+          new Response(JSON.stringify({ output: { task_status: 'PENDING' } }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response('unexpected', { status: 500 }));
+    });
+
+    const adapter = new DashScopeAsrAdapter(
+      {
+        baseUrl: 'https://dashscope.aliyuncs.com/api/v1',
+        apiKey: 'sk-dash',
+        model: 'paraformer-v2',
+      },
+      fetchImpl,
+      5_000,
+    );
+    const res = await adapter.transcribe({
+      audioFilePath: audioFile,
+      signal: controller.signal,
+      timeoutMs: 60_000,
+      durationSec: 120,
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error.code).toBe('FORBIDDEN');
+    }
+    expect(polls).toBe(1);
+  });
 });

@@ -13,6 +13,7 @@ export interface OfflineVideoNoteInput {
   readonly transcriptSource: VideoTranscriptSource;
   readonly segments: readonly VideoTranscriptSegment[];
   readonly diagnostic?: string;
+  readonly summaryDiagnostic?: string;
   readonly groupIntervalSec?: number;
 }
 
@@ -126,11 +127,15 @@ export function buildOfflineVideoNoteMarkdown(input: OfflineVideoNoteInput): str
   if (input.sourceUrl?.trim()) {
     metaParts.push(`来源：[原链接](${input.sourceUrl.trim()})`);
   }
-  blocks.push(metaParts.map((p) => `> ${p}`).join('\n'));
-
   const transcriptLines = hasRealTranscriptTimestamps(input.segments)
     ? formatGroupedTranscript(input.segments, input.groupIntervalSec ?? 60)
     : formatPlainTranscript(input.segments);
+  const summaryNote = input.summaryDiagnostic?.trim();
+  if (summaryNote && transcriptLines.length > 0) {
+    metaParts.push(`AI 总结未完成：${summaryNote}（已保留完整字幕，可点击重新生成）`);
+  }
+  blocks.push(metaParts.map((p) => `> ${p}`).join('\n'));
+
   if (transcriptLines.length === 0) {
     const reason = input.diagnostic?.trim();
     const emptyText = reason

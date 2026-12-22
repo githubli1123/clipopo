@@ -15,6 +15,7 @@ import {
   type AiTestConnectionResult,
   type VideoSettingsDto,
 } from '../shared/ipc.js';
+import type { LocalStore } from './db/local-store.js';
 import { toDocDto } from './ipc-docs.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 import { createAsrAdapter } from './video/asr-factory.js';
@@ -35,12 +36,20 @@ function toVideoSettingsDto(store: VideoSettingsStore): VideoSettingsDto {
 
 export function registerVideoHandlers(deps: {
   readonly logger: LoggerPort;
+  readonly localStore: Pick<LocalStore, 'getDocument'>;
   readonly videoQueue: VideoJobQueue;
   readonly remoteVideoRunner: RemoteVideoRunner;
   readonly videoSettingsStore: VideoSettingsStore;
   readonly toolchainResolver: ToolchainResolver;
 }): void {
-  const { logger, videoQueue, remoteVideoRunner, videoSettingsStore, toolchainResolver } = deps;
+  const {
+    logger,
+    localStore,
+    videoQueue,
+    remoteVideoRunner,
+    videoSettingsStore,
+    toolchainResolver,
+  } = deps;
 
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.VIDEO_PICK_LOCAL_FILES,
@@ -101,12 +110,15 @@ export function registerVideoHandlers(deps: {
     channel: IPC_CHANNELS.VIDEO_ARCHIVE_MEDIA,
     logger,
     inputSchema: VideoMediaActionInputSchema,
-    handler: ({ input }) =>
-      videoQueue.enqueueEmbeddedBackfill({
+    handler: ({ input }) => {
+      const displayTitle = localStore.getDocument(input.docId)?.title;
+      return videoQueue.enqueueEmbeddedBackfill({
         docId: input.docId,
         mediaId: input.mediaId,
+        ...(displayTitle ? { displayTitle } : {}),
         forceArchive: true,
-      }),
+      });
+    },
   });
 
   registerSafeIpcHandler({
@@ -129,11 +141,14 @@ export function registerVideoHandlers(deps: {
     channel: IPC_CHANNELS.VIDEO_REGENERATE_NOTE,
     logger,
     inputSchema: VideoRegenerateNoteInputSchema,
-    handler: ({ input }) =>
-      videoQueue.enqueueRegenerateNote({
+    handler: ({ input }) => {
+      const displayTitle = localStore.getDocument(input.docId)?.title;
+      return videoQueue.enqueueRegenerateNote({
         docId: input.docId,
+        ...(displayTitle ? { displayTitle } : {}),
         noteStyle: input.noteStyle,
-      }),
+      });
+    },
   });
 
   registerSafeIpcHandler({
@@ -223,11 +238,15 @@ export function registerVideoHandlers(deps: {
             latencyMs: 0,
           };
         }
-        const res = await new OpenAiCompatibleLlmAdapter({
-          baseUrl,
-          apiKey,
-          model,
-        }).testConnection();
+        const res = await new OpenAiCompatibleLlmAdapter(
+          {
+            baseUrl,
+            apiKey,
+            model,
+          },
+          undefined,
+          logger,
+        ).testConnection();
         return res.ok
           ? {
               ok: true,

@@ -91,6 +91,7 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
 
   registerVideoHandlers({
     logger,
+    localStore: services.localStore,
     videoQueue: services.videoQueue,
     remoteVideoRunner: services.remoteVideoRunner,
     videoSettingsStore: services.videoSettingsStore,

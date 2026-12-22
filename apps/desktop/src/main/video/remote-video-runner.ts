@@ -72,7 +72,8 @@ export class RemoteVideoRunner {
     this.tempDir = deps.tempDir ?? join(tmpdir(), 'clipopo-video-remote');
     this.getCookieHeader = deps.getCookieHeader ?? getClipSessionCookieHeader;
     this.exportNetscapeCookies = deps.exportNetscapeCookies ?? exportClipSessionNetscapeCookies;
-    this.createLlm = deps.createLlm ?? ((cfg) => new OpenAiCompatibleLlmAdapter(cfg));
+    this.createLlm =
+      deps.createLlm ?? ((cfg) => new OpenAiCompatibleLlmAdapter(cfg, undefined, deps.logger));
     this.createAsr = deps.createAsr ?? ((cfg) => createAsrAdapter(cfg));
     this.runtime = {
       deps,
@@ -151,6 +152,7 @@ export class RemoteVideoRunner {
     readonly url: string;
     readonly platform: string;
     readonly videoId?: string;
+    readonly durationSec?: number;
     readonly allowAsr: boolean;
     readonly ytDlpOpts: YtDlpRequestOptions;
     readonly signal?: AbortSignal;
@@ -164,6 +166,7 @@ export class RemoteVideoRunner {
         isBilibili: params.platform === 'bilibili',
         allowAsr: params.allowAsr,
         asrConfig: this.deps.settingsStore.getResolvedAsrConfig(true),
+        ...(params.durationSec !== undefined ? { durationSec: params.durationSec } : {}),
         ytDlpOpts: params.ytDlpOpts,
         signal: params.signal,
         onProgress: params.onProgress,
@@ -219,6 +222,7 @@ export class RemoteVideoRunner {
       url,
       platform,
       videoId,
+      durationSec: meta.durationSec,
       allowAsr: settings.preset !== 'lightweight' || Boolean(input.forceArchive),
       ytDlpOpts,
       signal,

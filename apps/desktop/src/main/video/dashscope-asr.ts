@@ -1,6 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import type { AsrPort, AsrTranscriptionRequest, AsrTranscriptionResponse } from '@clipopo/core';
+import {
+  computeAsrTimeoutMs,
+  type AbortSignalLike,
+  type AsrPort,
+  type AsrTranscriptionRequest,
+  type AsrTranscriptionResponse,
+} from '@clipopo/core';
 import {
   createAppError,
   err,
@@ -9,6 +15,7 @@ import {
   type Result,
   type VideoTranscriptSegment,
 } from '@clipopo/shared';
+import { mapHttpError, normalizeBaseUrl } from './openai-llm.js';
 import type { ConnectionTestSuccess, OpenAiAsrConfig } from './openai-providers.js';
 
 interface UploadPolicyData {
@@ -32,33 +39,25 @@ interface DashScopeTranscript {
   readonly sentences?: readonly DashScopeSentence[];
 }
 
-function normalizeBaseUrl(raw: string): string {
-  return raw.trim().replace(/\/+$/, '');
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignalLike): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort);
+  });
 }
 
 function strField(raw: unknown): string {
   return typeof raw === 'string' ? raw.trim() : '';
-}
-
-function mapHttpError(status: number, bodyText: string): AppError {
-  const detail = bodyText.trim().slice(0, 220);
-  if (status === 401 || status === 403) {
-    return createAppError('UNAUTHORIZED', `DashScope 认证失败 (HTTP ${String(status)})`, {
-      retryable: false,
-    });
-  }
-  if (status === 429) {
-    return createAppError('RATE_LIMITED', 'DashScope 请求限流 (HTTP 429)', { retryable: true });
-  }
-  return createAppError(
-    'INTERNAL_ERROR',
-    `DashScope 请求失败 (HTTP ${String(status)})${detail ? `: ${detail}` : ''}`,
-    { retryable: status >= 500 },
-  );
 }
 
 function parseLanguageHints(raw?: string): string[] {
@@ -141,7 +140,7 @@ export class DashScopeAsrAdapter implements AsrPort {
     }
     if (!resp.ok) {
       const bodyText = await resp.text().catch(() => '');
-      return err(mapHttpError(resp.status, bodyText));
+      return err(mapHttpError(resp.status, bodyText, 'DashScope'));
     }
     const payload = (await resp.json()) as { readonly data?: UploadPolicyData };
     if (!payload.data || !strField(payload.data.upload_host)) {
@@ -187,9 +186,19 @@ export class DashScopeAsrAdapter implements AsrPort {
       return err(createAppError('INVALID_INPUT', 'DashScope ASR 配置不完整', { retryable: false }));
     }
 
+    if (request.signal?.aborted) {
+      return err(createAppError('FORBIDDEN', 'DashScope 转写已取消', { retryable: true }));
+    }
+
+    const pollTimeoutMs = request.timeoutMs ?? computeAsrTimeoutMs(request.durationSec);
+    const uploadTimeoutMs = Math.max(10 * 60_000, pollTimeoutMs);
+
     try {
       const policyRes = await this.fetchUploadPolicy(baseUrl, model);
       if (!policyRes.ok) return policyRes;
+      if (request.signal?.aborted) {
+        return err(createAppError('FORBIDDEN', 'DashScope 转写已取消', { retryable: true }));
+      }
       const p = policyRes.value;
       const uploadHost = strField(p.upload_host);
       const uploadDir = strField(p.upload_dir);
@@ -215,7 +224,7 @@ export class DashScopeAsrAdapter implements AsrPort {
       const uploadResp = await this.fetchImpl(uploadHost, {
         method: 'POST',
         body: form,
-        signal: AbortSignal.timeout(10 * 60_000),
+        signal: AbortSignal.timeout(uploadTimeoutMs),
       });
       if (!uploadResp.ok) {
         const bodyText = await uploadResp.text().catch(() => '');
@@ -228,6 +237,9 @@ export class DashScopeAsrAdapter implements AsrPort {
         );
       }
 
+      if (request.signal?.aborted) {
+        return err(createAppError('FORBIDDEN', 'DashScope 转写已取消', { retryable: true }));
+      }
       const ossUrl = `oss://${key}`;
       const languageHints = parseLanguageHints(request.language ?? this.config.language);
       const submitResp = await this.fetchImpl(`${baseUrl}/services/audio/asr/transcription`, {
@@ -247,7 +259,7 @@ export class DashScopeAsrAdapter implements AsrPort {
       });
       if (!submitResp.ok) {
         const bodyText = await submitResp.text().catch(() => '');
-        return err(mapHttpError(submitResp.status, bodyText));
+        return err(mapHttpError(submitResp.status, bodyText, 'DashScope'));
       }
       const submitData = (await submitResp.json()) as {
         readonly output?: { readonly task_id?: unknown };
@@ -259,9 +271,12 @@ export class DashScopeAsrAdapter implements AsrPort {
         );
       }
 
-      const deadline = Date.now() + 15 * 60_000;
+      const deadline = Date.now() + pollTimeoutMs;
       let transcriptionUrl = '';
       while (Date.now() < deadline) {
+        if (request.signal?.aborted) {
+          return err(createAppError('FORBIDDEN', 'DashScope 转写已取消', { retryable: true }));
+        }
         const pollResp = await this.fetchImpl(`${baseUrl}/tasks/${encodeURIComponent(taskId)}`, {
           method: 'GET',
           headers: { Authorization: `Bearer ${this.config.apiKey.trim()}` },
@@ -269,7 +284,7 @@ export class DashScopeAsrAdapter implements AsrPort {
         });
         if (!pollResp.ok) {
           const bodyText = await pollResp.text().catch(() => '');
-          return err(mapHttpError(pollResp.status, bodyText));
+          return err(mapHttpError(pollResp.status, bodyText, 'DashScope'));
         }
         const pollData = (await pollResp.json()) as {
           readonly output?: {
@@ -297,9 +312,12 @@ export class DashScopeAsrAdapter implements AsrPort {
             }),
           );
         }
-        await sleep(this.pollIntervalMs);
+        await sleep(this.pollIntervalMs, request.signal);
       }
 
+      if (request.signal?.aborted) {
+        return err(createAppError('FORBIDDEN', 'DashScope 转写已取消', { retryable: true }));
+      }
       if (!transcriptionUrl) {
         return err(
           createAppError('INTERNAL_ERROR', 'DashScope 转写任务超时或未返回结果地址', {
@@ -314,7 +332,7 @@ export class DashScopeAsrAdapter implements AsrPort {
       });
       if (!resultResp.ok) {
         const bodyText = await resultResp.text().catch(() => '');
-        return err(mapHttpError(resultResp.status, bodyText));
+        return err(mapHttpError(resultResp.status, bodyText, 'DashScope'));
       }
       const segments = parseTranscriptionJson(await resultResp.json());
       if (segments.length === 0) {

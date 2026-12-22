@@ -15,6 +15,9 @@
 
 ### 关键变更
 
+- **视频剪藏：流式 SSE 总结、动态超时/取消/可观测性与失败降级提示（`packages/core` · `apps/desktop`）**：
+  - `@clipopo/core`：`DEFAULT_TRANSCRIPT_CHUNK_CHARS` 从 `12_000` 提高至 `32_000`（30~60 分钟视频单次 LLM 调用完成）；新增 `computeLlmSummaryTimeoutMs`（按字幕字数动态兜底 180s~600s）与 `computeAsrTimeoutMs`（按音频时长动态 180s~1800s）；`LlmCompletionRequest` 与 `AsrTranscriptionRequest` 支持 `signal`（纯结构化 `AbortSignalLike`）、`timeoutMs`、`idleTimeoutMs`、`stream` 与 `onStreamProgress`；`OfflineVideoNoteInput` 新增 `summaryDiagnostic`，AI 总结失败保留字幕时在文档头部明确提示原因。
+  - `apps/desktop`：从 `openai-providers.ts` 拆出 `openai-llm.ts` 与 `openai-sse.ts`（保持再导出兼容），LLM 总结启用 `stream: true` SSE 流式解析 + 双超时（90s 空闲超时 + 动态总时长兜底，HTTP 400 不支持流式或网关返回 JSON 时自动回退），超时与用户取消不再盲目重试，并补充完整结构化日志；`dashscope-asr.ts` 与 `openai-providers.ts` 接入按视频时长动态超时与 `AbortSignal` 即时取消；`SidebarVideoJobs` 实时展示流式「思考中/撰写中（已生成 X 字）」进度与失败原因；`ipc-video.ts` 补齐重新总结与离线归档任务的真实文档标题。
 - **视频剪藏 Phase 2 (Wave 2C)：本地视频三级字幕漏斗、多协议 ASR 工厂（含阿里云百炼 `paraformer-v2`）、中文结构化总结、始终带图抽帧、阅读器原生 `<details>` 折叠与「重新生成 AI 笔记」（`packages/core` · `apps/desktop`）**：
   - `@clipopo/core`：`summary-chunker.ts` 升级为默认中文输出的结构化提示词（一句话核心摘要 → 核心要点与章节详解 → 关键结论与行动项，支持 `hasTimestamps: false` 禁止编造时间轴）；`transcript-formatter.ts` 新增 `hasRealTranscriptTimestamps`、`buildCollapsibleTranscriptDetails` 及无字幕失败原因透传（`diagnostic`）。
   - `apps/desktop/src/main/video/`：按协议族抽象 ASR 工厂 `asr-factory.ts`（`openai_compatible` / `dashscope`，兼容旧配置自动推断），新增 `dashscope-asr.ts`（阿里云百炼 `getPolicy` 临时 OSS 直传 → `X-DashScope-Async` 异步任务 → 轮询拉取毫秒级逐句时间戳，`maxSingleFileBytes = 500MB` 免切片）；`openai-providers.ts` 的 ASR `testConnection()` 改为探测 `POST /audio/transcriptions`；`AiProvidersSettingsSection.tsx` 新增轻量「接口协议」下拉框。
