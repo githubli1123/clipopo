@@ -1,0 +1,61 @@
+sequenceDiagram
+    autonumber
+    participant Renderer
+    participant ArticleQueue as ClipQueueService
+    participant VideoQueue as VideoJobQueue
+    participant VideoRunner as LocalVideoRunner
+    participant Toolchain as yt-dlp / ffmpeg / js-runtime
+    participant Session as persist:webclip
+    participant Providers as AsrPort / LlmPort (BYOK)
+    participant LocalStore as LocalCAS + SQLite
+    participant SyncMirror as MDMirror + CoreSyncEngine
+
+    alt Standalone video URL or local video file
+        Renderer->>VideoQueue: Submit URL/share text or local file + preset
+        VideoQueue->>VideoRunner: Dispatch video_note job
+    else Embedded video inside article_clip
+        Renderer->>ArticleQueue: Submit article URL
+        ArticleQueue->>LocalStore: Save article_clip immediately (1-3s) with media://<id>
+        ArticleQueue->>LocalStore: Archive decorative clips (<15s muted loop) inline
+        ArticleQueue->>VideoQueue: Enqueue content videos per mediaId
+        VideoQueue->>VideoRunner: Dispatch embedded backfill job
+    end
+
+    VideoRunner->>VideoRunner: evaluateVideoAutoArchive() (preset + 3 safety valves)
+    alt Local video file
+        VideoRunner->>LocalStore: Stream video into LocalCAS (sha256)
+        VideoRunner->>Toolchain: ffprobe metadata + ffmpeg cover & mono audio
+    else Remote URL / embedded iframe (L1)
+        VideoRunner->>Session: Resolve cookies, UA & parent Referer (Bilibili subtitles)
+        VideoRunner->>Toolchain: yt-dlp (--ignore-config, --ffmpeg-location, --js-runtimes)
+        Note over VideoRunner,Toolchain: lightweight: --dump-json --write-subs --skip-download
+        opt archive or download_and_discard (confirmed)
+            VideoRunner->>Toolchain: Download video/audio (H.264, <=1080p, taskId temp file)
+        end
+    end
+
+    alt Cache hit in video_transcript_cache or platform subtitle ready
+        VideoRunner->>VideoRunner: Skip audio download & ASR
+    else No subtitle and AsrPort configured
+        VideoRunner->>Toolchain: ffmpeg extract mono audio
+        VideoRunner->>Providers: AsrPort.transcribe() -> VideoTranscriptSegment[]
+        VideoRunner->>LocalStore: Write video_transcript_cache (local-only SQLite v3)
+    end
+
+    alt LlmPort configured (BYOK)
+        VideoRunner->>Providers: Chunked summarizeVideoTranscript() ([MM:SS](#t=sec))
+        opt Keyframes requested and video source available
+            VideoRunner->>Toolchain: ffmpeg extract keyframes at [Screenshot-MM:SS]
+            VideoRunner->>LocalStore: Ingest keyframes -> replace with blob://<sha256>
+        end
+    else No LLM configured
+        VideoRunner->>VideoRunner: buildOfflineVideoNoteMarkdown() fallback
+    end
+
+    opt notes_only preset
+        VideoRunner->>VideoRunner: Delete temporary downloaded source video
+    end
+
+    VideoRunner->>LocalStore: Save/update contentMd + mediaManifest + assetHashes
+    LocalStore->>SyncMirror: Mirror readable .md & sync <=25MB assets (>25MB stays local)
+    VideoQueue-->>Renderer: Emit progress / completion (or needs_confirm / metadata_only card)

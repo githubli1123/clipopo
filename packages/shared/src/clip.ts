@@ -10,6 +10,8 @@ export const CAPTURE_DOM_ATTRS = {
   mediaKind: 'data-clipopo-media-kind',
   mediaProvider: 'data-clipopo-media-provider',
   mediaPoster: 'data-clipopo-media-poster',
+  mediaDuration: 'data-clipopo-duration',
+  mediaDecorative: 'data-clipopo-decorative',
 } as const;
 
 export const CaptureProfileSchema = z.enum(['desktop', 'mobile', 'extension', 'raw_html']);
@@ -23,6 +25,20 @@ export type MediaKind = z.infer<typeof MediaKindSchema>;
 export const MediaStatusSchema = z.enum(['pending', 'local', 'remote_only', 'failed']);
 
 export type MediaStatus = z.infer<typeof MediaStatusSchema>;
+
+export const MediaRoleSchema = z.enum(['content', 'decorative']);
+
+export type MediaRole = z.infer<typeof MediaRoleSchema>;
+
+export const MediaArchiveStateSchema = z.enum([
+  'metadata_only',
+  'needs_confirm',
+  'downloading',
+  'archived',
+  'failed',
+]);
+
+export type MediaArchiveState = z.infer<typeof MediaArchiveStateSchema>;
 
 export const CaptureMetaHintsSchema = z.object({
   title: z.string().optional(),
@@ -44,6 +60,8 @@ export const CaptureMediaHintSchema = z.object({
   title: z.string().optional(),
   width: z.number().int().nonnegative().optional(),
   height: z.number().int().nonnegative().optional(),
+  durationSec: z.number().nonnegative().optional(),
+  role: MediaRoleSchema.optional(),
   mimeType: z.string().min(1).optional(),
   provider: z.string().min(1).optional(),
 });
@@ -61,6 +79,9 @@ export const MediaAssetSchema = z.object({
   title: z.string().optional(),
   width: z.number().int().nonnegative().optional(),
   height: z.number().int().nonnegative().optional(),
+  durationSec: z.number().nonnegative().optional(),
+  role: MediaRoleSchema.optional(),
+  archiveState: MediaArchiveStateSchema.optional(),
   mimeType: z.string().min(1).optional(),
   provider: z.string().min(1).optional(),
   blobHash: BlobHashHexSchema.nullable().optional(),

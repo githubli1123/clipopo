@@ -8,3 +8,4 @@ export * from './media-uri.js';
 export * from './redact.js';
 export * from './site-spec.js';
 export * from './sync.js';
+export * from './video.js';

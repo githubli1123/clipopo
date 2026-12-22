@@ -15,6 +15,10 @@
 
 ### 关键变更
 
+- **视频剪藏 Step 0：架构定稿、共享契约与核心纯逻辑（`docs` · `packages/shared` · `packages/core`）**：
+  - 新增 `docs/adr/0007-video-clipping-and-local-runner.md` 与 `docs/flows/video-note-local-runner.mmd`，并同步更新 `docs/spec.md`：固化「独立 `video_note` + 图文内嵌视频异步回填」双形态管线、L1（`yt-dlp` 跨站嵌入解耦）/L2（干净清单嗅探）/L3（仅手动）/L4（降级卡片）四层策略、三档意图预设（`lightweight` / `notes_only` / `full_archive`）与三道防爆安全阀、以及 Win/Mac 双端内置二进制（含 `js-runtime`）四级路径解析规范（零 PostgreSQL 迁移）。
+  - 扩展 `packages/shared/src/clip.ts`（`CAPTURE_DOM_ATTRS` 增 `mediaDuration`/`mediaDecorative`，`CaptureMediaHintSchema` 与 `MediaAssetSchema` 向后兼容新增 `durationSec`/`role`/`archiveState`），并新增 `packages/shared/src/video.ts` 与 `video.test.ts`（视频预设/安全阀/工具链状态契约、`classifyClipUrl` 分流、`[MM:SS](#t=秒)` 时间戳与平台深链接工具、`evaluateVideoAutoArchive` 决策函数）。
+  - 扩展 `packages/core/src/ports.ts`（新增 `AsrPort`、`ExternalToolName` 纳入 `'js-runtime'`、`ToolchainResolverPort` 新增 `probeTool`），并新增 `packages/core/src/video/`（`transcript-formatter.ts` 离线时间轴与 `<details>` 折叠块、`summary-chunker.ts` 分块总结编排、`screenshot-markers.ts` 关键帧标记解析与替换）及 `video.test.ts`。
 - **桌面端剪藏开发期 Debug Dump 快照落盘（`apps/desktop`）**：
   - 在 `apps/desktop/src/main/env.ts` 新增 `CLIPOPO_DEBUG_DUMP_CLIP` 开关与 `resolveDebugDumpEnabled`（开发态默认开启、打包版默认关闭，支持环境变量显式覆盖）。
   - 新增 `apps/desktop/src/main/clip/clip-debug-dumper.ts` 并在 `electron-capturer.ts` / `clip-service.ts` / `index.ts` 接入：每次剪藏（无论成功还是清洗/异常失败）在 `<userData>/debug-clips/<时间戳>-<域名>-<短ID>/` 落盘 `captured.html`、`debug-report.json`（含 `cleanSource`、`rule`、`diagnostics`、`metaHints`/`mediaHints` 及媒体归档明细）、`output.md` 与 `page.png` 窗口截图（自动保留最近 20 次并在主进程日志输出 `dumpDir` 路径，零 UI 与 IPC 改动）。

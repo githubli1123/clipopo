@@ -5,12 +5,17 @@ import type {
   BlobIngestSource,
   CleanRequest,
   CleanResult,
+  ExternalToolName,
   Result,
   SiteSpec,
   SyncPullResponse,
   SyncPushRequest,
   SyncPushResponse,
+  ToolProbeStatus,
+  VideoTranscriptSegment,
 } from '@clipopo/shared';
+
+export type { ExternalToolName, ToolProbeStatus };
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 
@@ -84,11 +89,27 @@ export interface LlmPort {
   complete(request: LlmCompletionRequest): Promise<Result<LlmCompletionResponse, AppError>>;
 }
 
-export type ExternalToolName = 'ffmpeg' | 'ffprobe' | 'yt-dlp';
+export interface AsrTranscriptionRequest {
+  readonly audioFilePath: string;
+  readonly mimeType?: string;
+  readonly language?: string;
+  readonly model?: string;
+}
+
+export interface AsrTranscriptionResponse {
+  readonly segments: readonly VideoTranscriptSegment[];
+  readonly language?: string;
+  readonly model: string;
+}
+
+export interface AsrPort {
+  transcribe(request: AsrTranscriptionRequest): Promise<Result<AsrTranscriptionResponse, AppError>>;
+}
 
 export interface ToolchainResolverPort {
   resolveToolPath(tool: ExternalToolName): Promise<Result<string, AppError>>;
   isToolReady(tool: ExternalToolName): Promise<boolean>;
+  probeTool(tool: ExternalToolName): Promise<ToolProbeStatus>;
 }
 
 export interface SyncPort {
