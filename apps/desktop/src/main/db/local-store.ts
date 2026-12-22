@@ -356,4 +356,10 @@ export class LocalStore {
   getCachedSiteSpecsList(): SiteSpec[] {
     return [...(this.getCachedSiteSpecs()?.specs ?? [])];
   }
+  getKv(key: string): string | null {
+    return this.kv.getKv(key);
+  }
+  setKv(key: string, value: string): void {
+    this.kv.setKv(key, value);
+  }
 }

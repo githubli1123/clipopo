@@ -1,0 +1,125 @@
+import type { LoggerPort } from '@clipopo/core';
+import { createAppError, err, ok } from '@clipopo/shared';
+import { describe, expect, it, vi } from 'vitest';
+import type { LocalDocument } from '../db/types.js';
+import type { VideoQueueUpdateEvent } from '../../shared/ipc.js';
+import type { LocalVideoImporter } from './local-video-importer.js';
+import { VideoJobQueue } from './video-job-queue.js';
+
+function createNoopLogger(): LoggerPort {
+  const logger: LoggerPort = {
+    debug: () => undefined,
+    info: () => undefined,
+    warn: () => undefined,
+    error: () => undefined,
+    fatal: () => undefined,
+    child: () => logger,
+  };
+  return logger;
+}
+
+function makeDoc(id: string, title: string): LocalDocument {
+  return {
+    id,
+    ownerUserId: null,
+    kind: 'video_note',
+    title,
+    contentMd: '',
+    tags: [],
+    sourceUrl: null,
+    author: null,
+    publishedAt: null,
+    clipRule: 'video:local',
+    wordCount: 0,
+    assetHashes: [],
+    mediaManifest: [],
+    syncPolicy: 'local_only',
+    syncStatus: 'local',
+    baseVersion: 0,
+    localRev: 1,
+    conflictOf: null,
+    createdAt: '2026-12-22T00:00:00.000Z',
+    updatedAt: '2026-12-22T00:00:00.000Z',
+    deletedAt: null,
+  };
+}
+
+describe('VideoJobQueue', () => {
+  it('deduplicates active paths and processes jobs sequentially in FIFO order', async () => {
+    const order: string[] = [];
+    const resolvers: Array<() => void> = [];
+    const events: VideoQueueUpdateEvent[] = [];
+
+    const importLocalFile = vi.fn<LocalVideoImporter['importLocalFile']>((input) => {
+      order.push(input.filePath);
+      return new Promise((resolve) => {
+        resolvers.push(() => resolve(ok(makeDoc(input.taskId, input.filePath))));
+      });
+    });
+
+    const queue = new VideoJobQueue({
+      localImporter: { importLocalFile },
+      logger: createNoopLogger(),
+      onUpdate: (ev) => events.push(ev),
+    });
+
+    const res = queue.enqueueLocalFiles({
+      filePaths: ['C:\\v\\a.mp4', 'C:\\v\\b.mp4', 'C:\\v\\a.mp4'],
+      syncPolicy: 'local_only',
+    });
+    expect(res.enqueued).toHaveLength(2);
+    expect(res.skippedDuplicates).toBe(1);
+    expect(order).toEqual(['C:\\v\\a.mp4']);
+
+    resolvers[0]?.();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(order).toEqual(['C:\\v\\a.mp4', 'C:\\v\\b.mp4']);
+
+    resolvers[1]?.();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(queue.listJobs()).toEqual([]);
+    expect(events.some((e) => e.completed?.title === 'C:\\v\\a.mp4')).toBe(true);
+    expect(events.some((e) => e.completed?.title === 'C:\\v\\b.mp4')).toBe(true);
+  });
+
+  it('supports retry and dismiss after failure, and abort on cancel', async () => {
+    let attempt = 0;
+    let aborted = false;
+
+    const importLocalFile = vi.fn<LocalVideoImporter['importLocalFile']>(async (input, opts) => {
+      attempt += 1;
+      if (attempt === 1) {
+        return err(createAppError('INTERNAL_ERROR', 'boom'));
+      }
+      if (attempt === 2) {
+        return ok(makeDoc(input.taskId, 'ok-retry'));
+      }
+      return new Promise((resolve) => {
+        opts?.signal?.addEventListener('abort', () => {
+          aborted = true;
+          resolve(err(createAppError('FORBIDDEN', 'canceled')));
+        });
+      });
+    });
+
+    const queue = new VideoJobQueue({
+      localImporter: { importLocalFile },
+      logger: createNoopLogger(),
+    });
+
+    const enq1 = queue.enqueueLocalFiles({ filePaths: ['C:\\v\\fail.mp4'] });
+    await new Promise((r) => setTimeout(r, 20));
+    const failedJobId = enq1.enqueued[0]?.id ?? '';
+    expect(queue.listJobs()[0]?.status).toBe('failed');
+
+    expect(queue.retryJob(failedJobId)?.status).toBe('running');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(queue.listJobs()).toEqual([]);
+
+    const enq2 = queue.enqueueLocalFiles({ filePaths: ['C:\\v\\cancel.mp4'] });
+    const cancelId = enq2.enqueued[0]?.id ?? '';
+    expect(queue.cancelJob(cancelId)).toBe(true);
+    expect(aborted).toBe(true);
+    expect(queue.dismissJob('missing')).toBe(false);
+  });
+});

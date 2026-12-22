@@ -11,9 +11,10 @@ import type {
 } from '../../../shared/ipc.js';
 import { MirrorSettingsTab } from './MirrorSettingsTab.js';
 import { SavedAuthProfilesList } from './SavedAuthProfilesList.js';
+import { VideoSettingsTab } from './VideoSettingsTab.js';
 
 interface AuthSettingsModalProps {
-  readonly initialTab: 'auth' | 'mirror';
+  readonly initialTab: 'auth' | 'mirror' | 'video';
   readonly authState: DesktopAuthState | null;
   readonly settings: DesktopSettingsDto | null;
   readonly authProfiles: readonly SavedAuthProfileDto[];
@@ -58,7 +59,7 @@ export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
     onCleanupOrphanBlobs,
   } = props;
 
-  const [tab, setTab] = useState<'auth' | 'mirror'>(initialTab);
+  const [tab, setTab] = useState<'auth' | 'mirror' | 'video'>(initialTab);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [showSwitchForm, setShowSwitchForm] = useState(false);
   const [busyProfileId, setBusyProfileId] = useState<string | null>(null);
@@ -131,7 +132,7 @@ export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
         <div
           style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14, fontSize: 12 }}
         >
-          <div className="segmented-tabs" style={{ gridTemplateColumns: '1fr 1fr' }}>
+          <div className="segmented-tabs" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
             <button
               type="button"
               className={`segmented-tab ${tab === 'auth' ? 'active' : ''}`}
@@ -144,7 +145,14 @@ export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
               className={`segmented-tab ${tab === 'mirror' ? 'active' : ''}`}
               onClick={() => setTab('mirror')}
             >
-              同步与 Obsidian 镜像
+              同步与镜像
+            </button>
+            <button
+              type="button"
+              className={`segmented-tab ${tab === 'video' ? 'active' : ''}`}
+              onClick={() => setTab('video')}
+            >
+              视频与工具链
             </button>
           </div>
 
@@ -313,7 +321,7 @@ export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
                 </form>
               )}
             </div>
-          ) : (
+          ) : tab === 'mirror' ? (
             <MirrorSettingsTab
               settings={settings}
               onSetDefaultPolicy={onSetDefaultPolicy}
@@ -322,6 +330,8 @@ export function AuthSettingsModal(props: AuthSettingsModalProps): JSX.Element {
               onMirrorAll={onMirrorAll}
               onCleanupOrphanBlobs={onCleanupOrphanBlobs}
             />
+          ) : (
+            <VideoSettingsTab />
           )}
         </div>
       </div>

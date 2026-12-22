@@ -16,6 +16,8 @@ const EMBED_PROVIDER_RULES: ReadonlyArray<{ readonly pattern: RegExp; readonly p
     { pattern: /(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be)$/i, provider: 'youtube' },
     { pattern: /(^|\.)bilibili\.com$/i, provider: 'bilibili' },
     { pattern: /(^|\.)vimeo\.com$/i, provider: 'vimeo' },
+    { pattern: /(^|\.)wistia\.(net|com)$/i, provider: 'wistia' },
+    { pattern: /(^|\.)loom\.com$/i, provider: 'loom' },
   ];
 
 function parsePositiveInt(raw: string | null | undefined): number | undefined {
@@ -235,6 +237,21 @@ export function extractAndNormalizeMedia(
         el.querySelector('source[src]')?.getAttribute('type')?.trim() ||
         resolved.mime ||
         hintMatch?.mimeType;
+      const preMeta = resolved.url ? preHints?.videoMeta.get(resolved.url) : undefined;
+      const rawDuration = el.getAttribute(CAPTURE_DOM_ATTRS.mediaDuration);
+      const parsedDuration = rawDuration ? Number.parseFloat(rawDuration) : Number.NaN;
+      const durationSec =
+        Number.isFinite(parsedDuration) && parsedDuration > 0
+          ? parsedDuration
+          : (preMeta?.durationSec ?? hintMatch?.durationSec);
+      const isDecorative =
+        el.getAttribute(CAPTURE_DOM_ATTRS.mediaDecorative) === '1' ||
+        preMeta?.decorative === true ||
+        hintMatch?.role === 'decorative' ||
+        (!el.hasAttribute('controls') &&
+          el.hasAttribute('autoplay') &&
+          el.hasAttribute('muted') &&
+          el.hasAttribute('loop'));
       const id = nextId();
       media.push({
         id,
@@ -244,6 +261,9 @@ export function extractAndNormalizeMedia(
         title,
         ...(width !== undefined ? { width } : {}),
         ...(height !== undefined ? { height } : {}),
+        ...(durationSec !== undefined ? { durationSec } : {}),
+        role: isDecorative ? 'decorative' : 'content',
+        ...(isDecorative ? {} : { archiveState: 'metadata_only' as const }),
         ...(mimeType ? { mimeType } : {}),
         blobHash: null,
         posterBlobHash: null,
@@ -302,6 +322,8 @@ export function extractAndNormalizeMedia(
         title,
         ...(width !== undefined ? { width } : {}),
         ...(height !== undefined ? { height } : {}),
+        role: 'content',
+        archiveState: 'metadata_only',
         status: 'remote_only',
       });
       if (doc) {

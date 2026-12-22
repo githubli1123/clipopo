@@ -126,6 +126,7 @@ describe('@clipopo/capture-engine', () => {
         title: 'Walkthrough',
         width: 1280,
         height: 720,
+        role: 'content',
         mimeType: 'video/mp4',
       },
       {
@@ -494,5 +495,38 @@ describe('@clipopo/capture-engine', () => {
     expect(unknownExtracted).toEqual({ metaHints: {}, mediaHints: [] });
     const genericSpec = matchSiteSpecForCapture('https://example.com');
     expect(buildStateExtractorScript(genericSpec)).not.toContain('__INITIAL_STATE__');
+  });
+
+  it('classifies decorative looping videos, records duration, and preserves wistia/loom embeds', () => {
+    const html = `<!doctype html>
+      <html>
+        <head><title>Embedded Video Blog</title></head>
+        <body>
+          <video id="deco" autoplay muted loop playsinline src="https://cdn.example.com/loop.mp4"></video>
+          <video id="content" controls src="https://cdn.example.com/talk.mp4"></video>
+          <iframe src="https://fast.wistia.net/embed/iframe/abc123" title="Wistia Demo"></iframe>
+          <iframe src="https://www.loom.com/embed/xyz789" title="Loom Walkthrough"></iframe>
+        </body>
+      </html>`;
+    const { document } = parseHTML(html);
+    Object.defineProperty(document, 'URL', {
+      value: 'https://blog.example.com/post',
+      configurable: true,
+    });
+    const deco = document.getElementById('deco') as unknown as Record<string, unknown>;
+    deco.duration = 6.4;
+    const content = document.getElementById('content') as unknown as Record<string, unknown>;
+    content.duration = 120.2;
+
+    const snap = runSnapshotCollector(document, {}, createConfig());
+    const decoHint = snap.mediaHints.find((h) => h.url === 'https://cdn.example.com/loop.mp4');
+    const contentHint = snap.mediaHints.find((h) => h.url === 'https://cdn.example.com/talk.mp4');
+    const wistiaHint = snap.mediaHints.find((h) => h.provider === 'wistia');
+    const loomHint = snap.mediaHints.find((h) => h.provider === 'loom');
+
+    expect(decoHint).toMatchObject({ role: 'decorative', durationSec: 6.4 });
+    expect(contentHint).toMatchObject({ role: 'content', durationSec: 120.2 });
+    expect(wistiaHint?.url).toBe('https://fast.wistia.net/embed/iframe/abc123');
+    expect(loomHint?.url).toBe('https://www.loom.com/embed/xyz789');
   });
 });

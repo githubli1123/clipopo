@@ -24,6 +24,11 @@ import { CasBlobStore } from './storage/cas-blob-store.js';
 import { CloudBlobResolver } from './storage/cloud-blob-resolver.js';
 import { CloudApiClient } from './sync/cloud-client.js';
 import { SyncEngine } from './sync/sync-engine.js';
+import { FfmpegService } from './video/ffmpeg-service.js';
+import { LocalVideoImporter } from './video/local-video-importer.js';
+import { ToolchainResolver } from './video/toolchain-resolver.js';
+import { VideoJobQueue } from './video/video-job-queue.js';
+import { VideoSettingsStore } from './video/video-settings-store.js';
 
 const env = loadDesktopEnv();
 if (env.debugInstance) {
@@ -142,6 +147,7 @@ registerProcessCrashHandlers(logger);
 let activeLocalStore: LocalStore | null = null;
 let activeSyncEngine: SyncEngine | null = null;
 let activeClipQueue: ClipQueueService | null = null;
+let activeVideoQueue: VideoJobQueue | null = null;
 let activeMainWindow: BrowserWindow | null = null;
 let startupGcTimer: NodeJS.Timeout | null = null;
 
@@ -208,9 +214,40 @@ void app
       },
     });
 
+    const videoSettingsStore = new VideoSettingsStore(localStore);
+    const toolchainResolver = new ToolchainResolver({
+      userDataBinDir: join(userDataDir, 'bin'),
+      bundledBinDir: join(process.resourcesPath, 'bin', `${process.platform}-${process.arch}`),
+      envOverrides: env.toolOverrides,
+      getUserOverrides: () => videoSettingsStore.getToolOverrides(),
+    });
+    const ffmpegService = new FfmpegService({
+      toolchain: toolchainResolver,
+      logger,
+    });
+    const localVideoImporter = new LocalVideoImporter({
+      localStore,
+      casStore,
+      mdMirror,
+      ffmpegService,
+      logger,
+      tempDir: join(userDataDir, 'tmp-video'),
+      onDocumentChanged: () => syncEngine.schedulePush(),
+    });
+    const videoQueue = new VideoJobQueue({
+      localImporter: localVideoImporter,
+      logger,
+      onUpdate: (event) => {
+        if (activeMainWindow && !activeMainWindow.isDestroyed()) {
+          activeMainWindow.webContents.send(IPC_CHANNELS.VIDEO_QUEUE_UPDATE, event);
+        }
+      },
+    });
+
     activeLocalStore = localStore;
     activeSyncEngine = syncEngine;
     activeClipQueue = clipQueue;
+    activeVideoQueue = videoQueue;
 
     registerBlobProtocolHandler(casStore, { resolver: cloudBlobResolver, logger });
     registerIpcHandlers(logger, {
@@ -219,6 +256,9 @@ void app
       mdMirror,
       clipService,
       clipQueue,
+      videoQueue,
+      videoSettingsStore,
+      toolchainResolver,
       cloudClient,
       syncEngine,
       authProfileStore,
@@ -268,6 +308,7 @@ app.on('before-quit', () => {
     startupGcTimer = null;
   }
   activeClipQueue?.dispose();
+  activeVideoQueue?.dispose();
   activeSyncEngine?.stop();
   activeLocalStore?.close();
 });

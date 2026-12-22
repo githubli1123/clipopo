@@ -10,12 +10,16 @@ import type { ClipService } from './clip/clip-service.js';
 import type { LocalStore } from './db/local-store.js';
 import { registerDocAndClipHandlers } from './ipc-docs.js';
 import { registerAuthSyncAndSettingsHandlers } from './ipc-sync.js';
+import { registerVideoHandlers } from './ipc-video.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 import type { MdMirrorService } from './mirror/md-mirror.js';
 import type { AuthProfileStore } from './storage/auth-profile-store.js';
 import type { CasBlobStore } from './storage/cas-blob-store.js';
 import type { CloudApiClient } from './sync/cloud-client.js';
 import type { SyncEngine } from './sync/sync-engine.js';
+import type { ToolchainResolver } from './video/toolchain-resolver.js';
+import type { VideoJobQueue } from './video/video-job-queue.js';
+import type { VideoSettingsStore } from './video/video-settings-store.js';
 
 const systemClock: ClockPort = {
   nowIso: () => new Date().toISOString(),
@@ -28,6 +32,9 @@ export interface DesktopIpcServices {
   readonly mdMirror: MdMirrorService;
   readonly clipService: ClipService;
   readonly clipQueue: ClipQueueService;
+  readonly videoQueue: VideoJobQueue;
+  readonly videoSettingsStore: VideoSettingsStore;
+  readonly toolchainResolver: ToolchainResolver;
   readonly cloudClient: CloudApiClient;
   readonly syncEngine: SyncEngine;
   readonly authProfileStore: AuthProfileStore;
@@ -78,5 +85,12 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
     authProfileStore: services.authProfileStore,
     defaultServerUrl: services.defaultServerUrl,
     instanceName: services.instanceName,
+  });
+
+  registerVideoHandlers({
+    logger,
+    videoQueue: services.videoQueue,
+    videoSettingsStore: services.videoSettingsStore,
+    toolchainResolver: services.toolchainResolver,
   });
 }

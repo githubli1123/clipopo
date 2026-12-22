@@ -1,4 +1,4 @@
-import { parseSystemHealthEnvelope } from '@clipopo/shared';
+import { parseSystemHealthEnvelope, ToolchainStatusSchema } from '@clipopo/shared';
 import { contextBridge, ipcRenderer } from 'electron';
 import { z } from 'zod';
 import {
@@ -20,6 +20,11 @@ import {
   SavedAuthProfileDtoSchema,
   SyncRunSummarySchema,
   SyncStatusDtoSchema,
+  VideoEnqueueLocalResultSchema,
+  VideoJobDtoSchema,
+  VideoPickFilesResultSchema,
+  VideoQueueUpdateEventSchema,
+  VideoSettingsDtoSchema,
   type ClipopoDesktopBridge,
 } from '../shared/ipc.js';
 
@@ -172,6 +177,57 @@ const bridge: ClipopoDesktopBridge = {
     parseTypedEnvelope(
       BlobsIngestImageResultSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.BLOBS_INGEST_IMAGE, input),
+    ),
+  pickLocalVideoFiles: async () =>
+    parseTypedEnvelope(
+      VideoPickFilesResultSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PICK_LOCAL_FILES),
+    ),
+  enqueueLocalVideos: async (input) =>
+    parseTypedEnvelope(
+      VideoEnqueueLocalResultSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_ENQUEUE_LOCAL, input),
+    ),
+  listVideoJobs: async () =>
+    parseTypedEnvelope(
+      z.array(VideoJobDtoSchema),
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_LIST_JOBS),
+    ),
+  cancelVideoJob: async (jobId) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_CANCEL_JOB, { jobId })),
+  retryVideoJob: async (jobId) =>
+    parseTypedEnvelope(
+      VideoJobDtoSchema.nullable(),
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_RETRY_JOB, { jobId }),
+    ),
+  dismissVideoJob: async (jobId) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_DISMISS_JOB, { jobId })),
+  onVideoQueueUpdate: (listener) => {
+    const handler = (_event: unknown, payload: unknown): void => {
+      const parsed = VideoQueueUpdateEventSchema.safeParse(payload);
+      if (parsed.success) {
+        listener(parsed.data);
+      }
+    };
+    ipcRenderer.on(IPC_CHANNELS.VIDEO_QUEUE_UPDATE, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.VIDEO_QUEUE_UPDATE, handler);
+    };
+  },
+  getVideoSettings: async () =>
+    parseTypedEnvelope(
+      VideoSettingsDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_GET_SETTINGS),
+    ),
+  updateVideoSettings: async (input) =>
+    parseTypedEnvelope(
+      VideoSettingsDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_UPDATE_SETTINGS, input),
+    ),
+  probeVideoToolchain: async () =>
+    parseTypedEnvelope(
+      ToolchainStatusSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PROBE_TOOLCHAIN),
     ),
 };
 

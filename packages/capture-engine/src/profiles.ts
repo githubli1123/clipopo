@@ -12,6 +12,10 @@ export const DEFAULT_EMBED_HOSTS: readonly string[] = [
   'www.bilibili.com',
   'player.vimeo.com',
   'vimeo.com',
+  'fast.wistia.net',
+  'wistia.net',
+  'www.loom.com',
+  'loom.com',
 ];
 
 export const DESKTOP_CAPTURE_OPTIONS: CaptureOptions = {

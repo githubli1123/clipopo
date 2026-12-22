@@ -92,10 +92,26 @@ export async function archiveMediaAssets(
         continue;
       }
 
-      if (item.kind === 'video' && item.posterUrl) {
-        const posterHash = await getOrFetchHash(item.posterUrl);
+      if (item.kind === 'video') {
+        const posterHash = item.posterUrl ? await getOrFetchHash(item.posterUrl) : null;
         if (posterHash) {
           assetHashes.add(posterHash);
+        }
+        if (item.role === 'decorative' && imageFetcher.fetchMedia) {
+          const videoHash = await getOrFetchHash(item.sourceUrl, true);
+          if (videoHash) {
+            assetHashes.add(videoHash);
+            manifest[idx] = {
+              ...item,
+              blobHash: videoHash,
+              ...(posterHash ? { posterBlobHash: posterHash } : {}),
+              status: 'local',
+              archiveState: 'archived',
+            };
+            continue;
+          }
+        }
+        if (posterHash) {
           manifest[idx] = { ...item, posterBlobHash: posterHash };
         }
       }

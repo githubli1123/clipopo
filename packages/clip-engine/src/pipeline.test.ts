@@ -81,6 +81,8 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
         title: 'Demo Video',
         width: 1280,
         height: 720,
+        role: 'content',
+        archiveState: 'metadata_only',
         mimeType: 'video/mp4',
         blobHash: null,
         posterBlobHash: null,
@@ -92,6 +94,8 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
         sourceUrl: 'https://player.bilibili.com/player.html?bvid=BV1xx411c7mD',
         provider: 'bilibili',
         title: 'B站讲解',
+        role: 'content',
+        archiveState: 'metadata_only',
         status: 'remote_only',
       },
     ]);
@@ -397,5 +401,44 @@ describe('@clipopo/clip-engine rich media pipeline', () => {
     expect(result.media).toMatchObject([
       { kind: 'image', sourceUrl: 'https://mmbiz.qpic.cn/mmbiz_png/stale-ok/640?wx_fmt=png' },
     ]);
+  });
+
+  it('marks decorative looping videos, content video archiveState, and wistia/loom embeds', async () => {
+    const html = `<!doctype html>
+      <html>
+        <head><title>Media Roles Test</title></head>
+        <body>
+          <article>
+            <h1>Media Roles Test</h1>
+            <p>${'Detailed article paragraph describing product demos and embedded clips. '.repeat(3)}</p>
+            <video autoplay muted loop src="https://cdn.example.com/anim.mp4" ${CAPTURE_DOM_ATTRS.mediaDuration}="5.2" ${CAPTURE_DOM_ATTRS.mediaDecorative}="1"></video>
+            <video controls src="https://cdn.example.com/keynote.mp4" ${CAPTURE_DOM_ATTRS.mediaDuration}="320"></video>
+            <iframe src="https://fast.wistia.net/embed/iframe/w1" title="Wistia"></iframe>
+            <iframe src="https://www.loom.com/embed/l1" title="Loom"></iframe>
+          </article>
+        </body>
+      </html>`;
+
+    const result = await clipDocument(
+      { url: 'https://blog.example.com/demos', html },
+      getDefaultSiteSpecs(),
+    );
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') return;
+
+    const anim = result.media.find((m) => m.sourceUrl.includes('anim.mp4'));
+    const keynote = result.media.find((m) => m.sourceUrl.includes('keynote.mp4'));
+    const wistia = result.media.find((m) => m.provider === 'wistia');
+    const loom = result.media.find((m) => m.provider === 'loom');
+
+    expect(anim).toMatchObject({ role: 'decorative', durationSec: 5.2 });
+    expect(anim?.archiveState).toBeUndefined();
+    expect(keynote).toMatchObject({
+      role: 'content',
+      archiveState: 'metadata_only',
+      durationSec: 320,
+    });
+    expect(wistia).toMatchObject({ kind: 'embed', role: 'content', archiveState: 'metadata_only' });
+    expect(loom).toMatchObject({ kind: 'embed', role: 'content', archiveState: 'metadata_only' });
   });
 });

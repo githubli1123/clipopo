@@ -1,8 +1,14 @@
 import { CAPTURE_DOM_ATTRS, type CleanRequest } from '@clipopo/shared';
 import { imgSrcFallback, resolveUrl } from '../clean.js';
 
+export interface PreprocessedVideoMeta {
+  readonly durationSec?: number;
+  readonly decorative?: boolean;
+}
+
 export interface PreprocessedHints {
   readonly videoPosters: ReadonlyMap<string, string>;
+  readonly videoMeta: ReadonlyMap<string, PreprocessedVideoMeta>;
 }
 
 const LAZY_IMG_CHECK_ATTRS = [
@@ -33,9 +39,10 @@ function hasRealLazySource(img: Element): boolean {
 
 export function preprocessDocument(doc: Document, req: CleanRequest): PreprocessedHints {
   const videoPosters = new Map<string, string>();
+  const videoMeta = new Map<string, PreprocessedVideoMeta>();
   const root = doc.body ?? doc.documentElement;
   if (!root) {
-    return { videoPosters };
+    return { videoPosters, videoMeta };
   }
 
   for (const hiddenEl of Array.from(root.querySelectorAll(`[${CAPTURE_DOM_ATTRS.hidden}="1"]`))) {
@@ -116,7 +123,24 @@ export function preprocessDocument(doc: Document, req: CleanRequest): Preprocess
         videoPosters.set(resolvedSrc, resolvedPoster);
       }
     }
+
+    if (resolvedSrc) {
+      const rawDuration = video.getAttribute(CAPTURE_DOM_ATTRS.mediaDuration);
+      const parsedDuration = rawDuration ? Number.parseFloat(rawDuration) : Number.NaN;
+      const durationSec =
+        Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : undefined;
+      const decorative =
+        video.getAttribute(CAPTURE_DOM_ATTRS.mediaDecorative) === '1' ||
+        (!video.hasAttribute('controls') &&
+          video.hasAttribute('autoplay') &&
+          video.hasAttribute('muted') &&
+          video.hasAttribute('loop'));
+      videoMeta.set(resolvedSrc, {
+        ...(durationSec !== undefined ? { durationSec } : {}),
+        ...(decorative ? { decorative: true } : {}),
+      });
+    }
   }
 
-  return { videoPosters };
+  return { videoPosters, videoMeta };
 }

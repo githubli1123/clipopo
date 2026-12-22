@@ -125,6 +125,22 @@ export function MarkdownMedia({ src, alt, mediaById }: MarkdownMediaProps): JSX.
   }
 
   if (asset.kind === 'video' && localMediaSrc) {
+    if (asset.role === 'decorative') {
+      return (
+        <span className="prose-media-card">
+          <video
+            className="prose-media-video"
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="metadata"
+            src={localMediaSrc}
+            poster={posterSrc || undefined}
+          />
+        </span>
+      );
+    }
     return (
       <span className="prose-media-card">
         <video

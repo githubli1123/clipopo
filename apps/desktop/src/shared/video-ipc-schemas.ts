@@ -1,0 +1,97 @@
+import { VideoClipSettingsSchema } from '@clipopo/shared';
+import { z } from 'zod';
+
+export const VideoJobStageSchema = z.enum(['queued', 'probing', 'archiving', 'extracting']);
+
+export type VideoJobStage = z.infer<typeof VideoJobStageSchema>;
+
+export const VideoJobStatusSchema = z.enum(['queued', 'running', 'failed']);
+
+export type VideoJobStatus = z.infer<typeof VideoJobStatusSchema>;
+
+export const VideoJobDtoSchema = z.object({
+  id: z.string().min(1),
+  sourceKind: z.enum(['local_file', 'url']),
+  sourceLabel: z.string().min(1),
+  displayTitle: z.string().min(1),
+  syncPolicy: z.enum(['inherit', 'local_only', 'cloud_sync']),
+  status: VideoJobStatusSchema,
+  stage: VideoJobStageSchema,
+  message: z.string().min(1),
+  queuePosition: z.number().int().nonnegative(),
+  error: z.string().nullable(),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+
+export type VideoJobDto = z.infer<typeof VideoJobDtoSchema>;
+
+export const VideoPickFilesResultSchema = z.object({
+  canceled: z.boolean(),
+  filePaths: z.array(z.string().min(1)),
+});
+
+export type VideoPickFilesResult = z.infer<typeof VideoPickFilesResultSchema>;
+
+export const VideoEnqueueLocalInputSchema = z.object({
+  filePaths: z.array(z.string().min(1).max(1000)).min(1).max(20),
+  syncPolicy: z.enum(['inherit', 'local_only', 'cloud_sync']).default('inherit'),
+});
+
+export type VideoEnqueueLocalInput = z.infer<typeof VideoEnqueueLocalInputSchema>;
+
+export const VideoEnqueueLocalResultSchema = z.object({
+  enqueued: z.array(VideoJobDtoSchema),
+  skippedDuplicates: z.number().int().nonnegative(),
+});
+
+export type VideoEnqueueLocalResult = z.infer<typeof VideoEnqueueLocalResultSchema>;
+
+export const VideoJobIdInputSchema = z.object({
+  jobId: z.string().min(1).max(128),
+});
+
+export type VideoJobIdInput = z.infer<typeof VideoJobIdInputSchema>;
+
+export const VideoQueueUpdateEventSchema = z.object({
+  jobs: z.array(VideoJobDtoSchema),
+  completed: z
+    .object({
+      jobId: z.string().min(1),
+      docId: z.string().min(1),
+      title: z.string(),
+    })
+    .optional(),
+  failed: z
+    .object({
+      jobId: z.string().min(1),
+      title: z.string(),
+      error: z.string(),
+    })
+    .optional(),
+});
+
+export type VideoQueueUpdateEvent = z.infer<typeof VideoQueueUpdateEventSchema>;
+
+export const VideoToolOverridesSchema = z.object({
+  ffmpeg: z.string().max(1000).optional(),
+  ffprobe: z.string().max(1000).optional(),
+  'yt-dlp': z.string().max(1000).optional(),
+  'js-runtime': z.string().max(1000).optional(),
+});
+
+export type VideoToolOverrides = z.infer<typeof VideoToolOverridesSchema>;
+
+export const VideoSettingsDtoSchema = z.object({
+  settings: VideoClipSettingsSchema,
+  toolOverrides: VideoToolOverridesSchema,
+});
+
+export type VideoSettingsDto = z.infer<typeof VideoSettingsDtoSchema>;
+
+export const VideoUpdateSettingsInputSchema = z.object({
+  settings: VideoClipSettingsSchema.optional(),
+  toolOverrides: VideoToolOverridesSchema.optional(),
+});
+
+export type VideoUpdateSettingsInput = z.infer<typeof VideoUpdateSettingsInputSchema>;

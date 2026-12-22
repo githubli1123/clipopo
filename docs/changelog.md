@@ -15,6 +15,11 @@
 
 ### 关键变更
 
+- **视频剪藏 Phase 1：跨平台 Runner 底座、本地视频导入与装饰性动图分流（`packages/capture-engine` · `packages/clip-engine` · `apps/desktop`）**：
+  - 扩展 `packages/capture-engine`（`profiles.ts`、`snapshot-collector.ts`）与 `packages/clip-engine`（`media-pass.ts`）：新增 `wistia`/`loom` 嵌入主机支持，标注 `<video>` 时长（`durationSec`）并区分装饰性循环短片（`role: 'decorative'`）与内容型视频（`role: 'content'`、`archiveState: 'metadata_only'`）；`media-archiver.ts` 对装饰性短片静默归档入本地 CAS，渲染层 `MarkdownMedia.tsx` 以静音循环形式播放。
+  - 在 `apps/desktop/src/main/video/` 落地 Local Video Runner 底座：`process-runner.ts`（Win `taskkill /T /F` / macOS 进程组强杀、`windowsHide: true`、`PYTHONUTF8=1`、超时与 `AbortSignal`）、`video-settings-store.ts`、`toolchain-resolver.ts`（`override` > `user_data` > `bundled` > `path` 四级解析、macOS `chmod 755` 自检、含 `js-runtime`）、`ffmpeg-service.ts`、`local-video-importer.ts`（流式入 CAS + 封面抽取 + 无 `ffprobe`/`ffmpeg` 优雅降级）及与文章队列解耦的 `video-job-queue.ts`；在 `env.ts` 集中提供工具覆盖路径与子进程基础环境变量。
+  - 新增 `apps/desktop/src/shared/video-ipc-schemas.ts`、`apps/desktop/src/main/ipc-video.ts` 及 preload 暴露；渲染层新增 `useVideoQueue.ts`、`useVideoSettings.ts`、`VideoSettingsTab.tsx`（三档预设、画质上限、四工具链状态检测与手动覆盖），在 `CaptureModal` 增加「导入视频」入口并在 `AuthSettingsModal` 新增「视频与工具链」标签页。
+  - 补全 `capture-engine`、`clip-engine`、`clip-service`、`process-runner`、`toolchain-resolver`、`local-video-importer` 与 `video-job-queue` 单元测试。
 - **视频剪藏 Step 0：架构定稿、共享契约与核心纯逻辑（`docs` · `packages/shared` · `packages/core`）**：
   - 新增 `docs/adr/0007-video-clipping-and-local-runner.md` 与 `docs/flows/video-note-local-runner.mmd`，并同步更新 `docs/spec.md`：固化「独立 `video_note` + 图文内嵌视频异步回填」双形态管线、L1（`yt-dlp` 跨站嵌入解耦）/L2（干净清单嗅探）/L3（仅手动）/L4（降级卡片）四层策略、三档意图预设（`lightweight` / `notes_only` / `full_archive`）与三道防爆安全阀、以及 Win/Mac 双端内置二进制（含 `js-runtime`）四级路径解析规范（零 PostgreSQL 迁移）。
   - 扩展 `packages/shared/src/clip.ts`（`CAPTURE_DOM_ATTRS` 增 `mediaDuration`/`mediaDecorative`，`CaptureMediaHintSchema` 与 `MediaAssetSchema` 向后兼容新增 `durationSec`/`role`/`archiveState`），并新增 `packages/shared/src/video.ts` 与 `video.test.ts`（视频预设/安全阀/工具链状态契约、`classifyClipUrl` 分流、`[MM:SS](#t=秒)` 时间戳与平台深链接工具、`evaluateVideoAutoArchive` 决策函数）。

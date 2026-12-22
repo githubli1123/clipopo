@@ -1,5 +1,5 @@
 import type { SyncPolicy } from '@clipopo/shared';
-import { X } from 'lucide-react';
+import { Film, X } from 'lucide-react';
 import { useState, type FormEvent, type JSX } from 'react';
 import { extractHttpUrlsFromBatchInput, type DocsCreateNoteInput } from '../../../shared/ipc.js';
 
@@ -7,12 +7,14 @@ interface CaptureModalProps {
   readonly activeTaskCount: number;
   readonly onClose: () => void;
   readonly onEnqueueClips: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
+  readonly onPickAndImportLocalVideos: (syncPolicy: SyncPolicy) => Promise<boolean>;
   readonly onCreateNote: (input: DocsCreateNoteInput) => Promise<boolean>;
 }
 
 export function CaptureModal(props: CaptureModalProps): JSX.Element {
-  const { activeTaskCount, onClose, onEnqueueClips, onCreateNote } = props;
-  const [tab, setTab] = useState<'clip' | 'note'>('clip');
+  const { activeTaskCount, onClose, onEnqueueClips, onPickAndImportLocalVideos, onCreateNote } =
+    props;
+  const [tab, setTab] = useState<'clip' | 'video' | 'note'>('clip');
   const [urlInput, setUrlInput] = useState('');
   const [urlError, setUrlError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -63,7 +65,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
         </div>
 
         <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div className="segmented-tabs" style={{ gridTemplateColumns: '1fr 1fr' }}>
+          <div className="segmented-tabs" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
             <button
               type="button"
               className={`segmented-tab ${tab === 'clip' ? 'active' : ''}`}
@@ -73,10 +75,17 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
             </button>
             <button
               type="button"
+              className={`segmented-tab ${tab === 'video' ? 'active' : ''}`}
+              onClick={() => setTab('video')}
+            >
+              导入视频
+            </button>
+            <button
+              type="button"
               className={`segmented-tab ${tab === 'note' ? 'active' : ''}`}
               onClick={() => setTab('note')}
             >
-              新建空白笔记
+              新建笔记
             </button>
           </div>
 
@@ -145,6 +154,53 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
                 </button>
               </div>
             </form>
+          ) : tab === 'video' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 12 }}>
+              <div style={{ color: 'var(--muted)', lineHeight: 1.5 }}>
+                选择本地视频或音频文件（mp4 / mkv / webm / mov / mp3 / m4a 等），流式归档至本地 CAS
+                并生成视频笔记。大于 25MB 的视频仅保留在本地，笔记正文与封面照常同步。
+              </div>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontWeight: 600 }}>同步策略</span>
+                <select
+                  value={syncPolicy}
+                  onChange={(e) => setSyncPolicy(e.target.value as SyncPolicy)}
+                  style={{
+                    padding: '7px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg)',
+                  }}
+                >
+                  <option value="inherit">跟随全局默认</option>
+                  <option value="cloud_sync">云同步 (cloud_sync · 大视频留本地)</option>
+                  <option value="local_only">仅本地 (local_only)</option>
+                </select>
+              </label>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 4 }}>
+                <button type="button" className="pill-btn" onClick={onClose}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="primary-btn"
+                  disabled={submitting}
+                  onClick={() => {
+                    setSubmitting(true);
+                    void onPickAndImportLocalVideos(syncPolicy)
+                      .then((enqueued) => {
+                        if (enqueued) onClose();
+                      })
+                      .finally(() => setSubmitting(false));
+                  }}
+                >
+                  <Film size={13} />
+                  <span>选择本地视频/音频文件</span>
+                </button>
+              </div>
+            </div>
           ) : (
             <form
               onSubmit={(e) => void handleNoteSubmit(e)}

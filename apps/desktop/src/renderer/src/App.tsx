@@ -9,6 +9,7 @@ import { Sidebar } from './components/Sidebar.js';
 import { useClipopoApp } from './hooks/useClipopoApp.js';
 import { useClipQueue } from './hooks/useClipQueue.js';
 import { useGlobalErrorReporter } from './hooks/useGlobalErrorReporter.js';
+import { useVideoQueue } from './hooks/useVideoQueue.js';
 
 export function App(): JSX.Element {
   useGlobalErrorReporter();
@@ -25,13 +26,24 @@ export function App(): JSX.Element {
     },
     showToast: app.showToast,
   });
+  const videoQueue = useVideoQueue({
+    hasActiveDoc: app.activeDoc !== null,
+    onJobCompleted: (docId, title, shouldSelect) => {
+      if (shouldSelect) {
+        app.setActiveId(docId);
+      }
+      void app.refreshAll();
+      app.showToast(`视频导入完成：「${title}」`);
+    },
+    showToast: app.showToast,
+  });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [wideMode, setWideMode] = useState(false);
   const [editMode, setEditMode] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [captureOpen, setCaptureOpen] = useState(false);
-  const [authModalTab, setAuthModalTab] = useState<'auth' | 'mirror' | null>(null);
+  const [authModalTab, setAuthModalTab] = useState<'auth' | 'mirror' | 'video' | null>(null);
   const flushEditRef = useRef<(() => Promise<boolean>) | null>(null);
 
   function handleToggleTheme(): void {
@@ -201,6 +213,7 @@ export function App(): JSX.Element {
           }
           onClose={() => setCaptureOpen(false)}
           onEnqueueClips={clipQueue.enqueueClips}
+          onPickAndImportLocalVideos={videoQueue.pickAndImportLocalVideos}
           onCreateNote={async (input) => {
             const ok = await app.createNote(input);
             if (ok) {

@@ -418,4 +418,63 @@ describe('ClipService', () => {
       localStore.close();
     }
   });
+
+  it('archives decorative looping videos inline into CAS while keeping content videos remote_only', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clipopo-deco-video-'));
+    tempDirs.push(dir);
+    const logger = createNoopLogger();
+    const localStore = new LocalStore(join(dir, 'clipopo.db'));
+    const casStore = new CasBlobStore(join(dir, 'blobs'), localStore);
+    const mdMirror = new MdMirrorService(localStore, casStore, logger);
+
+    const capturer: PageCapturer = {
+      capture: vi.fn((url: string) =>
+        Promise.resolve({
+          finalUrl: url,
+          captureProfile: 'desktop' as const,
+          html: `<!doctype html><html><head><title>Deco Blog</title></head><body><article>
+            <h1>Deco Blog</h1>
+            <p>${'Rich technical article with decorative looping animation video. '.repeat(3)}</p>
+            <video autoplay muted loop data-clipopo-decorative="1" src="https://cdn.example.com/loop.mp4"></video>
+            <video controls src="https://cdn.example.com/full.mp4"></video>
+          </article></body></html>`,
+        }),
+      ),
+    };
+    const fetchMedia = vi.fn(() =>
+      Promise.resolve({
+        data: new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]),
+        mimeType: 'video/mp4',
+      }),
+    );
+    const service = new ClipService({
+      localStore,
+      casStore,
+      mdMirror,
+      cloudClient: {} as CloudApiClient,
+      capturer,
+      imageFetcher: { fetchImage: vi.fn(() => Promise.resolve(null)), fetchMedia },
+      logger,
+    });
+
+    try {
+      const res = await service.clipUrl({
+        url: 'https://blog.example.com/deco',
+        syncPolicy: 'local_only',
+      });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+
+      const deco = res.value.mediaManifest.find((m) => m.sourceUrl.includes('loop.mp4'));
+      const full = res.value.mediaManifest.find((m) => m.sourceUrl.includes('full.mp4'));
+      expect(fetchMedia).toHaveBeenCalledTimes(1);
+      expect(deco?.status).toBe('local');
+      expect(deco?.archiveState).toBe('archived');
+      expect(deco?.blobHash).toBeTruthy();
+      expect(full?.status).toBe('remote_only');
+      expect(full?.blobHash).toBeNull();
+    } finally {
+      localStore.close();
+    }
+  });
 });

@@ -4,6 +4,7 @@ import {
   type ResultEnvelope,
   type SyncPolicy,
   type SystemHealth,
+  type ToolchainStatus,
 } from '@clipopo/shared';
 import { z } from 'zod';
 import type {
@@ -35,10 +36,20 @@ import type {
   SyncRunSummaryDto,
   SyncStatusDto,
 } from './ipc-schemas.js';
+import type {
+  VideoEnqueueLocalInput,
+  VideoEnqueueLocalResult,
+  VideoJobDto,
+  VideoPickFilesResult,
+  VideoQueueUpdateEvent,
+  VideoSettingsDto,
+  VideoUpdateSettingsInput,
+} from './video-ipc-schemas.js';
 
 export * from './clip-queue-schemas.js';
 export * from './clip-urls.js';
 export * from './ipc-schemas.js';
+export * from './video-ipc-schemas.js';
 
 export const IPC_CHANNELS = {
   SYSTEM_HEALTH: 'clipopo:system:health',
@@ -74,6 +85,16 @@ export const IPC_CHANNELS = {
   SETTINGS_MIRROR_ALL: 'clipopo:settings:mirror-all',
   SETTINGS_CLEANUP_ORPHAN_BLOBS: 'clipopo:settings:cleanup-orphan-blobs',
   BLOBS_INGEST_IMAGE: 'clipopo:blobs:ingest-image',
+  VIDEO_PICK_LOCAL_FILES: 'clipopo:video:pick-local-files',
+  VIDEO_ENQUEUE_LOCAL: 'clipopo:video:enqueue-local',
+  VIDEO_LIST_JOBS: 'clipopo:video:list-jobs',
+  VIDEO_CANCEL_JOB: 'clipopo:video:cancel-job',
+  VIDEO_RETRY_JOB: 'clipopo:video:retry-job',
+  VIDEO_DISMISS_JOB: 'clipopo:video:dismiss-job',
+  VIDEO_QUEUE_UPDATE: 'clipopo:video:queue-update',
+  VIDEO_GET_SETTINGS: 'clipopo:video:get-settings',
+  VIDEO_UPDATE_SETTINGS: 'clipopo:video:update-settings',
+  VIDEO_PROBE_TOOLCHAIN: 'clipopo:video:probe-toolchain',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -137,4 +158,16 @@ export interface ClipopoDesktopBridge {
   mirrorAll(): Promise<ResultEnvelope<MirrorAllResult>>;
   cleanupOrphanBlobs(): Promise<ResultEnvelope<CleanupBlobsResult>>;
   ingestImage(input: BlobsIngestImageInput): Promise<ResultEnvelope<BlobsIngestImageResult>>;
+  pickLocalVideoFiles(): Promise<ResultEnvelope<VideoPickFilesResult>>;
+  enqueueLocalVideos(
+    input: VideoEnqueueLocalInput,
+  ): Promise<ResultEnvelope<VideoEnqueueLocalResult>>;
+  listVideoJobs(): Promise<ResultEnvelope<VideoJobDto[]>>;
+  cancelVideoJob(jobId: string): Promise<ResultEnvelope<Ack>>;
+  retryVideoJob(jobId: string): Promise<ResultEnvelope<VideoJobDto | null>>;
+  dismissVideoJob(jobId: string): Promise<ResultEnvelope<Ack>>;
+  onVideoQueueUpdate(listener: (event: VideoQueueUpdateEvent) => void): () => void;
+  getVideoSettings(): Promise<ResultEnvelope<VideoSettingsDto>>;
+  updateVideoSettings(input: VideoUpdateSettingsInput): Promise<ResultEnvelope<VideoSettingsDto>>;
+  probeVideoToolchain(): Promise<ResultEnvelope<ToolchainStatus>>;
 }
