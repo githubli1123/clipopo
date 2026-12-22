@@ -6,6 +6,7 @@ import { HeaderBar } from './components/HeaderBar.js';
 import { RightOutlinePanel } from './components/RightOutlinePanel.js';
 import { SettingsPage, type SettingsSectionId } from './components/settings/SettingsPage.js';
 import { Sidebar } from './components/Sidebar.js';
+import { VideoJobView } from './components/VideoJobView.js';
 import { useClipopoApp } from './hooks/useClipopoApp.js';
 import { useClipQueue } from './hooks/useClipQueue.js';
 import { useGlobalErrorReporter } from './hooks/useGlobalErrorReporter.js';
@@ -30,6 +31,7 @@ export function App(): JSX.Element {
     hasActiveDoc: app.activeDoc !== null,
     onJobCompleted: (docId, title, shouldSelect) => {
       if (shouldSelect) {
+        clipQueue.setActiveTaskId(null);
         app.setActiveId(docId);
       }
       void app.refreshAll();
@@ -57,6 +59,7 @@ export function App(): JSX.Element {
       void flushEditRef.current().then((saved) => {
         if (saved) {
           clipQueue.setActiveTaskId(null);
+          videoQueue.setActiveJobId(null);
           app.setActiveId(id);
           setEditMode(false);
         } else {
@@ -67,6 +70,7 @@ export function App(): JSX.Element {
       return;
     }
     clipQueue.setActiveTaskId(null);
+    videoQueue.setActiveJobId(null);
     app.setActiveId(id);
     setEditMode(false);
   }
@@ -75,6 +79,7 @@ export function App(): JSX.Element {
     if (editMode && flushEditRef.current) {
       void flushEditRef.current().then((saved) => {
         if (saved) {
+          videoQueue.setActiveJobId(null);
           clipQueue.setActiveTaskId(taskId);
           setEditMode(false);
         } else {
@@ -83,7 +88,26 @@ export function App(): JSX.Element {
       });
       return;
     }
+    videoQueue.setActiveJobId(null);
     clipQueue.setActiveTaskId(taskId);
+    setEditMode(false);
+  }
+
+  function handleSelectVideoJob(jobId: string): void {
+    if (editMode && flushEditRef.current) {
+      void flushEditRef.current().then((saved) => {
+        if (saved) {
+          clipQueue.setActiveTaskId(null);
+          videoQueue.setActiveJobId(jobId);
+          setEditMode(false);
+        } else {
+          app.showToast('保存失败，已留在编辑现场，请重试后再切换条目');
+        }
+      });
+      return;
+    }
+    clipQueue.setActiveTaskId(null);
+    videoQueue.setActiveJobId(jobId);
     setEditMode(false);
   }
 
@@ -108,6 +132,8 @@ export function App(): JSX.Element {
       .catch(() => app.showToast(`复制${label}失败`));
   }
 
+  const showingTaskView = Boolean(clipQueue.activeTask || videoQueue.activeJob);
+
   return (
     <div className="app-shell">
       {!sidebarCollapsed && (
@@ -117,6 +143,7 @@ export function App(): JSX.Element {
           videoJobs={videoQueue.jobs}
           activeDocId={app.activeDoc?.id ?? null}
           activeTaskId={clipQueue.activeTaskId}
+          activeVideoJobId={videoQueue.activeJobId}
           filterKind={app.filterKind}
           searchQuery={app.searchQuery}
           authState={app.authState}
@@ -126,6 +153,7 @@ export function App(): JSX.Element {
           onCollapse={() => setSidebarCollapsed(true)}
           onSelectDoc={handleSelectDoc}
           onSelectTask={handleSelectTask}
+          onSelectVideoJob={handleSelectVideoJob}
           onCancelVideoJob={(id) => void videoQueue.cancelVideoJob(id)}
           onRetryVideoJob={(id) => void videoQueue.retryVideoJob(id)}
           onDismissVideoJob={(id) => void videoQueue.dismissVideoJob(id)}
@@ -139,7 +167,7 @@ export function App(): JSX.Element {
 
       <div className="main-col">
         <HeaderBar
-          doc={clipQueue.activeTask ? null : app.activeDoc}
+          doc={showingTaskView ? null : app.activeDoc}
           sidebarCollapsed={sidebarCollapsed}
           inspectorOpen={inspectorOpen}
           wideMode={wideMode}
@@ -183,6 +211,15 @@ export function App(): JSX.Element {
               onDismiss={(id) => void clipQueue.dismissClipTask(id)}
               onCopyUrl={(url) => handleCopyText(url, '链接')}
             />
+          ) : videoQueue.activeJob ? (
+            <VideoJobView
+              job={videoQueue.activeJob}
+              onCancel={(id) => void videoQueue.cancelVideoJob(id)}
+              onRetry={(id) => void videoQueue.retryVideoJob(id)}
+              onDismiss={(id) => void videoQueue.dismissVideoJob(id)}
+              onCopySource={(text) => handleCopyText(text, '来源信息')}
+              onOpenDoc={handleSelectDoc}
+            />
           ) : (
             <DocumentCanvas
               key={app.activeDoc?.id ?? 'empty'}
@@ -215,7 +252,7 @@ export function App(): JSX.Element {
             />
           )}
 
-          {inspectorOpen && !clipQueue.activeTask && (
+          {inspectorOpen && !showingTaskView && (
             <RightOutlinePanel doc={app.activeDoc} onClose={() => setInspectorOpen(false)} />
           )}
         </div>
@@ -235,6 +272,7 @@ export function App(): JSX.Element {
             const ok = await app.createNote(input);
             if (ok) {
               clipQueue.setActiveTaskId(null);
+              videoQueue.setActiveJobId(null);
               setEditMode(true);
             }
             return ok;

@@ -15,6 +15,9 @@
 
 ### 关键变更
 
+- **视频剪藏：可点击视频任务状态页与完成后自动跳转正文（`apps/desktop`）**：
+  - 新增 `VideoJobView.tsx`（复用 `ClipTaskView` 视觉规范），按任务类型（`local_file` / `url` / `embedded_backfill` / `regenerate_note`）展示 5 步阶段进度条、来源复制、实时流式进度/错误信息、取消/重试/移除及「返回原文档」按钮。
+  - 扩展 `useVideoQueue` 管理 `activeJobId`；点击 `SidebarVideoJobs` 条目可在主画布查看实时状态（操作按钮阻止冒泡），当任务成功完成且正停留在任务状态页或无打开文档时自动无缝切换为生成的文档内容。
 - **视频剪藏：流式 SSE 总结、动态超时/取消/可观测性与失败降级提示（`packages/core` · `apps/desktop`）**：
   - `@clipopo/core`：`DEFAULT_TRANSCRIPT_CHUNK_CHARS` 从 `12_000` 提高至 `32_000`（30~60 分钟视频单次 LLM 调用完成）；新增 `computeLlmSummaryTimeoutMs`（按字幕字数动态兜底 180s~600s）与 `computeAsrTimeoutMs`（按音频时长动态 180s~1800s）；`LlmCompletionRequest` 与 `AsrTranscriptionRequest` 支持 `signal`（纯结构化 `AbortSignalLike`）、`timeoutMs`、`idleTimeoutMs`、`stream` 与 `onStreamProgress`；`OfflineVideoNoteInput` 新增 `summaryDiagnostic`，AI 总结失败保留字幕时在文档头部明确提示原因。
   - `apps/desktop`：从 `openai-providers.ts` 拆出 `openai-llm.ts` 与 `openai-sse.ts`（保持再导出兼容），LLM 总结启用 `stream: true` SSE 流式解析 + 双超时（90s 空闲超时 + 动态总时长兜底，HTTP 400 不支持流式或网关返回 JSON 时自动回退），超时与用户取消不再盲目重试，并补充完整结构化日志；`dashscope-asr.ts` 与 `openai-providers.ts` 接入按视频时长动态超时与 `AbortSignal` 即时取消；`SidebarVideoJobs` 实时展示流式「思考中/撰写中（已生成 X 字）」进度与失败原因；`ipc-video.ts` 补齐重新总结与离线归档任务的真实文档标题。

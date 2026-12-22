@@ -11,6 +11,9 @@ export interface UseVideoQueueOptions {
 
 export interface VideoQueueState {
   readonly jobs: VideoJobDto[];
+  readonly activeJobId: string | null;
+  readonly activeJob: VideoJobDto | null;
+  readonly setActiveJobId: (id: string | null) => void;
   readonly pickAndImportLocalVideos: (syncPolicy: SyncPolicy) => Promise<boolean>;
   readonly enqueueVideoUrls: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
   readonly archiveVideoMedia: (docId: string, mediaId: string) => Promise<boolean>;
@@ -24,10 +27,16 @@ export interface VideoQueueState {
 export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
   const { hasActiveDoc, onJobCompleted, showToast } = options;
   const [jobs, setJobs] = useState<VideoJobDto[]>([]);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
 
+  const activeJobIdRef = useRef<string | null>(null);
   const hasActiveDocRef = useRef(hasActiveDoc);
   const onJobCompletedRef = useRef(onJobCompleted);
   const showToastRef = useRef(showToast);
+
+  useEffect(() => {
+    activeJobIdRef.current = activeJobId;
+  }, [activeJobId]);
 
   useEffect(() => {
     hasActiveDocRef.current = hasActiveDoc;
@@ -63,11 +72,12 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
       }
       setJobs(event.jobs);
       if (event.completed) {
-        onJobCompletedRef.current(
-          event.completed.docId,
-          event.completed.title,
-          !hasActiveDocRef.current,
-        );
+        const wasViewingThisJob = activeJobIdRef.current === event.completed.jobId;
+        if (wasViewingThisJob) {
+          setActiveJobId(null);
+        }
+        const shouldSelect = wasViewingThisJob || !hasActiveDocRef.current;
+        onJobCompletedRef.current(event.completed.docId, event.completed.title, shouldSelect);
       } else if (event.failed) {
         showToastRef.current(`视频任务失败：「${event.failed.title}」`);
       }
@@ -108,6 +118,9 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
               ? `已加入视频导入队列${dupNote}`
               : `已加入视频导入队列（${String(enqueued.length)} 个${dupNote}）`,
           );
+          if (!hasActiveDocRef.current && activeJobIdRef.current === null && enqueued[0]) {
+            setActiveJobId(enqueued[0].id);
+          }
           return true;
         },
         showToast,
@@ -133,6 +146,9 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
               ? `已加入视频笔记队列${dupNote}`
               : `已加入视频笔记队列（${String(enqueued.length)} 个${dupNote}）`,
           );
+          if (!hasActiveDocRef.current && activeJobIdRef.current === null && enqueued[0]) {
+            setActiveJobId(enqueued[0].id);
+          }
           return enqueued.length > 0 || skippedDuplicates > 0;
         },
         showToast,
@@ -204,6 +220,9 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
             showToast(res.error.message);
             return;
           }
+          if (activeJobIdRef.current === jobId) {
+            setActiveJobId(null);
+          }
           showToast('已取消视频任务');
         },
         showToast,
@@ -234,6 +253,10 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
           const res = await requireBridge().dismissVideoJob(jobId);
           if (!res.ok) {
             showToast(res.error.message);
+            return;
+          }
+          if (activeJobIdRef.current === jobId) {
+            setActiveJobId(null);
           }
         },
         showToast,
@@ -242,8 +265,13 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
     [showToast],
   );
 
+  const activeJob = activeJobId ? (jobs.find((j) => j.id === activeJobId) ?? null) : null;
+
   return {
     jobs,
+    activeJobId,
+    activeJob,
+    setActiveJobId,
     pickAndImportLocalVideos,
     enqueueVideoUrls,
     archiveVideoMedia,

@@ -29,6 +29,7 @@ interface SidebarProps {
   readonly videoJobs: readonly VideoJobDto[];
   readonly activeDocId: string | null;
   readonly activeTaskId: string | null;
+  readonly activeVideoJobId: string | null;
   readonly filterKind: DocFilterKind;
   readonly searchQuery: string;
   readonly authState: DesktopAuthState | null;
@@ -38,6 +39,7 @@ interface SidebarProps {
   readonly onCollapse: () => void;
   readonly onSelectDoc: (id: string) => void;
   readonly onSelectTask: (taskId: string) => void;
+  readonly onSelectVideoJob: (jobId: string) => void;
   readonly onCancelVideoJob: (jobId: string) => void;
   readonly onRetryVideoJob: (jobId: string) => void;
   readonly onDismissVideoJob: (jobId: string) => void;
@@ -91,6 +93,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     videoJobs,
     activeDocId,
     activeTaskId,
+    activeVideoJobId,
     filterKind,
     searchQuery,
     authState,
@@ -100,6 +103,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     onCollapse,
     onSelectDoc,
     onSelectTask,
+    onSelectVideoJob,
     onCancelVideoJob,
     onRetryVideoJob,
     onDismissVideoJob,
@@ -217,6 +221,8 @@ export function Sidebar(props: SidebarProps): JSX.Element {
 
         <SidebarVideoJobs
           jobs={visibleVideoJobs}
+          activeJobId={activeVideoJobId}
+          onSelectJob={onSelectVideoJob}
           onCancelJob={onCancelVideoJob}
           onRetryJob={onRetryVideoJob}
           onDismissJob={onDismissVideoJob}
@@ -240,7 +246,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
               <button
                 key={doc.id}
                 type="button"
-                className={`doc-item ${!activeTaskId && doc.id === activeDocId ? 'active' : ''}`}
+                className={`doc-item ${!activeTaskId && !activeVideoJobId && doc.id === activeDocId ? 'active' : ''}`}
                 onClick={() => onSelectDoc(doc.id)}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
