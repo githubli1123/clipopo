@@ -18,6 +18,7 @@ export interface SummarizeVideoTranscriptInput {
   readonly segments: readonly VideoTranscriptSegment[];
   readonly style: VideoNoteStyle;
   readonly includeScreenshots: boolean;
+  readonly hasTimestamps?: boolean;
   readonly maxCharsPerChunk?: number;
   readonly model?: string;
 }
@@ -31,31 +32,42 @@ export interface SummarizeVideoTranscriptOutput {
 function styleInstructions(style: VideoNoteStyle): string {
   switch (style) {
     case 'concise':
-      return 'Write a concise structured summary with key takeaways and short bullet points.';
+      return '风格要求（精简）：聚焦高密度核心信息，每个章节用简短要点提炼，避免冗长复述。';
     case 'detailed':
-      return 'Write a thorough, well-structured Markdown note preserving concrete details, examples, and nuances.';
+      return '风格要求（详尽）：保留关键论据、具体案例、操作步骤、数据与细节差异，形成完整可复查的知识笔记。';
     case 'timeline':
-      return 'Organize the note strictly as a chronological chapter-by-chapter timeline with key points per segment.';
+      return '风格要求（时间轴）：严格按视频推进脉络拆解章节，梳理每一阶段的核心主题与转折点。';
   }
 }
 
-function buildSystemPrompt(style: VideoNoteStyle, includeScreenshots: boolean): string {
-  const screenshotRule = includeScreenshots
-    ? '- Optionally place `[Screenshot-MM:SS]` (or `[Screenshot-HH:MM:SS]`) on its own line at key visual moments.'
-    : '- Do not emit any `[Screenshot-...]` markers.';
+function buildSystemPrompt(
+  style: VideoNoteStyle,
+  includeScreenshots: boolean,
+  hasTimestamps: boolean,
+): string {
+  const timestampRule = hasTimestamps
+    ? '- 关键观点或章节请附上标准 Markdown 时间戳锚点链接，格式为 `[MM:SS](#t=秒数)`（例如 `[01:23](#t=83)`，`#t=` 后必须为整数秒）。'
+    : '- 本字幕没有逐句时间戳，严禁编造或输出任何 `[MM:SS](#t=...)` 时间戳链接。';
+  const screenshotRule =
+    hasTimestamps && includeScreenshots
+      ? '- 在画面信息关键的转折处（如PPT、代码、图表、演示操作），可单独一行插入 `[Screenshot-MM:SS]`（或 `[Screenshot-HH:MM:SS]`）用于后续自动抽帧。'
+      : '- 不要输出任何 `[Screenshot-...]` 截图标记。';
 
   return [
-    'You are an assistant that turns timestamped video transcripts into clean Markdown notes.',
+    '你是一名专业的视频知识笔记整理助手，负责将视频字幕/转写文本整理为结构清晰的中文 Markdown 文档。',
+    '- 默认使用流畅、准确的简体中文输出；如果原字幕是外语，请翻译总结为中文，并保留关键专业术语、产品名或专有名词原文。',
     styleInstructions(style),
-    '- Preserve timestamp references using standard Markdown anchor links like `[01:23](#t=83)` (total integer seconds in `#t=`).',
+    '- 请按以下固定结构组织输出：\n  ## 一句话核心摘要\n  （用 1~2 句话概括视频核心结论或价值）\n\n  ## 核心要点与章节详解\n  （使用 ### 小标题或有序列表分条展开）\n\n  ## 关键结论与行动项\n  （提炼可复用的结论、要点清单或下一步行动）',
+    timestampRule,
     screenshotRule,
-    '- Output Markdown directly without wrapping the whole response in a code fence.',
+    '- 直接输出 Markdown 正文，不要用 ```markdown 代码块包裹整篇内容，也不要臆测字幕中未出现的内容。',
   ].join('\n');
 }
 
 export function chunkTranscriptSegments(
   segments: readonly VideoTranscriptSegment[],
   maxCharsPerChunk = DEFAULT_TRANSCRIPT_CHUNK_CHARS,
+  hasTimestamps = true,
 ): string[] {
   const limit = Math.max(MIN_CHUNK_CHARS, Math.floor(maxCharsPerChunk));
   const chunks: string[] = [];
@@ -72,7 +84,7 @@ export function chunkTranscriptSegments(
     if (!cleanText) {
       continue;
     }
-    const line = `[${formatVideoTimestamp(seg.startSec)}] ${cleanText}`;
+    const line = hasTimestamps ? `[${formatVideoTimestamp(seg.startSec)}] ${cleanText}` : cleanText;
     if (line.length > limit) {
       if (current) {
         pushChunk(current);
@@ -101,7 +113,8 @@ export async function summarizeVideoTranscript(
   llm: LlmPort,
   input: SummarizeVideoTranscriptInput,
 ): Promise<Result<SummarizeVideoTranscriptOutput, AppError>> {
-  const chunks = chunkTranscriptSegments(input.segments, input.maxCharsPerChunk);
+  const hasTimestamps = input.hasTimestamps ?? true;
+  const chunks = chunkTranscriptSegments(input.segments, input.maxCharsPerChunk, hasTimestamps);
   if (chunks.length === 0) {
     return err(
       createAppError('INVALID_INPUT', 'Transcript has no content to summarize', {
@@ -110,13 +123,13 @@ export async function summarizeVideoTranscript(
     );
   }
 
-  const systemPrompt = buildSystemPrompt(input.style, input.includeScreenshots);
-  const title = input.title.trim() || 'Video';
+  const systemPrompt = buildSystemPrompt(input.style, input.includeScreenshots, hasTimestamps);
+  const title = input.title.trim() || '视频';
 
   if (chunks.length === 1) {
     const single = await llm.complete({
       systemPrompt,
-      userPrompt: `Video title: ${title}\n\nTranscript:\n${chunks[0] ?? ''}`,
+      userPrompt: `视频标题：${title}\n\n字幕文本：\n${chunks[0] ?? ''}`,
       ...(input.model ? { model: input.model } : {}),
     });
     if (!single.ok) {
@@ -133,18 +146,18 @@ export async function summarizeVideoTranscript(
   for (let i = 0; i < chunks.length; i++) {
     const partRes = await llm.complete({
       systemPrompt,
-      userPrompt: `Video title: ${title}\nPart ${String(i + 1)} of ${String(chunks.length)}:\n\n${chunks[i] ?? ''}`,
+      userPrompt: `视频标题：${title}\n第 ${String(i + 1)} / ${String(chunks.length)} 段字幕：\n\n${chunks[i] ?? ''}`,
       ...(input.model ? { model: input.model } : {}),
     });
     if (!partRes.ok) {
       return partRes;
     }
-    partials.push(`### Part ${String(i + 1)}\n\n${partRes.value.content.trim()}`);
+    partials.push(`### 分段 ${String(i + 1)}\n\n${partRes.value.content.trim()}`);
   }
 
   const merged = await llm.complete({
     systemPrompt,
-    userPrompt: `Video title: ${title}\n\nMerge these sequential partial notes into one coherent final Markdown note without duplicating sections:\n\n${partials.join('\n\n')}`,
+    userPrompt: `视频标题：${title}\n\n请将以下按顺序生成的分段笔记去重合并为一篇完整连贯的中文 Markdown 总结，严格保持既定结构：\n\n${partials.join('\n\n')}`,
     ...(input.model ? { model: input.model } : {}),
   });
   if (!merged.ok) {

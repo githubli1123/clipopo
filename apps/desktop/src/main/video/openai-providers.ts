@@ -24,7 +24,10 @@ export interface OpenAiLlmConfig {
   readonly temperature?: number;
 }
 
+import type { AsrProtocol } from '../../shared/video-ipc-schemas.js';
+
 export interface OpenAiAsrConfig {
+  readonly protocol?: AsrProtocol;
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly model: string;
@@ -202,6 +205,7 @@ export class OpenAiCompatibleLlmAdapter implements LlmPort {
 }
 
 export class OpenAiCompatibleAsrAdapter implements AsrPort {
+  readonly maxSingleFileBytes = 20 * 1024 * 1024;
   private readonly fetchImpl: typeof fetch;
 
   constructor(
@@ -308,16 +312,39 @@ export class OpenAiCompatibleAsrAdapter implements AsrPort {
     }
     const start = Date.now();
     try {
-      const resp = await this.fetchImpl(`${baseUrl}/models`, {
-        method: 'GET',
+      const form = new FormData();
+      form.append('file', new Blob([new Uint8Array([0])], { type: 'audio/mpeg' }), 'ping.mp3');
+      form.append('model', model);
+      const resp = await this.fetchImpl(`${baseUrl}/audio/transcriptions`, {
+        method: 'POST',
         headers: { Authorization: `Bearer ${this.config.apiKey.trim()}` },
+        body: form,
         signal: AbortSignal.timeout(15_000),
       });
-      if (!resp.ok) {
+      if (resp.status === 404 || resp.status === 405) {
+        return err(
+          createAppError(
+            'INVALID_INPUT',
+            `该地址不支持 OpenAI 兼容的 /audio/transcriptions 接口 (HTTP ${String(resp.status)})，请使用硅基流动 / Groq / OpenAI Whisper 等兼容服务`,
+            { retryable: false },
+          ),
+        );
+      }
+      if (resp.status === 401 || resp.status === 403) {
         const bodyText = await resp.text().catch(() => '');
         return err(mapHttpError(resp.status, bodyText, 'ASR'));
       }
-      return ok({ model, latencyMs: Date.now() - start });
+      if (
+        resp.ok ||
+        resp.status === 400 ||
+        resp.status === 413 ||
+        resp.status === 415 ||
+        resp.status === 422
+      ) {
+        return ok({ model, latencyMs: Date.now() - start });
+      }
+      const bodyText = await resp.text().catch(() => '');
+      return err(mapHttpError(resp.status, bodyText, 'ASR'));
     } catch (error: unknown) {
       return err(
         createAppError(

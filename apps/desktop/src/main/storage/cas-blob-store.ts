@@ -119,6 +119,19 @@ export class CasBlobStore implements BlobPort {
     return join(this.rootDir, hex.slice(0, 2), hex);
   }
 
+  async getExistingBlobFilePath(hash: string): Promise<string | null> {
+    const filePath = this.resolveBlobPath(hash);
+    if (!filePath) {
+      return null;
+    }
+    try {
+      const info = await stat(filePath);
+      return info.isFile() ? filePath : null;
+    } catch {
+      return null;
+    }
+  }
+
   async ingest(source: BlobIngestSource): Promise<Result<BlobDescriptor, AppError>> {
     const tmpPath = join(this.rootDir, `.tmp-${randomUUID()}`);
     const mimeType =

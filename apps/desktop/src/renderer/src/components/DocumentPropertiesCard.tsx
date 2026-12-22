@@ -1,4 +1,5 @@
-import { Clock, Link2, Shield, Tag } from 'lucide-react';
+import type { VideoNoteStyle } from '@clipopo/shared';
+import { Clock, Link2, Shield, Sparkles, Tag } from 'lucide-react';
 import { useState, type JSX } from 'react';
 import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
 
@@ -6,15 +7,18 @@ interface DocumentPropertiesCardProps {
   readonly doc: DesktopDocDto;
   readonly settings: DesktopSettingsDto | null;
   readonly onUpdateTags: (tags: string[]) => void;
+  readonly onRegenerateNote?: (noteStyle: VideoNoteStyle) => void;
 }
 
 export function DocumentPropertiesCard({
   doc,
   settings,
   onUpdateTags,
+  onRegenerateNote,
 }: DocumentPropertiesCardProps): JSX.Element {
   const [addingTag, setAddingTag] = useState(false);
   const [newTagText, setNewTagText] = useState('');
+  const [noteStyle, setNoteStyle] = useState<VideoNoteStyle>('concise');
 
   function handleCommitTag(): void {
     const trimmed = newTagText.trim();
@@ -144,6 +148,39 @@ export function DocumentPropertiesCard({
         </span>
         <span>{new Date(doc.updatedAt).toLocaleString()}</span>
       </div>
+
+      {doc.kind === 'video_note' && onRegenerateNote && (
+        <div className="prop-row">
+          <span className="prop-label">
+            <Sparkles size={13} />
+            AI 笔记
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <select
+              value={noteStyle}
+              onChange={(e) => setNoteStyle(e.target.value as VideoNoteStyle)}
+              style={{
+                padding: '3px 8px',
+                borderRadius: 6,
+                border: '1px solid var(--border)',
+                background: 'var(--bg)',
+                fontSize: 12,
+              }}
+            >
+              <option value="concise">精简总结</option>
+              <option value="detailed">详尽笔记</option>
+              <option value="timeline">时间轴拆解</option>
+            </select>
+            <button
+              type="button"
+              className="prose-media-live-btn"
+              onClick={() => onRegenerateNote(noteStyle)}
+            >
+              <span>重新生成 AI 笔记</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

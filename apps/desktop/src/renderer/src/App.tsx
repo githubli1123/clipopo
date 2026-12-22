@@ -207,6 +207,9 @@ export function App(): JSX.Element {
                   }
                 });
               }}
+              onRegenerateNote={(docId, noteStyle) => {
+                void videoQueue.regenerateVideoNote(docId, noteStyle);
+              }}
               onError={app.showToast}
               flushRef={flushEditRef}
             />

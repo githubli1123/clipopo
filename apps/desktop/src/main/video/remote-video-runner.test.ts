@@ -68,7 +68,13 @@ describe('RemoteVideoRunner', () => {
         downloadVideo,
         downloadAudio: vi.fn(),
       },
-      ffmpegService: { extractKeyframeAt: vi.fn() },
+      ffmpegService: {
+        extractKeyframeAt: vi.fn(),
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi.fn(),
+      },
       imageFetcher: {
         fetchImage: vi.fn().mockResolvedValue({
           data: new Uint8Array([1, 2, 3]),
@@ -146,6 +152,10 @@ describe('RemoteVideoRunner', () => {
             await writeFile(outPath, Buffer.from('kf-jpeg'));
             return ok(outPath);
           }),
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
       transcriptCache,
@@ -199,7 +209,13 @@ describe('RemoteVideoRunner', () => {
         downloadVideo,
         downloadAudio: vi.fn(),
       },
-      ffmpegService: { extractKeyframeAt: vi.fn() },
+      ffmpegService: {
+        extractKeyframeAt: vi.fn(),
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi.fn(),
+      },
       imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
       transcriptCache,
       settingsStore: {
@@ -274,7 +290,13 @@ describe('RemoteVideoRunner', () => {
         downloadVideo: vi.fn().mockResolvedValue(ok(fakeVideoPath)),
         downloadAudio: vi.fn(),
       },
-      ffmpegService: { extractKeyframeAt: vi.fn() },
+      ffmpegService: {
+        extractKeyframeAt: vi.fn(),
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi.fn(),
+      },
       imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
       transcriptCache,
       settingsStore: {
@@ -381,7 +403,13 @@ describe('RemoteVideoRunner', () => {
         downloadVideo: vi.fn(),
         downloadAudio: vi.fn(),
       },
-      ffmpegService: { extractKeyframeAt: vi.fn() },
+      ffmpegService: {
+        extractKeyframeAt: vi.fn(),
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi.fn(),
+      },
       imageFetcher: { fetchImage: vi.fn() },
       transcriptCache,
       settingsStore: {
@@ -408,5 +436,187 @@ describe('RemoteVideoRunner', () => {
     if (!refused.ok) {
       expect(refused.error.code).toBe('INVALID_INPUT');
     }
+  });
+
+  it('regenerates video_note using cached transcript and archived CAS blob without re-running ASR', async () => {
+    const ingestedVideo = await casStore.ingest({
+      kind: 'byte_stream',
+      mimeType: 'video/mp4',
+      stream: (async function* () {
+        await Promise.resolve();
+        yield Buffer.from('archived-mp4-bytes');
+      })(),
+    });
+    expect(ingestedVideo.ok).toBe(true);
+    if (!ingestedVideo.ok) return;
+    const vHash = ingestedVideo.value.hash;
+
+    transcriptCache.set({
+      sourceKey: `media:${vHash}`,
+      sourceType: 'platform_subtitle',
+      language: 'zh',
+      segments: [
+        { startSec: 12, endSec: 20, text: '缓存中的第一段字幕' },
+        { startSec: 60, endSec: 70, text: '缓存中的第二段字幕' },
+      ],
+    });
+    const doc = localStore.createDocument({
+      kind: 'video_note',
+      title: 'Cached Talk',
+      contentMd: 'old content',
+      assetHashes: [vHash],
+      mediaManifest: [
+        {
+          id: 'v1',
+          kind: 'video',
+          sourceUrl: 'local://cached.mp4',
+          blobHash: vHash,
+          durationSec: 120,
+          status: 'local',
+          archiveState: 'archived',
+        },
+      ],
+      syncPolicy: 'local_only',
+    });
+
+    const llm: LlmPort = {
+      complete: vi.fn().mockResolvedValue(
+        ok({
+          content: '## 一句话核心摘要\n\n重新生成的笔记 [00:12](#t=12)\n\n[Screenshot-00:12]',
+          model: 'kimi-regen',
+        }),
+      ),
+    };
+    const extractKeyframeAt = vi
+      .fn()
+      .mockImplementation(async (_in: string, _sec: number, out: string) => {
+        await writeFile(out, Buffer.from('regen-kf'));
+        return ok(out);
+      });
+    const runner = new RemoteVideoRunner({
+      localStore,
+      casStore,
+      mdMirror,
+      ytDlp: {
+        dumpMetadata: vi.fn(),
+        downloadSubtitles: vi.fn(),
+        downloadVideo: vi.fn(),
+        downloadAudio: vi.fn(),
+      },
+      ffmpegService: {
+        extractKeyframeAt,
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi.fn(),
+      },
+      imageFetcher: { fetchImage: vi.fn() },
+      transcriptCache,
+      settingsStore: {
+        getSettings: () => VideoClipSettingsSchema.parse({ noteStyle: 'concise' }),
+        getProxyUrl: () => '',
+        getResolvedLlmConfig: () => ({
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'sk-llm',
+          model: 'kimi-regen',
+        }),
+        getResolvedAsrConfig: () => null,
+      },
+      logger: createNoopLogger(),
+      tempDir: join(rootDir, 'tmp'),
+      createLlm: () => llm,
+    });
+
+    const res = await runner.regenerateVideoNote({
+      taskId: 'regen-1',
+      docId: doc.id,
+      noteStyle: 'timeline',
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.contentMd).toContain('重新生成的笔记');
+    expect(res.value.contentMd).toContain('![关键帧 00:12](blob://');
+    expect(res.value.contentMd).toContain('<summary>原始字幕与时间轴（共 2 段）</summary>');
+    expect(extractKeyframeAt).toHaveBeenCalledTimes(1);
+  });
+
+  it('probes missing durationSec on regenerateVideoNote, backfills manifest, and extracts preview frames', async () => {
+    const ingestedVideo = await casStore.ingest({
+      kind: 'byte_stream',
+      mimeType: 'video/mp4',
+      stream: (async function* () {
+        await Promise.resolve();
+        yield Buffer.from('legacy-mp4-bytes');
+      })(),
+    });
+    expect(ingestedVideo.ok).toBe(true);
+    if (!ingestedVideo.ok) return;
+    const vHash = ingestedVideo.value.hash;
+
+    const doc = localStore.createDocument({
+      kind: 'video_note',
+      title: 'Legacy Video',
+      contentMd: 'old',
+      assetHashes: [vHash],
+      mediaManifest: [
+        {
+          id: 'v1',
+          kind: 'video',
+          sourceUrl: 'local://video.mp4',
+          blobHash: vHash,
+          status: 'local',
+          archiveState: 'archived',
+        },
+      ],
+      syncPolicy: 'local_only',
+    });
+
+    const extractKeyframeAt = vi
+      .fn()
+      .mockImplementation(async (_in: string, sec: number, out: string) => {
+        await writeFile(out, Buffer.from(`pv-${String(sec)}`));
+        return ok(out);
+      });
+    const probeMedia = vi
+      .fn()
+      .mockResolvedValue(ok({ durationSec: 212, hasVideo: true, hasAudio: false }));
+
+    const runner = new RemoteVideoRunner({
+      localStore,
+      casStore,
+      mdMirror,
+      ytDlp: {
+        dumpMetadata: vi.fn(),
+        downloadSubtitles: vi.fn(),
+        downloadVideo: vi.fn(),
+        downloadAudio: vi.fn(),
+      },
+      ffmpegService: {
+        extractKeyframeAt,
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia,
+      },
+      imageFetcher: { fetchImage: vi.fn() },
+      transcriptCache,
+      settingsStore: {
+        getSettings: () => VideoClipSettingsSchema.parse({ noteStyle: 'concise' }),
+        getProxyUrl: () => '',
+        getResolvedLlmConfig: () => null,
+        getResolvedAsrConfig: () => null,
+      },
+      logger: createNoopLogger(),
+      tempDir: join(rootDir, 'tmp'),
+    });
+
+    const res = await runner.regenerateVideoNote({ taskId: 'regen-dur', docId: doc.id });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(probeMedia).toHaveBeenCalledTimes(1);
+    expect(res.value.mediaManifest[0]?.durationSec).toBe(212);
+    expect(res.value.contentMd).toContain('## 画面预览');
+    expect(res.value.contentMd).toContain('未启用 BYOK 语音转写');
+    expect(extractKeyframeAt).toHaveBeenCalledTimes(4);
   });
 });

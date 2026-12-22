@@ -6,6 +6,7 @@ import { renderCalloutIcon } from '../editor/CalloutNodeView.js';
 import { CALLOUT_META, normalizeCalloutType } from '../editor/callout-node.js';
 import { renderKatexHtml } from '../editor/MathNodeView.js';
 import { ReaderCodeBlock } from './ReaderCodeBlock.js';
+import { groupDetailsBlocks } from './reader-details.js';
 
 interface MarkdownReaderProps {
   readonly markdown: string;
@@ -28,6 +29,19 @@ interface ReaderContext {
  * 与编辑态共享同一套媒体/公式/Mermaid 展示组件和 `.prose` 样式。
  * 阅读态零 Tiptap 实例、零 Schema 编译、零 NodeView 开销，且绝不触碰 `contentMd`。
  */
+function renderTopLevelBlocks(nodes: readonly DocNode[], ctx: ReaderContext): ReactNode[] {
+  return groupDetailsBlocks(nodes).map((entry) =>
+    entry.kind === 'details' ? (
+      <details key={entry.key} className="prose-details">
+        <summary className="prose-details-summary">{entry.summary}</summary>
+        <div className="prose-details-body">{renderTopLevelBlocks(entry.bodyNodes, ctx)}</div>
+      </details>
+    ) : (
+      <RenderBlock key={entry.key} node={entry.node} ctx={ctx} />
+    ),
+  );
+}
+
 export const MarkdownReader = memo(function MarkdownReader(
   props: MarkdownReaderProps,
 ): JSX.Element {
@@ -40,11 +54,7 @@ export const MarkdownReader = memo(function MarkdownReader(
     headingIndex: 0,
   };
   return (
-    <div className="prose prose-editor-host">
-      {(doc.content ?? []).map((node, index) => (
-        <RenderBlock key={index} node={node} ctx={ctx} />
-      ))}
-    </div>
+    <div className="prose prose-editor-host">{renderTopLevelBlocks(doc.content ?? [], ctx)}</div>
   );
 });
 
@@ -197,7 +207,7 @@ function firstParagraphInline(cell: DocNode): readonly DocNode[] {
 }
 
 function renderBlocks(nodes: readonly DocNode[], ctx: ReaderContext): ReactNode[] {
-  return nodes.map((node, index) => <RenderBlock key={index} node={node} ctx={ctx} />);
+  return renderTopLevelBlocks(nodes, ctx);
 }
 
 function renderInline(nodes: readonly DocNode[], ctx: ReaderContext): ReactNode[] {

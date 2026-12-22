@@ -1,6 +1,16 @@
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { LoggerPort, ToolchainResolverPort } from '@clipopo/core';
 import { createAppError, err, ok, type AppError, type Result } from '@clipopo/shared';
 import { runProcess } from './process-runner.js';
+
+const TEXT_SUBTITLE_CODECS = new Set(['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']);
+
+export interface ProbedSubtitleStream {
+  readonly index: number;
+  readonly codecName?: string;
+  readonly language?: string;
+}
 
 export interface ProbedMediaInfo {
   readonly durationSec?: number;
@@ -9,12 +19,18 @@ export interface ProbedMediaInfo {
   readonly hasVideo: boolean;
   readonly hasAudio: boolean;
   readonly formatName?: string;
+  readonly subtitleStreams?: readonly ProbedSubtitleStream[];
 }
 
 interface RawFfprobeStream {
+  readonly index?: unknown;
   readonly codec_type?: unknown;
+  readonly codec_name?: unknown;
   readonly width?: unknown;
   readonly height?: unknown;
+  readonly tags?: {
+    readonly language?: unknown;
+  };
 }
 
 interface RawFfprobeOutput {
@@ -65,6 +81,27 @@ function parseFfprobeJson(stdout: string): ProbedMediaInfo | null {
       typeof parsed.format?.format_name === 'string' && parsed.format.format_name.trim()
         ? parsed.format.format_name.trim()
         : undefined;
+    const subtitleStreams: ProbedSubtitleStream[] = [];
+    for (const stream of streams) {
+      if (stream.codec_type !== 'subtitle') continue;
+      const idx =
+        typeof stream.index === 'number' && Number.isInteger(stream.index) && stream.index >= 0
+          ? stream.index
+          : -1;
+      if (idx < 0) continue;
+      const codecName =
+        typeof stream.codec_name === 'string' ? stream.codec_name.trim().toLowerCase() : '';
+      if (codecName && !TEXT_SUBTITLE_CODECS.has(codecName)) continue;
+      const language =
+        typeof stream.tags?.language === 'string' && stream.tags.language.trim()
+          ? stream.tags.language.trim()
+          : undefined;
+      subtitleStreams.push({
+        index: idx,
+        ...(codecName ? { codecName } : {}),
+        ...(language ? { language } : {}),
+      });
+    }
 
     return {
       ...(durationSec !== undefined ? { durationSec } : {}),
@@ -73,6 +110,7 @@ function parseFfprobeJson(stdout: string): ProbedMediaInfo | null {
       hasVideo: Boolean(videoStream),
       hasAudio,
       ...(formatName ? { formatName } : {}),
+      ...(subtitleStreams.length > 0 ? { subtitleStreams } : {}),
     };
   } catch {
     return null;
@@ -205,5 +243,93 @@ export class FfmpegService {
       );
     }
     return ok(outputPath);
+  }
+
+  async extractEmbeddedSubtitle(
+    inputPath: string,
+    streamIndex: number,
+    outputVttPath: string,
+    signal?: AbortSignal,
+  ): Promise<Result<string, AppError>> {
+    const binRes = await this.deps.toolchain.resolveToolPath('ffmpeg');
+    if (!binRes.ok) {
+      return binRes;
+    }
+    const res = await this.run({
+      command: binRes.value,
+      args: [
+        '-y',
+        '-i',
+        inputPath,
+        '-map',
+        `0:${String(streamIndex)}`,
+        '-f',
+        'webvtt',
+        outputVttPath,
+      ],
+      timeoutMs: 60_000,
+      signal,
+    });
+    if (res.aborted) {
+      return err(createAppError('FORBIDDEN', '字幕提取已取消', { retryable: true }));
+    }
+    if (res.timedOut || res.exitCode !== 0) {
+      return err(
+        createAppError('INTERNAL_ERROR', res.stderr.trim() || 'ffmpeg subtitle extraction failed', {
+          retryable: false,
+        }),
+      );
+    }
+    return ok(outputVttPath);
+  }
+
+  async splitAudioIntoChunks(
+    inputPath: string,
+    outputDir: string,
+    prefix: string,
+    segmentSec: number,
+    signal?: AbortSignal,
+  ): Promise<Result<string[], AppError>> {
+    const binRes = await this.deps.toolchain.resolveToolPath('ffmpeg');
+    if (!binRes.ok) {
+      return binRes;
+    }
+    const pattern = join(outputDir, `${prefix}-%03d.mp3`);
+    const res = await this.run({
+      command: binRes.value,
+      args: [
+        '-y',
+        '-i',
+        inputPath,
+        '-f',
+        'segment',
+        '-segment_time',
+        String(Math.max(60, Math.floor(segmentSec))),
+        '-c',
+        'copy',
+        pattern,
+      ],
+      timeoutMs: 5 * 60_000,
+      signal,
+    });
+    if (res.aborted) {
+      return err(createAppError('FORBIDDEN', '音频分段已取消', { retryable: true }));
+    }
+    if (res.timedOut || res.exitCode !== 0) {
+      return err(
+        createAppError('INTERNAL_ERROR', res.stderr.trim() || 'ffmpeg audio split failed', {
+          retryable: false,
+        }),
+      );
+    }
+    const entries = await readdir(outputDir).catch(() => []);
+    const matched = entries
+      .filter((name) => name.startsWith(`${prefix}-`) && name.endsWith('.mp3'))
+      .sort()
+      .map((name) => join(outputDir, name));
+    if (matched.length === 0) {
+      return err(createAppError('INTERNAL_ERROR', '音频分段未生成输出文件', { retryable: false }));
+    }
+    return ok(matched);
   }
 }

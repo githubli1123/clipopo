@@ -227,4 +227,51 @@ describe('openai-providers', () => {
     expect(res.ok).toBe(true);
     expect('max_tokens' in sentBody).toBe(false);
   });
+
+  it('probes POST /audio/transcriptions in ASR testConnection and flags 404 incompatible endpoints clearly', async () => {
+    const fetch404 = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(JSON.stringify({ code: 'NotFound' }), { status: 404 })),
+    );
+    const asr404 = new OpenAiCompatibleAsrAdapter(
+      {
+        baseUrl: 'https://example.maas.aliyuncs.com/api/v1',
+        apiKey: 'sk-test',
+        model: 'paraformer-v2',
+      },
+      fetch404,
+    );
+    const res404 = await asr404.testConnection();
+    expect(res404.ok).toBe(false);
+    if (!res404.ok) {
+      expect(res404.error.message).toContain('/audio/transcriptions');
+      expect(res404.error.message).toContain('404');
+    }
+
+    const fetch401 = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response('unauthorized', { status: 401 })),
+    );
+    const asr401 = new OpenAiCompatibleAsrAdapter(
+      { baseUrl: 'https://api.siliconflow.cn/v1', apiKey: 'bad', model: 'whisper-1' },
+      fetch401,
+    );
+    const res401 = await asr401.testConnection();
+    expect(res401.ok).toBe(false);
+    if (!res401.ok) {
+      expect(res401.error.code).toBe('UNAUTHORIZED');
+    }
+
+    const fetch400 = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response('invalid audio', { status: 400 })),
+    );
+    const asr400 = new OpenAiCompatibleAsrAdapter(
+      {
+        baseUrl: 'https://api.siliconflow.cn/v1',
+        apiKey: 'sk-ok',
+        model: 'FunAudioLLM/SenseVoiceSmall',
+      },
+      fetch400,
+    );
+    const res400 = await asr400.testConnection();
+    expect(res400.ok).toBe(true);
+  });
 });

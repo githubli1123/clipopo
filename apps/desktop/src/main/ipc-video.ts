@@ -9,6 +9,7 @@ import {
   VideoEnqueueUrlsInputSchema,
   VideoJobIdInputSchema,
   VideoMediaActionInputSchema,
+  VideoRegenerateNoteInputSchema,
   VideoUpdateSettingsInputSchema,
   type Ack,
   type AiTestConnectionResult,
@@ -16,10 +17,8 @@ import {
 } from '../shared/ipc.js';
 import { toDocDto } from './ipc-docs.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
-import {
-  OpenAiCompatibleAsrAdapter,
-  OpenAiCompatibleLlmAdapter,
-} from './video/openai-providers.js';
+import { createAsrAdapter } from './video/asr-factory.js';
+import { OpenAiCompatibleLlmAdapter } from './video/openai-providers.js';
 import type { RemoteVideoRunner } from './video/remote-video-runner.js';
 import type { ToolchainResolver } from './video/toolchain-resolver.js';
 import type { VideoJobQueue } from './video/video-job-queue.js';
@@ -127,6 +126,17 @@ export function registerVideoHandlers(deps: {
   });
 
   registerSafeIpcHandler({
+    channel: IPC_CHANNELS.VIDEO_REGENERATE_NOTE,
+    logger,
+    inputSchema: VideoRegenerateNoteInputSchema,
+    handler: ({ input }) =>
+      videoQueue.enqueueRegenerateNote({
+        docId: input.docId,
+        noteStyle: input.noteStyle,
+      }),
+  });
+
+  registerSafeIpcHandler({
     channel: IPC_CHANNELS.VIDEO_LIST_JOBS,
     logger,
     inputSchema: EmptyIpcInputSchema,
@@ -231,10 +241,12 @@ export function registerVideoHandlers(deps: {
       const model = (input.model ?? stored?.model ?? '').trim();
       const apiKey =
         input.apiKey !== undefined ? input.apiKey.trim() : (stored?.apiKey ?? '').trim();
+      const protocol = input.protocol ?? stored?.protocol;
       if (!baseUrl || !model || !apiKey) {
         return { ok: false, message: '请先填写完整的 ASR Base URL、模型与 API Key', latencyMs: 0 };
       }
-      const res = await new OpenAiCompatibleAsrAdapter({
+      const res = await createAsrAdapter({
+        protocol,
         baseUrl,
         apiKey,
         model,

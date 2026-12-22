@@ -46,6 +46,7 @@ import type {
   VideoMediaActionInput,
   VideoPickFilesResult,
   VideoQueueUpdateEvent,
+  VideoRegenerateNoteInput,
   VideoSettingsDto,
   VideoUpdateSettingsInput,
 } from './video-ipc-schemas.js';
@@ -94,6 +95,7 @@ export const IPC_CHANNELS = {
   VIDEO_ENQUEUE_URLS: 'clipopo:video:enqueue-urls',
   VIDEO_ARCHIVE_MEDIA: 'clipopo:video:archive-media',
   VIDEO_RELEASE_MEDIA: 'clipopo:video:release-media',
+  VIDEO_REGENERATE_NOTE: 'clipopo:video:regenerate-note',
   VIDEO_LIST_JOBS: 'clipopo:video:list-jobs',
   VIDEO_CANCEL_JOB: 'clipopo:video:cancel-job',
   VIDEO_RETRY_JOB: 'clipopo:video:retry-job',
@@ -173,6 +175,7 @@ export interface ClipopoDesktopBridge {
   enqueueVideoUrls(input: VideoEnqueueUrlsInput): Promise<ResultEnvelope<VideoEnqueueLocalResult>>;
   archiveVideoMedia(input: VideoMediaActionInput): Promise<ResultEnvelope<VideoJobDto | null>>;
   releaseVideoMedia(input: VideoMediaActionInput): Promise<ResultEnvelope<DesktopDocDto>>;
+  regenerateVideoNote(input: VideoRegenerateNoteInput): Promise<ResultEnvelope<VideoJobDto | null>>;
   listVideoJobs(): Promise<ResultEnvelope<VideoJobDto[]>>;
   cancelVideoJob(jobId: string): Promise<ResultEnvelope<Ack>>;
   retryVideoJob(jobId: string): Promise<ResultEnvelope<VideoJobDto | null>>;

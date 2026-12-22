@@ -140,6 +140,69 @@ export function parseJson3Subtitles(content: string): VideoTranscriptSegment[] {
   }
 }
 
+const ASS_OVERRIDE_RE = /\{[^}]*\}/g;
+
+function cleanAssText(raw: string): string {
+  return cleanCueText(
+    raw
+      .replace(ASS_OVERRIDE_RE, '')
+      .replace(/\\[Nn]/g, ' ')
+      .replace(/\\h/g, ' '),
+  );
+}
+
+export function parseAssSubtitles(content: string): VideoTranscriptSegment[] {
+  const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/);
+  let inEvents = false;
+  let startIdx = 1;
+  let endIdx = 2;
+  let textIdx = 9;
+  let fieldCount = 10;
+  const segments: VideoTranscriptSegment[] = [];
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith(';')) continue;
+    if (/^\[.+\]$/.test(line)) {
+      inEvents = line.toLowerCase() === '[events]';
+      continue;
+    }
+    if (!inEvents) continue;
+
+    if (line.toLowerCase().startsWith('format:')) {
+      const cols = line
+        .slice(7)
+        .split(',')
+        .map((c) => c.trim().toLowerCase());
+      const s = cols.indexOf('start');
+      const e = cols.indexOf('end');
+      const t = cols.indexOf('text');
+      if (s >= 0 && e >= 0 && t >= 0) {
+        startIdx = s;
+        endIdx = e;
+        textIdx = t;
+        fieldCount = cols.length;
+      }
+      continue;
+    }
+
+    if (!line.toLowerCase().startsWith('dialogue:')) continue;
+    const payload = line.slice(9).trim();
+    const parts = payload.split(',');
+    if (parts.length < fieldCount) continue;
+    const startRaw = parts[startIdx];
+    const endRaw = parts[endIdx];
+    const textRaw = parts.slice(textIdx).join(',');
+    if (!startRaw || !endRaw) continue;
+    const startSec = parseCueTime(startRaw);
+    const endSec = parseCueTime(endRaw);
+    const text = cleanAssText(textRaw);
+    appendDedupSegment(segments, startSec, endSec, text);
+  }
+
+  return segments;
+}
+
 export function parseSubtitleContent(
   content: string,
   extOrFormat: string,
@@ -147,6 +210,9 @@ export function parseSubtitleContent(
   const hint = extOrFormat.toLowerCase();
   if (hint.endsWith('.json3') || hint.endsWith('.json') || hint === 'json3') {
     return parseJson3Subtitles(content);
+  }
+  if (hint.endsWith('.ass') || hint.endsWith('.ssa') || hint === 'ass' || hint === 'ssa') {
+    return parseAssSubtitles(content);
   }
   if (hint.endsWith('.vtt') || hint === 'vtt') {
     return parseVttSubtitles(content);

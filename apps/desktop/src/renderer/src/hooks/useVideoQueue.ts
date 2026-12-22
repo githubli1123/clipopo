@@ -1,4 +1,4 @@
-import type { SyncPolicy } from '@clipopo/shared';
+import type { SyncPolicy, VideoNoteStyle } from '@clipopo/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DesktopDocDto, VideoJobDto } from '../../../shared/ipc.js';
 import { requireBridge, runGuarded } from './clipopoAppActions.js';
@@ -15,6 +15,7 @@ export interface VideoQueueState {
   readonly enqueueVideoUrls: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
   readonly archiveVideoMedia: (docId: string, mediaId: string) => Promise<boolean>;
   readonly releaseVideoMedia: (docId: string, mediaId: string) => Promise<DesktopDocDto | null>;
+  readonly regenerateVideoNote: (docId: string, noteStyle?: VideoNoteStyle) => Promise<boolean>;
   readonly cancelVideoJob: (jobId: string) => Promise<void>;
   readonly retryVideoJob: (jobId: string) => Promise<void>;
   readonly dismissVideoJob: (jobId: string) => Promise<void>;
@@ -176,6 +177,24 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
     [showToast],
   );
 
+  const regenerateVideoNote = useCallback(
+    async (docId: string, noteStyle?: VideoNoteStyle): Promise<boolean> =>
+      runGuarded(
+        async () => {
+          const res = await requireBridge().regenerateVideoNote({ docId, noteStyle });
+          if (!res.ok) {
+            showToast(res.error.message);
+            return false;
+          }
+          showToast(res.value ? '已加入重新生成 AI 笔记队列' : '该文档正在重新生成中');
+          return true;
+        },
+        showToast,
+        false,
+      ),
+    [showToast],
+  );
+
   const cancelVideoJob = useCallback(
     (jobId: string) =>
       runGuarded(
@@ -229,6 +248,7 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
     enqueueVideoUrls,
     archiveVideoMedia,
     releaseVideoMedia,
+    regenerateVideoNote,
     cancelVideoJob,
     retryVideoJob,
     dismissVideoJob,

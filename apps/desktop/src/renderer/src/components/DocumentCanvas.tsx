@@ -1,4 +1,4 @@
-import { buildPlatformTimestampUrl, type MediaAsset } from '@clipopo/shared';
+import { buildPlatformTimestampUrl, type MediaAsset, type VideoNoteStyle } from '@clipopo/shared';
 import { Plus } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState, type JSX, type RefObject } from 'react';
 import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
@@ -20,6 +20,7 @@ export interface DocumentCanvasProps {
   readonly onOpenCapture: () => void;
   readonly onArchiveMedia?: (docId: string, mediaId: string) => void;
   readonly onReleaseMedia?: (docId: string, mediaId: string) => void;
+  readonly onRegenerateNote?: (docId: string, noteStyle: VideoNoteStyle) => void;
   readonly onError?: (message: string) => void;
   readonly flushRef?: RefObject<(() => Promise<boolean>) | null>;
 }
@@ -49,6 +50,7 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
     onOpenCapture,
     onArchiveMedia,
     onReleaseMedia,
+    onRegenerateNote,
     onError,
     flushRef,
   } = props;
@@ -166,7 +168,14 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
           </h1>
         )}
 
-        <DocumentPropertiesCard doc={doc} settings={settings} onUpdateTags={onUpdateTags} />
+        <DocumentPropertiesCard
+          doc={doc}
+          settings={settings}
+          onUpdateTags={onUpdateTags}
+          onRegenerateNote={
+            onRegenerateNote ? (style) => onRegenerateNote(doc.id, style) : undefined
+          }
+        />
 
         {editMode ? (
           <EditorPanel

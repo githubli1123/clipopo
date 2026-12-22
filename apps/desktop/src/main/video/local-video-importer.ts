@@ -1,7 +1,7 @@
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, extname, join } from 'node:path';
-import { buildOfflineVideoNoteMarkdown, type LoggerPort } from '@clipopo/core';
+import type { AsrPort, LlmPort, LoggerPort } from '@clipopo/core';
 import {
   createAppError,
   err,
@@ -12,12 +12,23 @@ import {
   type Result,
   type SyncPolicy,
 } from '@clipopo/shared';
+import type { VideoJobStage } from '../../shared/ipc.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
 import type { MdMirrorService } from '../mirror/md-mirror.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import { guessMimeFromPath } from '../storage/mime.js';
 import type { FfmpegService, ProbedMediaInfo } from './ffmpeg-service.js';
+import { extractLocalVideoTranscript } from './local-subtitle-extractor.js';
+import { createAsrAdapter } from './asr-factory.js';
+import {
+  OpenAiCompatibleLlmAdapter,
+  type OpenAiAsrConfig,
+  type OpenAiLlmConfig,
+} from './openai-providers.js';
+import type { VideoSettingsStore } from './video-settings-store.js';
+import type { VideoTranscriptCache } from './video-transcript-cache.js';
+import { buildVideoNoteContent, type ResolvedTranscript } from './video-transcript-resolver.js';
 
 export interface LocalVideoImportInput {
   readonly taskId: string;
@@ -28,7 +39,7 @@ export interface LocalVideoImportInput {
 
 export interface LocalVideoImportRunOptions {
   readonly signal?: AbortSignal;
-  readonly onProgress?: (stage: 'probing' | 'archiving', message: string) => void;
+  readonly onProgress?: (stage: VideoJobStage, message: string) => void;
 }
 
 export interface LocalVideoImporterDeps {
@@ -38,6 +49,13 @@ export interface LocalVideoImporterDeps {
   readonly ffmpegService: FfmpegService;
   readonly logger: LoggerPort;
   readonly tempDir?: string;
+  readonly transcriptCache?: Pick<VideoTranscriptCache, 'get' | 'set'>;
+  readonly settingsStore?: Pick<
+    VideoSettingsStore,
+    'getSettings' | 'getResolvedLlmConfig' | 'getResolvedAsrConfig'
+  >;
+  readonly createLlm?: (config: OpenAiLlmConfig) => LlmPort;
+  readonly createAsr?: (config: OpenAiAsrConfig) => AsrPort;
   readonly onDocumentChanged?: () => void;
 }
 
@@ -172,6 +190,57 @@ export class LocalVideoImporter {
     }
 
     const title = input.title?.trim() || defaultTitleFromPath(input.filePath);
+    const settings = this.deps.settingsStore?.getSettings();
+    const llmConfig = this.deps.settingsStore?.getResolvedLlmConfig(true) ?? null;
+    const asrConfig = this.deps.settingsStore?.getResolvedAsrConfig(true) ?? null;
+    const createLlm = this.deps.createLlm ?? ((cfg) => new OpenAiCompatibleLlmAdapter(cfg));
+    const createAsr = this.deps.createAsr ?? ((cfg) => createAsrAdapter(cfg));
+
+    let transcript: ResolvedTranscript = { source: 'none', language: null, segments: [] };
+    if (this.deps.transcriptCache && this.deps.settingsStore && !signal?.aborted) {
+      transcript = await extractLocalVideoTranscript(
+        {
+          taskId: input.taskId,
+          filePath: input.filePath,
+          cacheKey: `media:${mediaHash}`,
+          probed,
+          asrConfig,
+          signal,
+          onProgress,
+        },
+        {
+          ffmpegService: this.deps.ffmpegService,
+          transcriptCache: this.deps.transcriptCache,
+          createAsr,
+          logger: this.deps.logger,
+          tempDir: this.tempDir,
+        },
+      );
+    }
+
+    const built = await buildVideoNoteContent(
+      {
+        taskId: input.taskId,
+        title,
+        mediaId: 'v1',
+        durationSec: probed?.durationSec,
+        transcript,
+        noteStyle: settings?.noteStyle ?? 'concise',
+        videoFilePath: isVideo ? input.filePath : null,
+        llmConfig,
+        signal,
+        onProgress,
+      },
+      {
+        casStore: this.deps.casStore,
+        ffmpegService: this.deps.ffmpegService,
+        createLlm,
+        logger: this.deps.logger,
+        tempDir: this.tempDir,
+      },
+    );
+    assetHashes.push(...built.extraAssetHashes);
+
     const asset: MediaAsset = {
       id: 'v1',
       kind: isAudio ? 'audio' : 'video',
@@ -188,14 +257,6 @@ export class LocalVideoImporter {
       status: 'local',
     };
 
-    const contentMd = buildOfflineVideoNoteMarkdown({
-      title,
-      mediaId: 'v1',
-      durationSec: probed?.durationSec,
-      transcriptSource: 'none',
-      segments: [],
-    });
-
     const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
     const effective = resolveEffectiveSyncPolicy(
       requestedPolicy,
@@ -205,7 +266,7 @@ export class LocalVideoImporter {
     const doc = this.deps.localStore.createDocument({
       kind: 'video_note',
       title,
-      contentMd,
+      contentMd: built.contentMd,
       tags: [],
       sourceUrl: null,
       clipRule: 'video:local',

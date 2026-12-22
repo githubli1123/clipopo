@@ -2,9 +2,11 @@ import { createAppError, err, ok } from '@clipopo/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { LlmPort } from '../ports.js';
 import {
+  buildCollapsibleTranscriptDetails,
   buildEmbeddedVideoDetailsBlock,
   buildOfflineVideoNoteMarkdown,
   chunkTranscriptSegments,
+  hasRealTranscriptTimestamps,
   parseScreenshotMarkers,
   replaceScreenshotMarkers,
   summarizeVideoTranscript,
@@ -143,8 +145,9 @@ describe('@clipopo/core video helpers', () => {
     );
     expect(multiComplete).toHaveBeenCalledTimes(3);
     expect(multiComplete.mock.calls[0]?.[0].systemPrompt).toContain(
-      'Do not emit any `[Screenshot-...]` markers.',
+      '不要输出任何 `[Screenshot-...]` 截图标记。',
     );
+    expect(multiComplete.mock.calls[0]?.[0].systemPrompt).toContain('一句话核心摘要');
 
     const failLlm: LlmPort = {
       complete: vi
@@ -199,5 +202,49 @@ describe('@clipopo/core video helpers', () => {
     expect(replaced).not.toContain('[Screenshot-09:10]');
     expect(replaced).toContain('[Screenshot-01:75]');
     expect(replaced).not.toContain('\n\n\n');
+  });
+
+  it('detects missing timestamps, disables fake anchors in prompts, and wraps collapsible details cleanly', async () => {
+    const plainSegs = [{ startSec: 0, endSec: 0, text: '整段无时间戳转写内容。' }];
+    const timedSegs = [
+      { startSec: 12, endSec: 18, text: '第一段' },
+      { startSec: 75, endSec: 80, text: '第二段' },
+    ];
+    expect(hasRealTranscriptTimestamps(plainSegs)).toBe(false);
+    expect(hasRealTranscriptTimestamps(timedSegs)).toBe(true);
+
+    const offlinePlain = buildOfflineVideoNoteMarkdown({
+      transcriptSource: 'asr',
+      segments: plainSegs,
+    });
+    expect(offlinePlain).toContain('整段无时间戳转写内容。');
+    expect(offlinePlain).not.toContain('[00:00](#t=0)');
+
+    const detailsPlain = buildCollapsibleTranscriptDetails(plainSegs);
+    expect(detailsPlain).toContain('<summary>原始字幕与时间轴（共 1 段）</summary>');
+    expect(detailsPlain).not.toContain('[00:00](#t=0)');
+
+    const detailsTimed = buildCollapsibleTranscriptDetails(timedSegs);
+    expect(detailsTimed).toContain('[00:12](#t=12) 第一段');
+    expect(detailsTimed).toContain('[01:15](#t=75) 第二段');
+
+    expect(chunkTranscriptSegments(plainSegs, 200, false)).toEqual(['整段无时间戳转写内容。']);
+
+    const complete = vi
+      .fn<LlmPort['complete']>()
+      .mockResolvedValueOnce(ok({ content: '## 一句话核心摘要\n\n总结完成', model: 'm-zh' }));
+    await summarizeVideoTranscript(
+      { complete },
+      {
+        title: '无时间戳视频',
+        segments: plainSegs,
+        style: 'concise',
+        includeScreenshots: true,
+        hasTimestamps: false,
+      },
+    );
+    const sysPrompt = complete.mock.calls[0]?.[0].systemPrompt ?? '';
+    expect(sysPrompt).toContain('严禁编造');
+    expect(sysPrompt).toContain('不要输出任何 `[Screenshot-...]` 截图标记。');
   });
 });

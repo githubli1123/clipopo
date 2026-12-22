@@ -1,4 +1,4 @@
-import { VideoClipSettingsSchema } from '@clipopo/shared';
+import { VideoClipSettingsSchema, VideoNoteStyleSchema } from '@clipopo/shared';
 import { z } from 'zod';
 
 export const VideoJobStageSchema = z.enum([
@@ -21,7 +21,7 @@ export type VideoJobStatus = z.infer<typeof VideoJobStatusSchema>;
 
 export const VideoJobDtoSchema = z.object({
   id: z.string().min(1),
-  sourceKind: z.enum(['local_file', 'url', 'embedded_backfill']),
+  sourceKind: z.enum(['local_file', 'url', 'embedded_backfill', 'regenerate_note']),
   docId: z.string().min(1).optional(),
   mediaId: z.string().min(1).optional(),
   sourceLabel: z.string().min(1),
@@ -65,6 +65,13 @@ export const VideoMediaActionInputSchema = z.object({
 });
 
 export type VideoMediaActionInput = z.infer<typeof VideoMediaActionInputSchema>;
+
+export const VideoRegenerateNoteInputSchema = z.object({
+  docId: z.string().min(1).max(128),
+  noteStyle: VideoNoteStyleSchema.optional(),
+});
+
+export type VideoRegenerateNoteInput = z.infer<typeof VideoRegenerateNoteInputSchema>;
 
 export const VideoEnqueueLocalResultSchema = z.object({
   enqueued: z.array(VideoJobDtoSchema),
@@ -115,8 +122,13 @@ export const AiLlmPublicConfigSchema = z.object({
   hasApiKey: z.boolean(),
 });
 
+export const AsrProtocolSchema = z.enum(['openai_compatible', 'dashscope']);
+
+export type AsrProtocol = z.infer<typeof AsrProtocolSchema>;
+
 export const AiAsrPublicConfigSchema = z.object({
   enabled: z.boolean(),
+  protocol: AsrProtocolSchema.default('openai_compatible'),
   baseUrl: z.string(),
   model: z.string(),
   language: z.string(),
@@ -140,6 +152,7 @@ export const AiLlmUpdateInputSchema = z.object({
 
 export const AiAsrUpdateInputSchema = z.object({
   enabled: z.boolean(),
+  protocol: AsrProtocolSchema.optional(),
   baseUrl: z.string().max(500),
   model: z.string().max(200),
   language: z.string().max(32).optional(),
@@ -174,6 +187,7 @@ export type VideoUpdateSettingsInput = z.infer<typeof VideoUpdateSettingsInputSc
 
 export const AiTestConnectionInputSchema = z.object({
   kind: z.enum(['llm', 'asr']),
+  protocol: AsrProtocolSchema.optional(),
   baseUrl: z.string().max(500).optional(),
   model: z.string().max(200).optional(),
   apiKey: z.string().max(500).optional(),

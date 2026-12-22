@@ -41,7 +41,14 @@ export interface RemoteVideoRunnerDeps {
     YtDlpService,
     'dumpMetadata' | 'downloadSubtitles' | 'downloadVideo' | 'downloadAudio'
   >;
-  readonly ffmpegService: Pick<FfmpegService, 'extractKeyframeAt'>;
+  readonly ffmpegService: Pick<
+    FfmpegService,
+    | 'extractKeyframeAt'
+    | 'extractEmbeddedSubtitle'
+    | 'extractMonoAudio'
+    | 'splitAudioIntoChunks'
+    | 'probeMedia'
+  >;
   readonly imageFetcher: Pick<ImageFetcher, 'fetchImage'>;
   readonly transcriptCache: Pick<VideoTranscriptCache, 'get' | 'set'>;
   readonly settingsStore: Pick<

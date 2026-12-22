@@ -204,6 +204,11 @@ const bridge: ClipopoDesktopBridge = {
       DesktopDocDtoSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_RELEASE_MEDIA, input),
     ),
+  regenerateVideoNote: async (input) =>
+    parseTypedEnvelope(
+      VideoJobDtoSchema.nullable(),
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_REGENERATE_NOTE, input),
+    ),
   listVideoJobs: async () =>
     parseTypedEnvelope(
       z.array(VideoJobDtoSchema),

@@ -1,17 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import type { SyncPolicy } from '@clipopo/shared';
+import type { SyncPolicy, VideoNoteStyle } from '@clipopo/shared';
 import type { VideoJobDto, VideoJobStage, VideoJobStatus } from '../../shared/ipc.js';
 
 export interface MutableVideoJob {
   readonly id: string;
-  readonly sourceKind: 'local_file' | 'url' | 'embedded_backfill';
+  readonly sourceKind: 'local_file' | 'url' | 'embedded_backfill' | 'regenerate_note';
   readonly dedupeKey: string;
   readonly filePath?: string;
   readonly url?: string;
   readonly docId?: string;
   readonly mediaId?: string;
   readonly forceArchive?: boolean;
+  readonly noteStyle?: VideoNoteStyle;
   readonly sourceLabel: string;
   readonly displayTitle: string;
   readonly syncPolicy: SyncPolicy;
@@ -149,6 +150,32 @@ export function buildEmbeddedBackfillJob(input: {
     status: 'queued',
     stage: 'queued',
     message: '排队等待处理内嵌视频...',
+    queuePosition: 0,
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function buildRegenerateNoteJob(input: {
+  readonly docId: string;
+  readonly displayTitle?: string;
+  readonly noteStyle?: VideoNoteStyle;
+}): MutableVideoJob {
+  const label = input.displayTitle?.trim() || input.docId;
+  const now = new Date().toISOString();
+  return {
+    id: randomUUID(),
+    sourceKind: 'regenerate_note',
+    dedupeKey: `regen:${input.docId}`,
+    docId: input.docId,
+    ...(input.noteStyle ? { noteStyle: input.noteStyle } : {}),
+    sourceLabel: label,
+    displayTitle: `重新总结：${label}`,
+    syncPolicy: 'inherit',
+    status: 'queued',
+    stage: 'queued',
+    message: '排队等待重新生成笔记...',
     queuePosition: 0,
     error: null,
     createdAt: now,

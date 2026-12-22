@@ -62,6 +62,8 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
     ffmpegService,
     logger: deps.logger,
     tempDir: join(deps.userDataDir, 'tmp-video'),
+    transcriptCache,
+    settingsStore: videoSettingsStore,
     onDocumentChanged: deps.onDocumentChanged,
   });
   const remoteVideoRunner = new RemoteVideoRunner({

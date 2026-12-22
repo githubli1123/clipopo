@@ -1,49 +1,44 @@
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import {
+  buildCollapsibleTranscriptDetails,
   buildOfflineVideoNoteMarkdown,
-  parseScreenshotMarkers,
-  replaceScreenshotMarkers,
+  hasRealTranscriptTimestamps,
   summarizeVideoTranscript,
-  type AsrPort,
   type LlmPort,
   type LoggerPort,
 } from '@clipopo/core';
 import {
   formatVideoTimestamp,
   type VideoNoteStyle,
-  type VideoTranscriptSegment,
   type VideoTranscriptSource,
 } from '@clipopo/shared';
-import type { VideoJobStage } from '../../shared/ipc.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import { fetchBilibiliSubtitles } from './bilibili-subtitles.js';
 import type { FfmpegService } from './ffmpeg-service.js';
 import type { OpenAiAsrConfig, OpenAiLlmConfig } from './openai-providers.js';
-import type { VideoTranscriptCache } from './video-transcript-cache.js';
+import {
+  ASR_CHUNK_SECONDS,
+  MAX_SINGLE_ASR_BYTES,
+  transcribeAudioFileWithChunking,
+  type AsrChunkingDeps,
+  type ResolvedTranscript,
+  type VideoProgressCallback,
+} from './video-asr-chunker.js';
+import { extractAndReplaceKeyframes, extractUniformPreviewFrames } from './video-keyframes.js';
 import type { YtDlpRequestOptions, YtDlpService } from './ytdlp-service.js';
 
-const MAX_KEYFRAMES = 12;
+export {
+  ASR_CHUNK_SECONDS,
+  MAX_SINGLE_ASR_BYTES,
+  transcribeAudioFileWithChunking,
+  type AsrChunkingDeps,
+  type ResolvedTranscript,
+  type VideoProgressCallback,
+};
 
-export interface ResolvedTranscript {
-  readonly source: VideoTranscriptSource;
-  readonly language: string | null;
-  readonly segments: readonly VideoTranscriptSegment[];
-}
-
-export interface VideoProgressCallback {
-  (stage: VideoJobStage, message: string): void;
-}
-
-export interface TranscriptResolverDeps {
+export interface TranscriptResolverDeps extends AsrChunkingDeps {
   readonly ytDlp: Pick<YtDlpService, 'downloadSubtitles' | 'downloadAudio'>;
-  readonly transcriptCache: Pick<VideoTranscriptCache, 'get' | 'set'>;
   readonly getCookieHeader: (url: string) => Promise<string>;
-  readonly createAsr: (config: OpenAiAsrConfig) => AsrPort;
-  readonly logger: LoggerPort;
-  readonly tempDir: string;
 }
 
 export interface NoteBuilderDeps {
@@ -52,16 +47,6 @@ export interface NoteBuilderDeps {
   readonly createLlm: (config: OpenAiLlmConfig) => LlmPort;
   readonly logger: LoggerPort;
   readonly tempDir: string;
-}
-
-async function sha256File(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256');
-    const stream = createReadStream(filePath);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('error', reject);
-    stream.on('end', () => resolve(hash.digest('hex')));
-  });
 }
 
 export async function resolveVideoTranscript(
@@ -83,15 +68,10 @@ export async function resolveVideoTranscript(
 
   const cached = deps.transcriptCache.get(sourceKey);
   if (cached && cached.segments.length > 0) {
-    return {
-      source: cached.sourceType,
-      language: cached.language,
-      segments: cached.segments,
-    };
+    return { source: cached.sourceType, language: cached.language, segments: cached.segments };
   }
 
   onProgress?.('subtitles', '正在获取平台字幕...');
-
   if (isBilibili) {
     const bili = await fetchBilibiliSubtitles(
       url,
@@ -136,52 +116,19 @@ export async function resolveVideoTranscript(
       );
       if (audioRes.ok) {
         audioPath = audioRes.value;
-        const audioHash = await sha256File(audioPath);
-        const audioKey = `audio:${audioHash}`;
-        const cachedAudio = deps.transcriptCache.get(audioKey);
-        if (cachedAudio && cachedAudio.segments.length > 0) {
-          deps.transcriptCache.set({
-            sourceKey,
-            sourceType: 'asr',
-            language: cachedAudio.language,
-            segments: cachedAudio.segments,
-          });
-          return {
-            source: 'asr',
-            language: cachedAudio.language,
-            segments: cachedAudio.segments,
-          };
-        }
-
-        onProgress?.('transcribing', '正在使用 Whisper/ASR 转写音频...');
-        const asrRes = await deps.createAsr(asrConfig).transcribe({
-          audioFilePath: audioPath,
-          mimeType: 'audio/mpeg',
-          ...(asrConfig.language ? { language: asrConfig.language } : {}),
-        });
-        if (asrRes.ok && asrRes.value.segments.length > 0) {
-          const language = asrRes.value.language ?? asrConfig.language ?? null;
-          deps.transcriptCache.set({
-            sourceKey: audioKey,
-            sourceType: 'asr',
-            language,
-            segments: asrRes.value.segments,
-          });
-          deps.transcriptCache.set({
-            sourceKey,
-            sourceType: 'asr',
-            language,
-            segments: asrRes.value.segments,
-          });
-          return { source: 'asr', language, segments: asrRes.value.segments };
-        }
-        if (!asrRes.ok) {
-          deps.logger.warn('ASR transcription failed, continuing without transcript', {
+        const asrTranscript = await transcribeAudioFileWithChunking(
+          {
             taskId,
-            code: asrRes.error.code,
-            message: asrRes.error.message,
-          });
-        }
+            audioFilePath: audioPath,
+            cacheKeys: [sourceKey],
+            asrConfig,
+            signal,
+            onProgress,
+          },
+          deps,
+        );
+        if (asrTranscript.segments.length > 0) return asrTranscript;
+        return asrTranscript;
       } else {
         deps.logger.warn('audio download for ASR failed', {
           taskId,
@@ -208,55 +155,6 @@ function transcriptSourceLabel(source: VideoTranscriptSource): string {
     case 'none':
       return '暂无字幕';
   }
-}
-
-async function extractAndReplaceKeyframes(
-  params: {
-    readonly taskId: string;
-    readonly summaryMd: string;
-    readonly videoFilePath: string;
-    readonly signal?: AbortSignal;
-    readonly onProgress?: VideoProgressCallback;
-  },
-  deps: Pick<NoteBuilderDeps, 'casStore' | 'ffmpegService' | 'tempDir'>,
-): Promise<{ readonly summaryMd: string; readonly extraAssetHashes: string[] }> {
-  const markers = parseScreenshotMarkers(params.summaryMd).slice(0, MAX_KEYFRAMES);
-  if (markers.length === 0) {
-    return { summaryMd: params.summaryMd, extraAssetHashes: [] };
-  }
-  params.onProgress?.('screenshotting', `正在抽取 ${String(markers.length)} 张关键帧截图...`);
-  await mkdir(deps.tempDir, { recursive: true });
-  const blobBySecond = new Map<number, string>();
-  const extraAssetHashes: string[] = [];
-
-  for (const marker of markers) {
-    if (params.signal?.aborted) break;
-    const framePath = join(deps.tempDir, `${params.taskId}-kf-${String(marker.seconds)}.jpg`);
-    try {
-      const frameRes = await deps.ffmpegService.extractKeyframeAt(
-        params.videoFilePath,
-        marker.seconds,
-        framePath,
-        params.signal,
-      );
-      if (!frameRes.ok) continue;
-      const ingested = await deps.casStore.ingest({
-        kind: 'file_path',
-        path: framePath,
-        mimeType: 'image/jpeg',
-      });
-      if (!ingested.ok) continue;
-      blobBySecond.set(marker.seconds, ingested.value.hash);
-      extraAssetHashes.push(ingested.value.hash);
-    } finally {
-      await rm(framePath, { force: true }).catch(() => undefined);
-    }
-  }
-
-  return {
-    summaryMd: replaceScreenshotMarkers(params.summaryMd, blobBySecond),
-    extraAssetHashes,
-  };
 }
 
 export async function buildVideoNoteContent(
@@ -292,26 +190,38 @@ export async function buildVideoNoteContent(
     signal,
     onProgress,
   } = params;
+  const hasTimestamps = hasRealTranscriptTimestamps(transcript.segments);
 
   if (llmConfig && transcript.segments.length > 0 && !signal?.aborted) {
-    onProgress?.('summarizing', '正在调用 AI 生成结构化视频笔记...');
+    onProgress?.('summarizing', '正在调用 AI 生成结构化中文视频笔记...');
     const summaryRes = await summarizeVideoTranscript(deps.createLlm(llmConfig), {
       title,
       segments: transcript.segments,
       style: noteStyle,
-      includeScreenshots: Boolean(videoFilePath),
+      includeScreenshots: Boolean(videoFilePath) && hasTimestamps,
+      hasTimestamps,
     });
 
     if (summaryRes.ok) {
       let summaryMd = summaryRes.value.markdown;
       let extraAssetHashes: string[] = [];
+      let previewSection = '';
       if (videoFilePath && !signal?.aborted) {
-        const kf = await extractAndReplaceKeyframes(
-          { taskId, summaryMd, videoFilePath, signal, onProgress },
-          deps,
-        );
-        summaryMd = kf.summaryMd;
-        extraAssetHashes = kf.extraAssetHashes;
+        if (hasTimestamps) {
+          const kf = await extractAndReplaceKeyframes(
+            { taskId, summaryMd, videoFilePath, signal, onProgress },
+            deps,
+          );
+          summaryMd = kf.summaryMd;
+          extraAssetHashes = kf.extraAssetHashes;
+        } else if (durationSec && durationSec > 0) {
+          const pv = await extractUniformPreviewFrames(
+            { taskId, videoFilePath, durationSec, signal, onProgress },
+            deps,
+          );
+          previewSection = pv.sectionMd;
+          extraAssetHashes = pv.assetHashes;
+        }
       }
 
       const metaParts: string[] = [];
@@ -323,13 +233,19 @@ export async function buildVideoNoteContent(
         metaParts.push(`来源：[原链接](${sourceUrl.trim()})`);
       }
 
-      const contentMd = [
+      const detailsBlock = buildCollapsibleTranscriptDetails(transcript.segments);
+      const parts = [
         `![${title}](media://${mediaId})`,
         metaParts.map((p) => `> ${p}`).join('\n'),
         summaryMd,
-      ].join('\n\n');
-
-      return { contentMd, extraAssetHashes, summaryMd };
+        ...(previewSection ? [previewSection] : []),
+        ...(detailsBlock ? [detailsBlock] : []),
+      ];
+      return {
+        contentMd: parts.join('\n\n'),
+        extraAssetHashes,
+        summaryMd: previewSection ? `${summaryMd}\n\n${previewSection}` : summaryMd,
+      };
     }
 
     deps.logger.warn('LLM video summary failed, falling back to offline timeline', {
@@ -339,15 +255,25 @@ export async function buildVideoNoteContent(
     });
   }
 
-  return {
-    contentMd: buildOfflineVideoNoteMarkdown({
-      title,
-      mediaId,
-      durationSec,
-      sourceUrl,
-      transcriptSource: transcript.source,
-      segments: transcript.segments,
-    }),
-    extraAssetHashes: [],
-  };
+  let extraAssetHashes: string[] = [];
+  let contentMd = buildOfflineVideoNoteMarkdown({
+    title,
+    mediaId,
+    durationSec,
+    sourceUrl,
+    transcriptSource: transcript.source,
+    segments: transcript.segments,
+    ...(transcript.diagnostic ? { diagnostic: transcript.diagnostic } : {}),
+  });
+  if (videoFilePath && durationSec && durationSec > 0 && !hasTimestamps && !signal?.aborted) {
+    const pv = await extractUniformPreviewFrames(
+      { taskId, videoFilePath, durationSec, signal, onProgress },
+      deps,
+    );
+    extraAssetHashes = pv.assetHashes;
+    if (pv.sectionMd) {
+      contentMd = contentMd.replace('## 字幕与时间轴', `${pv.sectionMd}\n\n## 字幕与时间轴`);
+    }
+  }
+  return { contentMd, extraAssetHashes };
 }

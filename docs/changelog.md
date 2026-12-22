@@ -15,6 +15,12 @@
 
 ### 关键变更
 
+- **视频剪藏 Phase 2 (Wave 2C)：本地视频三级字幕漏斗、多协议 ASR 工厂（含阿里云百炼 `paraformer-v2`）、中文结构化总结、始终带图抽帧、阅读器原生 `<details>` 折叠与「重新生成 AI 笔记」（`packages/core` · `apps/desktop`）**：
+  - `@clipopo/core`：`summary-chunker.ts` 升级为默认中文输出的结构化提示词（一句话核心摘要 → 核心要点与章节详解 → 关键结论与行动项，支持 `hasTimestamps: false` 禁止编造时间轴）；`transcript-formatter.ts` 新增 `hasRealTranscriptTimestamps`、`buildCollapsibleTranscriptDetails` 及无字幕失败原因透传（`diagnostic`）。
+  - `apps/desktop/src/main/video/`：按协议族抽象 ASR 工厂 `asr-factory.ts`（`openai_compatible` / `dashscope`，兼容旧配置自动推断），新增 `dashscope-asr.ts`（阿里云百炼 `getPolicy` 临时 OSS 直传 → `X-DashScope-Async` 异步任务 → 轮询拉取毫秒级逐句时间戳，`maxSingleFileBytes = 500MB` 免切片）；`openai-providers.ts` 的 ASR `testConnection()` 改为探测 `POST /audio/transcriptions`；`AiProvidersSettingsSection.tsx` 新增轻量「接口协议」下拉框。
+  - `local-subtitle-extractor.ts` 向文档透传无音轨（如 DASH 纯画面流）/未启用 ASR/转写失败诊断（不做隐式同目录音频拼接）；`video-note-regenerator.ts` 在缺少 `durationSec` 时自动补探测并回填 `mediaManifest`；补全 `subtitle-parser.ts` ASS/SSA 解析、`ffmpeg-service.ts` 内嵌字幕与音频分片、`cas-blob-store.ts` `getExistingBlobFilePath`、`video-keyframes.ts`、`video-asr-chunker.ts`。
+  - 升级 `LocalVideoImporter` 全流程跑完一次落库；新增 `VIDEO_REGENERATE_NOTE` IPC、preload 方法与 `VideoJobQueue` `regenerate_note` 任务类型；`MarkdownReader` 支持单块与跨空行多块 `<details><summary>` 原生折叠渲染并保持内部时间戳可点击跳转；`DocumentPropertiesCard` 为 `video_note` 提供风格切换与「重新生成 AI 笔记」入口。
+  - 补全 `core`、`subtitle-parser`、`local-video-importer`、`remote-video-runner` 与 `DocumentCanvas` 单测。
 - **视频剪藏 Phase 2 (Wave 2B)：端到端 Runner 串联、统一 URL 分流、内嵌视频回填、时间戳跳转与可逆归档（`apps/desktop`）**：
   - 扩展视频 IPC 与 preload 契约（`video-ipc-schemas.ts`、`ipc.ts`、`preload/index.ts`），新增 `VIDEO_ENQUEUE_URLS`、`VIDEO_ARCHIVE_MEDIA`、`VIDEO_RELEASE_MEDIA`，扩展任务阶段与来源类型（`local_file` / `url` / `embedded_backfill`）。
   - 新增 `video-transcript-resolver.ts`（转写缓存命中 → B站直连字幕 → `yt-dlp` 字幕 → `notes_only`/`full_archive` 按需音轨提取 + SHA-256 去重 ASR，以及 BYOK LLM 总结与 `[Screenshot-MM:SS]` 关键帧抽帧入 CAS）、`remote-video-runner.ts` / `remote-video-embedded.ts`（独立视频笔记与内嵌视频异步回填、`needs_confirm` 安全阀、DRM/403 失败隔离、`releaseArchivedVideo` 可逆释放原片）和 `video-subsystem.ts` 装配工厂。

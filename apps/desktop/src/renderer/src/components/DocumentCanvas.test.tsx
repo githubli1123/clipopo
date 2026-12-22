@@ -277,4 +277,34 @@ describe('MarkdownMedia & DocumentCanvas', () => {
     expect(docHtml).toContain('href="#t=83"');
     expect(docHtml).not.toContain('href="#t=83" target="_blank"');
   });
+
+  it('renders native collapsible <details> blocks with interactive timestamps and shows regenerate control for video_note', () => {
+    const videoDoc: DesktopDocDto = {
+      ...createDoc(
+        '## 一句话核心摘要\n\n测试摘要\n\n<details>\n<summary>原始字幕与时间轴（共 2 段）</summary>\n\n[01:23](#t=83) Hello world\n\n</details>',
+      ),
+      kind: 'video_note',
+    };
+    const html = renderToStaticMarkup(
+      <DocumentCanvas
+        doc={videoDoc}
+        settings={null}
+        wideMode={false}
+        editMode={false}
+        onAutoSave={vi.fn(() => Promise.resolve(true))}
+        onExitEdit={vi.fn()}
+        onUpdateTags={vi.fn()}
+        onOpenCapture={vi.fn()}
+        onRegenerateNote={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('<details class="prose-details">');
+    expect(html).toContain(
+      '<summary class="prose-details-summary">原始字幕与时间轴（共 2 段）</summary>',
+    );
+    expect(html).toContain('class="prose-timestamp-link"');
+    expect(html).not.toContain('prose-raw-markdown-body');
+    expect(html).toContain('重新生成 AI 笔记');
+  });
 });

@@ -3,7 +3,9 @@ import {
   type ExternalToolName,
   type VideoClipSettings,
 } from '@clipopo/shared';
+import type { AsrProtocol } from '../../shared/video-ipc-schemas.js';
 import { createPlainSecretCodec, type SecretCodec } from '../db/secret-codec.js';
+import { resolveAsrProtocol } from './asr-factory.js';
 import type { OpenAiAsrConfig, OpenAiLlmConfig } from './openai-providers.js';
 
 const VIDEO_SETTINGS_KEY = 'video_clip_settings';
@@ -25,6 +27,7 @@ interface StoredLlmProvider {
 }
 
 interface StoredAsrProvider extends StoredLlmProvider {
+  readonly protocol: AsrProtocol;
   readonly language: string;
 }
 
@@ -42,6 +45,7 @@ export interface AiProvidersPublicState {
   };
   readonly asr: {
     readonly enabled: boolean;
+    readonly protocol: AsrProtocol;
     readonly baseUrl: string;
     readonly model: string;
     readonly language: string;
@@ -59,6 +63,7 @@ export interface AiProvidersUpdatePatch {
   };
   readonly asr?: {
     readonly enabled: boolean;
+    readonly protocol?: AsrProtocol;
     readonly baseUrl: string;
     readonly model: string;
     readonly language?: string;
@@ -76,6 +81,7 @@ const DEFAULT_AI_PROVIDERS: StoredAiProviders = {
   },
   asr: {
     enabled: false,
+    protocol: 'openai_compatible',
     baseUrl: 'https://api.openai.com/v1',
     model: 'whisper-1',
     language: 'zh',
@@ -169,22 +175,32 @@ export class VideoSettingsStore {
               : DEFAULT_AI_PROVIDERS.llm.model,
           apiKeyEnc: typeof parsed.llm?.apiKeyEnc === 'string' ? parsed.llm.apiKeyEnc : null,
         },
-        asr: {
-          enabled: Boolean(parsed.asr?.enabled),
-          baseUrl:
+        asr: (() => {
+          const baseUrl =
             typeof parsed.asr?.baseUrl === 'string'
               ? parsed.asr.baseUrl
-              : DEFAULT_AI_PROVIDERS.asr.baseUrl,
-          model:
+              : DEFAULT_AI_PROVIDERS.asr.baseUrl;
+          const model =
             typeof parsed.asr?.model === 'string'
               ? parsed.asr.model
-              : DEFAULT_AI_PROVIDERS.asr.model,
-          language:
-            typeof parsed.asr?.language === 'string'
-              ? parsed.asr.language
-              : DEFAULT_AI_PROVIDERS.asr.language,
-          apiKeyEnc: typeof parsed.asr?.apiKeyEnc === 'string' ? parsed.asr.apiKeyEnc : null,
-        },
+              : DEFAULT_AI_PROVIDERS.asr.model;
+          const rawProtocol = parsed.asr?.protocol;
+          const protocol: AsrProtocol =
+            rawProtocol === 'dashscope' || rawProtocol === 'openai_compatible'
+              ? rawProtocol
+              : resolveAsrProtocol({ baseUrl, model });
+          return {
+            enabled: Boolean(parsed.asr?.enabled),
+            protocol,
+            baseUrl,
+            model,
+            language:
+              typeof parsed.asr?.language === 'string'
+                ? parsed.asr.language
+                : DEFAULT_AI_PROVIDERS.asr.language,
+            apiKeyEnc: typeof parsed.asr?.apiKeyEnc === 'string' ? parsed.asr.apiKeyEnc : null,
+          };
+        })(),
       };
     } catch {
       return DEFAULT_AI_PROVIDERS;
@@ -214,6 +230,7 @@ export class VideoSettingsStore {
       },
       asr: {
         enabled: stored.asr.enabled,
+        protocol: stored.asr.protocol,
         baseUrl: stored.asr.baseUrl,
         model: stored.asr.model,
         language: stored.asr.language,
@@ -240,6 +257,7 @@ export class VideoSettingsStore {
       asr: patch.asr
         ? {
             enabled: patch.asr.enabled,
+            protocol: patch.asr.protocol ?? current.asr.protocol,
             baseUrl: patch.asr.baseUrl.trim(),
             model: patch.asr.model.trim(),
             language: (patch.asr.language ?? '').trim(),
@@ -271,6 +289,7 @@ export class VideoSettingsStore {
     const apiKey = this.secretCodec.decrypt(asr.apiKeyEnc);
     if (!apiKey) return null;
     return {
+      protocol: asr.protocol,
       baseUrl: asr.baseUrl.trim(),
       apiKey,
       model: asr.model.trim(),

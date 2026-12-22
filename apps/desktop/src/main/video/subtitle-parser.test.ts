@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  parseAssSubtitles,
   parseJson3Subtitles,
   parseSrtSubtitles,
   parseSubtitleContent,
@@ -58,5 +59,21 @@ continued
     ]);
     expect(parseSubtitleContent(json3, '.en.json3')).toHaveLength(2);
     expect(parseSubtitleContent('not json', '.json3')).toEqual([]);
+  });
+
+  it('parses ASS/SSA dialogue lines and strips override tags', () => {
+    const ass = `[Script Info]
+Title: Test
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:02.50,0:00:05.00,Default,,0,0,0,,{\\an8}你好\\N世界
+Dialogue: 0,0:01:10.00,0:01:13.20,Default,,0,0,0,,第二句, 带逗号
+`;
+    expect(parseAssSubtitles(ass)).toEqual([
+      { startSec: 2.5, endSec: 5, text: '你好 世界' },
+      { startSec: 70, endSec: 73.2, text: '第二句, 带逗号' },
+    ]);
+    expect(parseSubtitleContent(ass, '.zh.ass')).toHaveLength(2);
   });
 });

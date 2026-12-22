@@ -134,10 +134,15 @@ describe('VideoJobQueue', () => {
       .mockImplementation((input: { taskId: string; docId: string; mediaId: string }) =>
         Promise.resolve(ok(makeDoc(input.taskId, `emb:${input.docId}:${input.mediaId}`))),
       );
+    const regenerateVideoNote = vi
+      .fn()
+      .mockImplementation((input: { taskId: string; docId: string }) =>
+        Promise.resolve(ok(makeDoc(input.taskId, `regen:${input.docId}`))),
+      );
 
     const queue = new VideoJobQueue({
       localImporter: { importLocalFile: vi.fn() },
-      remoteRunner: { clipVideoUrl, backfillEmbeddedVideo },
+      remoteRunner: { clipVideoUrl, backfillEmbeddedVideo, regenerateVideoNote },
       logger: createNoopLogger(),
     });
 
@@ -159,9 +164,15 @@ describe('VideoJobQueue', () => {
     expect(emb1).not.toBeNull();
     expect(embDup).toBeNull();
 
-    await new Promise((r) => setTimeout(r, 30));
+    const reg1 = queue.enqueueRegenerateNote({ docId: 'd1', noteStyle: 'detailed' });
+    const regDup = queue.enqueueRegenerateNote({ docId: 'd1' });
+    expect(reg1).not.toBeNull();
+    expect(regDup).toBeNull();
+
+    await new Promise((r) => setTimeout(r, 40));
     expect(clipVideoUrl).toHaveBeenCalledTimes(1);
     expect(backfillEmbeddedVideo).toHaveBeenCalledTimes(1);
+    expect(regenerateVideoNote).toHaveBeenCalledTimes(1);
     expect(queue.listJobs()).toEqual([]);
   });
 });

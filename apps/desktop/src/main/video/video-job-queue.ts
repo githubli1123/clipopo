@@ -6,6 +6,7 @@ import {
   type AppError,
   type Result,
   type SyncPolicy,
+  type VideoNoteStyle,
 } from '@clipopo/shared';
 import type {
   VideoEnqueueLocalResult,
@@ -19,6 +20,7 @@ import type { RemoteVideoRunner } from './remote-video-runner.js';
 import {
   buildEmbeddedBackfillJob,
   buildLocalFileJobs,
+  buildRegenerateNoteJob,
   buildVideoUrlJobs,
   toVideoJobDto,
   type MutableVideoJob,
@@ -26,7 +28,10 @@ import {
 
 export interface VideoJobQueueDeps {
   readonly localImporter: Pick<LocalVideoImporter, 'importLocalFile'>;
-  readonly remoteRunner?: Pick<RemoteVideoRunner, 'clipVideoUrl' | 'backfillEmbeddedVideo'>;
+  readonly remoteRunner?: Pick<
+    RemoteVideoRunner,
+    'clipVideoUrl' | 'backfillEmbeddedVideo' | 'regenerateVideoNote'
+  >;
   readonly logger: LoggerPort;
   readonly onUpdate?: (event: VideoQueueUpdateEvent) => void;
 }
@@ -101,6 +106,18 @@ export class VideoJobQueue {
     if (!this.deps.remoteRunner) return null;
     if (this.activeDedupeKeys().has(`emb:${input.docId}:${input.mediaId}`)) return null;
     const job = buildEmbeddedBackfillJob(input);
+    this.pushJobs([job]);
+    return toVideoJobDto(job);
+  }
+
+  enqueueRegenerateNote(input: {
+    readonly docId: string;
+    readonly displayTitle?: string;
+    readonly noteStyle?: VideoNoteStyle;
+  }): VideoJobDto | null {
+    if (!this.deps.remoteRunner) return null;
+    if (this.activeDedupeKeys().has(`regen:${input.docId}`)) return null;
+    const job = buildRegenerateNoteJob(input);
     this.pushJobs([job]);
     return toVideoJobDto(job);
   }
@@ -206,6 +223,12 @@ export class VideoJobQueue {
     if (job.sourceKind === 'url') {
       return this.deps.remoteRunner.clipVideoUrl(
         { taskId: job.id, url: job.url ?? '', syncPolicy: job.syncPolicy },
+        { signal, onProgress },
+      );
+    }
+    if (job.sourceKind === 'regenerate_note') {
+      return this.deps.remoteRunner.regenerateVideoNote(
+        { taskId: job.id, docId: job.docId ?? '', noteStyle: job.noteStyle },
         { signal, onProgress },
       );
     }

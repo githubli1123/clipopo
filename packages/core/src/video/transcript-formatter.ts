@@ -12,6 +12,7 @@ export interface OfflineVideoNoteInput {
   readonly sourceUrl?: string | null;
   readonly transcriptSource: VideoTranscriptSource;
   readonly segments: readonly VideoTranscriptSegment[];
+  readonly diagnostic?: string;
   readonly groupIntervalSec?: number;
 }
 
@@ -80,6 +81,31 @@ function formatGroupedTranscript(
   return lines;
 }
 
+export function hasRealTranscriptTimestamps(segments: readonly VideoTranscriptSegment[]): boolean {
+  return segments.some((s) => s.startSec > 0 || s.endSec > 0) || segments.length > 1;
+}
+
+function formatPlainTranscript(segments: readonly VideoTranscriptSegment[]): string[] {
+  return segments.map((seg) => seg.text.trim()).filter((text) => text.length > 0);
+}
+
+export function buildCollapsibleTranscriptDetails(
+  segments: readonly VideoTranscriptSegment[],
+  groupIntervalSec = 60,
+): string {
+  const cleaned = segments.filter((seg) => seg.text.trim().length > 0);
+  if (cleaned.length === 0) {
+    return '';
+  }
+  const lines = hasRealTranscriptTimestamps(cleaned)
+    ? formatGroupedTranscript(cleaned, groupIntervalSec)
+    : formatPlainTranscript(cleaned);
+  if (lines.length === 0) {
+    return '';
+  }
+  return `<details>\n<summary>原始字幕与时间轴（共 ${String(cleaned.length)} 段）</summary>\n\n${lines.join('\n\n')}\n\n</details>`;
+}
+
 export function buildOfflineVideoNoteMarkdown(input: OfflineVideoNoteInput): string {
   const blocks: string[] = [];
   const label = input.title?.trim() || '视频';
@@ -102,9 +128,15 @@ export function buildOfflineVideoNoteMarkdown(input: OfflineVideoNoteInput): str
   }
   blocks.push(metaParts.map((p) => `> ${p}`).join('\n'));
 
-  const transcriptLines = formatGroupedTranscript(input.segments, input.groupIntervalSec ?? 60);
+  const transcriptLines = hasRealTranscriptTimestamps(input.segments)
+    ? formatGroupedTranscript(input.segments, input.groupIntervalSec ?? 60)
+    : formatPlainTranscript(input.segments);
   if (transcriptLines.length === 0) {
-    blocks.push('## 字幕与时间轴\n\n暂无可用字幕或转写内容。');
+    const reason = input.diagnostic?.trim();
+    const emptyText = reason
+      ? `暂无可用字幕或转写内容。（原因：${reason}）`
+      : '暂无可用字幕或转写内容。';
+    blocks.push(`## 字幕与时间轴\n\n${emptyText}`);
   } else {
     blocks.push(`## 字幕与时间轴\n\n${transcriptLines.join('\n\n')}`);
   }

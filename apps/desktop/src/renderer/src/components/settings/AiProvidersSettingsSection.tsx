@@ -1,4 +1,5 @@
 import { useState, type JSX } from 'react';
+import type { AsrProtocol } from '../../../../shared/ipc.js';
 import type { VideoSettingsState } from '../../hooks/useVideoSettings.js';
 
 export function AiProvidersSettingsSection(props: {
@@ -15,6 +16,7 @@ export function AiProvidersSettingsSection(props: {
   const [clearLlmKey, setClearLlmKey] = useState(false);
 
   const [asrEnabled, setAsrEnabled] = useState<boolean | null>(null);
+  const [asrProtocol, setAsrProtocol] = useState<AsrProtocol | null>(null);
   const [asrBaseUrl, setAsrBaseUrl] = useState<string | null>(null);
   const [asrModel, setAsrModel] = useState<string | null>(null);
   const [asrLanguage, setAsrLanguage] = useState<string | null>(null);
@@ -32,6 +34,7 @@ export function AiProvidersSettingsSection(props: {
   const effLlmModel = llmModel ?? llmPub?.model ?? 'gpt-4o-mini';
 
   const effAsrEnabled = asrEnabled ?? asrPub?.enabled ?? false;
+  const effAsrProtocol: AsrProtocol = asrProtocol ?? asrPub?.protocol ?? 'openai_compatible';
   const effAsrBaseUrl = asrBaseUrl ?? asrPub?.baseUrl ?? 'https://api.openai.com/v1';
   const effAsrModel = asrModel ?? asrPub?.model ?? 'whisper-1';
   const effAsrLang = asrLanguage ?? asrPub?.language ?? 'zh';
@@ -49,6 +52,7 @@ export function AiProvidersSettingsSection(props: {
         },
         asr: {
           enabled: effAsrEnabled,
+          protocol: effAsrProtocol,
           baseUrl: effAsrBaseUrl,
           model: effAsrModel,
           language: effAsrLang,
@@ -66,6 +70,7 @@ export function AiProvidersSettingsSection(props: {
       setLlmBaseUrl(null);
       setLlmModel(null);
       setAsrEnabled(null);
+      setAsrProtocol(null);
       setAsrBaseUrl(null);
       setAsrModel(null);
       setAsrLanguage(null);
@@ -187,7 +192,7 @@ export function AiProvidersSettingsSection(props: {
                 setSavedNotice(false);
               }}
             />
-            <span>启用 BYOK 语音转写（Whisper 兼容接口）</span>
+            <span>启用 BYOK 语音转写（ASR）</span>
           </label>
           <button
             type="button"
@@ -196,6 +201,7 @@ export function AiProvidersSettingsSection(props: {
             onClick={() =>
               void state.testAiConnection({
                 kind: 'asr',
+                protocol: effAsrProtocol,
                 baseUrl: effAsrBaseUrl,
                 model: effAsrModel,
                 ...(clearAsrKey
@@ -210,6 +216,20 @@ export function AiProvidersSettingsSection(props: {
           </button>
         </div>
 
+        <label className="settings-field">
+          <span>接口协议</span>
+          <select
+            className="settings-input"
+            value={effAsrProtocol}
+            onChange={(e) => setAsrProtocol(e.target.value as AsrProtocol)}
+          >
+            <option value="openai_compatible">
+              OpenAI Whisper 兼容（硅基流动 / Groq / OpenAI）
+            </option>
+            <option value="dashscope">阿里云百炼 DashScope（paraformer-v2 / sensevoice-v1）</option>
+          </select>
+        </label>
+
         <div className="settings-field-grid">
           <label className="settings-field">
             <span>Base URL</span>
@@ -218,7 +238,11 @@ export function AiProvidersSettingsSection(props: {
               type="text"
               value={effAsrBaseUrl}
               onChange={(e) => setAsrBaseUrl(e.target.value)}
-              placeholder="https://api.groq.com/openai/v1"
+              placeholder={
+                effAsrProtocol === 'dashscope'
+                  ? 'https://dashscope.aliyuncs.com/api/v1'
+                  : 'https://api.siliconflow.cn/v1'
+              }
             />
           </label>
           <label className="settings-field">
@@ -228,7 +252,11 @@ export function AiProvidersSettingsSection(props: {
               type="text"
               value={effAsrModel}
               onChange={(e) => setAsrModel(e.target.value)}
-              placeholder="whisper-1 / whisper-large-v3"
+              placeholder={
+                effAsrProtocol === 'dashscope'
+                  ? 'paraformer-v2 / sensevoice-v1'
+                  : 'whisper-1 / FunAudioLLM/SenseVoiceSmall'
+              }
             />
           </label>
           <label className="settings-field">

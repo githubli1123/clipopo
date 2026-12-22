@@ -20,8 +20,8 @@ import {
   getClipSessionCookieHeader,
 } from '../clip/clip-session.js';
 import type { LocalDocument } from '../db/types.js';
+import { createAsrAdapter } from './asr-factory.js';
 import {
-  OpenAiCompatibleAsrAdapter,
   OpenAiCompatibleLlmAdapter,
   type OpenAiAsrConfig,
   type OpenAiLlmConfig,
@@ -37,6 +37,7 @@ import {
   type RemoteVideoRunOptions,
   type RemoteVideoRuntime,
 } from './remote-video-embedded.js';
+import { runRegenerateVideoNote, type RegenerateVideoNoteInput } from './video-note-regenerator.js';
 import {
   buildVideoNoteContent,
   resolveVideoTranscript,
@@ -45,7 +46,12 @@ import {
 } from './video-transcript-resolver.js';
 import type { YtDlpRequestOptions } from './ytdlp-service.js';
 
-export type { BackfillEmbeddedVideoInput, RemoteVideoRunnerDeps, RemoteVideoRunOptions };
+export type {
+  BackfillEmbeddedVideoInput,
+  RegenerateVideoNoteInput,
+  RemoteVideoRunnerDeps,
+  RemoteVideoRunOptions,
+};
 
 export interface ClipVideoUrlInput {
   readonly taskId: string;
@@ -67,7 +73,7 @@ export class RemoteVideoRunner {
     this.getCookieHeader = deps.getCookieHeader ?? getClipSessionCookieHeader;
     this.exportNetscapeCookies = deps.exportNetscapeCookies ?? exportClipSessionNetscapeCookies;
     this.createLlm = deps.createLlm ?? ((cfg) => new OpenAiCompatibleLlmAdapter(cfg));
-    this.createAsr = deps.createAsr ?? ((cfg) => new OpenAiCompatibleAsrAdapter(cfg));
+    this.createAsr = deps.createAsr ?? ((cfg) => createAsrAdapter(cfg));
     this.runtime = {
       deps,
       tempDir: this.tempDir,
@@ -164,6 +170,7 @@ export class RemoteVideoRunner {
       },
       {
         ytDlp: this.deps.ytDlp,
+        ffmpegService: this.deps.ffmpegService,
         transcriptCache: this.deps.transcriptCache,
         getCookieHeader: this.getCookieHeader,
         createAsr: this.createAsr,
@@ -245,6 +252,14 @@ export class RemoteVideoRunner {
         if (decision.action === 'archive') {
           videoBlobHash = dl.blobHash;
           archiveState = dl.blobHash ? 'archived' : 'failed';
+          if (dl.blobHash && transcript.segments.length > 0 && transcript.source !== 'none') {
+            this.deps.transcriptCache.set({
+              sourceKey: `media:${dl.blobHash}`,
+              sourceType: transcript.source,
+              language: transcript.language,
+              segments: transcript.segments,
+            });
+          }
         }
       }
 
@@ -341,5 +356,12 @@ export class RemoteVideoRunner {
     readonly mediaId: string;
   }): Promise<Result<LocalDocument, AppError>> {
     return runReleaseArchivedVideo(this.runtime, input);
+  }
+
+  regenerateVideoNote(
+    input: RegenerateVideoNoteInput,
+    runOptions?: RemoteVideoRunOptions,
+  ): Promise<Result<LocalDocument, AppError>> {
+    return runRegenerateVideoNote(this.runtime, input, runOptions);
   }
 }
