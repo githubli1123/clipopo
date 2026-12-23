@@ -175,4 +175,40 @@ describe('VideoJobQueue', () => {
     expect(regenerateVideoNote).toHaveBeenCalledTimes(1);
     expect(queue.listJobs()).toEqual([]);
   });
+
+  it('catches unexpected runJob throws, marks job failed, and continues pumping subsequent jobs', async () => {
+    const order: string[] = [];
+    const importLocalFile = vi.fn<LocalVideoImporter['importLocalFile']>((input) => {
+      order.push(input.filePath);
+      if (input.filePath.includes('throw')) {
+        return Promise.reject(new Error('unexpected crash'));
+      }
+      return Promise.resolve(ok(makeDoc(input.taskId, 'after-throw')));
+    });
+
+    const events: VideoQueueUpdateEvent[] = [];
+    const queue = new VideoJobQueue({
+      localImporter: { importLocalFile },
+      logger: createNoopLogger(),
+      onUpdate: (ev) => events.push(ev),
+    });
+
+    queue.enqueueLocalFiles({
+      filePaths: ['C:\\v\\throw.mp4', 'C:\\v\\next.mp4'],
+    });
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(order).toEqual(['C:\\v\\throw.mp4', 'C:\\v\\next.mp4']);
+    expect(events.some((e) => e.failed?.error === 'unexpected crash')).toBe(true);
+    expect(events.some((e) => e.completed?.title === 'after-throw')).toBe(true);
+    const remaining = queue.listJobs();
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]?.status).toBe('failed');
+    expect(remaining[0]?.error).toBe('unexpected crash');
+
+    // Re-enqueuing the same path is allowed after failure (not locked as running)
+    const reEnq = queue.enqueueLocalFiles({ filePaths: ['C:\\v\\throw.mp4'] });
+    expect(reEnq.enqueued).toHaveLength(1);
+    expect(reEnq.skippedDuplicates).toBe(0);
+  });
 });

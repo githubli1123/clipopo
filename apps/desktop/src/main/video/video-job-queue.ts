@@ -266,29 +266,45 @@ export class VideoJobQueue {
         this.recomputeQueuePositions();
         this.emitUpdate();
 
-        const res = await this.runJob(
-          next,
-          abortController.signal,
-          (stage, message) => {
-            if (this.disposed || this.canceledJobIds.has(next.id) || next.status !== 'running') {
-              return;
-            }
-            next.stage = stage;
-            next.message = message;
-            next.updatedAt = new Date().toISOString();
-            this.emitUpdate();
-          },
-          (stage, method, detail) => {
-            if (this.disposed || this.canceledJobIds.has(next.id) || next.status !== 'running') {
-              return;
-            }
-            const ts = new Date().toISOString();
-            next.steps = [...next.steps, { stage, method, detail, ts }].slice(-MAX_TRACE_ENTRIES);
-            next.updatedAt = ts;
-            this.deps.logger.info('video job step', { jobId: next.id, stage, method, detail });
-            this.emitUpdate();
-          },
-        );
+        let res: Result<LocalDocument, AppError>;
+        try {
+          res = await this.runJob(
+            next,
+            abortController.signal,
+            (stage, message) => {
+              if (this.disposed || this.canceledJobIds.has(next.id) || next.status !== 'running') {
+                return;
+              }
+              next.stage = stage;
+              next.message = message;
+              next.updatedAt = new Date().toISOString();
+              this.emitUpdate();
+            },
+            (stage, method, detail) => {
+              if (this.disposed || this.canceledJobIds.has(next.id) || next.status !== 'running') {
+                return;
+              }
+              const ts = new Date().toISOString();
+              next.steps = [...next.steps, { stage, method, detail, ts }].slice(-MAX_TRACE_ENTRIES);
+              next.updatedAt = ts;
+              this.deps.logger.info('video job step', { jobId: next.id, stage, method, detail });
+              this.emitUpdate();
+            },
+          );
+        } catch (error: unknown) {
+          this.deps.logger.error('video job threw unexpectedly', {
+            jobId: next.id,
+            sourceKind: next.sourceKind,
+            error,
+          });
+          res = err(
+            createAppError(
+              'INTERNAL_ERROR',
+              error instanceof Error ? error.message : '视频任务发生未预期异常',
+              { retryable: false, cause: error },
+            ),
+          );
+        }
 
         this.activeJobId = null;
         this.activeAbortController = null;

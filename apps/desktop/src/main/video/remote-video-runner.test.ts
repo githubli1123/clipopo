@@ -69,7 +69,7 @@ describe('RemoteVideoRunner', () => {
         downloadAudio: vi.fn(),
       },
       ffmpegService: {
-        extractKeyframeAt: vi.fn(),
+        extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
         extractMonoAudio: vi.fn(),
         splitAudioIntoChunks: vi.fn(),
@@ -210,7 +210,7 @@ describe('RemoteVideoRunner', () => {
         downloadAudio: vi.fn(),
       },
       ffmpegService: {
-        extractKeyframeAt: vi.fn(),
+        extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
         extractMonoAudio: vi.fn(),
         splitAudioIntoChunks: vi.fn(),
@@ -291,7 +291,7 @@ describe('RemoteVideoRunner', () => {
         downloadAudio: vi.fn(),
       },
       ffmpegService: {
-        extractKeyframeAt: vi.fn(),
+        extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
         extractMonoAudio: vi.fn(),
         splitAudioIntoChunks: vi.fn(),
@@ -404,7 +404,7 @@ describe('RemoteVideoRunner', () => {
         downloadAudio: vi.fn(),
       },
       ffmpegService: {
-        extractKeyframeAt: vi.fn(),
+        extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
         extractMonoAudio: vi.fn(),
         splitAudioIntoChunks: vi.fn(),
@@ -840,7 +840,7 @@ describe('RemoteVideoRunner', () => {
         downloadAudio: vi.fn(),
       },
       ffmpegService: {
-        extractKeyframeAt: vi.fn(),
+        extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
         extractMonoAudio: vi.fn(),
         splitAudioIntoChunks: vi.fn(),
@@ -872,5 +872,67 @@ describe('RemoteVideoRunner', () => {
     expect(res.value.contentMd).toBe(existingMd);
     expect(res.value.mediaManifest[0]?.archiveState).toBe('archived');
     expect(res.value.assetHashes).toEqual([res.value.mediaManifest[0]?.blobHash]);
+  });
+
+  it('reclaims ingested CAS blobs when clipVideoUrl throws before document commit', async () => {
+    const fakeVideoPath = join(rootDir, 'throw-clip.mp4');
+    await writeFile(fakeVideoPath, Buffer.from('throw-clip-bytes'));
+    vi.spyOn(localStore, 'createDocument').mockImplementation(() => {
+      throw new Error('disk full during commit');
+    });
+
+    const runner = new RemoteVideoRunner({
+      localStore,
+      casStore,
+      mdMirror,
+      ytDlp: {
+        dumpMetadata: vi.fn().mockResolvedValue(
+          ok({
+            id: 'throw-1',
+            title: 'Throw Talk',
+            durationSec: 60,
+            thumbnailUrl: 'https://img.example.com/throw.jpg',
+          }),
+        ),
+        downloadSubtitles: vi.fn().mockResolvedValue(ok(null)),
+        downloadVideo: vi.fn().mockResolvedValue(ok(fakeVideoPath)),
+        downloadAudio: vi.fn(),
+      },
+      ffmpegService: {
+        extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi.fn(),
+      },
+      imageFetcher: {
+        fetchImage: vi.fn().mockResolvedValue({
+          data: new Uint8Array([9, 8, 7]),
+          mimeType: 'image/jpeg',
+        }),
+      },
+      transcriptCache,
+      settingsStore: {
+        getSettings: () => VideoClipSettingsSchema.parse({ preset: 'full_archive' }),
+        getProxyUrl: () => '',
+        getResolvedLlmConfig: () => null,
+        getResolvedAsrConfig: () => null,
+      },
+      logger: createNoopLogger(),
+      tempDir: join(rootDir, 'tmp'),
+      exportNetscapeCookies: () => Promise.resolve(null),
+      getCookieHeader: () => Promise.resolve(''),
+    });
+
+    const res = await runner.clipVideoUrl({
+      taskId: 't-throw-reclaim',
+      url: 'https://www.youtube.com/watch?v=throw-1',
+      syncPolicy: 'local_only',
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error.message).toContain('disk full during commit');
+    }
+    expect(localStore.listAllBlobs()).toEqual([]);
   });
 });

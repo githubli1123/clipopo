@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AsrPort, LoggerPort } from '@clipopo/core';
 import {
@@ -13,6 +13,7 @@ import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { FfmpegService } from './ffmpeg-service.js';
 import type { OpenAiAsrConfig } from './openai-providers.js';
 import type { ResolvedVideoSource, VideoTraceCallback } from './resolvers/registry.js';
+import { writeResponseBodyToFile } from './safe-media-fetch.js';
 import type { VideoTranscriptCache } from './video-transcript-cache.js';
 import {
   transcribeAudioFileWithChunking,
@@ -30,8 +31,10 @@ export async function downloadDirectAudioToTemp(params: {
   readonly refererUrl?: string;
   readonly signal?: AbortSignal;
   readonly fetchImpl?: typeof fetch;
+  readonly maxBytes?: number;
 }): Promise<Result<string, AppError>> {
   const fetchImpl = params.fetchImpl ?? fetch;
+  let outPath: string | null = null;
   try {
     const resp = await fetchImpl(params.url, {
       headers: {
@@ -42,6 +45,7 @@ export async function downloadDirectAudioToTemp(params: {
       signal: params.signal ?? AbortSignal.timeout(30 * 60_000),
     });
     if (!resp.ok) {
+      await resp.body?.cancel().catch(() => undefined);
       return err(
         createAppError('INTERNAL_ERROR', `音频直链下载失败 (HTTP ${String(resp.status)})`, {
           retryable: resp.status >= 500,
@@ -55,15 +59,23 @@ export async function downloadDirectAudioToTemp(params: {
         : contentType.includes('ogg') || /\.ogg(\?|$)/i.test(params.url)
           ? '.ogg'
           : '.mp3';
-    const outPath = join(params.tempDir, `${params.filePrefix}${ext}`);
+    outPath = join(params.tempDir, `${params.filePrefix}${ext}`);
     await mkdir(params.tempDir, { recursive: true });
-    const bytes = new Uint8Array(await resp.arrayBuffer());
-    if (bytes.byteLength === 0) {
-      return err(createAppError('INTERNAL_ERROR', '音频直链返回空内容', { retryable: false }));
+    const written = await writeResponseBodyToFile({
+      resp,
+      outPath,
+      maxBytes: params.maxBytes,
+      signal: params.signal,
+      emptyMessage: '音频直链返回空内容',
+    });
+    if (!written.ok) {
+      return err(written.error);
     }
-    await writeFile(outPath, bytes);
-    return ok(outPath);
+    return ok(written.value.outPath);
   } catch (error: unknown) {
+    if (outPath) {
+      await rm(outPath, { force: true }).catch(() => undefined);
+    }
     if (params.signal?.aborted) {
       return err(createAppError('FORBIDDEN', '音频下载已取消', { retryable: true }));
     }

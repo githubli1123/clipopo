@@ -118,18 +118,17 @@ export async function runClipVideoUrl(
       });
 
   const ingestedHashes: string[] = [];
-  const cancelAndReclaim = async (): Promise<Result<LocalDocument, AppError>> => {
-    await reclaimUnreferencedBlobsNow({
+  const reclaimIngested = () =>
+    reclaimUnreferencedBlobsNow({
       localStore: rt.deps.localStore,
       casStore: rt.deps.casStore,
       logger: rt.deps.logger,
       hashes: ingestedHashes,
     });
+  const cancelAndReclaim = async (): Promise<Result<LocalDocument, AppError>> => {
+    await reclaimIngested();
     return err(createAppError('FORBIDDEN', '视频剪藏已取消', { retryable: true }));
   };
-
-  const posterBlobHash = await rt.archivePoster(meta.thumbnailUrl, effectiveUrl);
-  if (posterBlobHash) ingestedHashes.push(posterBlobHash);
 
   let tempMediaPath: string | null = null;
   let mediaBlobHash: string | null = null;
@@ -138,10 +137,13 @@ export async function runClipVideoUrl(
   let effectiveHeight = meta.height;
   let archiveState: MediaAsset['archiveState'] =
     decision.action === 'needs_confirm' ? 'needs_confirm' : 'metadata_only';
-  let contentMd: string;
   const extraAssetHashes: string[] = [];
+  let documentCommitted = false;
 
   try {
+    const posterBlobHash = await rt.archivePoster(meta.thumbnailUrl, effectiveUrl);
+    if (posterBlobHash) ingestedHashes.push(posterBlobHash);
+
     let transcript: ResolvedTranscript = { source: 'none', language: null, segments: [] };
     if (meta.isMetadataFallbackOnly) {
       transcript = {
@@ -175,9 +177,7 @@ export async function runClipVideoUrl(
       tempMediaPath = audioOut.tempMediaPath;
       mediaBlobHash = audioOut.mediaBlobHash;
       if (mediaBlobHash) ingestedHashes.push(mediaBlobHash);
-      if (audioOut.archiveState !== 'metadata_only') {
-        archiveState = audioOut.archiveState;
-      }
+      if (audioOut.archiveState !== 'metadata_only') archiveState = audioOut.archiveState;
       transcript = audioOut.transcript;
     } else if (meta.directVideoUrl || meta.dashPair) {
       const capOut = await processCapturedVideoSource(
@@ -208,12 +208,14 @@ export async function runClipVideoUrl(
       effectiveWidth = effectiveWidth ?? capOut.probed?.width;
       effectiveHeight = effectiveHeight ?? capOut.probed?.height;
       if (mediaBlobHash) ingestedHashes.push(mediaBlobHash);
-      if (capOut.archiveState !== 'metadata_only') {
-        archiveState = capOut.archiveState;
-      }
+      if (capOut.archiveState !== 'metadata_only') archiveState = capOut.archiveState;
       transcript = capOut.transcript;
     } else {
       const ytTargetUrl = meta.manifestUrl ?? effectiveUrl;
+      const ytWithReferer = {
+        ...ytDlpOpts,
+        ...(meta.refererUrl ? { refererUrl: meta.refererUrl } : {}),
+      };
       transcript = await rt.resolveTranscriptWithTrace({
         taskId: input.taskId,
         url: ytTargetUrl,
@@ -221,10 +223,7 @@ export async function runClipVideoUrl(
         videoId,
         durationSec: meta.durationSec,
         allowAsr: settings.preset !== 'lightweight' || Boolean(input.forceArchive),
-        ytDlpOpts: {
-          ...ytDlpOpts,
-          ...(meta.refererUrl ? { refererUrl: meta.refererUrl } : {}),
-        },
+        ytDlpOpts: ytWithReferer,
         signal,
         onProgress,
         onTrace,
@@ -240,10 +239,7 @@ export async function runClipVideoUrl(
           ytTargetUrl,
           `${input.taskId}-video`,
           settings.safetyValves.qualityCap,
-          {
-            ...ytDlpOpts,
-            ...(meta.refererUrl ? { refererUrl: meta.refererUrl } : {}),
-          },
+          ytWithReferer,
           decision.action === 'archive',
           onProgress,
         );
@@ -252,9 +248,7 @@ export async function runClipVideoUrl(
           mediaBlobHash = dl.blobHash;
           archiveState = dl.blobHash ? 'archived' : 'failed';
         }
-        if (mediaBlobHash) {
-          ingestedHashes.push(mediaBlobHash);
-        }
+        if (mediaBlobHash) ingestedHashes.push(mediaBlobHash);
         if (mediaBlobHash && transcript.segments.length > 0 && transcript.source !== 'none') {
           rt.deps.transcriptCache.set({
             sourceKey: `media:${mediaBlobHash}`,
@@ -266,9 +260,7 @@ export async function runClipVideoUrl(
       }
     }
 
-    if (signal?.aborted) {
-      return await cancelAndReclaim();
-    }
+    if (signal?.aborted) return await cancelAndReclaim();
 
     const built = await buildVideoNoteContent(
       {
@@ -293,69 +285,72 @@ export async function runClipVideoUrl(
         tempDir: rt.tempDir,
       },
     );
-    contentMd = built.contentMd;
+    const contentMd = built.contentMd;
     extraAssetHashes.push(...built.extraAssetHashes);
     ingestedHashes.push(...built.extraAssetHashes);
-    if (signal?.aborted) {
-      return await cancelAndReclaim();
+    if (signal?.aborted) return await cancelAndReclaim();
+
+    const mimeType = meta.isAudioOnly
+      ? tempMediaPath?.endsWith('.m4a')
+        ? 'audio/mp4'
+        : 'audio/mpeg'
+      : 'video/mp4';
+    const asset: MediaAsset = {
+      id: 'v1',
+      kind: meta.isAudioOnly ? 'audio' : 'video',
+      provider: platform,
+      sourceUrl: meta.webpageUrl ?? effectiveUrl,
+      title: meta.title,
+      mimeType,
+      ...(effectiveDurationSec !== undefined ? { durationSec: effectiveDurationSec } : {}),
+      ...(effectiveWidth !== undefined ? { width: effectiveWidth } : {}),
+      ...(effectiveHeight !== undefined ? { height: effectiveHeight } : {}),
+      ...(meta.thumbnailUrl ? { posterUrl: meta.thumbnailUrl } : {}),
+      role: 'content',
+      archiveState,
+      blobHash: mediaBlobHash,
+      posterBlobHash,
+      status: mediaBlobHash ? 'local' : 'remote_only',
+    };
+    const assetHashes = [...new Set([...ingestedHashes, ...extraAssetHashes])];
+    const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
+    const effective = resolveEffectiveSyncPolicy(
+      requestedPolicy,
+      rt.deps.localStore.getDefaultSyncPolicy(),
+    );
+    const doc = rt.deps.localStore.createDocument({
+      kind: 'video_note',
+      title: meta.title,
+      contentMd,
+      tags: [],
+      sourceUrl: meta.webpageUrl ?? url,
+      author: meta.uploader ?? null,
+      clipRule: `video:${platform}`,
+      assetHashes,
+      mediaManifest: [asset],
+      syncPolicy: requestedPolicy,
+    });
+    documentCommitted = true;
+
+    await rt.deps.mdMirror.syncDocument(doc);
+    if (effective === 'cloud_sync') rt.deps.onDocumentChanged?.();
+    return ok(doc);
+  } catch (error: unknown) {
+    if (!documentCommitted) {
+      await reclaimIngested();
     }
+    if (signal?.aborted) {
+      return err(createAppError('FORBIDDEN', '视频剪藏已取消', { retryable: true }));
+    }
+    return err(
+      createAppError('INTERNAL_ERROR', error instanceof Error ? error.message : '视频剪藏失败', {
+        retryable: true,
+        cause: error,
+      }),
+    );
   } finally {
     if (tempMediaPath) {
       await rm(tempMediaPath, { force: true }).catch(() => undefined);
     }
   }
-
-  const asset: MediaAsset = {
-    id: 'v1',
-    kind: meta.isAudioOnly ? 'audio' : 'video',
-    provider: platform,
-    sourceUrl: meta.webpageUrl ?? effectiveUrl,
-    title: meta.title,
-    mimeType: meta.isAudioOnly
-      ? tempMediaPath?.endsWith('.m4a')
-        ? 'audio/mp4'
-        : 'audio/mpeg'
-      : 'video/mp4',
-    ...(effectiveDurationSec !== undefined ? { durationSec: effectiveDurationSec } : {}),
-    ...(effectiveWidth !== undefined ? { width: effectiveWidth } : {}),
-    ...(effectiveHeight !== undefined ? { height: effectiveHeight } : {}),
-    ...(meta.thumbnailUrl ? { posterUrl: meta.thumbnailUrl } : {}),
-    role: 'content',
-    archiveState,
-    blobHash: mediaBlobHash,
-    posterBlobHash,
-    status: mediaBlobHash ? 'local' : 'remote_only',
-  };
-
-  const assetHashes = [
-    ...new Set([
-      ...(mediaBlobHash ? [mediaBlobHash] : []),
-      ...(posterBlobHash ? [posterBlobHash] : []),
-      ...extraAssetHashes,
-    ]),
-  ];
-  const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
-  const effective = resolveEffectiveSyncPolicy(
-    requestedPolicy,
-    rt.deps.localStore.getDefaultSyncPolicy(),
-  );
-
-  const doc = rt.deps.localStore.createDocument({
-    kind: 'video_note',
-    title: meta.title,
-    contentMd,
-    tags: [],
-    sourceUrl: meta.webpageUrl ?? url,
-    author: meta.uploader ?? null,
-    clipRule: `video:${platform}`,
-    assetHashes,
-    mediaManifest: [asset],
-    syncPolicy: requestedPolicy,
-  });
-
-  await rt.deps.mdMirror.syncDocument(doc);
-  if (effective === 'cloud_sync') {
-    rt.deps.onDocumentChanged?.();
-  }
-  return ok(doc);
 }

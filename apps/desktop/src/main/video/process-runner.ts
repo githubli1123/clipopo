@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { getChildProcessBaseEnv } from '../env.js';
 
 export const DEFAULT_MAX_PROCESS_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -71,6 +72,8 @@ export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult
     const stderrChunks: Buffer[] = [];
     let stdoutLineBuf = '';
     let stderrLineBuf = '';
+    const stdoutDecoder = new StringDecoder('utf8');
+    const stderrDecoder = new StringDecoder('utf8');
     let timer: NodeJS.Timeout | null = null;
 
     const child = spawn(options.command, [...options.args], {
@@ -95,13 +98,19 @@ export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult
       }
       settled = true;
       cleanup();
-      if (stdoutLineBuf && options.onStdoutLine) {
-        options.onStdoutLine(stdoutLineBuf);
-        stdoutLineBuf = '';
+      if (options.onStdoutLine) {
+        stdoutLineBuf += stdoutDecoder.end();
+        if (stdoutLineBuf) {
+          options.onStdoutLine(stdoutLineBuf);
+          stdoutLineBuf = '';
+        }
       }
-      if (stderrLineBuf && options.onStderrLine) {
-        options.onStderrLine(stderrLineBuf);
-        stderrLineBuf = '';
+      if (options.onStderrLine) {
+        stderrLineBuf += stderrDecoder.end();
+        if (stderrLineBuf) {
+          options.onStderrLine(stderrLineBuf);
+          stderrLineBuf = '';
+        }
       }
       const stdout = Buffer.concat(stdoutChunks).toString('utf8');
       const stderr = Buffer.concat(stderrChunks).toString('utf8') || fallbackStderr || '';
@@ -139,7 +148,7 @@ export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult
         stdoutChunks.push(slice);
       }
       if (options.onStdoutLine) {
-        stdoutLineBuf += chunk.toString('utf8');
+        stdoutLineBuf += stdoutDecoder.write(chunk);
         const lines = stdoutLineBuf.split(/\r?\n/);
         stdoutLineBuf = lines.pop() ?? '';
         for (const line of lines) {
@@ -160,7 +169,7 @@ export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult
         stderrChunks.push(slice);
       }
       if (options.onStderrLine) {
-        stderrLineBuf += chunk.toString('utf8');
+        stderrLineBuf += stderrDecoder.write(chunk);
         const lines = stderrLineBuf.split(/\r?\n/);
         stderrLineBuf = lines.pop() ?? '';
         for (const line of lines) {

@@ -14,6 +14,7 @@ import {
 } from '@clipopo/shared';
 import type { ImageFetcher } from '../clip/clip-session.js';
 import type { LocalDocument } from '../db/types.js';
+import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
 import { toByteStream, type CasBlobStore } from '../storage/cas-blob-store.js';
 import type {
   BackfillEmbeddedVideoInput,
@@ -150,8 +151,20 @@ export async function runEmbeddedVideoBackfill(
         valves: settings.safetyValves,
       });
 
+  const ingestedHashes: string[] = [];
+  const reclaimIngested = () =>
+    reclaimUnreferencedBlobsNow({
+      localStore: rt.deps.localStore,
+      casStore: rt.deps.casStore,
+      logger: rt.deps.logger,
+      hashes: ingestedHashes,
+    });
+
   const posterBlobHash =
     asset.posterBlobHash ?? (await rt.archivePoster(meta.thumbnailUrl, asset.sourceUrl));
+  if (!asset.posterBlobHash && posterBlobHash) {
+    ingestedHashes.push(posterBlobHash);
+  }
   const basePatch: Partial<MediaAsset> = {
     title: asset.title || meta.title,
     ...(meta.durationSec !== undefined ? { durationSec: meta.durationSec } : {}),
@@ -188,6 +201,7 @@ export async function runEmbeddedVideoBackfill(
   let extraAssetHashes: string[] = [];
   let patch: Partial<MediaAsset> = { ...basePatch, archiveState: 'metadata_only' };
   let tempVideoPath: string | null = null;
+  let committed = false;
   try {
     if (decision.action === 'archive' && !signal?.aborted) {
       const dl = await rt.downloadAndIngestVideo(
@@ -199,6 +213,9 @@ export async function runEmbeddedVideoBackfill(
         onProgress,
       );
       tempVideoPath = dl.tempPath;
+      if (dl.blobHash) {
+        ingestedHashes.push(dl.blobHash);
+      }
       patch = dl.blobHash
         ? {
             ...basePatch,
@@ -217,6 +234,11 @@ export async function runEmbeddedVideoBackfill(
           segments: transcript.segments,
         });
       }
+    }
+
+    if (signal?.aborted) {
+      await reclaimIngested();
+      return err(createAppError('FORBIDDEN', '视频回填已取消', { retryable: true }));
     }
 
     if (shouldGenerateNotes && transcript.segments.length > 0) {
@@ -247,6 +269,11 @@ export async function runEmbeddedVideoBackfill(
           },
         );
         extraAssetHashes = built.extraAssetHashes;
+        ingestedHashes.push(...extraAssetHashes);
+        if (signal?.aborted) {
+          await reclaimIngested();
+          return err(createAppError('FORBIDDEN', '视频回填已取消', { retryable: true }));
+        }
         if (isStandaloneVideoNote) {
           nextContentMd = built.contentMd;
         } else {
@@ -259,13 +286,31 @@ export async function runEmbeddedVideoBackfill(
         }
       }
     }
+
+    const saved = await updateAsset(patch, nextContentMd, extraAssetHashes);
+    committed = saved.ok;
+    if (!committed) {
+      await reclaimIngested();
+    }
+    return saved;
+  } catch (error: unknown) {
+    if (!committed) {
+      await reclaimIngested();
+    }
+    if (signal?.aborted) {
+      return err(createAppError('FORBIDDEN', '视频回填已取消', { retryable: true }));
+    }
+    return err(
+      createAppError('INTERNAL_ERROR', error instanceof Error ? error.message : '视频回填失败', {
+        retryable: true,
+        cause: error,
+      }),
+    );
   } finally {
     if (tempVideoPath) {
       await rm(tempVideoPath, { force: true }).catch(() => undefined);
     }
   }
-
-  return updateAsset(patch, nextContentMd, extraAssetHashes);
 }
 
 export function runReleaseArchivedVideo(

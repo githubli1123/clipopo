@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, extname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
 import type { LoggerPort, ToolchainResolverPort } from '@clipopo/core';
 import {
   createAppError,
@@ -15,7 +14,16 @@ import {
 } from '@clipopo/shared';
 import { runProcess } from './process-runner.js';
 import { parseSubtitleContent } from './subtitle-parser.js';
+import { cleanupTempFilesByPrefix } from './video-temp-cleanup.js';
+import {
+  buildVideoFormatSelector,
+  detectJsRuntimeName,
+  parseMetadataJson,
+  resolveDownloadedFilePath,
+} from './ytdlp-helpers.js';
 import { formatYtDlpError } from './ytdlp-progress.js';
+
+export { buildVideoFormatSelector };
 
 export interface YtDlpVideoMeta {
   readonly id: string;
@@ -43,64 +51,6 @@ export interface YtDlpServiceDeps {
   readonly logger: LoggerPort;
   readonly run?: typeof runProcess;
   readonly tempDir?: string;
-}
-
-export function buildVideoFormatSelector(qualityCap: VideoQualityCap): string {
-  switch (qualityCap) {
-    case '720p':
-      return 'bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720]+ba/b[height<=720]/b';
-    case '1080p':
-      return 'bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b';
-    case 'best':
-      return 'bv*[vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b';
-  }
-}
-
-function detectJsRuntimeName(execPath: string): string {
-  const name = basename(execPath).toLowerCase();
-  if (name.includes('deno')) return 'deno';
-  if (name.includes('qjs') || name.includes('quickjs')) return 'quickjs';
-  return 'node';
-}
-
-function asPositiveNumber(raw: unknown): number | undefined {
-  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : undefined;
-}
-
-function asNonEmptyString(raw: unknown): string | undefined {
-  return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : undefined;
-}
-
-function parseMetadataJson(stdout: string): YtDlpVideoMeta | null {
-  try {
-    const raw: unknown = JSON.parse(stdout);
-    if (!raw || typeof raw !== 'object') return null;
-    const obj = raw as Record<string, unknown>;
-    const id = asNonEmptyString(obj['id']);
-    const title = asNonEmptyString(obj['title']) ?? id;
-    if (!id || !title) return null;
-    const uploader = asNonEmptyString(obj['uploader']) ?? asNonEmptyString(obj['channel']);
-    const durationSec = asPositiveNumber(obj['duration']);
-    const thumbnailUrl = asNonEmptyString(obj['thumbnail']);
-    const filesizeApprox =
-      asPositiveNumber(obj['filesize_approx']) ?? asPositiveNumber(obj['filesize']);
-    const width = asPositiveNumber(obj['width']);
-    const height = asPositiveNumber(obj['height']);
-    const webpageUrl = asNonEmptyString(obj['webpage_url']);
-    return {
-      id,
-      title,
-      ...(uploader ? { uploader } : {}),
-      ...(durationSec !== undefined ? { durationSec } : {}),
-      ...(thumbnailUrl ? { thumbnailUrl } : {}),
-      ...(filesizeApprox !== undefined ? { filesizeApprox } : {}),
-      ...(width !== undefined ? { width: Math.floor(width) } : {}),
-      ...(height !== undefined ? { height: Math.floor(height) } : {}),
-      ...(webpageUrl ? { webpageUrl } : {}),
-    };
-  } catch {
-    return null;
-  }
 }
 
 export class YtDlpService {
@@ -238,6 +188,7 @@ export class YtDlpService {
         onStderrLine: opts.onProgressLine,
       });
       if (res.aborted) {
+        await cleanupTempFilesByPrefix(outDir, taskId);
         return err(createAppError('FORBIDDEN', '字幕下载已取消', { retryable: true }));
       }
 
@@ -282,6 +233,7 @@ export class YtDlpService {
     return this.runMediaDownload(
       url,
       outDir,
+      taskId,
       [
         '-f',
         buildVideoFormatSelector(qualityCap),
@@ -304,6 +256,7 @@ export class YtDlpService {
     return this.runMediaDownload(
       url,
       outDir,
+      taskId,
       [
         '-f',
         'bestaudio[ext=m4a]/bestaudio/best',
@@ -323,44 +276,49 @@ export class YtDlpService {
   private runMediaDownload(
     url: string,
     outDir: string,
+    taskId: string,
     formatArgs: readonly string[],
     opts: YtDlpRequestOptions,
     label: string,
   ): Promise<Result<string, AppError>> {
     return this.withBaseArgs(opts, async (binPath, baseArgs) => {
       await mkdir(outDir, { recursive: true });
-      const res = await this.run({
-        command: binPath,
-        args: [
-          ...baseArgs,
-          '--newline',
-          ...formatArgs,
-          '--print',
-          'after_move:filepath',
-          '--no-simulate',
-          url,
-        ],
-        timeoutMs: 30 * 60_000,
-        signal: opts.signal,
-        onStdoutLine: opts.onProgressLine,
-        onStderrLine: opts.onProgressLine,
-      });
-      if (res.aborted) {
-        return err(createAppError('FORBIDDEN', `${label}已取消`, { retryable: true }));
+      const filepathRecord = join(outDir, `${taskId}.filepath.txt`);
+      try {
+        const res = await this.run({
+          command: binPath,
+          args: [
+            ...baseArgs,
+            '--newline',
+            ...formatArgs,
+            '--print-to-file',
+            'after_move:filepath',
+            filepathRecord,
+            '--no-simulate',
+            url,
+          ],
+          timeoutMs: 30 * 60_000,
+          signal: opts.signal,
+          onStdoutLine: opts.onProgressLine,
+          onStderrLine: opts.onProgressLine,
+        });
+        if (res.aborted) {
+          await cleanupTempFilesByPrefix(outDir, taskId);
+          return err(createAppError('FORBIDDEN', `${label}已取消`, { retryable: true }));
+        }
+        const outputPath = await resolveDownloadedFilePath(filepathRecord, res.stdout);
+        if (res.timedOut || res.exitCode !== 0 || !outputPath) {
+          await cleanupTempFilesByPrefix(outDir, taskId);
+          return err(
+            createAppError('INTERNAL_ERROR', formatYtDlpError(res.stderr, label), {
+              retryable: false,
+            }),
+          );
+        }
+        return ok(outputPath);
+      } finally {
+        await rm(filepathRecord, { force: true }).catch(() => undefined);
       }
-      const lines = res.stdout
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l.length > 0 && existsSync(l));
-      const outputPath = lines[lines.length - 1];
-      if (res.timedOut || res.exitCode !== 0 || !outputPath) {
-        return err(
-          createAppError('INTERNAL_ERROR', formatYtDlpError(res.stderr, label), {
-            retryable: false,
-          }),
-        );
-      }
-      return ok(outputPath);
     });
   }
 }

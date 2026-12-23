@@ -11,6 +11,7 @@ import { RemoteVideoRunner } from './remote-video-runner.js';
 import { ToolchainResolver } from './toolchain-resolver.js';
 import { VideoJobQueue } from './video-job-queue.js';
 import { VideoSettingsStore } from './video-settings-store.js';
+import { cleanupStaleVideoTempDir } from './video-temp-cleanup.js';
 import { VideoTranscriptCache } from './video-transcript-cache.js';
 import { YtDlpService } from './ytdlp-service.js';
 import type { ExternalToolName } from '@clipopo/shared';
@@ -50,10 +51,12 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
     toolchain: toolchainResolver,
     logger: deps.logger,
   });
+  const tmpVideoDir = join(deps.userDataDir, 'tmp-video');
+  void cleanupStaleVideoTempDir(tmpVideoDir, deps.logger);
   const ytDlp = new YtDlpService({
     toolchain: toolchainResolver,
     logger: deps.logger,
-    tempDir: join(deps.userDataDir, 'tmp-video'),
+    tempDir: tmpVideoDir,
   });
   const transcriptCache = new VideoTranscriptCache(deps.localStore.getDatabase());
   const localVideoImporter = new LocalVideoImporter({
@@ -62,7 +65,7 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
     mdMirror: deps.mdMirror,
     ffmpegService,
     logger: deps.logger,
-    tempDir: join(deps.userDataDir, 'tmp-video'),
+    tempDir: tmpVideoDir,
     transcriptCache,
     settingsStore: videoSettingsStore,
     onDocumentChanged: deps.onDocumentChanged,
@@ -78,7 +81,7 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
     transcriptCache,
     settingsStore: videoSettingsStore,
     logger: deps.logger,
-    tempDir: join(deps.userDataDir, 'tmp-video'),
+    tempDir: tmpVideoDir,
     onDocumentChanged: deps.onDocumentChanged,
   });
   const videoQueue = new VideoJobQueue({

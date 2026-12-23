@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ToolchainResolverPort } from '@clipopo/core';
 import {
@@ -12,6 +12,7 @@ import {
 import type { BrowserCapturedVideo } from './browser-video-capture.js';
 import { runProcess } from './process-runner.js';
 import type { ResolvedVideoSource } from './resolvers/registry.js';
+import { writeResponseBodyToFile } from './safe-media-fetch.js';
 
 export function buildSourceFromBrowserCapture(
   cap: BrowserCapturedVideo,
@@ -43,6 +44,7 @@ export async function downloadStreamToTemp(params: {
   readonly headers?: Readonly<Record<string, string>>;
   readonly signal?: AbortSignal;
   readonly fetchImpl?: typeof fetch;
+  readonly maxBytes?: number;
 }): Promise<Result<string, AppError>> {
   const fetchImpl = params.fetchImpl ?? fetch;
   try {
@@ -52,19 +54,25 @@ export async function downloadStreamToTemp(params: {
       signal: params.signal ?? AbortSignal.timeout(30 * 60_000),
     });
     if (!resp.ok) {
+      await resp.body?.cancel().catch(() => undefined);
       return err(
         createAppError('INTERNAL_ERROR', `媒体流下载失败 (HTTP ${String(resp.status)})`, {
           retryable: resp.status >= 500,
         }),
       );
     }
-    const bytes = new Uint8Array(await resp.arrayBuffer());
-    if (bytes.byteLength === 0) {
-      return err(createAppError('INTERNAL_ERROR', '媒体流返回空内容', { retryable: false }));
+    const written = await writeResponseBodyToFile({
+      resp,
+      outPath: params.outPath,
+      maxBytes: params.maxBytes,
+      signal: params.signal,
+    });
+    if (!written.ok) {
+      return err(written.error);
     }
-    await writeFile(params.outPath, bytes);
-    return ok(params.outPath);
+    return ok(written.value.outPath);
   } catch (error: unknown) {
+    await rm(params.outPath, { force: true }).catch(() => undefined);
     if (params.signal?.aborted) {
       return err(createAppError('FORBIDDEN', '媒体下载已取消', { retryable: true }));
     }
@@ -179,6 +187,7 @@ export async function remuxDashPairToMp4(params: {
   readonly toolchain?: ToolchainResolverPort;
   readonly signal?: AbortSignal;
   readonly fetchImpl?: typeof fetch;
+  readonly maxBytes?: number;
 }): Promise<Result<string, AppError>> {
   if (!params.toolchain) {
     return err(
@@ -191,6 +200,7 @@ export async function remuxDashPairToMp4(params: {
   const videoPart = join(params.tempDir, `${params.taskId}-dash-v.m4s`);
   const audioPart = join(params.tempDir, `${params.taskId}-dash-a.m4s`);
   const mergedPath = join(params.tempDir, `${params.taskId}-merged.mp4`);
+  let succeeded = false;
 
   try {
     const [vRes, aRes] = await Promise.all([
@@ -200,6 +210,7 @@ export async function remuxDashPairToMp4(params: {
         headers: params.headers,
         signal: params.signal,
         fetchImpl: params.fetchImpl,
+        maxBytes: params.maxBytes,
       }),
       downloadStreamToTemp({
         url: params.dashPair.audioUrl,
@@ -207,22 +218,28 @@ export async function remuxDashPairToMp4(params: {
         headers: params.headers,
         signal: params.signal,
         fetchImpl: params.fetchImpl,
+        maxBytes: params.maxBytes,
       }),
     ]);
     if (!vRes.ok) return vRes;
     if (!aRes.ok) return aRes;
 
-    return await remuxLocalStreamsToMp4({
+    const remuxRes = await remuxLocalStreamsToMp4({
       videoPath: videoPart,
       audioPath: audioPart,
       mergedPath,
       toolchain: params.toolchain,
       signal: params.signal,
     });
+    if (remuxRes.ok) {
+      succeeded = true;
+    }
+    return remuxRes;
   } finally {
     await Promise.all([
       rm(videoPart, { force: true }).catch(() => undefined),
       rm(audioPart, { force: true }).catch(() => undefined),
+      ...(!succeeded ? [rm(mergedPath, { force: true }).catch(() => undefined)] : []),
     ]);
   }
 }

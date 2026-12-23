@@ -51,4 +51,20 @@ describe('process-runner', () => {
       clearTimeout(timer);
     }
   });
+
+  it('decodes multi-byte UTF-8 characters split across chunks without mojibake', async () => {
+    const lines: string[] = [];
+    const script =
+      'const b = Buffer.from("你好世界\\n", "utf8");' +
+      'process.stdout.write(b.subarray(0, 4));' +
+      'setTimeout(() => process.stdout.write(b.subarray(4)), 15);';
+    const res = await runProcess({
+      command: process.execPath,
+      args: ['-e', script],
+      timeoutMs: 5000,
+      onStdoutLine: (line) => lines.push(line),
+    });
+    expect(res.exitCode).toBe(0);
+    expect(lines).toEqual(['你好世界']);
+  });
 });

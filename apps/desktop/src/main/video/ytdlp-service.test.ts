@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -141,5 +142,69 @@ describe('YtDlpService', () => {
     expect(buildVideoFormatSelector('1080p')).toContain('height<=1080');
     expect(buildVideoFormatSelector('1080p')).toContain('vcodec^=avc1');
     expect(buildVideoFormatSelector('best')).not.toContain('height<=');
+  });
+
+  it('uses --print-to-file to avoid stdout truncation and cleans temp files on failure', async () => {
+    const finalFile = join(rootDir, 'task-ok.mp4');
+    const runOk = vi.fn<(opts: ProcessRunOptions) => Promise<ProcessRunResult>>(async (opts) => {
+      const idx = opts.args.indexOf('--print-to-file');
+      expect(idx).toBeGreaterThan(-1);
+      const recordPath = opts.args[idx + 2] ?? '';
+      await writeFile(finalFile, 'mp4', 'utf8');
+      await writeFile(recordPath, `${finalFile}\n`, 'utf8');
+      return {
+        exitCode: 0,
+        stdout: 'progress noise\n',
+        stderr: '',
+        aborted: false,
+        timedOut: false,
+      };
+    });
+
+    const toolchain: ToolchainResolverPort = {
+      resolveToolPath: () => Promise.resolve(ok('yt-dlp')),
+      isToolReady: () => Promise.resolve(true),
+      probeTool: (tool) => Promise.resolve({ tool, ready: true, source: 'path' }),
+    };
+
+    const okService = new YtDlpService({
+      toolchain,
+      logger: createNoopLogger(),
+      run: runOk,
+      tempDir: rootDir,
+    });
+    const okRes = await okService.downloadVideo(
+      'https://www.youtube.com/watch?v=ok1',
+      rootDir,
+      'task-ok',
+      '1080p',
+    );
+    expect(okRes.ok).toBe(true);
+    if (okRes.ok) {
+      expect(okRes.value).toBe(finalFile);
+    }
+    expect(existsSync(join(rootDir, 'task-ok.filepath.txt'))).toBe(false);
+
+    await writeFile(join(rootDir, 'task-fail.mp4.part'), 'partial', 'utf8');
+    await writeFile(join(rootDir, 'task-fail.ytdl'), 'meta', 'utf8');
+    const runFail = vi.fn<(opts: ProcessRunOptions) => Promise<ProcessRunResult>>(() =>
+      Promise.resolve({ exitCode: 1, stdout: '', stderr: 'boom', aborted: false, timedOut: false }),
+    );
+    const failService = new YtDlpService({
+      toolchain,
+      logger: createNoopLogger(),
+      run: runFail,
+      tempDir: rootDir,
+    });
+    const failRes = await failService.downloadVideo(
+      'https://www.youtube.com/watch?v=fail1',
+      rootDir,
+      'task-fail',
+      '720p',
+    );
+    expect(failRes.ok).toBe(false);
+    expect(existsSync(join(rootDir, 'task-fail.mp4.part'))).toBe(false);
+    expect(existsSync(join(rootDir, 'task-fail.ytdl'))).toBe(false);
+    expect(existsSync(join(rootDir, 'task-fail.filepath.txt'))).toBe(false);
   });
 });
