@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeLogFields } from './redact.js';
+import {
+  extractSafeDomain,
+  sanitizeDiagnosticHtml,
+  sanitizeDiagnosticUrl,
+  sanitizeLogFields,
+} from './redact.js';
 
 describe('sanitizeLogFields', () => {
   it('hard-redacts passwords, secrets, and content fields', () => {
@@ -70,5 +75,28 @@ describe('sanitizeLogFields', () => {
     expect(sanitized['stack']).toBe(mediumStack);
     expect(String(sanitized['componentStack'])).toContain('...[truncated,len=4800]');
     expect(String(sanitized['normalText'])).toContain('...[truncated,len=1500]');
+  });
+
+  it('sanitizes sensitive URL query params and credentials while keeping safe params', () => {
+    const cleaned = sanitizeDiagnosticUrl(
+      'https://user:pass@www.xiaohongshu.com/explore/123?xsec_token=secret123456&page=2&sig=abcdef',
+    );
+    expect(cleaned).not.toContain('user:pass');
+    expect(cleaned).not.toContain('secret123456');
+    expect(cleaned).not.toContain('abcdef');
+    expect(cleaned).toContain('page=2');
+    expect(cleaned).toContain('xsec_token=%5BREDACTED%3Alen%3D12%5D');
+    expect(extractSafeDomain('https://MP.Weixin.QQ.com/s/abc')).toBe('mp.weixin.qq.com');
+  });
+
+  it('scrubs inline media data URIs, input values, and csrf meta tags from HTML', () => {
+    const bigBase64 = 'A'.repeat(2000);
+    const html = `<html><head><meta name="csrf-token" content="live-csrf-123"></head><body><input type="password" value="hunter2"/><img src="data:image/png;base64,${bigBase64}"/><p>Hello</p></body></html>`;
+    const scrubbed = sanitizeDiagnosticHtml(html);
+    expect(scrubbed).not.toContain('live-csrf-123');
+    expect(scrubbed).not.toContain('hunter2');
+    expect(scrubbed).not.toContain(bigBase64);
+    expect(scrubbed).toContain('data:[stripped-inline-media]');
+    expect(scrubbed).toContain('<p>Hello</p>');
   });
 });

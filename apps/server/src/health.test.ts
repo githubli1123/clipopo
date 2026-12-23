@@ -82,6 +82,10 @@ describe('@clipopo/server', () => {
       allowRegistration: true,
       registrationInviteCode: undefined,
       autoRunMigrations: false,
+      diagnosticsAdminEmails: [],
+      diagnosticsRetentionDays: 30,
+      diagnosticsMaxReports: 1000,
+      diagnosticsMaxTotalMb: 500,
     });
 
     expect(
@@ -128,6 +132,10 @@ describe('@clipopo/server', () => {
       allowRegistration: true,
       registrationInviteCode: undefined,
       autoRunMigrations: false,
+      diagnosticsAdminEmails: [],
+      diagnosticsRetentionDays: 30,
+      diagnosticsMaxReports: 1000,
+      diagnosticsMaxTotalMb: 500,
     });
 
     expect(
@@ -151,6 +159,10 @@ describe('@clipopo/server', () => {
         ALLOW_REGISTRATION: 'false',
         REGISTRATION_INVITE_CODE: 'invite-99',
         AUTO_RUN_MIGRATIONS: 'yes',
+        DIAGNOSTICS_ADMIN_EMAILS: 'Admin@Clipopo.com, ops@clipopo.com',
+        DIAGNOSTICS_RETENTION_DAYS: '14',
+        DIAGNOSTICS_MAX_REPORTS: '500',
+        DIAGNOSTICS_MAX_TOTAL_MB: '250',
       }),
     ).toEqual({
       host: '0.0.0.0',
@@ -172,6 +184,10 @@ describe('@clipopo/server', () => {
       allowRegistration: false,
       registrationInviteCode: 'invite-99',
       autoRunMigrations: true,
+      diagnosticsAdminEmails: ['admin@clipopo.com', 'ops@clipopo.com'],
+      diagnosticsRetentionDays: 14,
+      diagnosticsMaxReports: 500,
+      diagnosticsMaxTotalMb: 250,
     });
 
     expect(() =>
@@ -293,6 +309,7 @@ describe('@clipopo/server', () => {
         auth: {} as never,
         documents: {} as never,
         blobs: {} as never,
+        diagnostics: {} as never,
       },
       blobStorage: {} as never,
       siteSpecRegistry: { getSpecs: () => [], getVersion: () => 'v1', close: () => {} } as never,

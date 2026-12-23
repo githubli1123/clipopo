@@ -4,6 +4,7 @@ import {
   Copy,
   FileText,
   Film,
+  FolderOpen,
   Globe,
   Loader2,
   RotateCcw,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { JSX } from 'react';
 import type { VideoJobDto, VideoJobStage } from '../../../shared/ipc.js';
+import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
 
 interface VideoJobViewProps {
   readonly job: VideoJobDto;
@@ -102,6 +104,10 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
     job.sourceKind === 'url' &&
     Boolean(onOpenBrowser) &&
     job.sourceLabel.includes('.');
+  const { openFolder } = useTargetDiagnosticTrace({
+    taskId: job.id,
+    enabled: job.status === 'failed',
+  });
 
   return (
     <div className="canvas-scroll">
@@ -271,6 +277,10 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               {job.status === 'failed' ? (
                 <>
+                  <button type="button" className="pill-btn" onClick={() => void openFolder()}>
+                    <FolderOpen size={13} />
+                    <span>打开现场记录</span>
+                  </button>
                   <button type="button" className="pill-btn" onClick={() => onDismiss(job.id)}>
                     <Trash2 size={13} />
                     <span>移除任务</span>

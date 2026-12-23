@@ -8,7 +8,9 @@ import {
 import type { ClipQueueService } from './clip/clip-queue-service.js';
 import type { ClipService } from './clip/clip-service.js';
 import type { LocalStore } from './db/local-store.js';
+import type { DiagnosticsSubsystem } from './diagnostics/diagnostics-subsystem.js';
 import { registerBrowserHandlers } from './ipc-browser.js';
+import { registerDiagnosticsHandlers } from './ipc-diagnostics.js';
 import { registerDocAndClipHandlers } from './ipc-docs.js';
 import { registerAuthSyncAndSettingsHandlers } from './ipc-sync.js';
 import { registerVideoHandlers } from './ipc-video.js';
@@ -45,6 +47,7 @@ export interface DesktopIpcServices {
   readonly authProfileStore: AuthProfileStore;
   readonly defaultServerUrl: string;
   readonly instanceName: string | null;
+  readonly diagnostics?: DiagnosticsSubsystem;
 }
 
 export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServices): void {
@@ -103,4 +106,7 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
   });
 
   registerBrowserHandlers({ logger });
+  if (services.diagnostics) {
+    registerDiagnosticsHandlers({ logger, diagnostics: services.diagnostics });
+  }
 }

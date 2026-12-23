@@ -17,7 +17,12 @@ import type { ServerRepositories } from './repositories/types.js';
 import { createAuthRoutes, type AuthRateLimitConfig } from './routes/auth.js';
 import { createBlobRoutes } from './routes/blobs.js';
 import { createClipRoutes } from './routes/clip.js';
+import { createDiagnosticsRoutes, type DiagnosticsRateLimitConfig } from './routes/diagnostics.js';
 import { createSyncRoutes } from './routes/sync.js';
+import {
+  createDiagnosticsJanitor,
+  type DiagnosticsJanitor,
+} from './diagnostics/diagnostics-janitor.js';
 
 const TRACE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 
@@ -33,6 +38,15 @@ export interface ServerAppVariables {
   authUser?: AuthUserContext;
 }
 
+export interface ServerDiagnosticsConfig {
+  readonly adminEmails?: readonly string[];
+  readonly retentionDays?: number;
+  readonly maxReports?: number;
+  readonly maxTotalBytes?: number;
+  readonly rateLimit?: DiagnosticsRateLimitConfig;
+  readonly janitor?: DiagnosticsJanitor;
+}
+
 export interface ServerAppDeps {
   readonly jwtSecret: string;
   readonly repos: ServerRepositories;
@@ -44,6 +58,7 @@ export interface ServerAppDeps {
   readonly trustProxy?: boolean;
   readonly allowRegistration?: boolean;
   readonly registrationInviteCode?: string;
+  readonly diagnostics?: ServerDiagnosticsConfig;
 }
 
 export type ServerApp = Hono<{ Variables: ServerAppVariables }>;
@@ -176,6 +191,29 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
         authRepo: deps.repos.auth,
         docRepo: deps.repos.documents,
         authMiddleware,
+      }),
+    );
+    const diagJanitor =
+      deps.diagnostics?.janitor ??
+      createDiagnosticsJanitor({
+        repo: deps.repos.diagnostics,
+        blobStorage: deps.blobStorage,
+        logger,
+        config: {
+          retentionDays: deps.diagnostics?.retentionDays ?? 30,
+          maxReports: deps.diagnostics?.maxReports ?? 1000,
+          maxTotalBytes: deps.diagnostics?.maxTotalBytes ?? 500 * 1024 * 1024,
+        },
+      });
+    app.route(
+      '/v1/diagnostics',
+      createDiagnosticsRoutes({
+        repo: deps.repos.diagnostics,
+        blobStorage: deps.blobStorage,
+        authMiddleware,
+        adminEmails: deps.diagnostics?.adminEmails ?? [],
+        janitor: diagJanitor,
+        rateLimit: deps.diagnostics?.rateLimit,
       }),
     );
   }

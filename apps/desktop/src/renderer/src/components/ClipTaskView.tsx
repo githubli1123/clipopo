@@ -1,6 +1,16 @@
-import { AlertTriangle, Clock, Copy, Loader2, RotateCcw, Trash2, XCircle } from 'lucide-react';
+import {
+  AlertTriangle,
+  Clock,
+  Copy,
+  FolderOpen,
+  Loader2,
+  RotateCcw,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
 import type { JSX } from 'react';
 import type { ClipTaskDto, ClipTaskStage } from '../../../shared/ipc.js';
+import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
 import { domainLabelFromUrl } from '../utils/markdown.js';
 
 interface ClipTaskViewProps {
@@ -49,6 +59,10 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
   const { task, onCancel, onRetry, onDismiss, onCopyUrl } = props;
   const domain = domainLabelFromUrl(task.url, 'article_clip');
   const activeIdx = stageIndex(task.stage);
+  const { trace, openFolder } = useTargetDiagnosticTrace({
+    taskId: task.id,
+    enabled: task.status === 'failed',
+  });
 
   return (
     <div className="canvas-scroll">
@@ -167,9 +181,41 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
             </span>
           </div>
 
+          {task.status === 'failed' && trace && trace.steps.length > 0 && (
+            <details
+              style={{
+                border: '1px solid var(--border)',
+                borderRadius: 8,
+                background: 'var(--surface)',
+                padding: '8px 12px',
+                fontSize: 12,
+              }}
+            >
+              <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--muted)' }}>
+                查看采集步骤记录（{trace.steps.length} 步，总耗时 {trace.totalDurationMs} ms）
+              </summary>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 8 }}>
+                {trace.steps.map((s, idx) => (
+                  <div
+                    key={`${s.startedAt}-${String(idx)}`}
+                    style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}
+                  >
+                    <span className="profile-badge">{s.step}</span>
+                    <span style={{ color: 'var(--muted)', fontSize: 11 }}>{s.durationMs}ms</span>
+                    <span style={{ flex: 1, wordBreak: 'break-word' }}>{s.detail ?? s.status}</span>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 4 }}>
             {task.status === 'failed' ? (
               <>
+                <button type="button" className="pill-btn" onClick={() => void openFolder()}>
+                  <FolderOpen size={13} />
+                  <span>打开现场记录</span>
+                </button>
                 <button type="button" className="pill-btn" onClick={() => onDismiss(task.id)}>
                   <Trash2 size={13} />
                   <span>移除任务</span>

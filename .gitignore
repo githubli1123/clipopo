@@ -22,6 +22,7 @@ coverage/
 userData/
 blobs/
 apps/server/data/
+.failure-cases/
 
 *.log
 *.tsbuildinfo

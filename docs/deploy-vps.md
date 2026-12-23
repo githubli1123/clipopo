@@ -37,6 +37,7 @@ openssl rand -hex 32
 - `POSTGRES_PASSWORD`：强密码（建议仅用字母与数字，避免 URI 特殊字符）
 - `JWT_SECRET`：上面生成的 64 位随机十六进制串
 - `REGISTRATION_INVITE_CODE`：推荐设置一个邀请码，防止域名上线后被公网恶意注册
+- `DIAGNOSTICS_ADMIN_EMAILS`（可选）：填写你自己的账号邮箱，允许在开发机通过 `pnpm diagnostics:pull` 拉取云端收集的剪藏失败/降级案例（默认受 `DIAGNOSTICS_RETENTION_DAYS=30` / `DIAGNOSTICS_MAX_REPORTS=1000` / `DIAGNOSTICS_MAX_TOTAL_MB=500` 三重磁盘保护，自动 GC 回收）
 
 ---
 

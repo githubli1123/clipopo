@@ -236,6 +236,7 @@ export class ClipQueueService {
         const res = await this.deps.clipService.clipUrl(
           { url: next.url, syncPolicy: next.syncPolicy },
           {
+            taskId: next.id,
             onProgress: (event: ClipProgressEvent) => {
               if (this.disposed || this.canceledTaskIds.has(next.id) || next.status !== 'running') {
                 return;

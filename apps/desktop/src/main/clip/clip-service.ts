@@ -12,12 +12,19 @@ import {
   type AppError,
   type CleanRequest,
   type CleanResult,
+  type ClipTraceRecord,
+  type ClipTraceStep,
+  type MediaArchiveFailureItem,
+  type MediaAsset,
   type Result,
   type SyncPolicy,
 } from '@clipopo/shared';
 import type { ClipProgressEvent } from '../../shared/ipc.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
+import { buildArticleClipTraceRecord } from '../diagnostics/article-trace-builder.js';
+import type { ClipTraceRecorder } from '../diagnostics/trace-recorder.js';
+import type { FailureSceneSnapshot } from '../diagnostics/trace-types.js';
 import type { MdMirrorService } from '../mirror/md-mirror.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { CloudApiClient } from '../sync/cloud-client.js';
@@ -40,6 +47,8 @@ export interface ClipServiceDeps {
   readonly imageFetcher: ImageFetcher;
   readonly logger: LoggerPort;
   readonly debugDumper?: ClipDebugDumper;
+  readonly traceRecorder?: ClipTraceRecorder;
+  readonly onTraceRecorded?: (record: ClipTraceRecord) => void;
   readonly onDocumentChanged?: () => void;
   readonly onEmbeddedVideosDiscovered?: (doc: LocalDocument, mediaIds: readonly string[]) => void;
   readonly onProgress?: (event: ClipProgressEvent) => void;
@@ -61,7 +70,10 @@ export class ClipService {
 
   async clipUrl(
     input: ClipUrlInput,
-    runOptions?: { readonly onProgress?: (event: ClipProgressEvent) => void },
+    runOptions?: {
+      readonly taskId?: string;
+      readonly onProgress?: (event: ClipProgressEvent) => void;
+    },
   ): Promise<Result<LocalDocument, AppError>> {
     if (this.busy) {
       return err(
@@ -94,26 +106,79 @@ export class ClipService {
     this.busy = true;
     const abortController = new AbortController();
     this.activeAbortController = abortController;
+    const startedAtMs = Date.now();
+    const startedAt = new Date(startedAtMs).toISOString();
+    const steps: ClipTraceStep[] = [];
+    const mediaFailures: MediaArchiveFailureItem[] = [];
+    let currentStage = 'loading';
+    let failureScene: FailureSceneSnapshot | null = null;
     let captured: CapturedPage | null = null;
     let capturedAt = '';
     let cleanSource: 'cloud' | 'local' | undefined;
     let cleanResult: CleanResult | undefined;
-    try {
-      const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
-      const effective = resolveEffectiveSyncPolicy(
-        requestedPolicy,
-        this.deps.localStore.getDefaultSyncPolicy(),
-      );
+    const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
+    const effective = resolveEffectiveSyncPolicy(
+      requestedPolicy,
+      this.deps.localStore.getDefaultSyncPolicy(),
+    );
 
+    const persistTrace = async (opts: {
+      readonly documentId?: string;
+      readonly mediaManifest?: readonly MediaAsset[];
+      readonly outputMarkdown?: string;
+      readonly canceled?: boolean;
+      readonly error?: { readonly code: string; readonly message: string };
+    }): Promise<void> => {
+      if (!this.deps.traceRecorder) return;
+      const record = buildArticleClipTraceRecord({
+        taskId: runOptions?.taskId,
+        documentId: opts.documentId,
+        inputUrl: parsedUrl.href,
+        finalUrl: captured?.finalUrl ?? failureScene?.finalUrl ?? parsedUrl.href,
+        syncPolicyEffective: effective,
+        startedAt,
+        startedAtMs,
+        canceled: Boolean(opts.canceled),
+        cleanSource,
+        cleanResult,
+        mediaManifest: opts.mediaManifest,
+        mediaFailures,
+        steps,
+        failedStage: currentStage,
+        error: opts.error,
+      });
+      const saved = await this.deps.traceRecorder.record({
+        record,
+        rawHtml: captured?.html ?? failureScene?.html,
+        screenshotJpeg: captured?.screenshotJpeg ?? failureScene?.screenshotJpeg,
+        outputMarkdown: opts.outputMarkdown,
+      });
+      if (saved) {
+        this.deps.onTraceRecorded?.(saved.record);
+      }
+    };
+
+    try {
       captured = await this.deps.capturer.capture(parsedUrl.href, {
         signal: abortController.signal,
-        onProgress: emitProgress,
-        captureScreenshot: Boolean(this.deps.debugDumper),
+        onProgress: (ev) => {
+          currentStage = ev.stage;
+          emitProgress?.(ev);
+        },
+        captureScreenshot: Boolean(this.deps.debugDumper || this.deps.traceRecorder),
+        onStep: (step) => {
+          steps.push(step);
+        },
+        onFailureScene: (scene) => {
+          failureScene = scene;
+        },
       });
       if (abortController.signal.aborted) {
+        await persistTrace({ canceled: true });
         return err(createAppError('FORBIDDEN', '剪藏已取消', { retryable: true }));
       }
 
+      currentStage = 'archiving';
       emitProgress?.({
         stage: 'archiving',
         message: '正在清洗正文并归档离线媒体...',
@@ -129,9 +194,21 @@ export class ClipService {
         ...(captured.mediaHints ? { mediaHints: [...captured.mediaHints] } : {}),
       };
 
+      const cleanStart = Date.now();
       const cleaned = await this.cleanWithPolicy(cleanReq, effective);
       cleanSource = cleaned.source;
       cleanResult = cleaned.result;
+      steps.push({
+        stage: 'extracting',
+        step: 'clean_engine',
+        status: cleanResult.status === 'ok' ? 'ok' : 'error',
+        startedAt: new Date(cleanStart).toISOString(),
+        durationMs: Math.max(0, Date.now() - cleanStart),
+        detail:
+          cleanResult.status === 'ok'
+            ? `source=${cleanSource}, rule=${cleanResult.rule}, words=${String(cleanResult.wordCount)}`
+            : `source=${cleanSource}, status=${cleanResult.status}, msg=${cleanResult.message}`,
+      });
       if (cleanResult.status !== 'ok') {
         await this.deps.debugDumper?.dump({
           inputUrl: parsedUrl.href,
@@ -146,15 +223,32 @@ export class ClipService {
           cleanResult,
           error: { code: 'INVALID_INPUT', message: cleanResult.message },
         });
+        await persistTrace({});
         return err(createAppError('INVALID_INPUT', cleanResult.message, { retryable: false }));
       }
 
+      const archiveStart = Date.now();
       const { replacements, assetHashes, mediaManifest } = await archiveMediaAssets(
         cleanResult,
         this.deps.imageFetcher,
         this.deps.casStore,
         captured.finalUrl,
+        this.deps.traceRecorder
+          ? (failure) => {
+              if (mediaFailures.length < 30) {
+                mediaFailures.push(failure);
+              }
+            }
+          : undefined,
       );
+      steps.push({
+        stage: 'archiving',
+        step: 'media_archive',
+        status: mediaFailures.length > 0 ? 'warn' : 'ok',
+        startedAt: new Date(archiveStart).toISOString(),
+        durationMs: Math.max(0, Date.now() - archiveStart),
+        detail: `total=${String(mediaManifest.length)}, failed=${String(mediaFailures.length)}`,
+      });
 
       const contentMd = rewriteImageUrls(cleanResult.markdown, replacements);
       const doc = this.deps.localStore.createDocument({
@@ -202,6 +296,11 @@ export class ClipService {
         outputMarkdown: contentMd,
         documentId: doc.id,
       });
+      await persistTrace({
+        documentId: doc.id,
+        mediaManifest,
+        outputMarkdown: contentMd,
+      });
       return ok(doc);
     } catch (error: unknown) {
       const appErr =
@@ -230,6 +329,10 @@ export class ClipService {
           error: { code: appErr.code, message: appErr.message },
         });
       }
+      await persistTrace({
+        canceled: abortController.signal.aborted,
+        error: { code: appErr.code, message: appErr.message },
+      });
       return err(appErr);
     } finally {
       this.activeAbortController = null;

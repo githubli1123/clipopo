@@ -11,14 +11,18 @@ import type { LoggerPort } from '@clipopo/core';
 import {
   CaptureMediaHintSchema,
   CaptureMetaHintsSchema,
+  sanitizeDiagnosticUrl,
   throwAppError,
   type CaptureMediaHint,
   type CaptureMetaHints,
   type CaptureProfile,
+  type ClipTraceStep,
   type SiteSpec,
 } from '@clipopo/shared';
 import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import { BrowserWindow, type Session } from 'electron';
+import { captureScaledJpeg, rescueFailureScene } from '../diagnostics/capture-scene-rescue.js';
+import type { FailureSceneSnapshot } from '../diagnostics/trace-types.js';
 import {
   assertNotAborted,
   settleAndBypassGates,
@@ -51,10 +55,13 @@ export interface CapturedPage {
   readonly metaHints?: CaptureMetaHints;
   readonly mediaHints?: readonly CaptureMediaHint[];
   readonly screenshotPng?: Uint8Array;
+  readonly screenshotJpeg?: Uint8Array;
 }
 
 export interface PageCaptureRunOptions extends GateWaitOptions {
   readonly captureScreenshot?: boolean;
+  readonly onStep?: (step: ClipTraceStep) => void;
+  readonly onFailureScene?: (scene: FailureSceneSnapshot) => void;
 }
 
 export interface PageCapturer {
@@ -187,8 +194,38 @@ export function createElectronCapturer(
       };
       options?.signal?.addEventListener('abort', onAbort, { once: true });
 
+      const emitStep = (
+        stage: string,
+        step: string,
+        startedAtMs: number,
+        status: 'ok' | 'warn' | 'error',
+        detail?: string,
+      ): void => {
+        options?.onStep?.({
+          stage,
+          step,
+          status,
+          startedAt: new Date(startedAtMs).toISOString(),
+          durationMs: Math.max(0, Date.now() - startedAtMs),
+          ...(detail ? { detail } : {}),
+        });
+      };
+
+      const onRedirect = (
+        _event: unknown,
+        redirectUrl: string,
+        _isInPlace: boolean,
+        isMainFrame: boolean,
+      ): void => {
+        if (!isMainFrame) return;
+        const nowMs = Date.now();
+        emitStep('loading', 'redirect', nowMs, 'ok', sanitizeDiagnosticUrl(redirectUrl));
+      };
+      win.webContents.on('did-redirect-navigation', onRedirect);
+
       try {
         options?.onProgress?.({ stage: 'loading', message: '正在打开页面并等待正文就绪...' });
+        const loadStart = Date.now();
         const proxyMode = await loadWithProxyFallback(
           win,
           clipSes,
@@ -196,16 +233,21 @@ export function createElectronCapturer(
           logger,
           options?.signal,
         );
+        emitStep('loading', 'proxy_load', loadStart, 'ok', `proxy=${proxyMode}`);
+
+        const gateStart = Date.now();
         const configuredSpecs = capturerOptions?.getSiteSpecs?.();
         const activeSpecs =
           configuredSpecs && configuredSpecs.length > 0 ? configuredSpecs : getDefaultSiteSpecs();
         const spec = await settleAndBypassGates(win, pageUrl, options, logger, activeSpecs);
+        emitStep('loading', 'gate_settle', gateStart, 'ok', `spec=${spec.id}`);
 
         assertNotAborted(options?.signal);
         options?.onProgress?.({ stage: 'extracting', message: '正在提取图文与媒体资源...' });
 
         let stateSnap: ExtractedPageState | null = null;
         if (spec.capture?.stateExtractorId) {
+          const stateStart = Date.now();
           const rawState = (await win.webContents
             .executeJavaScript(
               buildStateExtractorScript(spec, DESKTOP_CAPTURE_OPTIONS.maxMediaHints),
@@ -214,14 +256,25 @@ export function createElectronCapturer(
           if (rawState && typeof rawState === 'object') {
             stateSnap = rawState as ExtractedPageState;
           }
+          emitStep(
+            'extracting',
+            'state_extract',
+            stateStart,
+            stateSnap ? 'ok' : 'warn',
+            `extractor=${spec.capture.stateExtractorId}, hints=${String(stateSnap?.mediaHints?.length ?? 0)}`,
+          );
         }
 
-        const scrollOpts = scrollOptionsForPreset(spec.capture?.scrollPreset ?? 'default');
+        const scrollStart = Date.now();
+        const scrollPreset = spec.capture?.scrollPreset ?? 'default';
+        const scrollOpts = scrollOptionsForPreset(scrollPreset);
         await win.webContents
           .executeJavaScript(buildLazyScrollScript({ ...DESKTOP_CAPTURE_OPTIONS, ...scrollOpts }))
           .catch(() => false);
         await win.webContents.executeJavaScript(buildDismissModalScript(spec)).catch(() => 0);
+        emitStep('extracting', 'lazy_scroll', scrollStart, 'ok', `preset=${scrollPreset}`);
 
+        const snapStart = Date.now();
         const collected = (await win.webContents.executeJavaScript(snapshotScript)) as unknown;
         if (
           !collected ||
@@ -231,16 +284,9 @@ export function createElectronCapturer(
           throw new Error('Failed to capture DOM from target page');
         }
         const finalUrl = win.webContents.getURL() || pageUrl;
-        let screenshotPng: Uint8Array | undefined;
+        let screenshotJpeg: Uint8Array | undefined;
         if (options?.captureScreenshot && !win.isDestroyed()) {
-          try {
-            const shot = await win.webContents.capturePage();
-            if (!shot.isEmpty()) {
-              screenshotPng = new Uint8Array(shot.toPNG());
-            }
-          } catch (error: unknown) {
-            logger.warn('failed to capture debug screenshot', { error });
-          }
+          screenshotJpeg = await captureScaledJpeg(win);
         }
         const merged = mergeHints(
           collected as { html: string; metaHints?: unknown; mediaHints?: unknown },
@@ -255,9 +301,16 @@ export function createElectronCapturer(
         }
         const withSniffed: CapturedPage =
           existingHints.length > 0 ? { ...merged, mediaHints: existingHints } : merged;
-        const result: CapturedPage = screenshotPng
-          ? { ...withSniffed, screenshotPng }
+        const result: CapturedPage = screenshotJpeg
+          ? { ...withSniffed, screenshotJpeg }
           : withSniffed;
+        emitStep(
+          'extracting',
+          'dom_snapshot',
+          snapStart,
+          'ok',
+          `htmlBytes=${String(Buffer.byteLength(result.html, 'utf8'))}, mediaHints=${String(result.mediaHints?.length ?? 0)}`,
+        );
         logger.info('page capture completed', {
           initialUrl: pageUrl,
           finalUrl,
@@ -266,7 +319,15 @@ export function createElectronCapturer(
           mediaHintsCount: result.mediaHints?.length ?? 0,
         });
         return result;
+      } catch (error: unknown) {
+        if (options?.onFailureScene && !options.signal?.aborted && !win.isDestroyed()) {
+          options.onFailureScene(await rescueFailureScene(win, pageUrl));
+        }
+        throw error;
       } finally {
+        if (!win.isDestroyed()) {
+          win.webContents.removeListener('did-redirect-navigation', onRedirect);
+        }
         unsubSniff();
         options?.signal?.removeEventListener('abort', onAbort);
         if (!win.isDestroyed()) win.destroy();

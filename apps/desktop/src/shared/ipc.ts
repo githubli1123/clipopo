@@ -1,5 +1,6 @@
 import {
   createResultEnvelopeSchema,
+  type ClipTraceRecord,
   type EffectiveSyncPolicy,
   type ResultEnvelope,
   type SyncPolicy,
@@ -19,6 +20,13 @@ import type {
   ClipQueueUpdateEvent,
   ClipTaskDto,
 } from './clip-queue-schemas.js';
+import type {
+  DiagnosticsClearResult,
+  DiagnosticsOpenDirInput,
+  DiagnosticsSetUploadInput,
+  DiagnosticsStatusDto,
+  DiagnosticsTraceQuery,
+} from './diagnostics-ipc-schemas.js';
 import type {
   AuthLoginInput,
   AuthRegisterInput,
@@ -63,6 +71,7 @@ import type {
 export * from './browser-ipc-schemas.js';
 export * from './clip-queue-schemas.js';
 export * from './clip-urls.js';
+export * from './diagnostics-ipc-schemas.js';
 export * from './ipc-schemas.js';
 export * from './video-ipc-schemas.js';
 
@@ -121,6 +130,11 @@ export const IPC_CHANNELS = {
   BROWSER_LIST_COOKIE_SITES: 'clipopo:browser:list-cookie-sites',
   BROWSER_OPEN_WINDOW: 'clipopo:browser:open-window',
   BROWSER_CLEAR_COOKIES: 'clipopo:browser:clear-cookies',
+  DIAGNOSTICS_GET_STATUS: 'clipopo:diagnostics:get-status',
+  DIAGNOSTICS_SET_UPLOAD: 'clipopo:diagnostics:set-upload',
+  DIAGNOSTICS_GET_TRACE: 'clipopo:diagnostics:get-trace',
+  DIAGNOSTICS_OPEN_DIR: 'clipopo:diagnostics:open-dir',
+  DIAGNOSTICS_CLEAR: 'clipopo:diagnostics:clear',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -209,4 +223,13 @@ export interface ClipopoDesktopBridge {
   clearBrowserCookies(
     input: BrowserClearCookiesInput,
   ): Promise<ResultEnvelope<BrowserClearCookiesResult>>;
+  getDiagnosticsStatus?(): Promise<ResultEnvelope<DiagnosticsStatusDto>>;
+  setDiagnosticsUpload?(
+    input: DiagnosticsSetUploadInput,
+  ): Promise<ResultEnvelope<DiagnosticsStatusDto>>;
+  getDiagnosticTrace?(
+    query: DiagnosticsTraceQuery,
+  ): Promise<ResultEnvelope<ClipTraceRecord | null>>;
+  openDiagnosticsDir?(input?: DiagnosticsOpenDirInput): Promise<ResultEnvelope<Ack>>;
+  clearDiagnostics?(): Promise<ResultEnvelope<DiagnosticsClearResult>>;
 }

@@ -1,5 +1,5 @@
 import type { LoggerPort } from '@clipopo/core';
-import { MAX_CLOUD_BLOB_BYTES } from '@clipopo/shared';
+import { MAX_CLOUD_BLOB_BYTES, type MediaArchiveFailureReason } from '@clipopo/shared';
 import { session, type Session } from 'electron';
 import { guessMimeFromPath } from '../storage/mime.js';
 import { isAllowedClipSubresourceUrl, isSafeExternalUrl } from './capturer-security.js';
@@ -17,13 +17,24 @@ export interface FetchedImageBytes {
   readonly mimeType: string;
 }
 
+export interface MediaFetchFailureDetail {
+  readonly reason: MediaArchiveFailureReason;
+  readonly httpStatus?: number;
+  readonly attempts: number;
+}
+
 export interface MediaFetchOptions {
   readonly allowVideo?: boolean;
   readonly maxBytes?: number;
+  readonly onFailure?: (failure: MediaFetchFailureDetail) => void;
 }
 
 export interface ImageFetcher {
-  fetchImage(url: string, refererUrl?: string): Promise<FetchedImageBytes | null>;
+  fetchImage(
+    url: string,
+    refererUrl?: string,
+    options?: Pick<MediaFetchOptions, 'onFailure'>,
+  ): Promise<FetchedImageBytes | null>;
   fetchMedia?(
     url: string,
     refererUrl?: string,
@@ -295,13 +306,19 @@ export function createClipImageFetcher(logger: LoggerPort): ImageFetcher {
   ): Promise<FetchedImageBytes | null> => {
     if (!isSafeExternalUrl(mediaUrl)) {
       logger.warn('blocked unsafe media url', { mediaUrl });
+      options?.onFailure?.({ reason: 'unsafe_url', attempts: 0 });
       return null;
     }
     const allowVideo = options?.allowVideo === true;
     const maxBytes = options?.maxBytes ?? DEFAULT_MAX_IMAGE_BYTES;
     const { session: clipSes } = ensureClipSession(logger);
+    const attempts = buildImageFetchAttempts(refererUrl);
+    let lastReason: MediaArchiveFailureReason = 'network_error';
+    let lastHttpStatus: number | undefined;
+    let tried = 0;
 
-    for (const attempt of buildImageFetchAttempts(refererUrl)) {
+    for (const attempt of attempts) {
+      tried += 1;
       try {
         const resp = await clipSes.fetch(mediaUrl, {
           credentials: attempt.credentials,
@@ -311,26 +328,39 @@ export function createClipImageFetcher(logger: LoggerPort): ImageFetcher {
           signal: AbortSignal.timeout(allowVideo ? 30_000 : 20_000),
         });
         if (!resp.ok) {
+          lastReason = 'http_error';
+          lastHttpStatus = resp.status;
           continue;
         }
         const mimeType = inferMediaMimeType(resp.headers.get('content-type'), mediaUrl, allowVideo);
         if (!mimeType) {
+          lastReason = 'invalid_mime';
+          lastHttpStatus = resp.status;
           continue;
         }
         const data = new Uint8Array(await resp.arrayBuffer());
         if (data.byteLength === 0 || data.byteLength > maxBytes) {
+          lastReason = 'empty_or_too_large';
+          lastHttpStatus = resp.status;
           continue;
         }
         return { data, mimeType };
-      } catch {
-        // Retry with next referer/credentials attempt on next iteration
+      } catch (error: unknown) {
+        const name = error instanceof Error ? error.name : '';
+        lastReason = name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'network_error';
       }
     }
+    options?.onFailure?.({
+      reason: lastReason,
+      ...(lastHttpStatus !== undefined ? { httpStatus: lastHttpStatus } : {}),
+      attempts: tried,
+    });
     return null;
   };
 
   return {
-    fetchImage: (imageUrl, refererUrl) => fetchMedia(imageUrl, refererUrl, { allowVideo: false }),
+    fetchImage: (imageUrl, refererUrl, opts) =>
+      fetchMedia(imageUrl, refererUrl, { allowVideo: false, onFailure: opts?.onFailure }),
     fetchMedia,
   };
 }

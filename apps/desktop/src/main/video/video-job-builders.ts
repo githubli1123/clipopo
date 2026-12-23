@@ -194,3 +194,27 @@ export function buildRegenerateNoteJob(input: {
     updatedAt: now,
   };
 }
+
+export function recomputeVideoQueuePositions(jobs: readonly MutableVideoJob[]): void {
+  const hasRunning = jobs.some((j) => j.status === 'running');
+  let position = 1;
+  for (const job of jobs) {
+    if (job.status === 'queued') {
+      job.queuePosition = position;
+      const ahead = (hasRunning ? 1 : 0) + (position - 1);
+      job.message =
+        ahead === 0 ? '即将开始处理...' : `排队中（前方还有 ${String(ahead)} 个视频任务）`;
+      position += 1;
+    } else {
+      job.queuePosition = 0;
+    }
+  }
+}
+
+export function orderVideoJobsForDisplay(jobs: readonly MutableVideoJob[]): VideoJobDto[] {
+  recomputeVideoQueuePositions(jobs);
+  const running = jobs.filter((j) => j.status === 'running');
+  const queued = jobs.filter((j) => j.status === 'queued');
+  const failed = jobs.filter((j) => j.status === 'failed');
+  return [...running, ...queued, ...failed].map(toVideoJobDto);
+}

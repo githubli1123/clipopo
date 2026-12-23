@@ -47,5 +47,7 @@ export async function ensureTestDatabaseAndSchema(databaseUrl: string): Promise<
 }
 
 export async function resetTestDatabase(db: ServerDb): Promise<void> {
-  await db.execute(sql`TRUNCATE TABLE blobs, documents, devices, users RESTART IDENTITY CASCADE`);
+  await db.execute(
+    sql`TRUNCATE TABLE clip_failure_reports, blobs, documents, devices, users RESTART IDENTITY CASCADE`,
+  );
 }

@@ -51,6 +51,10 @@ const ServerEnvSchema = z.object({
   ALLOW_REGISTRATION: envBooleanSchema(true),
   REGISTRATION_INVITE_CODE: z.string().min(1).optional(),
   AUTO_RUN_MIGRATIONS: envBooleanSchema(false),
+  DIAGNOSTICS_ADMIN_EMAILS: z.string().optional(),
+  DIAGNOSTICS_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  DIAGNOSTICS_MAX_REPORTS: z.coerce.number().int().min(10).max(50_000).default(1000),
+  DIAGNOSTICS_MAX_TOTAL_MB: z.coerce.number().int().min(10).max(10_240).default(500),
 });
 
 export type BlobStorageDriver = 'local' | 's3';
@@ -75,6 +79,10 @@ export interface ServerEnv {
   readonly allowRegistration: boolean;
   readonly registrationInviteCode: string | undefined;
   readonly autoRunMigrations: boolean;
+  readonly diagnosticsAdminEmails: readonly string[];
+  readonly diagnosticsRetentionDays: number;
+  readonly diagnosticsMaxReports: number;
+  readonly diagnosticsMaxTotalMb: number;
 }
 
 export interface SafeTestDatabaseInfo {
@@ -156,11 +164,21 @@ export function loadServerEnv(
     ALLOW_REGISTRATION: normalizeLowerBoolean(rawEnv['ALLOW_REGISTRATION']),
     REGISTRATION_INVITE_CODE: emptyToUndefined(rawEnv['REGISTRATION_INVITE_CODE']),
     AUTO_RUN_MIGRATIONS: normalizeLowerBoolean(rawEnv['AUTO_RUN_MIGRATIONS']),
+    DIAGNOSTICS_ADMIN_EMAILS: emptyToUndefined(rawEnv['DIAGNOSTICS_ADMIN_EMAILS']),
+    DIAGNOSTICS_RETENTION_DAYS: emptyToUndefined(rawEnv['DIAGNOSTICS_RETENTION_DAYS']),
+    DIAGNOSTICS_MAX_REPORTS: emptyToUndefined(rawEnv['DIAGNOSTICS_MAX_REPORTS']),
+    DIAGNOSTICS_MAX_TOTAL_MB: emptyToUndefined(rawEnv['DIAGNOSTICS_MAX_TOTAL_MB']),
   });
 
   const corsAllowedOrigins = parsed.CORS_ALLOWED_ORIGINS
     ? parsed.CORS_ALLOWED_ORIGINS.split(',')
         .map((item) => item.trim())
+        .filter((item) => item.length > 0)
+    : [];
+
+  const diagnosticsAdminEmails = parsed.DIAGNOSTICS_ADMIN_EMAILS
+    ? parsed.DIAGNOSTICS_ADMIN_EMAILS.split(',')
+        .map((item) => item.trim().toLowerCase())
         .filter((item) => item.length > 0)
     : [];
 
@@ -184,5 +202,9 @@ export function loadServerEnv(
     allowRegistration: parsed.ALLOW_REGISTRATION,
     registrationInviteCode: parsed.REGISTRATION_INVITE_CODE,
     autoRunMigrations: parsed.AUTO_RUN_MIGRATIONS,
+    diagnosticsAdminEmails,
+    diagnosticsRetentionDays: parsed.DIAGNOSTICS_RETENTION_DAYS,
+    diagnosticsMaxReports: parsed.DIAGNOSTICS_MAX_REPORTS,
+    diagnosticsMaxTotalMb: parsed.DIAGNOSTICS_MAX_TOTAL_MB,
   };
 }

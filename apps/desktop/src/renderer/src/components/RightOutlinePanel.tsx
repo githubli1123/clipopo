@@ -1,6 +1,7 @@
-import { X } from 'lucide-react';
+import { FolderOpen, X } from 'lucide-react';
 import type { JSX } from 'react';
 import type { DesktopDocDto } from '../../../shared/ipc.js';
+import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
 import { extractHeadingsFromMarkdown } from '../markdown-codec/index.js';
 
 interface RightOutlinePanelProps {
@@ -10,6 +11,11 @@ interface RightOutlinePanelProps {
 
 export function RightOutlinePanel({ doc, onClose }: RightOutlinePanelProps): JSX.Element {
   const headings = doc ? extractHeadingsFromMarkdown(doc.contentMd) : [];
+  const isClipDoc = doc?.kind === 'article_clip' || doc?.kind === 'video_note';
+  const { trace, openFolder } = useTargetDiagnosticTrace({
+    documentId: isClipDoc ? doc.id : null,
+    enabled: Boolean(isClipDoc),
+  });
 
   return (
     <aside className="right-panel">
@@ -84,6 +90,86 @@ export function RightOutlinePanel({ doc, onClose }: RightOutlinePanelProps): JSX
                 ))}
               </div>
             </div>
+
+            {trace && (
+              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: 8,
+                  }}
+                >
+                  <span style={{ fontWeight: 600 }}>采集过程记录</span>
+                  <button
+                    type="button"
+                    className="pill-btn"
+                    style={{ padding: '2px 8px', fontSize: 11 }}
+                    onClick={() => void openFolder()}
+                  >
+                    <FolderOpen size={11} />
+                    <span>打开现场目录</span>
+                  </button>
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    padding: 10,
+                    borderRadius: 8,
+                    border: '1px solid var(--border)',
+                    background: 'var(--surface)',
+                    color: 'var(--muted)',
+                  }}
+                >
+                  <div>
+                    结果：
+                    <strong
+                      style={{
+                        color:
+                          trace.outcome === 'ok'
+                            ? 'var(--text)'
+                            : trace.outcome === 'degraded'
+                              ? '#d97706'
+                              : '#dc2626',
+                      }}
+                    >
+                      {trace.outcome === 'ok'
+                        ? '正常'
+                        : trace.outcome === 'degraded'
+                          ? '降级完成'
+                          : trace.outcome}
+                    </strong>
+                    （耗时 {trace.totalDurationMs} ms）
+                  </div>
+                  {trace.degradedReasons.length > 0 && (
+                    <div>降级原因：{trace.degradedReasons.join('、')}</div>
+                  )}
+                  {trace.mediaFailures.length > 0 && (
+                    <div>媒体失败：{trace.mediaFailures.length} 项</div>
+                  )}
+                  {trace.steps.length > 0 && (
+                    <details>
+                      <summary style={{ cursor: 'pointer', color: 'var(--text)' }}>
+                        展开步骤时间轴（{trace.steps.length} 步）
+                      </summary>
+                      <div
+                        style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}
+                      >
+                        {trace.steps.map((s, idx) => (
+                          <div key={`${s.startedAt}-${String(idx)}`} style={{ fontSize: 11 }}>
+                            <code>{s.step}</code> ({s.durationMs}ms)
+                            {s.detail ? ` — ${s.detail}` : ''}
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

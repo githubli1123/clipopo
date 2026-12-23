@@ -16,6 +16,9 @@ import {
   DesktopDocDtoSchema,
   DesktopDocSummaryDtoSchema,
   DesktopSettingsDtoSchema,
+  DiagnosticsClearResultSchema,
+  DiagnosticsStatusDtoSchema,
+  DiagnosticsTraceNullableSchema,
   IPC_CHANNELS,
   MirrorAllResultSchema,
   parseAckEnvelope,
@@ -285,6 +288,28 @@ const bridge: ClipopoDesktopBridge = {
     parseTypedEnvelope(
       BrowserClearCookiesResultSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.BROWSER_CLEAR_COOKIES, input),
+    ),
+  getDiagnosticsStatus: async () =>
+    parseTypedEnvelope(
+      DiagnosticsStatusDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_GET_STATUS),
+    ),
+  setDiagnosticsUpload: async (input) =>
+    parseTypedEnvelope(
+      DiagnosticsStatusDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_SET_UPLOAD, input),
+    ),
+  getDiagnosticTrace: async (query) =>
+    parseTypedEnvelope(
+      DiagnosticsTraceNullableSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_GET_TRACE, query),
+    ),
+  openDiagnosticsDir: async (input) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_OPEN_DIR, input)),
+  clearDiagnostics: async () =>
+    parseTypedEnvelope(
+      DiagnosticsClearResultSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_CLEAR),
     ),
 };
 

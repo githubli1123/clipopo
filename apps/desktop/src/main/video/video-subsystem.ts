@@ -9,7 +9,7 @@ import { FfmpegService } from './ffmpeg-service.js';
 import { LocalVideoImporter } from './local-video-importer.js';
 import { RemoteVideoRunner } from './remote-video-runner.js';
 import { ToolchainResolver } from './toolchain-resolver.js';
-import { VideoJobQueue } from './video-job-queue.js';
+import { VideoJobQueue, type VideoJobFinishedEvent } from './video-job-queue.js';
 import { createKvVideoJobStore } from './video-job-store.js';
 import { VideoSettingsStore } from './video-settings-store.js';
 import { cleanupStaleVideoTempDir } from './video-temp-cleanup.js';
@@ -30,6 +30,7 @@ export interface VideoSubsystemDeps {
   readonly logger: LoggerPort;
   readonly onDocumentChanged: () => void;
   readonly onQueueUpdate: (event: VideoQueueUpdateEvent) => void;
+  readonly onJobFinished?: (event: VideoJobFinishedEvent) => void;
 }
 
 export interface VideoSubsystem {
@@ -91,6 +92,7 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
     persistence: createKvVideoJobStore(deps.localStore),
     logger: deps.logger,
     onUpdate: deps.onQueueUpdate,
+    onJobFinished: deps.onJobFinished,
   });
 
   return {

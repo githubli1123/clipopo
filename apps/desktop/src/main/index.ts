@@ -9,6 +9,10 @@ import { ClipService } from './clip/clip-service.js';
 import { createElectronCapturer } from './clip/electron-capturer.js';
 import { LocalStore } from './db/local-store.js';
 import { createElectronSafeStorageCodec } from './db/secret-codec.js';
+import {
+  createDiagnosticsSubsystem,
+  type DiagnosticsSubsystem,
+} from './diagnostics/diagnostics-subsystem.js';
 import { loadDesktopEnv, resolveDebugDumpEnabled } from './env.js';
 import { IPC_CHANNELS } from '../shared/ipc.js';
 import { registerIpcHandlers } from './ipc.js';
@@ -162,6 +166,7 @@ let activeLocalStore: LocalStore | null = null;
 let activeSyncEngine: SyncEngine | null = null;
 let activeClipQueue: ClipQueueService | null = null;
 let activeVideoQueue: VideoJobQueue | null = null;
+let activeDiagnostics: DiagnosticsSubsystem | null = null;
 let activeMainWindow: BrowserWindow | null = null;
 let startupGcTimer: NodeJS.Timeout | null = null;
 
@@ -195,7 +200,16 @@ void app
         return cached.length > 0 ? cached : getDefaultSiteSpecs();
       },
     });
-    const debugDumper = resolveDebugDumpEnabled(env.debugDumpClip, app.isPackaged)
+    const forceFullDump = resolveDebugDumpEnabled(env.debugDumpClip, app.isPackaged);
+    const diagnostics = createDiagnosticsSubsystem({
+      userDataDir,
+      localStore,
+      cloudClient,
+      logger,
+      appVersion: app.getVersion() || '0.0.0',
+      forceFullDump,
+    });
+    const debugDumper = forceFullDump
       ? createClipDebugDumper({
           rootDir: join(userDataDir, 'debug-clips'),
           logger,
@@ -210,6 +224,8 @@ void app
       imageFetcher,
       logger,
       debugDumper,
+      traceRecorder: diagnostics.recorder,
+      onTraceRecorded: (record) => diagnostics.handleArticleTraceRecorded(record),
       onDocumentChanged: () => syncEngine.schedulePush(),
       onEmbeddedVideosDiscovered: (doc, mediaIds) => {
         for (const mediaId of mediaIds) {
@@ -260,12 +276,14 @@ void app
           activeMainWindow.webContents.send(IPC_CHANNELS.VIDEO_QUEUE_UPDATE, event);
         }
       },
+      onJobFinished: (event) => diagnostics.handleVideoJobFinished(event),
     });
 
     activeLocalStore = localStore;
     activeSyncEngine = syncEngine;
     activeClipQueue = clipQueue;
     activeVideoQueue = videoQueue;
+    activeDiagnostics = diagnostics;
 
     registerBlobProtocolHandler(casStore, { resolver: cloudBlobResolver, logger });
     registerIpcHandlers(logger, {
@@ -284,6 +302,7 @@ void app
       authProfileStore,
       defaultServerUrl: env.serverUrl,
       instanceName,
+      diagnostics,
     });
 
     const triggerFocusSync = (): void => {
@@ -296,6 +315,7 @@ void app
     });
     syncEngine.startPolling(30_000);
     void syncEngine.syncNow('startup');
+    diagnostics.scheduleStartupMaintenance();
     startupGcTimer = setTimeout(() => {
       startupGcTimer = null;
       void runLocalBlobGc({
@@ -327,6 +347,7 @@ app.on('before-quit', () => {
     clearTimeout(startupGcTimer);
     startupGcTimer = null;
   }
+  activeDiagnostics?.dispose();
   activeClipQueue?.dispose();
   activeVideoQueue?.dispose();
   activeSyncEngine?.stop();

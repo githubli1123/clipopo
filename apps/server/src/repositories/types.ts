@@ -1,4 +1,7 @@
 import type {
+  ClipTraceRecord,
+  CloudDiagnosticOutcome,
+  CloudDiagnosticTaskKind,
   DeviceInfo,
   DevicePlatform,
   SyncConflict,
@@ -69,8 +72,102 @@ export interface BlobRepository {
   }): Promise<StoredBlobMeta>;
 }
 
+export interface StoredDiagnosticReport {
+  readonly id: string;
+  readonly userId: string | null;
+  readonly deviceId: string | null;
+  readonly clientReportId: string;
+  readonly fingerprint: string;
+  readonly taskKind: CloudDiagnosticTaskKind;
+  readonly outcome: CloudDiagnosticOutcome;
+  readonly domain: string;
+  readonly sanitizedUrl: string;
+  readonly failedStage: string;
+  readonly errorCode: string;
+  readonly errorMessage: string;
+  readonly degradedReasons: readonly string[];
+  readonly clipRule: string | null;
+  readonly platform: DevicePlatform;
+  readonly appVersion: string;
+  readonly traceSummary: ClipTraceRecord;
+  readonly payloadHash: string | null;
+  readonly payloadBytes: number;
+  readonly payloadStorageKey: string | null;
+  readonly occurrenceCount: number;
+  readonly firstSeenAt: string;
+  readonly lastSeenAt: string;
+  readonly createdAt: string;
+}
+
+export interface InsertDiagnosticReportInput {
+  readonly id: string;
+  readonly userId: string;
+  readonly deviceId: string;
+  readonly clientReportId: string;
+  readonly fingerprint: string;
+  readonly taskKind: CloudDiagnosticTaskKind;
+  readonly outcome: CloudDiagnosticOutcome;
+  readonly domain: string;
+  readonly sanitizedUrl: string;
+  readonly failedStage: string;
+  readonly errorCode: string;
+  readonly errorMessage: string;
+  readonly degradedReasons: readonly string[];
+  readonly clipRule: string | null;
+  readonly platform: DevicePlatform;
+  readonly appVersion: string;
+  readonly traceSummary: ClipTraceRecord;
+  readonly payloadHash: string | null;
+  readonly payloadBytes: number;
+  readonly payloadStorageKey: string | null;
+  readonly occurredAt: Date;
+}
+
+export interface DiagnosticsPrunePolicy {
+  readonly cutoffDate: Date;
+  readonly maxReports: number;
+  readonly maxTotalBytes: number;
+}
+
+export interface DiagnosticsPruneResult {
+  readonly deletedReportCount: number;
+  readonly orphanedStorageKeys: readonly string[];
+}
+
+export interface DiagnosticsRepository {
+  findByClientReportId(
+    userId: string,
+    clientReportId: string,
+  ): Promise<StoredDiagnosticReport | null>;
+  findRecentByFingerprint(
+    userId: string,
+    fingerprint: string,
+    since: Date,
+  ): Promise<StoredDiagnosticReport | null>;
+  bumpOccurrence(
+    id: string,
+    patch: {
+      readonly lastSeenAt: Date;
+      readonly errorMessage: string;
+      readonly traceSummary: ClipTraceRecord;
+      readonly payloadHash?: string | null;
+      readonly payloadBytes?: number;
+      readonly payloadStorageKey?: string | null;
+    },
+  ): Promise<StoredDiagnosticReport | null>;
+  insertReport(input: InsertDiagnosticReportInput): Promise<StoredDiagnosticReport>;
+  listReports(filter: {
+    readonly outcome?: CloudDiagnosticOutcome;
+    readonly domain?: string;
+    readonly limit: number;
+  }): Promise<StoredDiagnosticReport[]>;
+  getReportById(id: string): Promise<StoredDiagnosticReport | null>;
+  pruneReports(policy: DiagnosticsPrunePolicy): Promise<DiagnosticsPruneResult>;
+}
+
 export interface ServerRepositories {
   readonly auth: AuthRepository;
   readonly documents: DocumentRepository;
   readonly blobs: BlobRepository;
+  readonly diagnostics: DiagnosticsRepository;
 }

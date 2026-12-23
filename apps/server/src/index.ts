@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server';
 import { createSiteSpecRegistry } from './clip/site-spec-registry.js';
 import { createPgDb } from './db/client.js';
 import { runServerMigrations } from './db/migrate.js';
+import { createDiagnosticsJanitor } from './diagnostics/diagnostics-janitor.js';
 import { loadDotEnvFiles, loadServerEnv } from './env.js';
 import { createServerApp } from './http.js';
 import { createServerLogger } from './logger.js';
@@ -27,6 +28,17 @@ async function main(): Promise<void> {
 
   const blobStorage = createCloudBlobStorage(env);
   const siteSpecRegistry = await createSiteSpecRegistry(logger, env.clipSiteSpecsDir);
+  const diagnosticsJanitor = createDiagnosticsJanitor({
+    repo: repos.diagnostics,
+    blobStorage,
+    logger,
+    config: {
+      retentionDays: env.diagnosticsRetentionDays,
+      maxReports: env.diagnosticsMaxReports,
+      maxTotalBytes: env.diagnosticsMaxTotalMb * 1024 * 1024,
+    },
+  });
+  diagnosticsJanitor.startPeriodic();
 
   const app = createServerApp(logger, {
     jwtSecret: env.jwtSecret,
@@ -40,6 +52,13 @@ async function main(): Promise<void> {
     cors: {
       allowedOrigins: env.corsAllowedOrigins,
       nodeEnv: env.nodeEnv,
+    },
+    diagnostics: {
+      adminEmails: env.diagnosticsAdminEmails,
+      retentionDays: env.diagnosticsRetentionDays,
+      maxReports: env.diagnosticsMaxReports,
+      maxTotalBytes: env.diagnosticsMaxTotalMb * 1024 * 1024,
+      janitor: diagnosticsJanitor,
     },
   });
 
@@ -67,6 +86,7 @@ async function main(): Promise<void> {
     }
     shuttingDown = true;
     logger.info('server shutting down', { reason, exitCode });
+    diagnosticsJanitor.stop();
     siteSpecRegistry.close();
 
     const forceTimer = setTimeout(() => {

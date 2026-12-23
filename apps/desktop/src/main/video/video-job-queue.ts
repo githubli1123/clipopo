@@ -22,10 +22,19 @@ import {
   buildLocalFileJobs,
   buildRegenerateNoteJob,
   buildVideoUrlJobs,
+  orderVideoJobsForDisplay,
+  recomputeVideoQueuePositions,
   toVideoJobDto,
   type MutableVideoJob,
 } from './video-job-builders.js';
 import type { VideoJobPersistencePort } from './video-job-store.js';
+
+export interface VideoJobFinishedEvent {
+  readonly job: VideoJobDto;
+  readonly result: Result<LocalDocument, AppError>;
+  readonly durationMs: number;
+  readonly canceled: boolean;
+}
 
 export interface VideoJobQueueDeps {
   readonly localImporter: Pick<LocalVideoImporter, 'importLocalFile'>;
@@ -36,9 +45,10 @@ export interface VideoJobQueueDeps {
   readonly persistence?: VideoJobPersistencePort;
   readonly logger: LoggerPort;
   readonly onUpdate?: (event: VideoQueueUpdateEvent) => void;
+  readonly onJobFinished?: (event: VideoJobFinishedEvent) => void;
 }
 
-const MAX_TRACE_ENTRIES = 24;
+const MAX_TRACE_ENTRIES = 40;
 
 export type VideoJobTraceCallback = (stage: VideoJobStage, method: string, detail: string) => void;
 
@@ -57,7 +67,7 @@ export class VideoJobQueue {
       deps.logger.warn('failed to load persisted video jobs', { error });
       this.jobs = [];
     }
-    this.recomputeQueuePositions();
+    recomputeVideoQueuePositions(this.jobs);
     if (this.jobs.some((j) => j.status === 'queued')) {
       void this.pump();
     }
@@ -82,7 +92,7 @@ export class VideoJobQueue {
   private pushJobs(created: MutableVideoJob[]): void {
     if (created.length === 0) return;
     this.jobs.push(...created);
-    this.recomputeQueuePositions();
+    recomputeVideoQueuePositions(this.jobs);
     this.persist();
     this.emitUpdate();
     void this.pump();
@@ -149,11 +159,7 @@ export class VideoJobQueue {
   }
 
   listJobs(): VideoJobDto[] {
-    this.recomputeQueuePositions();
-    const running = this.jobs.filter((j) => j.status === 'running');
-    const queued = this.jobs.filter((j) => j.status === 'queued');
-    const failed = this.jobs.filter((j) => j.status === 'failed');
-    return [...running, ...queued, ...failed].map(toVideoJobDto);
+    return orderVideoJobsForDisplay(this.jobs);
   }
 
   cancelJob(jobId: string): boolean {
@@ -162,7 +168,7 @@ export class VideoJobQueue {
     if (!target) return false;
     if (target.status === 'queued') {
       this.jobs.splice(index, 1);
-      this.recomputeQueuePositions();
+      recomputeVideoQueuePositions(this.jobs);
       this.persist();
       this.emitUpdate();
       return true;
@@ -170,7 +176,7 @@ export class VideoJobQueue {
     if (target.status === 'running') {
       this.canceledJobIds.add(jobId);
       this.jobs.splice(index, 1);
-      this.recomputeQueuePositions();
+      recomputeVideoQueuePositions(this.jobs);
       this.persist();
       if (this.activeJobId === jobId) {
         this.activeAbortController?.abort();
@@ -200,7 +206,7 @@ export class VideoJobQueue {
     const index = this.jobs.findIndex((j) => j.id === jobId && j.status !== 'running');
     if (index === -1) return false;
     this.jobs.splice(index, 1);
-    this.recomputeQueuePositions();
+    recomputeVideoQueuePositions(this.jobs);
     this.persist();
     this.emitUpdate();
     return true;
@@ -213,20 +219,13 @@ export class VideoJobQueue {
     this.activeAbortController?.abort();
   }
 
-  private recomputeQueuePositions(): void {
-    const hasRunning = this.jobs.some((j) => j.status === 'running');
-    let position = 1;
-    for (const job of this.jobs) {
-      if (job.status === 'queued') {
-        job.queuePosition = position;
-        const ahead = (hasRunning ? 1 : 0) + (position - 1);
-        job.message =
-          ahead === 0 ? '即将开始处理...' : `排队中（前方还有 ${String(ahead)} 个视频任务）`;
-        position += 1;
-      } else {
-        job.queuePosition = 0;
-      }
-    }
+  private notifyFinished(
+    job: MutableVideoJob,
+    result: Result<LocalDocument, AppError>,
+    durationMs: number,
+    canceled: boolean,
+  ): void {
+    this.deps.onJobFinished?.({ job: toVideoJobDto(job), result, durationMs, canceled });
   }
 
   private emitUpdate(extra?: Omit<VideoQueueUpdateEvent, 'jobs'>): void {
@@ -304,10 +303,11 @@ export class VideoJobQueue {
         this.activeJobId = next.id;
         const abortController = new AbortController();
         this.activeAbortController = abortController;
-        this.recomputeQueuePositions();
+        recomputeVideoQueuePositions(this.jobs);
         this.persist();
         this.emitUpdate();
 
+        const startedAtMs = Date.now();
         let res: Result<LocalDocument, AppError>;
         try {
           res = await this.runJob(next, abortController.signal);
@@ -326,18 +326,21 @@ export class VideoJobQueue {
           );
         }
 
+        const durationMs = Math.max(0, Date.now() - startedAtMs);
         this.activeJobId = null;
         this.activeAbortController = null;
         if (this.disposed) break;
         if (this.canceledJobIds.has(next.id)) {
           this.canceledJobIds.delete(next.id);
+          this.notifyFinished(next, res, durationMs, true);
           continue;
         }
 
         if (res.ok) {
           this.jobs = this.jobs.filter((j) => j.id !== next.id);
-          this.recomputeQueuePositions();
+          recomputeVideoQueuePositions(this.jobs);
           this.persist();
+          this.notifyFinished(next, res, durationMs, false);
           this.emitUpdate({
             completed: { jobId: next.id, docId: res.value.id, title: res.value.title },
           });
@@ -346,8 +349,9 @@ export class VideoJobQueue {
           next.error = res.error.message;
           next.message = res.error.message;
           next.updatedAt = new Date().toISOString();
-          this.recomputeQueuePositions();
+          recomputeVideoQueuePositions(this.jobs);
           this.persist();
+          this.notifyFinished(next, res, durationMs, false);
           this.deps.logger.warn('video job failed', {
             jobId: next.id,
             sourceKind: next.sourceKind,

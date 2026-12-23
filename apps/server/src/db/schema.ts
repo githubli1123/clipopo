@@ -1,4 +1,4 @@
-import type { MediaAsset } from '@clipopo/shared';
+import type { ClipTraceRecord, MediaAsset } from '@clipopo/shared';
 import {
   bigint,
   index,
@@ -8,6 +8,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
@@ -77,4 +78,44 @@ export const blobs = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.hash] })],
+);
+
+export const clipFailureReports = pgTable(
+  'clip_failure_reports',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').references(() => users.id, { onDelete: 'set null' }),
+    deviceId: text('device_id'),
+    clientReportId: text('client_report_id').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    taskKind: text('task_kind').notNull(),
+    outcome: text('outcome').notNull(),
+    domain: text('domain').notNull(),
+    sanitizedUrl: text('sanitized_url').notNull(),
+    failedStage: text('failed_stage').notNull(),
+    errorCode: text('error_code').notNull(),
+    errorMessage: text('error_message').notNull(),
+    degradedReasons: jsonb('degraded_reasons').$type<string[]>().notNull().default([]),
+    clipRule: text('clip_rule'),
+    platform: text('platform').notNull(),
+    appVersion: text('app_version').notNull(),
+    traceSummary: jsonb('trace_summary').$type<ClipTraceRecord>().notNull(),
+    payloadHash: text('payload_hash'),
+    payloadBytes: integer('payload_bytes').notNull().default(0),
+    payloadStorageKey: text('payload_storage_key'),
+    occurrenceCount: integer('occurrence_count').notNull().default(1),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).defaultNow().notNull(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('clip_failure_reports_user_client_idx').on(table.userId, table.clientReportId),
+    index('clip_failure_reports_user_fp_seen_idx').on(
+      table.userId,
+      table.fingerprint,
+      table.lastSeenAt,
+    ),
+    index('clip_failure_reports_domain_seen_idx').on(table.domain, table.lastSeenAt),
+    index('clip_failure_reports_last_seen_idx').on(table.lastSeenAt),
+  ],
 );

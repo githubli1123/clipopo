@@ -15,6 +15,7 @@
     "dev:desktop:cloud": "node scripts/dev-desktop-instance.mjs cloud",
     "dev:desktop:instance": "node scripts/dev-desktop-instance.mjs",
     "dev:server": "pnpm --filter @clipopo/server dev",
+    "diagnostics:pull": "node scripts/pull-failure-cases.mjs",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",

@@ -5,6 +5,7 @@ import {
   CleanResultSchema,
   createAppError,
   createResultEnvelopeSchema,
+  DiagnosticReportUploadResponseSchema,
   err,
   ok,
   SiteSpecsResponseSchema,
@@ -15,6 +16,8 @@ import {
   type BlobCheckResponse,
   type CleanRequest,
   type CleanResult,
+  type DiagnosticReportUploadRequest,
+  type DiagnosticReportUploadResponse,
   type LoginRequest,
   type RegisterRequest,
   type Result,
@@ -292,6 +295,25 @@ export class CloudApiClient {
         },
       },
       SyncPullResponseSchema,
+    );
+  }
+
+  uploadDiagnosticReport(
+    session: DesktopAuthSession,
+    body: DiagnosticReportUploadRequest,
+  ): Promise<Result<DiagnosticReportUploadResponse, AppError>> {
+    return requestEnvelope(
+      this.fetchImpl,
+      `${normalizeBaseUrl(session.serverUrl)}/v1/diagnostics/reports`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${session.accessToken}`,
+        },
+        body: JSON.stringify(body),
+      },
+      DiagnosticReportUploadResponseSchema,
     );
   }
 }

@@ -10,6 +10,7 @@ export const BODY_LIMITS = {
   clean: 12 * 1024 * 1024,
   syncPush: 20 * 1024 * 1024,
   blobUpload: MAX_CLOUD_BLOB_BYTES,
+  diagnosticReport: 2_500_000,
 } as const;
 
 export function createBodyLimitMiddleware(
