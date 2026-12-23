@@ -108,3 +108,37 @@ export function isSafeExternalUrl(rawUrl: string): boolean {
   }
   return true;
 }
+
+export function isAllowedCaptureNavigationUrl(rawUrl: string, isMainFrame: boolean): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+
+  if (!isMainFrame && (parsed.protocol === 'about:' || parsed.protocol === 'blob:')) {
+    return true;
+  }
+
+  return isSafeExternalUrl(rawUrl);
+}
+
+export function isAllowedClipSubresourceUrl(rawUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol === 'blob:' || parsed.protocol === 'data:' || parsed.protocol === 'about:') {
+    return true;
+  }
+  if (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') {
+    const httpEquivalent = `${parsed.protocol === 'wss:' ? 'https:' : 'http:'}${rawUrl.slice(parsed.protocol.length)}`;
+    return isSafeExternalUrl(httpEquivalent);
+  }
+
+  return isSafeExternalUrl(rawUrl);
+}

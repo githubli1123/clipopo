@@ -17,6 +17,7 @@ import {
   waitForInitialDocument,
 } from '../clip/capture-gates.js';
 import { isSafeExternalUrl } from '../clip/capturer-security.js';
+import { installCaptureNavigationGuard } from '../clip/navigation-guard.js';
 import {
   CLIP_PARTITION,
   ensureClipSession,
@@ -136,7 +137,7 @@ export async function captureVideoViaBrowser(
     },
   });
   win.webContents.setUserAgent(userAgent);
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  installCaptureNavigationGuard(win.webContents, deps.logger);
 
   const sniffedByUrl = new Map<string, CleanMediaCandidate>();
   const unsubSniff = registerClipBeforeRequestObserver(clipSes, win.webContents.id, (reqUrl) => {

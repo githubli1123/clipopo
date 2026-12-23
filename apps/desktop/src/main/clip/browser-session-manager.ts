@@ -3,6 +3,7 @@ import { throwAppError } from '@clipopo/shared';
 import { BrowserWindow, session } from 'electron';
 import { isSafeExternalUrl } from './capturer-security.js';
 import { CLIP_PARTITION, ensureClipSession } from './clip-session.js';
+import { installCaptureNavigationGuard } from './navigation-guard.js';
 
 export interface BrowserCookieSiteSummary {
   readonly domain: string;
@@ -111,9 +112,16 @@ export async function openClipSessionBrowserWindow(
       partition: CLIP_PARTITION,
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
     },
   });
   win.webContents.setUserAgent(userAgent);
+  installCaptureNavigationGuard(win.webContents, logger, {
+    allowSafePopups: true,
+    partition: CLIP_PARTITION,
+  });
   activeBrowserWindow = win;
   win.on('closed', () => {
     if (activeBrowserWindow === win) {

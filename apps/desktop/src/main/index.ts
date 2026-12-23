@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import { app, BrowserWindow, safeStorage, shell } from 'electron';
+import { isAllowedCaptureNavigationUrl } from './clip/capturer-security.js';
 import { createClipDebugDumper } from './clip/clip-debug-dumper.js';
 import { ClipQueueService } from './clip/clip-queue-service.js';
 import { ClipService } from './clip/clip-service.js';
@@ -71,6 +72,22 @@ function attachWindowNavigationGuard(
     event.preventDefault();
     logger.warn('blocked main window navigation', { url });
     openExternalSafely(url);
+  });
+  win.webContents.on('will-frame-navigate', (event) => {
+    if (!event.isMainFrame && !isAllowedCaptureNavigationUrl(event.url, false)) {
+      event.preventDefault();
+      logger.debug('blocked main window subframe navigation', { url: event.url });
+    }
+  });
+  win.webContents.on('will-redirect', (event) => {
+    if (event.isMainFrame && !isInternalWindowUrl(event.url, devUrl)) {
+      event.preventDefault();
+      logger.warn('blocked main window redirect', { url: event.url });
+      openExternalSafely(event.url);
+    } else if (!event.isMainFrame && !isAllowedCaptureNavigationUrl(event.url, false)) {
+      event.preventDefault();
+      logger.debug('blocked main window subframe redirect', { url: event.url });
+    }
   });
 }
 

@@ -15,6 +15,10 @@
 
 ### 关键变更
 
+- **桌面端采集与登录窗口：统一安全边界与反爬探针防护（`apps/desktop`）**：
+  - 在 `capturer-security.ts` 新增 `isAllowedCaptureNavigationUrl` 与 `isAllowedClipSubresourceUrl`，新增 `navigation-guard.ts`（`installCaptureNavigationGuard`），统一监听 `will-navigate`、`will-frame-navigate`、`will-redirect` 与 `setWindowOpenHandler`，静默阻止 `bitbrowser://`、`adspower://`、`douyin://`、`xhsdiscover://`、`zhihu://` 等自定义协议在主框架或隐藏 `<iframe>` 中逃逸触发 Windows 系统弹窗（子框架保留 `about:` / `blob:`；登录窗口保留安全 `https:` OAuth 弹窗并递归挂载守卫与沙箱选项）。
+  - 加固 `persist:webclip` 会话与各窗口：`clip-session.ts` 统一拒绝所有网页权限请求（通知/剪贴板/摄像头/定位等）并在 `onBeforeRequest` 中取消指向 `localhost`/`127.0.0.1`/私网 IP/`file:` 等子资源与 WebSocket 扫描请求；隐藏采集窗口默认静音（`setAudioMuted(true)`）、放行 `will-prevent-unload` 并取消非代理 HTTP Basic Auth 挂起；主窗口 `index.ts` 补齐 `will-frame-navigate` 与 `will-redirect` 子框架协议拦截。
+  - 统一接入 `browser-video-capture.ts`、`electron-capturer.ts` 与 `browser-session-manager.ts`，并补齐 `capturer-security.test.ts` 与 `navigation-guard.test.ts`。
 - **视频剪藏：修复独立 `video_note`「离线保存原片」误追加底部折叠块并同步 `assetHashes`（`apps/desktop`）**：
   - 拆出 `remote-video-types.ts` 保持单文件简洁；`remote-video-embedded.ts` 的 `runEmbeddedVideoBackfill` 按 `doc.kind` 分支：`video_note` 仅在占位态（「暂无字幕 / 暂无可用字幕或转写内容」）且拉取到字幕时直接用 `built.contentMd` 整篇替换，已有笔记时仅归档原片不重复拉取或改写正文；`article_clip` 保持底部 `<details>` 幂等追加；归档时同步将视频、封面及关键帧哈希写入 `assetHashes` 并按 `media:<hash>` 写入转写缓存。
 - **视频剪藏：抖音 L2 音视频分离配对、回放 `ffprobe` 校验与诊断保留（`apps/desktop`）**：

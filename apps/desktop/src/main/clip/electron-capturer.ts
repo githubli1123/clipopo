@@ -26,6 +26,7 @@ import {
   type GateWaitOptions,
 } from './capture-gates.js';
 import { isSafeExternalUrl } from './capturer-security.js';
+import { installCaptureNavigationGuard } from './navigation-guard.js';
 import {
   isCleanMediaCandidateUrl,
   pickBestCleanMedia,
@@ -166,13 +167,7 @@ export function createElectronCapturer(
         },
       });
       win.webContents.setUserAgent(userAgent);
-      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-      win.webContents.on('will-navigate', (event, navUrl) => {
-        if (!isSafeExternalUrl(navUrl)) {
-          logger.warn('blocked unsafe clip navigation', { navUrl });
-          event.preventDefault();
-        }
-      });
+      installCaptureNavigationGuard(win.webContents, logger);
 
       const sniffedVideos: CleanMediaCandidate[] = [];
       const seenSniffed = new Set<string>();

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { isSafeExternalUrl } from './capturer-security.js';
+import {
+  isAllowedCaptureNavigationUrl,
+  isAllowedClipSubresourceUrl,
+  isSafeExternalUrl,
+} from './capturer-security.js';
 
 describe('isSafeExternalUrl', () => {
   it('allows public http and https URLs', () => {
@@ -39,6 +43,73 @@ describe('isSafeExternalUrl', () => {
     ];
     for (const url of blocked) {
       expect(isSafeExternalUrl(url), url).toBe(false);
+    }
+  });
+});
+
+describe('isAllowedCaptureNavigationUrl', () => {
+  it('allows only public http(s) on main frame and blocks custom schemes and about/blob', () => {
+    expect(isAllowedCaptureNavigationUrl('https://www.douyin.com/video/123', true)).toBe(true);
+    expect(isAllowedCaptureNavigationUrl('http://93.184.216.34/', true)).toBe(true);
+    const blocked = [
+      'about:blank',
+      'blob:https://www.douyin.com/abc',
+      'bitbrowser://probe',
+      'adspower://check',
+      'douyin://video/123',
+      'xhsdiscover://item/123',
+      'zhihu://question/123',
+      'file:///etc/passwd',
+      'http://127.0.0.1:8787/',
+      'invalid-url',
+    ];
+    for (const url of blocked) {
+      expect(isAllowedCaptureNavigationUrl(url, true), url).toBe(false);
+    }
+  });
+
+  it('allows about: and blob: on subframes while still blocking custom protocols and localhost', () => {
+    expect(isAllowedCaptureNavigationUrl('https://www.douyin.com/embed', false)).toBe(true);
+    expect(isAllowedCaptureNavigationUrl('about:blank', false)).toBe(true);
+    expect(isAllowedCaptureNavigationUrl('about:srcdoc', false)).toBe(true);
+    expect(isAllowedCaptureNavigationUrl('blob:https://www.douyin.com/abc', false)).toBe(true);
+    const blocked = [
+      'bitbrowser://probe',
+      'adspower://check',
+      'douyin://open',
+      'xhsdiscover://item/123',
+      'javascript:alert(1)',
+      'data:text/html,<h1>hi</h1>',
+      'http://localhost:8787/',
+    ];
+    for (const url of blocked) {
+      expect(isAllowedCaptureNavigationUrl(url, false), url).toBe(false);
+    }
+  });
+});
+
+describe('isAllowedClipSubresourceUrl', () => {
+  it('allows public http(s)/ws(s) and browser-local blob/data/about URLs', () => {
+    expect(isAllowedClipSubresourceUrl('https://cdn.example.com/v.mp4')).toBe(true);
+    expect(isAllowedClipSubresourceUrl('wss://ws.example.com/socket')).toBe(true);
+    expect(isAllowedClipSubresourceUrl('blob:https://www.douyin.com/uuid')).toBe(true);
+    expect(isAllowedClipSubresourceUrl('data:image/png;base64,AA==')).toBe(true);
+    expect(isAllowedClipSubresourceUrl('about:blank')).toBe(true);
+  });
+
+  it('blocks localhost/private-IP port scanning and custom protocols', () => {
+    const blocked = [
+      'http://127.0.0.1:54345/api',
+      'ws://127.0.0.1:50325/',
+      'http://localhost:8787/',
+      'http://192.168.1.1/',
+      'http://169.254.169.254/latest/meta-data/',
+      'bitbrowser://probe',
+      'file:///etc/passwd',
+      'invalid-url',
+    ];
+    for (const url of blocked) {
+      expect(isAllowedClipSubresourceUrl(url), url).toBe(false);
     }
   });
 });

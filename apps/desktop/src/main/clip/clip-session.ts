@@ -2,7 +2,7 @@ import type { LoggerPort } from '@clipopo/core';
 import { MAX_CLOUD_BLOB_BYTES } from '@clipopo/shared';
 import { session, type Session } from 'electron';
 import { guessMimeFromPath } from '../storage/mime.js';
-import { isSafeExternalUrl } from './capturer-security.js';
+import { isAllowedClipSubresourceUrl, isSafeExternalUrl } from './capturer-security.js';
 import {
   buildImageFetchAttempts,
   CLIPOPO_REFERER_HEADER,
@@ -49,16 +49,23 @@ function extractContentTypeHeader(headers: Record<string, string[]> | undefined)
   return '';
 }
 
-export function registerClipBeforeRequestObserver(
+function ensureBeforeRequestHook(
   ses: Session,
-  webContentsId: number,
-  observer: BeforeRequestObserver,
-): () => void {
+  logger?: LoggerPort,
+): Map<number, Set<BeforeRequestObserver>> {
   let byWc = beforeRequestObservers.get(ses);
   if (!byWc) {
     byWc = new Map<number, Set<BeforeRequestObserver>>();
     beforeRequestObservers.set(ses, byWc);
-    ses.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
+    ses.webRequest.onBeforeRequest({ urls: ['*://*/*', 'file://*/*'] }, (details, callback) => {
+      if (!isAllowedClipSubresourceUrl(details.url)) {
+        logger?.debug('blocked unsafe clip subresource request', {
+          url: details.url,
+          resourceType: details.resourceType,
+        });
+        callback({ cancel: true });
+        return;
+      }
       const observers = byWc?.get(details.webContentsId ?? -1);
       if (observers && observers.size > 0) {
         for (const fn of observers) {
@@ -72,7 +79,15 @@ export function registerClipBeforeRequestObserver(
       callback({});
     });
   }
+  return byWc;
+}
 
+export function registerClipBeforeRequestObserver(
+  ses: Session,
+  webContentsId: number,
+  observer: BeforeRequestObserver,
+): () => void {
+  const byWc = ensureBeforeRequestHook(ses);
   let list = byWc.get(webContentsId);
   if (!list) {
     list = new Set<BeforeRequestObserver>();
@@ -201,6 +216,12 @@ export function ensureClipSession(logger: LoggerPort): {
     clipSes.webRequest.onBeforeSendHeaders((details, callback) => {
       callback({ requestHeaders: rewriteClipRefererHeaders(details.requestHeaders) });
     });
+    clipSes.setPermissionRequestHandler((_wc, permission, callback) => {
+      logger.debug('denied clip session permission request', { permission });
+      callback(false);
+    });
+    clipSes.setPermissionCheckHandler(() => false);
+    ensureBeforeRequestHook(clipSes, logger);
   }
 
   return { session: clipSes, userAgent };
