@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
@@ -170,6 +170,43 @@ describe('runLocalBlobGc', () => {
       expect(removed).toBe(1);
       expect(await cas.has(kept.value.hash)).toEqual({ ok: true, value: true });
       expect(await cas.has(dropped.value.hash)).toEqual({ ok: true, value: false });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('sweeps stale CAS .tmp-* files while preserving fresh in-flight temp files', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clipopo-tmp-gc-'));
+    tempDirs.push(dir);
+    const blobsDir = join(dir, 'blobs');
+    const store = new LocalStore(join(dir, 'clipopo.db'));
+    const cas = new CasBlobStore(blobsDir, store);
+    const logger = createNoopLogger();
+    try {
+      await cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'text/plain',
+        stream: toByteStream(new Uint8Array([1, 2, 3])),
+      });
+      const nowMs = Date.now();
+      const staleTmp = join(blobsDir, '.tmp-stale-1');
+      const freshTmp = join(blobsDir, '.tmp-fresh-2');
+      writeFileSync(staleTmp, 'old-partial');
+      writeFileSync(freshTmp, 'active-partial');
+      const twoHoursAgo = new Date(nowMs - 2 * 60 * 60 * 1000);
+      utimesSync(staleTmp, twoHoursAgo, twoHoursAgo);
+
+      const res = await runLocalBlobGc({
+        localStore: store,
+        casStore: cas,
+        logger,
+        gracePeriodMs: DEFAULT_BLOB_GC_GRACE_MS,
+        nowMs,
+      });
+      expect(res.removedTempCount).toBe(1);
+      expect(res.freedTempBytes).toBe(11);
+      expect(existsSync(staleTmp)).toBe(false);
+      expect(existsSync(freshTmp)).toBe(true);
     } finally {
       store.close();
     }

@@ -25,6 +25,7 @@ import {
   toVideoJobDto,
   type MutableVideoJob,
 } from './video-job-builders.js';
+import type { VideoJobPersistencePort } from './video-job-store.js';
 
 export interface VideoJobQueueDeps {
   readonly localImporter: Pick<LocalVideoImporter, 'importLocalFile'>;
@@ -32,6 +33,7 @@ export interface VideoJobQueueDeps {
     RemoteVideoRunner,
     'clipVideoUrl' | 'backfillEmbeddedVideo' | 'regenerateVideoNote'
   >;
+  readonly persistence?: VideoJobPersistencePort;
   readonly logger: LoggerPort;
   readonly onUpdate?: (event: VideoQueueUpdateEvent) => void;
 }
@@ -48,7 +50,26 @@ export class VideoJobQueue {
   private processing = false;
   private disposed = false;
 
-  constructor(private readonly deps: VideoJobQueueDeps) {}
+  constructor(private readonly deps: VideoJobQueueDeps) {
+    try {
+      this.jobs = deps.persistence?.load() ?? [];
+    } catch (error: unknown) {
+      deps.logger.warn('failed to load persisted video jobs', { error });
+      this.jobs = [];
+    }
+    this.recomputeQueuePositions();
+    if (this.jobs.some((j) => j.status === 'queued')) {
+      void this.pump();
+    }
+  }
+
+  private persist(): void {
+    try {
+      this.deps.persistence?.save(this.jobs);
+    } catch (error: unknown) {
+      this.deps.logger.warn('failed to persist video jobs', { error });
+    }
+  }
 
   private activeDedupeKeys(): Set<string> {
     return new Set(
@@ -62,6 +83,7 @@ export class VideoJobQueue {
     if (created.length === 0) return;
     this.jobs.push(...created);
     this.recomputeQueuePositions();
+    this.persist();
     this.emitUpdate();
     void this.pump();
   }
@@ -141,6 +163,7 @@ export class VideoJobQueue {
     if (target.status === 'queued') {
       this.jobs.splice(index, 1);
       this.recomputeQueuePositions();
+      this.persist();
       this.emitUpdate();
       return true;
     }
@@ -148,6 +171,7 @@ export class VideoJobQueue {
       this.canceledJobIds.add(jobId);
       this.jobs.splice(index, 1);
       this.recomputeQueuePositions();
+      this.persist();
       if (this.activeJobId === jobId) {
         this.activeAbortController?.abort();
       }
@@ -177,6 +201,7 @@ export class VideoJobQueue {
     if (index === -1) return false;
     this.jobs.splice(index, 1);
     this.recomputeQueuePositions();
+    this.persist();
     this.emitUpdate();
     return true;
   }
@@ -212,13 +237,29 @@ export class VideoJobQueue {
   private runJob(
     job: MutableVideoJob,
     signal: AbortSignal,
-    onProgress: (stage: VideoJobStage, message: string) => void,
-    onTrace: VideoJobTraceCallback,
   ): Promise<Result<LocalDocument, AppError>> {
+    const isActive = (): boolean =>
+      !this.disposed && !this.canceledJobIds.has(job.id) && job.status === 'running';
+    const onProgress = (stage: VideoJobStage, message: string): void => {
+      if (!isActive()) return;
+      job.stage = stage;
+      job.message = message;
+      job.updatedAt = new Date().toISOString();
+      this.emitUpdate();
+    };
+    const onTrace: VideoJobTraceCallback = (stage, method, detail) => {
+      if (!isActive()) return;
+      const ts = new Date().toISOString();
+      job.steps = [...job.steps, { stage, method, detail, ts }].slice(-MAX_TRACE_ENTRIES);
+      job.updatedAt = ts;
+      this.deps.logger.info('video job step', { jobId: job.id, stage, method, detail });
+      this.emitUpdate();
+    };
+    const runOpts = { signal, onProgress, onTrace };
     if (job.sourceKind === 'local_file') {
       return this.deps.localImporter.importLocalFile(
         { taskId: job.id, filePath: job.filePath ?? '', syncPolicy: job.syncPolicy },
-        { signal, onProgress, onTrace },
+        runOpts,
       );
     }
     if (!this.deps.remoteRunner) {
@@ -229,13 +270,13 @@ export class VideoJobQueue {
     if (job.sourceKind === 'url') {
       return this.deps.remoteRunner.clipVideoUrl(
         { taskId: job.id, url: job.url ?? '', syncPolicy: job.syncPolicy },
-        { signal, onProgress, onTrace },
+        runOpts,
       );
     }
     if (job.sourceKind === 'regenerate_note') {
       return this.deps.remoteRunner.regenerateVideoNote(
         { taskId: job.id, docId: job.docId ?? '', noteStyle: job.noteStyle },
-        { signal, onProgress, onTrace },
+        runOpts,
       );
     }
     return this.deps.remoteRunner.backfillEmbeddedVideo(
@@ -245,7 +286,7 @@ export class VideoJobQueue {
         mediaId: job.mediaId ?? '',
         forceArchive: job.forceArchive,
       },
-      { signal, onProgress, onTrace },
+      runOpts,
     );
   }
 
@@ -264,33 +305,12 @@ export class VideoJobQueue {
         const abortController = new AbortController();
         this.activeAbortController = abortController;
         this.recomputeQueuePositions();
+        this.persist();
         this.emitUpdate();
 
         let res: Result<LocalDocument, AppError>;
         try {
-          res = await this.runJob(
-            next,
-            abortController.signal,
-            (stage, message) => {
-              if (this.disposed || this.canceledJobIds.has(next.id) || next.status !== 'running') {
-                return;
-              }
-              next.stage = stage;
-              next.message = message;
-              next.updatedAt = new Date().toISOString();
-              this.emitUpdate();
-            },
-            (stage, method, detail) => {
-              if (this.disposed || this.canceledJobIds.has(next.id) || next.status !== 'running') {
-                return;
-              }
-              const ts = new Date().toISOString();
-              next.steps = [...next.steps, { stage, method, detail, ts }].slice(-MAX_TRACE_ENTRIES);
-              next.updatedAt = ts;
-              this.deps.logger.info('video job step', { jobId: next.id, stage, method, detail });
-              this.emitUpdate();
-            },
-          );
+          res = await this.runJob(next, abortController.signal);
         } catch (error: unknown) {
           this.deps.logger.error('video job threw unexpectedly', {
             jobId: next.id,
@@ -317,6 +337,7 @@ export class VideoJobQueue {
         if (res.ok) {
           this.jobs = this.jobs.filter((j) => j.id !== next.id);
           this.recomputeQueuePositions();
+          this.persist();
           this.emitUpdate({
             completed: { jobId: next.id, docId: res.value.id, title: res.value.title },
           });
@@ -326,6 +347,7 @@ export class VideoJobQueue {
           next.message = res.error.message;
           next.updatedAt = new Date().toISOString();
           this.recomputeQueuePositions();
+          this.persist();
           this.deps.logger.warn('video job failed', {
             jobId: next.id,
             sourceKind: next.sourceKind,

@@ -1,4 +1,4 @@
-import { formatBlobUri, formatVideoTimestamp } from '@clipopo/shared';
+import { formatBlobUri, formatVideoTimestamp, formatVideoTimestampLink } from '@clipopo/shared';
 
 export interface ScreenshotMarker {
   readonly raw: string;
@@ -67,7 +67,7 @@ export function replaceScreenshotMarkers(
       }
       const hash = blobHashBySecond.get(seconds);
       if (!hash) {
-        return '';
+        return formatVideoTimestampLink(seconds);
       }
       return `![关键帧 ${formatVideoTimestamp(seconds)}](${formatBlobUri(hash)})`;
     },

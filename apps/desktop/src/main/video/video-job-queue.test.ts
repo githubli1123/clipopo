@@ -1,10 +1,17 @@
 import type { LoggerPort } from '@clipopo/core';
 import { createAppError, err, ok } from '@clipopo/shared';
 import { describe, expect, it, vi } from 'vitest';
+import { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
 import type { VideoQueueUpdateEvent } from '../../shared/ipc.js';
 import type { LocalVideoImporter } from './local-video-importer.js';
 import { VideoJobQueue } from './video-job-queue.js';
+import {
+  createKvVideoJobStore,
+  INTERRUPTED_JOB_ERROR,
+  VIDEO_JOB_QUEUE_KV_KEY,
+} from './video-job-store.js';
+import { buildCanonicalVideoSourceKey, normalizeVideoUrlForKey } from './video-key-normalizer.js';
 
 function createNoopLogger(): LoggerPort {
   const logger: LoggerPort = {
@@ -210,5 +217,100 @@ describe('VideoJobQueue', () => {
     const reEnq = queue.enqueueLocalFiles({ filePaths: ['C:\\v\\throw.mp4'] });
     expect(reEnq.enqueued).toHaveLength(1);
     expect(reEnq.skippedDuplicates).toBe(0);
+  });
+
+  it('persists queued/running jobs across restart, downgrades interrupted running to failed, and normalizes URL dedupe keys', async () => {
+    const store = new LocalStore(':memory:');
+    try {
+      const persistence = createKvVideoJobStore(store);
+      store.setKv(
+        VIDEO_JOB_QUEUE_KV_KEY,
+        JSON.stringify([
+          {
+            id: 'int-1',
+            sourceKind: 'local_file',
+            dedupeKey: 'file:c:\\v\\crash.mp4',
+            filePath: 'C:\\v\\crash.mp4',
+            sourceLabel: 'crash.mp4',
+            displayTitle: 'crash.mp4',
+            syncPolicy: 'local_only',
+            status: 'running',
+            stage: 'downloading',
+            message: 'downloading...',
+            error: null,
+            createdAt: '2026-12-23T00:00:00.000Z',
+            updatedAt: '2026-12-23T00:00:00.000Z',
+          },
+          {
+            id: 'q-1',
+            sourceKind: 'local_file',
+            dedupeKey: 'file:c:\\v\\resume.mp4',
+            filePath: 'C:\\v\\resume.mp4',
+            sourceLabel: 'resume.mp4',
+            displayTitle: 'resume.mp4',
+            syncPolicy: 'local_only',
+            status: 'queued',
+            stage: 'queued',
+            message: 'queued',
+            error: null,
+            createdAt: '2026-12-23T00:00:01.000Z',
+            updatedAt: '2026-12-23T00:00:01.000Z',
+          },
+        ]),
+      );
+
+      const resumed: string[] = [];
+      const queue = new VideoJobQueue({
+        localImporter: {
+          importLocalFile: (input) => {
+            resumed.push(input.filePath);
+            return Promise.resolve(ok(makeDoc(input.taskId, 'resumed')));
+          },
+        },
+        persistence,
+        logger: createNoopLogger(),
+      });
+      await new Promise((r) => setTimeout(r, 30));
+
+      expect(resumed).toEqual(['C:\\v\\resume.mp4']);
+      const jobs = queue.listJobs();
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]?.id).toBe('int-1');
+      expect(jobs[0]?.status).toBe('failed');
+      expect(jobs[0]?.error).toBe(INTERRUPTED_JOB_ERROR);
+
+      // dispose() must preserve persisted jobs instead of wiping them
+      queue.dispose();
+      expect(persistence.load()).toHaveLength(1);
+
+      expect(
+        normalizeVideoUrlForKey(
+          'https://www.bilibili.com/video/BV1xx411c7mD?spm_id_from=333.1007&vd_source=abc',
+        ),
+      ).toBe(normalizeVideoUrlForKey('https://www.bilibili.com/video/BV1xx411c7mD'));
+      expect(
+        buildCanonicalVideoSourceKey(
+          'https://www.bilibili.com/video/BV1xx411c7mD?p=1',
+          'bilibili',
+          'BV1xx411c7mD',
+        ),
+      ).toBe('bili:BV1xx411c7mD');
+      expect(
+        buildCanonicalVideoSourceKey(
+          'https://www.bilibili.com/video/BV1xx411c7mD?p=2',
+          'bilibili',
+          'BV1xx411c7mD',
+        ),
+      ).toBe('bili:BV1xx411c7mD:p2');
+      expect(
+        buildCanonicalVideoSourceKey(
+          'https://www.youtube.com/watch?v=abc&si=track',
+          'youtube',
+          'abc',
+        ),
+      ).toBe('youtube:abc');
+    } finally {
+      store.close();
+    }
   });
 });

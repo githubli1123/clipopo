@@ -9,6 +9,8 @@ export interface BlobGcResult {
   readonly removedCount: number;
   readonly freedBytes: number;
   readonly skippedRecentCount: number;
+  readonly removedTempCount?: number;
+  readonly freedTempBytes?: number;
 }
 
 export async function reclaimUnreferencedBlobsNow(deps: {
@@ -75,11 +77,23 @@ export async function runLocalBlobGc(deps: {
     }
   }
 
-  const result: BlobGcResult = { removedCount, freedBytes, skippedRecentCount };
+  const tmpMaxAgeMs = gracePeriodMs === 0 ? 0 : Math.min(gracePeriodMs, 60 * 60 * 1000);
+  const tmpSweep = await deps.casStore.cleanupStaleTempFiles(tmpMaxAgeMs, nowMs);
+
+  const result: BlobGcResult = {
+    removedCount,
+    freedBytes,
+    skippedRecentCount,
+    ...(tmpSweep.removedCount > 0
+      ? { removedTempCount: tmpSweep.removedCount, freedTempBytes: tmpSweep.freedBytes }
+      : {}),
+  };
   deps.logger.info('local blob GC completed', {
     removedCount: result.removedCount,
     freedBytes: result.freedBytes,
     skippedRecentCount: result.skippedRecentCount,
+    removedTempCount: tmpSweep.removedCount,
+    freedTempBytes: tmpSweep.freedBytes,
   });
   return result;
 }

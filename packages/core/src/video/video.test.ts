@@ -205,6 +205,7 @@ describe('@clipopo/core video helpers', () => {
     expect(replaced).toContain(`![关键帧 01:23](blob://${hashA})`);
     expect(replaced).toContain(`![关键帧 01:02:05](blob://${hashB})`);
     expect(replaced).not.toContain('[Screenshot-09:10]');
+    expect(replaced).toContain('[09:10](#t=550)');
     expect(replaced).toContain('[Screenshot-01:75]');
     expect(replaced).not.toContain('\n\n\n');
   });

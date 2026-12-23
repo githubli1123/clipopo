@@ -50,4 +50,47 @@ describe('VideoTranscriptCache', () => {
       store.close();
     }
   });
+
+  it('evicts entries past TTL and caps cache size to maxEntries', () => {
+    const store = new LocalStore(':memory:');
+    try {
+      let nowMs = Date.parse('2026-12-01T00:00:00.000Z');
+      const cache = new VideoTranscriptCache(store.getDatabase(), {
+        maxEntries: 2,
+        ttlMs: 1000,
+        now: () => nowMs,
+      });
+
+      cache.set({
+        sourceKey: 'e1',
+        sourceType: 'asr',
+        segments: [{ startSec: 0, endSec: 1, text: '1' }],
+      });
+      nowMs += 100;
+      cache.set({
+        sourceKey: 'e2',
+        sourceType: 'asr',
+        segments: [{ startSec: 0, endSec: 1, text: '2' }],
+      });
+      nowMs += 100;
+      cache.set({
+        sourceKey: 'e3',
+        sourceType: 'asr',
+        segments: [{ startSec: 0, endSec: 1, text: '3' }],
+      });
+
+      // e1 evicted due to maxEntries=2
+      expect(cache.get('e1')).toBeNull();
+      expect(cache.get('e2')).not.toBeNull();
+      expect(cache.get('e3')).not.toBeNull();
+
+      // Advance past TTL -> e2 and e3 expire
+      nowMs += 2000;
+      expect(cache.get('e2')).toBeNull();
+      expect(cache.get('e3')).toBeNull();
+      expect(cache.getStats().count).toBe(0);
+    } finally {
+      store.close();
+    }
+  });
 });

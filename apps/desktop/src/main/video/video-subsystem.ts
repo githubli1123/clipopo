@@ -10,6 +10,7 @@ import { LocalVideoImporter } from './local-video-importer.js';
 import { RemoteVideoRunner } from './remote-video-runner.js';
 import { ToolchainResolver } from './toolchain-resolver.js';
 import { VideoJobQueue } from './video-job-queue.js';
+import { createKvVideoJobStore } from './video-job-store.js';
 import { VideoSettingsStore } from './video-settings-store.js';
 import { cleanupStaleVideoTempDir } from './video-temp-cleanup.js';
 import { VideoTranscriptCache } from './video-transcript-cache.js';
@@ -87,6 +88,7 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
   const videoQueue = new VideoJobQueue({
     localImporter: localVideoImporter,
     remoteRunner: remoteVideoRunner,
+    persistence: createKvVideoJobStore(deps.localStore),
     logger: deps.logger,
     onUpdate: deps.onQueueUpdate,
   });

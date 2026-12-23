@@ -25,6 +25,7 @@ import type {
   RemoteVideoRuntime,
 } from './remote-video-types.js';
 import { releaseArchivedVideoFromDocument } from './video-attach-local.js';
+import { buildCanonicalVideoSourceKey } from './video-key-normalizer.js';
 import { buildVideoNoteContent, type ResolvedTranscript } from './video-transcript-resolver.js';
 
 export type {
@@ -39,7 +40,7 @@ export function isHttpUrl(raw: string): boolean {
 }
 
 export function buildSourceKey(url: string, platform: string, videoId?: string): string {
-  return platform === 'bilibili' && videoId ? `bili:${videoId}` : `url:${url}`;
+  return buildCanonicalVideoSourceKey(url, platform, videoId);
 }
 
 export function escapeSummaryTitle(raw: string): string {

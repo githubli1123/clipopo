@@ -99,12 +99,18 @@ export class RemoteVideoRunner {
       ...(signal ? { signal } : {}),
       ...(onProgress
         ? {
-            onProgressLine: (line: string) => {
-              const label = parseYtDlpProgressLine(line);
-              if (label) {
-                onProgress('downloading', label);
-              }
-            },
+            onProgressLine: (() => {
+              let lastEmitMs = 0;
+              return (line: string) => {
+                const label = parseYtDlpProgressLine(line);
+                if (!label) return;
+                const now = Date.now();
+                if (lastEmitMs === 0 || label.includes('100%') || now - lastEmitMs >= 250) {
+                  lastEmitMs = now;
+                  onProgress('downloading', label);
+                }
+              };
+            })(),
           }
         : {}),
     };

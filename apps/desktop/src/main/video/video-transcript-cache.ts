@@ -17,8 +17,28 @@ export interface CachedVideoTranscript {
   readonly createdAt: string;
 }
 
+export const DEFAULT_TRANSCRIPT_CACHE_MAX_ENTRIES = 500;
+export const DEFAULT_TRANSCRIPT_CACHE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
+export interface VideoTranscriptCacheOptions {
+  readonly maxEntries?: number;
+  readonly ttlMs?: number;
+  readonly now?: () => number;
+}
+
 export class VideoTranscriptCache {
-  constructor(private readonly db: DatabaseSync) {}
+  private readonly maxEntries: number;
+  private readonly ttlMs: number;
+  private readonly now: () => number;
+
+  constructor(
+    private readonly db: DatabaseSync,
+    options?: VideoTranscriptCacheOptions,
+  ) {
+    this.maxEntries = options?.maxEntries ?? DEFAULT_TRANSCRIPT_CACHE_MAX_ENTRIES;
+    this.ttlMs = options?.ttlMs ?? DEFAULT_TRANSCRIPT_CACHE_TTL_MS;
+    this.now = options?.now ?? Date.now;
+  }
 
   get(sourceKey: string): CachedVideoTranscript | null {
     const key = sourceKey.trim();
@@ -39,6 +59,12 @@ export class VideoTranscriptCache {
     if (!parsedType.success || !rawSegments) {
       return null;
     }
+    const createdAt = typeof row['created_at'] === 'string' ? row['created_at'] : '';
+    const createdMs = Date.parse(createdAt);
+    if (this.ttlMs > 0 && Number.isFinite(createdMs) && this.now() - createdMs > this.ttlMs) {
+      this.remove(key);
+      return null;
+    }
     try {
       const json: unknown = JSON.parse(rawSegments);
       const parsedSegments = SegmentsArraySchema.safeParse(json);
@@ -50,7 +76,7 @@ export class VideoTranscriptCache {
         sourceType: parsedType.data,
         language: typeof row['language'] === 'string' ? row['language'] : null,
         segments: parsedSegments.data,
-        createdAt: typeof row['created_at'] === 'string' ? row['created_at'] : '',
+        createdAt,
       };
     } catch {
       return null;
@@ -67,7 +93,7 @@ export class VideoTranscriptCache {
     if (!key) {
       return;
     }
-    const now = new Date().toISOString();
+    const nowIso = new Date(this.now()).toISOString();
     this.db
       .prepare(
         `INSERT INTO video_transcript_cache (source_key, source_type, language, segments_json, created_at)
@@ -78,7 +104,23 @@ export class VideoTranscriptCache {
            segments_json = excluded.segments_json,
            created_at = excluded.created_at`,
       )
-      .run(key, entry.sourceType, entry.language ?? null, JSON.stringify(entry.segments), now);
+      .run(key, entry.sourceType, entry.language ?? null, JSON.stringify(entry.segments), nowIso);
+    if (this.ttlMs > 0) {
+      const cutoffIso = new Date(this.now() - this.ttlMs).toISOString();
+      this.db.prepare('DELETE FROM video_transcript_cache WHERE created_at < ?').run(cutoffIso);
+    }
+    if (this.maxEntries > 0) {
+      this.db
+        .prepare(
+          `DELETE FROM video_transcript_cache
+           WHERE source_key IN (
+             SELECT source_key FROM video_transcript_cache
+             ORDER BY created_at DESC
+             LIMIT -1 OFFSET ?
+           )`,
+        )
+        .run(this.maxEntries);
+    }
   }
 
   remove(sourceKey: string): void {

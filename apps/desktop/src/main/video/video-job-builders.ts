@@ -7,6 +7,7 @@ import type {
   VideoJobStatus,
   VideoJobTraceEntry,
 } from '../../shared/ipc.js';
+import { normalizeLocalPathForKey, normalizeVideoUrlForKey } from './video-key-normalizer.js';
 
 export interface MutableVideoJob {
   readonly id: string;
@@ -70,7 +71,7 @@ export function buildLocalFileJobs(
   for (const rawPath of filePaths) {
     const normalized = rawPath.trim();
     if (!normalized) continue;
-    const dedupeKey = `file:${normalized}`;
+    const dedupeKey = `file:${normalizeLocalPathForKey(normalized)}`;
     if (activeKeys.has(dedupeKey)) {
       skippedDuplicates += 1;
       continue;
@@ -109,7 +110,7 @@ export function buildVideoUrlJobs(
   for (const rawUrl of urls) {
     const normalized = rawUrl.trim();
     if (!normalized) continue;
-    const dedupeKey = `url:${normalized}`;
+    const dedupeKey = `url:${normalizeVideoUrlForKey(normalized)}`;
     if (activeKeys.has(dedupeKey)) {
       skippedDuplicates += 1;
       continue;

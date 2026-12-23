@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, type ReadStream, type WriteStream } from 'node:fs';
-import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { BlobPort, BlobReadRange } from '@clipopo/core';
 import {
@@ -323,5 +323,36 @@ export class CasBlobStore implements BlobPort {
         }),
       );
     }
+  }
+
+  async cleanupStaleTempFiles(
+    maxAgeMs: number,
+    nowMs = Date.now(),
+  ): Promise<{ readonly removedCount: number; readonly freedBytes: number }> {
+    let entries: string[];
+    try {
+      entries = await readdir(this.rootDir);
+    } catch {
+      return { removedCount: 0, freedBytes: 0 };
+    }
+    let removedCount = 0;
+    let freedBytes = 0;
+    for (const name of entries) {
+      if (!name.startsWith('.tmp-')) {
+        continue;
+      }
+      const fullPath = join(this.rootDir, name);
+      try {
+        const info = await stat(fullPath);
+        if (!info.isFile()) continue;
+        if (maxAgeMs > 0 && nowMs - info.mtimeMs < maxAgeMs) continue;
+        await rm(fullPath, { force: true });
+        removedCount += 1;
+        freedBytes += info.size;
+      } catch {
+        // Ignore files removed concurrently during GC
+      }
+    }
+    return { removedCount, freedBytes };
   }
 }
