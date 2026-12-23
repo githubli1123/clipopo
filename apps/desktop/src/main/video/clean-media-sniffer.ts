@@ -1,3 +1,5 @@
+import { isSafeExternalUrl } from '../clip/capturer-security.js';
+
 export type CleanMediaKind = 'manifest' | 'mp4' | 'video_only' | 'audio';
 
 export interface CleanMediaCandidate {
@@ -46,8 +48,7 @@ export function isCleanMediaCandidateUrl(
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return null;
   }
-  const host = parsed.hostname.toLowerCase();
-  if (host === 'localhost' || host === '127.0.0.1' || host === '::1') {
+  if (!isSafeExternalUrl(trimmed)) {
     return null;
   }
   const lowerFull = `${parsed.pathname}${parsed.search}`.toLowerCase();

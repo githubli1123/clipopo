@@ -1,5 +1,7 @@
 import type { LoggerPort } from '@clipopo/core';
 import type { VideoTranscriptSegment } from '@clipopo/shared';
+import { isSafeExternalUrl } from '../clip/capturer-security.js';
+import { fetchSafeExternal } from './safe-media-fetch.js';
 
 const DEFAULT_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
@@ -59,6 +61,22 @@ function pickBestTrack(tracks: readonly SubtitleTrack[]): SubtitleTrack | null {
 
 function normalizeSubtitleUrl(raw: string): string {
   return raw.startsWith('//') ? `https:${raw}` : raw;
+}
+
+function isAllowedHostSuffix(hostname: string, suffixes: readonly string[]): boolean {
+  const lower = hostname.toLowerCase();
+  return suffixes.some((suffix) => lower === suffix || lower.endsWith(`.${suffix}`));
+}
+
+function isAllowedBilibiliHost(rawUrl: string, allowCdn: boolean): boolean {
+  if (!isSafeExternalUrl(rawUrl)) return false;
+  try {
+    const host = new URL(rawUrl).hostname;
+    const suffixes = allowCdn ? ['bilibili.com', 'hdslb.com', 'biliapi.net'] : ['bilibili.com'];
+    return isAllowedHostSuffix(host, suffixes);
+  } catch {
+    return false;
+  }
 }
 
 async function fetchJson(
@@ -126,15 +144,21 @@ export async function fetchBilibiliSubtitles(
   try {
     let parsed = new URL(targetUrl);
     if (parsed.hostname.toLowerCase() === 'b23.tv') {
-      const resp = await fetchImpl(targetUrl, {
-        redirect: 'follow',
+      const resolved = await fetchSafeExternal({
+        url: targetUrl,
         headers: { 'User-Agent': userAgent },
         signal: combineSignal(signal, 10_000),
+        fetchImpl,
       });
-      if (resp.url) {
-        targetUrl = resp.url;
-        parsed = new URL(targetUrl);
+      if (!resolved.ok) {
+        return null;
       }
+      await resolved.value.resp.body?.cancel().catch(() => undefined);
+      targetUrl = resolved.value.resp.url || resolved.value.finalUrl;
+      if (!isAllowedBilibiliHost(targetUrl, false)) {
+        return null;
+      }
+      parsed = new URL(targetUrl);
     }
 
     const bvidMatch = BVID_RE.exec(parsed.pathname);
@@ -182,8 +206,18 @@ export async function fetchBilibiliSubtitles(
     if (!track) {
       return null;
     }
+    if (!isAllowedBilibiliHost(track.subtitleUrl, true)) {
+      deps.logger.warn('blocked untrusted bilibili subtitle url', {
+        bvid,
+        subtitleUrl: track.subtitleUrl,
+      });
+      return null;
+    }
 
-    const bodyRaw = (await fetchJson(fetchImpl, track.subtitleUrl, headers, signal)) as {
+    const subtitleHeaders: Record<string, string> = isAllowedBilibiliHost(track.subtitleUrl, false)
+      ? headers
+      : { 'User-Agent': userAgent, Referer: 'https://www.bilibili.com' };
+    const bodyRaw = (await fetchJson(fetchImpl, track.subtitleUrl, subtitleHeaders, signal)) as {
       readonly body?: readonly unknown[];
     } | null;
     const rows = Array.isArray(bodyRaw?.body) ? bodyRaw.body : [];

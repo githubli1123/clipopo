@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { writeResponseBodyToFile } from './safe-media-fetch.js';
+import { fetchSafeExternal, isSameRootSite, writeResponseBodyToFile } from './safe-media-fetch.js';
 import { cleanupStaleVideoTempDir, cleanupTempFilesByPrefix } from './video-temp-cleanup.js';
 
 function createNoopLogger(): LoggerPort {
@@ -110,5 +110,70 @@ describe('safe-media-fetch & video-temp-cleanup', () => {
     const removed = await cleanupStaleVideoTempDir(rootDir, createNoopLogger());
     expect(removed).toBe(1);
     expect(existsSync(join(rootDir, 'task-b-video.mp4'))).toBe(false);
+  });
+
+  it('blocks unsafe URLs, validates manual redirect hops, and strips cross-origin cookies', async () => {
+    expect(isSameRootSite('https://www.bilibili.com/v/1', 'https://upos.bilibili.com/m.mp4')).toBe(
+      true,
+    );
+    expect(isSameRootSite('https://www.bilibili.com/v/1', 'https://evil.example.com/m.mp4')).toBe(
+      false,
+    );
+
+    const privateRes = await fetchSafeExternal({
+      url: 'http://169.254.169.254/latest/meta-data/',
+      fetchImpl: () => Promise.reject(new Error('should not be called')),
+    });
+    expect(privateRes.ok).toBe(false);
+
+    const redirectToPrivate = await fetchSafeExternal({
+      url: 'https://cdn.example.com/start.mp4',
+      fetchImpl: () =>
+        Promise.resolve(
+          new Response(null, {
+            status: 302,
+            headers: { location: 'http://10.0.0.1/internal.mp4' },
+          }),
+        ),
+    });
+    expect(redirectToPrivate.ok).toBe(false);
+
+    const seenHeaders: Array<Record<string, string>> = [];
+    const okRedirect = await fetchSafeExternal({
+      url: 'https://www.bilibili.com/start.mp4',
+      cookieSourceUrl: 'https://www.bilibili.com/video/BV1',
+      headers: { Cookie: 'SESSDATA=abc', Referer: 'https://www.bilibili.com/' },
+      fetchImpl: (input, init) => {
+        const u = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        seenHeaders.push({ ...(init?.headers as Record<string, string> | undefined) });
+        if (u.startsWith('https://www.bilibili.com/')) {
+          return Promise.resolve(
+            new Response(null, {
+              status: 302,
+              headers: { location: 'https://cdn2.example.com/final.mp4' },
+            }),
+          );
+        }
+        return Promise.resolve(new Response('ok', { status: 200 }));
+      },
+    });
+    expect(okRedirect.ok).toBe(true);
+    expect(seenHeaders[0]?.['Cookie']).toBe('SESSDATA=abc');
+    expect(seenHeaders[1]?.['Cookie']).toBeUndefined();
+    expect(seenHeaders[1]?.['Referer']).toBe('https://www.bilibili.com/');
+
+    // Initial cross-root request strips cookies immediately
+    let initialCookie: string | undefined;
+    const crossRoot = await fetchSafeExternal({
+      url: 'https://cdn.other-domain.com/video.mp4',
+      cookieSourceUrl: 'https://www.bilibili.com/video/BV1',
+      headers: { Cookie: 'SESSDATA=abc', Referer: 'https://www.bilibili.com/' },
+      fetchImpl: (_input, init) => {
+        initialCookie = (init?.headers as Record<string, string> | undefined)?.['Cookie'];
+        return Promise.resolve(new Response('ok', { status: 200 }));
+      },
+    });
+    expect(crossRoot.ok).toBe(true);
+    expect(initialCookie).toBeUndefined();
   });
 });

@@ -250,16 +250,24 @@ export async function captureVideoViaBrowser(
           finalUrl
         : rawTitle || dom.ogTitle?.trim() || douyinStreams.title || finalUrl;
     const poster = [dom.poster, douyinStreams.poster].find((p) => p && isSafeExternalUrl(p));
+    const safeDash = (pair?: { readonly videoUrl: string; readonly audioUrl: string }) =>
+      pair && isSafeExternalUrl(pair.videoUrl) && isSafeExternalUrl(pair.audioUrl)
+        ? pair
+        : undefined;
     const dashPair =
-      hasDomDash && dom.dashVideo && dom.dashAudio
-        ? { videoUrl: dom.dashVideo, audioUrl: dom.dashAudio }
-        : (douyinStreams.dashPair ?? best.dashPair);
-    const primaryMuxed = douyinStreams.muxedVideoUrls[0];
-    const directVideoUrl =
+      (hasDomDash && dom.dashVideo && dom.dashAudio
+        ? safeDash({ videoUrl: dom.dashVideo, audioUrl: dom.dashAudio })
+        : undefined) ??
+      safeDash(douyinStreams.dashPair) ??
+      safeDash(best.dashPair);
+    const primaryMuxed = douyinStreams.muxedVideoUrls.find((u) => isSafeExternalUrl(u));
+    const rawDirectVideoUrl =
       primaryMuxed ??
       (best.video?.kind === 'mp4' || (best.video?.kind === 'video_only' && !dashPair)
         ? best.video.url
         : undefined);
+    const directVideoUrl =
+      rawDirectVideoUrl && isSafeExternalUrl(rawDirectVideoUrl) ? rawDirectVideoUrl : undefined;
     const fallbackVideoUrls = [
       ...new Set([
         ...douyinStreams.muxedVideoUrls.slice(1),
@@ -267,8 +275,14 @@ export async function captureVideoViaBrowser(
         ...(primaryMuxed && best.video?.url ? [best.video.url] : []),
       ]),
     ]
-      .filter((u) => u !== directVideoUrl)
+      .filter((u) => u !== directVideoUrl && isSafeExternalUrl(u))
       .slice(0, 6);
+    const manifestUrl =
+      best.video?.kind === 'manifest' && isSafeExternalUrl(best.video.url)
+        ? best.video.url
+        : undefined;
+    const directAudioUrl =
+      best.audio && isSafeExternalUrl(best.audio.url) ? best.audio.url : undefined;
 
     return ok({
       finalUrl,
@@ -278,8 +292,8 @@ export async function captureVideoViaBrowser(
       ...(directVideoUrl ? { directVideoUrl } : {}),
       ...(primaryMuxed ? { directVideoConfirmedMuxed: true } : {}),
       ...(fallbackVideoUrls.length > 0 ? { fallbackVideoUrls } : {}),
-      ...(best.video?.kind === 'manifest' ? { manifestUrl: best.video.url } : {}),
-      ...(best.audio ? { directAudioUrl: best.audio.url } : {}),
+      ...(manifestUrl ? { manifestUrl } : {}),
+      ...(directAudioUrl ? { directAudioUrl } : {}),
       headers,
       ...(subtitles ? { subtitles } : {}),
     });

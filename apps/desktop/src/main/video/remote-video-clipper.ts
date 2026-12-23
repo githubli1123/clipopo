@@ -12,12 +12,12 @@ import {
   type SyncPolicy,
   type VideoAutoArchiveAction,
 } from '@clipopo/shared';
+import { isSafeExternalUrl } from '../clip/capturer-security.js';
 import type { LocalDocument } from '../db/types.js';
 import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
 import { processDirectAudioSource } from './remote-audio-download.js';
 import {
   buildSourceKey,
-  isHttpUrl,
   type RemoteVideoRunOptions,
   type RemoteVideoRuntime,
 } from './remote-video-embedded.js';
@@ -67,8 +67,10 @@ export async function runClipVideoUrl(
   runOptions?: RemoteVideoRunOptions,
 ): Promise<Result<LocalDocument, AppError>> {
   const url = input.url.trim();
-  if (!isHttpUrl(url)) {
-    return err(createAppError('INVALID_INPUT', '仅支持 http/https 视频链接', { retryable: false }));
+  if (!isSafeExternalUrl(url)) {
+    return err(
+      createAppError('INVALID_INPUT', '仅支持安全的公网 http/https 视频链接', { retryable: false }),
+    );
   }
   const { signal, onProgress, onTrace } = runOptions ?? {};
   const route = classifyClipUrl(url);

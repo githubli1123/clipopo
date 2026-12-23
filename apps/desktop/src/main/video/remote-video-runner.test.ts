@@ -935,4 +935,71 @@ describe('RemoteVideoRunner', () => {
     }
     expect(localStore.listAllBlobs()).toEqual([]);
   });
+
+  it('blocks private/internal URLs on clipVideoUrl and embedded backfill without invoking yt-dlp', async () => {
+    const dumpMetadata = vi.fn();
+    const runner = new RemoteVideoRunner({
+      localStore,
+      casStore,
+      mdMirror,
+      ytDlp: {
+        dumpMetadata,
+        downloadSubtitles: vi.fn(),
+        downloadVideo: vi.fn(),
+        downloadAudio: vi.fn(),
+      },
+      ffmpegService: {
+        extractKeyframeAt: vi.fn(),
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi.fn(),
+      },
+      imageFetcher: { fetchImage: vi.fn() },
+      transcriptCache,
+      settingsStore: {
+        getSettings: () => VideoClipSettingsSchema.parse({}),
+        getProxyUrl: () => '',
+        getResolvedLlmConfig: () => null,
+        getResolvedAsrConfig: () => null,
+      },
+      logger: createNoopLogger(),
+      tempDir: join(rootDir, 'tmp'),
+    });
+
+    const clipRes = await runner.clipVideoUrl({
+      taskId: 't-ssrf',
+      url: 'http://169.254.169.254/latest/meta-data/',
+    });
+    expect(clipRes.ok).toBe(false);
+
+    const doc = localStore.createDocument({
+      kind: 'article_clip',
+      title: 'Evil Embed',
+      contentMd: '![e](media://e1)',
+      sourceUrl: 'https://evil.example.com/post',
+      mediaManifest: [
+        {
+          id: 'e1',
+          kind: 'embed',
+          sourceUrl: 'http://10.0.0.5/internal-video.mp4',
+          role: 'content',
+          archiveState: 'metadata_only',
+          blobHash: null,
+          status: 'remote_only',
+        },
+      ],
+      syncPolicy: 'local_only',
+    });
+    const backRes = await runner.backfillEmbeddedVideo({
+      taskId: 't-ssrf-emb',
+      docId: doc.id,
+      mediaId: 'e1',
+    });
+    expect(backRes.ok).toBe(true);
+    if (backRes.ok) {
+      expect(backRes.value.mediaManifest[0]?.archiveState).toBe('failed');
+    }
+    expect(dumpMetadata).not.toHaveBeenCalled();
+  });
 });

@@ -12,6 +12,7 @@ import {
   type Result,
   type VideoAutoArchiveAction,
 } from '@clipopo/shared';
+import { isSafeExternalUrl } from '../clip/capturer-security.js';
 import type { ImageFetcher } from '../clip/clip-session.js';
 import type { LocalDocument } from '../db/types.js';
 import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
@@ -121,6 +122,14 @@ export async function runEmbeddedVideoBackfill(
   };
 
   const { signal, onProgress, onTrace } = runOptions ?? {};
+  if (!isSafeExternalUrl(asset.sourceUrl)) {
+    rt.deps.logger.warn('blocked unsafe embedded video url before backfill', {
+      docId: doc.id,
+      mediaId: asset.id,
+      sourceUrl: asset.sourceUrl,
+    });
+    return updateAsset({ archiveState: 'failed' });
+  }
   const settings = rt.deps.settingsStore.getSettings();
   const ytDlpOpts = await rt.buildYtDlpOpts(asset.sourceUrl, doc.sourceUrl ?? undefined, signal);
 

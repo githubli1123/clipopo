@@ -207,4 +207,32 @@ describe('YtDlpService', () => {
     expect(existsSync(join(rootDir, 'task-fail.ytdl'))).toBe(false);
     expect(existsSync(join(rootDir, 'task-fail.filepath.txt'))).toBe(false);
   });
+
+  it('blocks private/internal URLs across all yt-dlp entry points', async () => {
+    const run = vi.fn<(opts: ProcessRunOptions) => Promise<ProcessRunResult>>();
+    const toolchain: ToolchainResolverPort = {
+      resolveToolPath: () => Promise.resolve(ok('yt-dlp')),
+      isToolReady: () => Promise.resolve(true),
+      probeTool: (tool) => Promise.resolve({ tool, ready: true, source: 'path' }),
+    };
+    const service = new YtDlpService({
+      toolchain,
+      logger: createNoopLogger(),
+      run,
+      tempDir: rootDir,
+    });
+
+    const targets = [
+      'http://127.0.0.1:8080/secret',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://10.0.0.1/internal.mp4',
+    ];
+    for (const target of targets) {
+      expect((await service.dumpMetadata(target)).ok).toBe(false);
+      expect((await service.downloadSubtitles(target, rootDir, 't')).ok).toBe(false);
+      expect((await service.downloadVideo(target, rootDir, 't', '720p')).ok).toBe(false);
+      expect((await service.downloadAudio(target, rootDir, 't')).ok).toBe(false);
+    }
+    expect(run).not.toHaveBeenCalled();
+  });
 });

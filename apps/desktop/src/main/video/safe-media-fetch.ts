@@ -1,9 +1,140 @@
 import { createWriteStream, type WriteStream } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import { dirname } from 'node:path';
-import { createAppError, type AppError } from '@clipopo/shared';
+import { createAppError, err, ok, type AppError, type Result } from '@clipopo/shared';
+import { isSafeExternalUrl } from '../clip/capturer-security.js';
 
 export const DEFAULT_HARD_MEDIA_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MULTIPART_TLDS = new Set([
+  'com.cn',
+  'net.cn',
+  'org.cn',
+  'gov.cn',
+  'edu.cn',
+  'co.uk',
+  'org.uk',
+  'ac.uk',
+  'co.jp',
+  'ne.jp',
+  'or.jp',
+  'com.hk',
+  'com.tw',
+  'com.au',
+  'com.sg',
+  'com.br',
+]);
+
+function extractRegistrableSite(hostname: string): string {
+  const clean = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  if (!clean || isIP(clean) !== 0) {
+    return clean;
+  }
+  const labels = clean.split('.').filter(Boolean);
+  if (labels.length <= 2) {
+    return clean;
+  }
+  const tail2 = labels.slice(-2).join('.');
+  if (MULTIPART_TLDS.has(tail2) && labels.length >= 3) {
+    return labels.slice(-3).join('.');
+  }
+  return tail2;
+}
+
+export function isSameRootSite(urlA: string, urlB: string): boolean {
+  try {
+    const a = new URL(urlA);
+    const b = new URL(urlB);
+    const siteA = extractRegistrableSite(a.hostname);
+    const siteB = extractRegistrableSite(b.hostname);
+    return Boolean(siteA) && siteA === siteB;
+  } catch {
+    return false;
+  }
+}
+
+function stripSensitiveHeaders(headers: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const lower = k.toLowerCase();
+    if (lower === 'cookie' || lower === 'authorization') {
+      continue;
+    }
+    out[k] = v;
+  }
+  return out;
+}
+
+export async function fetchSafeExternal(params: {
+  readonly url: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly cookieSourceUrl?: string;
+  readonly signal?: AbortSignal;
+  readonly fetchImpl?: typeof fetch;
+  readonly maxRedirects?: number;
+}): Promise<Result<{ readonly resp: Response; readonly finalUrl: string }, AppError>> {
+  const fetchImpl = params.fetchImpl ?? fetch;
+  const maxRedirects = params.maxRedirects ?? 5;
+  let currentUrl = params.url.trim();
+
+  if (!isSafeExternalUrl(currentUrl)) {
+    return err(
+      createAppError('INVALID_INPUT', 'Blocked unsafe external media URL', { retryable: false }),
+    );
+  }
+
+  let currentHeaders: Record<string, string> = params.headers ? { ...params.headers } : {};
+  if (params.cookieSourceUrl && !isSameRootSite(params.cookieSourceUrl, currentUrl)) {
+    currentHeaders = stripSensitiveHeaders(currentHeaders);
+  }
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const resp = await fetchImpl(currentUrl, {
+      headers: Object.keys(currentHeaders).length > 0 ? currentHeaders : undefined,
+      redirect: 'manual',
+      signal: params.signal ?? AbortSignal.timeout(30 * 60_000),
+    });
+
+    if (!REDIRECT_STATUSES.has(resp.status)) {
+      return ok({ resp, finalUrl: currentUrl });
+    }
+    const location = resp.headers.get('location')?.trim();
+    if (!location) {
+      return ok({ resp, finalUrl: currentUrl });
+    }
+    await resp.body?.cancel().catch(() => undefined);
+
+    if (hop === maxRedirects) {
+      return err(createAppError('INTERNAL_ERROR', '媒体下载重定向次数过多', { retryable: false }));
+    }
+
+    let nextUrl: string;
+    try {
+      nextUrl = new URL(location, currentUrl).toString();
+    } catch {
+      return err(
+        createAppError('INVALID_INPUT', 'Blocked invalid media redirect URL', { retryable: false }),
+      );
+    }
+    if (!isSafeExternalUrl(nextUrl)) {
+      return err(
+        createAppError('INVALID_INPUT', 'Blocked unsafe media redirect target', {
+          retryable: false,
+        }),
+      );
+    }
+    if (new URL(nextUrl).origin !== new URL(currentUrl).origin) {
+      currentHeaders = stripSensitiveHeaders(currentHeaders);
+    }
+    currentUrl = nextUrl;
+  }
+
+  return err(createAppError('INTERNAL_ERROR', '媒体下载重定向次数过多', { retryable: false }));
+}
 
 export type WriteResponseBodyResult =
   | {

@@ -161,6 +161,7 @@ export async function materializeCapturedMedia(
       url,
       outPath,
       headers: meta.captureHeaders,
+      cookieSourceUrl: meta.webpageUrl ?? meta.normalizedUrl,
       signal,
       fetchImpl: deps.fetchImpl,
     });
@@ -178,6 +179,7 @@ export async function materializeCapturedMedia(
       tempDir: deps.tempDir,
       dashPair: meta.dashPair,
       headers: meta.captureHeaders,
+      cookieSourceUrl: meta.webpageUrl ?? meta.normalizedUrl,
       toolchain: deps.toolchain,
       signal,
       fetchImpl: deps.fetchImpl,

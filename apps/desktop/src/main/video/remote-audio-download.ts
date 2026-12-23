@@ -13,7 +13,7 @@ import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { FfmpegService } from './ffmpeg-service.js';
 import type { OpenAiAsrConfig } from './openai-providers.js';
 import type { ResolvedVideoSource, VideoTraceCallback } from './resolvers/registry.js';
-import { writeResponseBodyToFile } from './safe-media-fetch.js';
+import { fetchSafeExternal, writeResponseBodyToFile } from './safe-media-fetch.js';
 import type { VideoTranscriptCache } from './video-transcript-cache.js';
 import {
   transcribeAudioFileWithChunking,
@@ -33,17 +33,22 @@ export async function downloadDirectAudioToTemp(params: {
   readonly fetchImpl?: typeof fetch;
   readonly maxBytes?: number;
 }): Promise<Result<string, AppError>> {
-  const fetchImpl = params.fetchImpl ?? fetch;
   let outPath: string | null = null;
   try {
-    const resp = await fetchImpl(params.url, {
+    const fetched = await fetchSafeExternal({
+      url: params.url,
       headers: {
         'User-Agent': DESKTOP_UA,
         ...(params.refererUrl ? { Referer: params.refererUrl } : {}),
       },
-      redirect: 'follow',
-      signal: params.signal ?? AbortSignal.timeout(30 * 60_000),
+      cookieSourceUrl: params.refererUrl,
+      signal: params.signal,
+      fetchImpl: params.fetchImpl,
     });
+    if (!fetched.ok) {
+      return fetched;
+    }
+    const { resp, finalUrl } = fetched.value;
     if (!resp.ok) {
       await resp.body?.cancel().catch(() => undefined);
       return err(
@@ -54,9 +59,9 @@ export async function downloadDirectAudioToTemp(params: {
     }
     const contentType = (resp.headers.get('content-type') ?? '').toLowerCase();
     const ext =
-      contentType.includes('mp4') || /\.m4a(\?|$)/i.test(params.url)
+      contentType.includes('mp4') || /\.m4a(\?|$)/i.test(finalUrl)
         ? '.m4a'
-        : contentType.includes('ogg') || /\.ogg(\?|$)/i.test(params.url)
+        : contentType.includes('ogg') || /\.ogg(\?|$)/i.test(finalUrl)
           ? '.ogg'
           : '.mp3';
     outPath = join(params.tempDir, `${params.filePrefix}${ext}`);

@@ -12,6 +12,7 @@ import {
   type VideoQualityCap,
   type VideoTranscriptSegment,
 } from '@clipopo/shared';
+import { isSafeExternalUrl } from '../clip/capturer-security.js';
 import { runProcess } from './process-runner.js';
 import { parseSubtitleContent } from './subtitle-parser.js';
 import { cleanupTempFilesByPrefix } from './video-temp-cleanup.js';
@@ -106,7 +107,7 @@ export class YtDlpService {
       if (opts.netscapeCookies?.trim()) {
         await mkdir(this.tempDir, { recursive: true });
         cookieFilePath = join(this.tempDir, `cookies-${randomUUID()}.txt`);
-        await writeFile(cookieFilePath, opts.netscapeCookies, 'utf8');
+        await writeFile(cookieFilePath, opts.netscapeCookies, { encoding: 'utf8', mode: 0o600 });
         args.push('--cookies', cookieFilePath);
       }
       return await fn(binRes.value, args);
@@ -121,6 +122,11 @@ export class YtDlpService {
     url: string,
     opts: YtDlpRequestOptions = {},
   ): Promise<Result<YtDlpVideoMeta, AppError>> {
+    if (!isSafeExternalUrl(url)) {
+      return Promise.resolve(
+        err(createAppError('INVALID_INPUT', 'Blocked unsafe video URL', { retryable: false })),
+      );
+    }
     return this.withBaseArgs(opts, async (binPath, baseArgs) => {
       const res = await this.run({
         command: binPath,
@@ -163,6 +169,11 @@ export class YtDlpService {
       AppError
     >
   > {
+    if (!isSafeExternalUrl(url)) {
+      return Promise.resolve(
+        err(createAppError('INVALID_INPUT', 'Blocked unsafe video URL', { retryable: false })),
+      );
+    }
     return this.withBaseArgs(opts, async (binPath, baseArgs) => {
       await mkdir(outDir, { recursive: true });
       const langs = (
@@ -281,6 +292,11 @@ export class YtDlpService {
     opts: YtDlpRequestOptions,
     label: string,
   ): Promise<Result<string, AppError>> {
+    if (!isSafeExternalUrl(url)) {
+      return Promise.resolve(
+        err(createAppError('INVALID_INPUT', 'Blocked unsafe video URL', { retryable: false })),
+      );
+    }
     return this.withBaseArgs(opts, async (binPath, baseArgs) => {
       await mkdir(outDir, { recursive: true });
       const filepathRecord = join(outDir, `${taskId}.filepath.txt`);

@@ -15,6 +15,9 @@ describe('clean-media-sniffer', () => {
     ).toBeNull();
     expect(isCleanMediaCandidateUrl('https://cdn.example.com/poster.jpg')).toBeNull();
     expect(isCleanMediaCandidateUrl('http://127.0.0.1:8080/video.mp4')).toBeNull();
+    expect(isCleanMediaCandidateUrl('http://10.0.0.5/video.mp4')).toBeNull();
+    expect(isCleanMediaCandidateUrl('http://169.254.169.254/latest/meta-data/')).toBeNull();
+    expect(isCleanMediaCandidateUrl('http://192.168.1.10/cam.mp4')).toBeNull();
     expect(isCleanMediaCandidateUrl('blob:https://www.douyin.com/1234')).toBeNull();
   });
 

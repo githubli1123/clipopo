@@ -88,7 +88,49 @@ describe('bilibili-subtitles', () => {
       ],
     });
     expect(seenCookies.every((c) => c === 'SESSDATA=secret')).toBe(true);
-    expect(seenCookies.length).toBeGreaterThanOrEqual(3);
+    // Only view + player API on bilibili.com receive cookies; CDN hdslb.com does not
+    expect(seenCookies).toHaveLength(2);
+  });
+
+  it('blocks untrusted or private subtitle_url hosts and never forwards cookies to them', async () => {
+    const runCase = async (subtitleUrl: string) => {
+      const seenUrls: string[] = [];
+      const fetchImpl = vi.fn<typeof fetch>((input) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        seenUrls.push(url);
+        if (url.includes('/x/web-interface/view')) {
+          return Promise.resolve(new Response(JSON.stringify({ code: 0, data: { cid: 99 } })));
+        }
+        if (url.includes('/x/player/wbi/v2')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                code: 0,
+                data: {
+                  subtitle: {
+                    subtitles: [{ lan: 'zh-CN', ai_type: 0, subtitle_url: subtitleUrl }],
+                  },
+                },
+              }),
+            ),
+          );
+        }
+        return Promise.resolve(new Response('{}', { status: 200 }));
+      });
+
+      const res = await fetchBilibiliSubtitles('https://www.bilibili.com/video/BV1evil', {
+        logger: createNoopLogger(),
+        getCookieHeader: () => Promise.resolve('SESSDATA=secret'),
+        fetchImpl,
+      });
+      expect(res).toBeNull();
+      expect(seenUrls).not.toContain(subtitleUrl);
+    };
+
+    await runCase('https://evil.example.com/sub.json');
+    await runCase('http://127.0.0.1:8080/sub.json');
+    await runCase('http://169.254.169.254/latest/meta-data/');
   });
 
   it('returns null gracefully when no subtitle tracks exist', async () => {

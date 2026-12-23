@@ -12,7 +12,7 @@ import {
 import type { BrowserCapturedVideo } from './browser-video-capture.js';
 import { runProcess } from './process-runner.js';
 import type { ResolvedVideoSource } from './resolvers/registry.js';
-import { writeResponseBodyToFile } from './safe-media-fetch.js';
+import { fetchSafeExternal, writeResponseBodyToFile } from './safe-media-fetch.js';
 
 export function buildSourceFromBrowserCapture(
   cap: BrowserCapturedVideo,
@@ -42,17 +42,23 @@ export async function downloadStreamToTemp(params: {
   readonly url: string;
   readonly outPath: string;
   readonly headers?: Readonly<Record<string, string>>;
+  readonly cookieSourceUrl?: string;
   readonly signal?: AbortSignal;
   readonly fetchImpl?: typeof fetch;
   readonly maxBytes?: number;
 }): Promise<Result<string, AppError>> {
-  const fetchImpl = params.fetchImpl ?? fetch;
   try {
-    const resp = await fetchImpl(params.url, {
-      headers: params.headers ? { ...params.headers } : undefined,
-      redirect: 'follow',
-      signal: params.signal ?? AbortSignal.timeout(30 * 60_000),
+    const fetched = await fetchSafeExternal({
+      url: params.url,
+      headers: params.headers,
+      cookieSourceUrl: params.cookieSourceUrl,
+      signal: params.signal,
+      fetchImpl: params.fetchImpl,
     });
+    if (!fetched.ok) {
+      return fetched;
+    }
+    const { resp } = fetched.value;
     if (!resp.ok) {
       await resp.body?.cancel().catch(() => undefined);
       return err(
@@ -184,6 +190,7 @@ export async function remuxDashPairToMp4(params: {
   readonly tempDir: string;
   readonly dashPair: { readonly videoUrl: string; readonly audioUrl: string };
   readonly headers?: Readonly<Record<string, string>>;
+  readonly cookieSourceUrl?: string;
   readonly toolchain?: ToolchainResolverPort;
   readonly signal?: AbortSignal;
   readonly fetchImpl?: typeof fetch;
@@ -208,6 +215,7 @@ export async function remuxDashPairToMp4(params: {
         url: params.dashPair.videoUrl,
         outPath: videoPart,
         headers: params.headers,
+        cookieSourceUrl: params.cookieSourceUrl,
         signal: params.signal,
         fetchImpl: params.fetchImpl,
         maxBytes: params.maxBytes,
@@ -216,6 +224,7 @@ export async function remuxDashPairToMp4(params: {
         url: params.dashPair.audioUrl,
         outPath: audioPart,
         headers: params.headers,
+        cookieSourceUrl: params.cookieSourceUrl,
         signal: params.signal,
         fetchImpl: params.fetchImpl,
         maxBytes: params.maxBytes,

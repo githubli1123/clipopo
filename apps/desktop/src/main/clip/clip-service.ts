@@ -21,6 +21,7 @@ import type { LocalDocument } from '../db/types.js';
 import type { MdMirrorService } from '../mirror/md-mirror.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { CloudApiClient } from '../sync/cloud-client.js';
+import { isSafeExternalUrl } from './capturer-security.js';
 import type { ClipDebugDumper } from './clip-debug-dumper.js';
 import type { CapturedPage, ImageFetcher, PageCapturer } from './electron-capturer.js';
 import { archiveMediaAssets } from './media-archiver.js';
@@ -180,7 +181,7 @@ export class ClipService {
           (m) =>
             (m.kind === 'video' || m.kind === 'embed') &&
             m.role !== 'decorative' &&
-            /^https?:\/\//i.test(m.sourceUrl),
+            isSafeExternalUrl(m.sourceUrl),
         )
         .map((m) => m.id);
       if (embeddedVideoIds.length > 0) {
