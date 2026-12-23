@@ -14,11 +14,13 @@ import {
 import { mergeDocumentAssetHashes } from './blob-refs.js';
 import { LocalStoreKvAndBlobs } from './local-store-kv.js';
 import {
+  applyDocumentUpdateInDb,
   claimUnownedDocumentsInDb,
   getReferencedBlobHashesAllAccountsInDb,
   isBlobReferencedByCloudSyncDocInDb,
   listCloudSyncDocsWithAssetsInDb,
   reconcileInheritSyncPoliciesInDb,
+  runAtomicDocumentUpdateInDb,
 } from './local-store-policy.js';
 import { listDocumentSummariesInDb, type DocumentSearchFilter } from './local-store-search.js';
 import { LocalStoreSyncOps, mapDocumentRow } from './local-store-sync.js';
@@ -165,43 +167,20 @@ export class LocalStore {
     if (!existing) {
       return null;
     }
-    const now = new Date().toISOString();
-    const nextTitle = patch.title ?? existing.title;
-    const nextContent = patch.contentMd ?? existing.contentMd;
-    const nextTags = patch.tags ?? existing.tags;
-    const nextManifest = patch.mediaManifest ?? existing.mediaManifest;
-    const nextAssets =
-      patch.assetHashes !== undefined
-        ? [...patch.assetHashes]
-        : patch.contentMd !== undefined || patch.mediaManifest !== undefined
-          ? mergeDocumentAssetHashes(undefined, nextContent, nextManifest)
-          : [...existing.assetHashes];
-    const nextWords = patch.wordCount ?? nextContent.replace(/\s+/g, '').length;
-
-    const effective = resolveEffectiveSyncPolicy(existing.syncPolicy, this.getDefaultSyncPolicy());
-    const nextStatus: SyncStatus =
-      effective === 'cloud_sync' ? 'pending_upload' : existing.syncStatus;
-
-    this.db
-      .prepare(
-        `UPDATE documents
-         SET title = ?, content_md = ?, tags_json = ?, word_count = ?,
-             asset_hashes_json = ?, media_manifest_json = ?, sync_status = ?,
-             local_rev = local_rev + 1, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(
-        nextTitle,
-        nextContent,
-        JSON.stringify(nextTags),
-        nextWords,
-        JSON.stringify(nextAssets),
-        JSON.stringify(nextManifest),
-        nextStatus,
-        now,
-        id,
-      );
+    applyDocumentUpdateInDb(this.db, existing, this.getDefaultSyncPolicy(), patch);
     return this.getDocument(id);
+  }
+
+  updateDocumentAtomic(
+    id: string,
+    updater: (latest: LocalDocument) => UpdateLocalDocumentPatch | null,
+  ): LocalDocument | null {
+    return runAtomicDocumentUpdateInDb(
+      this.db,
+      () => this.getDocument(id),
+      updater,
+      (patch) => this.updateDocument(id, patch),
+    );
   }
 
   setDocumentSyncPolicy(id: string, policy: SyncPolicy): LocalDocument | null {

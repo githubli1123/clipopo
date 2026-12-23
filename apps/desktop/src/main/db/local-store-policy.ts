@@ -8,11 +8,12 @@ import {
 import {
   extractBlobHashesFromMarkdown,
   extractBlobHashesFromMediaManifest,
+  mergeDocumentAssetHashes,
   parseMediaManifestJson,
 } from './blob-refs.js';
 import { asString, asStringArray } from './local-store-kv.js';
 import { mapDocumentRow } from './local-store-sync.js';
-import type { LocalDocument } from './types.js';
+import type { LocalDocument, UpdateLocalDocumentPatch } from './types.js';
 
 export function claimUnownedDocumentsInDb(
   db: DatabaseSync,
@@ -180,4 +181,72 @@ export function getReferencedBlobHashesAllAccountsInDb(db: DatabaseSync): Set<st
     }
   }
   return refs;
+}
+
+export function runAtomicDocumentUpdateInDb<TDoc, TPatch>(
+  db: DatabaseSync,
+  getLatest: () => TDoc | null,
+  updater: (latest: TDoc) => TPatch | null,
+  applyPatch: (patch: TPatch) => TDoc | null,
+): TDoc | null {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const latest = getLatest();
+    if (!latest) {
+      db.exec('COMMIT');
+      return null;
+    }
+    const patch = updater(latest);
+    if (!patch) {
+      db.exec('COMMIT');
+      return latest;
+    }
+    const updated = applyPatch(patch);
+    db.exec('COMMIT');
+    return updated;
+  } catch (error: unknown) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export function applyDocumentUpdateInDb(
+  db: DatabaseSync,
+  existing: LocalDocument,
+  defaultPolicy: EffectiveSyncPolicy,
+  patch: UpdateLocalDocumentPatch,
+): void {
+  const now = new Date().toISOString();
+  const nextTitle = patch.title ?? existing.title;
+  const nextContent = patch.contentMd ?? existing.contentMd;
+  const nextTags = patch.tags ?? existing.tags;
+  const nextManifest = patch.mediaManifest ?? existing.mediaManifest;
+  const nextAssets =
+    patch.assetHashes !== undefined
+      ? [...patch.assetHashes]
+      : patch.contentMd !== undefined || patch.mediaManifest !== undefined
+        ? mergeDocumentAssetHashes(undefined, nextContent, nextManifest)
+        : [...existing.assetHashes];
+  const nextWords = patch.wordCount ?? nextContent.replace(/\s+/g, '').length;
+  const effective = resolveEffectiveSyncPolicy(existing.syncPolicy, defaultPolicy);
+  const nextStatus: SyncStatus =
+    effective === 'cloud_sync' ? 'pending_upload' : existing.syncStatus;
+
+  db.prepare(
+    `UPDATE documents
+     SET title = ?, content_md = ?, tags_json = ?, word_count = ?,
+         asset_hashes_json = ?, media_manifest_json = ?, sync_status = ?,
+         local_rev = local_rev + 1, updated_at = ?
+     WHERE id = ?`,
+  ).run(
+    nextTitle,
+    nextContent,
+    JSON.stringify(nextTags),
+    nextWords,
+    JSON.stringify(nextAssets),
+    JSON.stringify(nextManifest),
+    nextStatus,
+    now,
+    existing.id,
+  );
 }

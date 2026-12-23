@@ -277,4 +277,60 @@ describe('DashScopeAsrAdapter & asr-factory', () => {
     }
     expect(polls).toBe(1);
   });
+
+  it('aborts in-flight OSS upload immediately when AbortSignal fires', async () => {
+    const audioFile = join(rootDir, 'upload-abort.mp3');
+    await writeFile(audioFile, Buffer.from('mp3-bytes'));
+
+    const controller = new AbortController();
+    let uploadSignalAborted = false;
+    const fetchImpl = vi.fn<typeof fetch>((url, init) => {
+      const target = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
+      if (target.includes('/uploads?action=getPolicy')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              data: {
+                policy: 'pol',
+                signature: 'sig',
+                upload_dir: 'dir',
+                upload_host: 'https://oss.example.com',
+                oss_access_key_id: 'ak',
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (target === 'https://oss.example.com') {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            uploadSignalAborted = true;
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+          setTimeout(() => controller.abort(), 10);
+        });
+      }
+      return Promise.resolve(new Response('unexpected', { status: 500 }));
+    });
+
+    const adapter = new DashScopeAsrAdapter(
+      {
+        baseUrl: 'https://dashscope.aliyuncs.com/api/v1',
+        apiKey: 'sk-dash',
+        model: 'paraformer-v2',
+      },
+      fetchImpl,
+      10,
+    );
+    const res = await adapter.transcribe({
+      audioFilePath: audioFile,
+      signal: controller.signal,
+    });
+    expect(uploadSignalAborted).toBe(true);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error.code).toBe('FORBIDDEN');
+    }
+  });
 });

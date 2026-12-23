@@ -420,4 +420,44 @@ describe('LocalStore (node:sqlite)', () => {
       store.close();
     }
   });
+
+  it('updateDocumentAtomic merges against latest state without losing concurrent edits', () => {
+    const store = new LocalStore(':memory:');
+    try {
+      const doc = store.createDocument({
+        id: 'atomic-1',
+        kind: 'article_clip',
+        title: 'Original',
+        contentMd: 'Body v1',
+        mediaManifest: [
+          {
+            id: 'm1',
+            kind: 'embed',
+            sourceUrl: 'https://www.youtube.com/watch?v=1',
+            role: 'content',
+            archiveState: 'metadata_only',
+            blobHash: null,
+            status: 'remote_only',
+          },
+        ],
+      });
+
+      // Simulate concurrent edit before atomic update runs
+      store.updateDocument(doc.id, { contentMd: 'Body v2 edited by user' });
+
+      const merged = store.updateDocumentAtomic(doc.id, (latest) => ({
+        contentMd: `${latest.contentMd}\n\nAppended`,
+        mediaManifest: latest.mediaManifest.map((m) =>
+          m.id === 'm1' ? { ...m, archiveState: 'archived' as const } : m,
+        ),
+      }));
+
+      expect(merged?.contentMd).toBe('Body v2 edited by user\n\nAppended');
+      expect(merged?.mediaManifest[0]?.archiveState).toBe('archived');
+      expect(merged?.localRev).toBe(3);
+      expect(store.updateDocumentAtomic('missing', () => ({ title: 'x' }))).toBeNull();
+    } finally {
+      store.close();
+    }
+  });
 });

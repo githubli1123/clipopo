@@ -17,6 +17,7 @@ import type { ImageFetcher } from '../clip/clip-session.js';
 import type { LocalDocument } from '../db/types.js';
 import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
 import { toByteStream, type CasBlobStore } from '../storage/cas-blob-store.js';
+import { DEFAULT_HARD_MEDIA_DOWNLOAD_BYTES } from './safe-media-fetch.js';
 import type {
   BackfillEmbeddedVideoInput,
   RemoteVideoRunOptions,
@@ -101,22 +102,42 @@ export async function runEmbeddedVideoBackfill(
 
   const updateAsset = (
     patch: Partial<MediaAsset>,
-    nextContentMd?: string,
-    extraHashes: readonly string[] = [],
+    opts?: {
+      readonly noteContentMd?: string;
+      readonly detailsBlock?: string;
+      readonly marker?: string;
+    },
   ): Promise<Result<LocalDocument, AppError>> => {
-    const manifest = doc.mediaManifest.map((m, i) => (i === targetIdx ? { ...m, ...patch } : m));
-    const mergedAssetHashes = [
-      ...new Set([
-        ...doc.assetHashes,
-        ...(patch.blobHash ? [patch.blobHash] : []),
-        ...(patch.posterBlobHash ? [patch.posterBlobHash] : []),
-        ...extraHashes,
-      ]),
-    ];
-    const updated = rt.deps.localStore.updateDocument(doc.id, {
-      mediaManifest: manifest,
-      assetHashes: mergedAssetHashes,
-      ...(nextContentMd !== undefined ? { contentMd: nextContentMd } : {}),
+    const updated = rt.deps.localStore.updateDocumentAtomic(doc.id, (latest) => {
+      const idx = latest.mediaManifest.findIndex((m) => m.id === input.mediaId);
+      const current = idx >= 0 ? latest.mediaManifest[idx] : undefined;
+      if (!current) return null;
+      const mergedAsset: MediaAsset = {
+        ...current,
+        ...patch,
+        ...(patch.blobHash === undefined && current.blobHash
+          ? {
+              blobHash: current.blobHash,
+              status: current.status,
+              archiveState: current.archiveState,
+            }
+          : {}),
+      };
+      const manifest = latest.mediaManifest.map((m, i) => (i === idx ? mergedAsset : m));
+      let nextContentMd: string | undefined;
+      if (opts?.noteContentMd !== undefined && isPlaceholderVideoNoteContent(latest.contentMd)) {
+        nextContentMd = opts.noteContentMd;
+      } else if (
+        opts?.detailsBlock !== undefined &&
+        opts.marker !== undefined &&
+        !latest.contentMd.includes(opts.marker)
+      ) {
+        nextContentMd = `${latest.contentMd.trimEnd()}\n\n${opts.detailsBlock}`;
+      }
+      return {
+        mediaManifest: manifest,
+        ...(nextContentMd !== undefined ? { contentMd: nextContentMd } : {}),
+      };
     });
     return persistDocAndNotify(rt, updated);
   };
@@ -206,18 +227,22 @@ export async function runEmbeddedVideoBackfill(
       })
     : { source: 'none', language: null, segments: [] };
 
-  let nextContentMd: string | undefined;
-  let extraAssetHashes: string[] = [];
+  let contentUpdate:
+    | { readonly noteContentMd?: string; readonly detailsBlock?: string; readonly marker?: string }
+    | undefined;
   let patch: Partial<MediaAsset> = { ...basePatch, archiveState: 'metadata_only' };
   let tempVideoPath: string | null = null;
   let committed = false;
+  const downloadMaxBytes = input.forceArchive
+    ? DEFAULT_HARD_MEDIA_DOWNLOAD_BYTES
+    : settings.safetyValves.maxAutoArchiveBytes;
   try {
     if (decision.action === 'archive' && !signal?.aborted) {
       const dl = await rt.downloadAndIngestVideo(
         asset.sourceUrl,
         `${input.taskId}-emb`,
         settings.safetyValves.qualityCap,
-        ytDlpOpts,
+        { ...ytDlpOpts, maxFilesizeBytes: downloadMaxBytes },
         true,
         onProgress,
       );
@@ -277,26 +302,25 @@ export async function runEmbeddedVideoBackfill(
             tempDir: rt.tempDir,
           },
         );
-        extraAssetHashes = built.extraAssetHashes;
-        ingestedHashes.push(...extraAssetHashes);
+        ingestedHashes.push(...built.extraAssetHashes);
         if (signal?.aborted) {
           await reclaimIngested();
           return err(createAppError('FORBIDDEN', '视频回填已取消', { retryable: true }));
         }
         if (isStandaloneVideoNote) {
-          nextContentMd = built.contentMd;
+          contentUpdate = { noteContentMd: built.contentMd };
         } else {
-          const details = buildEmbeddedVideoDetailsBlock({
+          const detailsBlock = buildEmbeddedVideoDetailsBlock({
             title: displayTitle,
             ...(built.summaryMd ? { summaryMd: built.summaryMd } : {}),
             segments: transcript.segments,
           });
-          nextContentMd = `${doc.contentMd.trimEnd()}\n\n${details}`;
+          contentUpdate = { detailsBlock, marker };
         }
       }
     }
 
-    const saved = await updateAsset(patch, nextContentMd, extraAssetHashes);
+    const saved = await updateAsset(patch, contentUpdate);
     committed = saved.ok;
     if (!committed) {
       await reclaimIngested();

@@ -1,19 +1,13 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AsrPort, LoggerPort } from '@clipopo/core';
-import {
-  createAppError,
-  err,
-  ok,
-  type AppError,
-  type MediaAsset,
-  type Result,
-} from '@clipopo/shared';
+import { createAppError, err, ok, type MediaAsset } from '@clipopo/shared';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { FfmpegService } from './ffmpeg-service.js';
 import type { OpenAiAsrConfig } from './openai-providers.js';
 import type { ResolvedVideoSource, VideoTraceCallback } from './resolvers/registry.js';
 import { fetchSafeExternal, writeResponseBodyToFile } from './safe-media-fetch.js';
+import type { MediaStreamResult } from './remote-media-stream.js';
 import type { VideoTranscriptCache } from './video-transcript-cache.js';
 import {
   transcribeAudioFileWithChunking,
@@ -32,7 +26,7 @@ export async function downloadDirectAudioToTemp(params: {
   readonly signal?: AbortSignal;
   readonly fetchImpl?: typeof fetch;
   readonly maxBytes?: number;
-}): Promise<Result<string, AppError>> {
+}): Promise<MediaStreamResult> {
   let outPath: string | null = null;
   try {
     const fetched = await fetchSafeExternal({
@@ -74,7 +68,11 @@ export async function downloadDirectAudioToTemp(params: {
       emptyMessage: '音频直链返回空内容',
     });
     if (!written.ok) {
-      return err(written.error);
+      return {
+        ok: false,
+        error: written.error,
+        ...(written.exceededMaxBytes ? { exceededMaxBytes: true } : {}),
+      };
     }
     return ok(written.value.outPath);
   } catch (error: unknown) {
@@ -105,6 +103,8 @@ export async function processDirectAudioSource(
     readonly signal?: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
     readonly onTrace?: VideoTraceCallback;
+    readonly maxDownloadBytes?: number;
+    readonly isSoftAutoLimit?: boolean;
   },
   deps: {
     readonly tempDir: string;
@@ -160,12 +160,15 @@ export async function processDirectAudioSource(
     filePrefix: `${taskId}-audio`,
     refererUrl: meta.refererUrl,
     signal,
+    maxBytes: params.maxDownloadBytes,
   });
   if (!audioDl.ok) {
+    const needsConfirm =
+      Boolean(audioDl.exceededMaxBytes) && Boolean(params.isSoftAutoLimit) && shouldArchive;
     return {
       tempMediaPath,
       mediaBlobHash,
-      archiveState: shouldArchive ? 'failed' : 'metadata_only',
+      archiveState: needsConfirm ? 'needs_confirm' : shouldArchive ? 'failed' : 'metadata_only',
       transcript: {
         source: 'none',
         language: null,

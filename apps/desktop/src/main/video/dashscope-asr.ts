@@ -1,20 +1,19 @@
-import { readFile } from 'node:fs/promises';
+import { openAsBlob } from 'node:fs';
 import { basename } from 'node:path';
 import {
   computeAsrTimeoutMs,
-  type AbortSignalLike,
   type AsrPort,
   type AsrTranscriptionRequest,
   type AsrTranscriptionResponse,
 } from '@clipopo/core';
+import { createAppError, err, ok, type AppError, type Result } from '@clipopo/shared';
 import {
-  createAppError,
-  err,
-  ok,
-  type AppError,
-  type Result,
-  type VideoTranscriptSegment,
-} from '@clipopo/shared';
+  parseDashScopeLanguageHints,
+  parseDashScopeTranscriptionJson,
+  sleepWithAbort,
+  strField,
+  withCombinedSignal,
+} from './dashscope-helpers.js';
 import { mapHttpError, normalizeBaseUrl } from './openai-llm.js';
 import type { ConnectionTestSuccess, OpenAiAsrConfig } from './openai-providers.js';
 
@@ -26,81 +25,6 @@ interface UploadPolicyData {
   readonly oss_access_key_id?: unknown;
   readonly x_oss_object_acl?: unknown;
   readonly x_oss_forbid_overwrite?: unknown;
-}
-
-interface DashScopeSentence {
-  readonly begin_time?: unknown;
-  readonly end_time?: unknown;
-  readonly text?: unknown;
-}
-
-interface DashScopeTranscript {
-  readonly text?: unknown;
-  readonly sentences?: readonly DashScopeSentence[];
-}
-
-function sleep(ms: number, signal?: AbortSignalLike): Promise<void> {
-  if (signal?.aborted) {
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener('abort', onAbort);
-  });
-}
-
-function strField(raw: unknown): string {
-  return typeof raw === 'string' ? raw.trim() : '';
-}
-
-function parseLanguageHints(raw?: string): string[] {
-  if (!raw?.trim()) {
-    return ['zh', 'en'];
-  }
-  const list = raw
-    .split(/[,\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return list.length > 0 ? list : ['zh', 'en'];
-}
-
-function parseTranscriptionJson(raw: unknown): VideoTranscriptSegment[] {
-  if (!raw || typeof raw !== 'object') return [];
-  const transcriptsRaw = (raw as { readonly transcripts?: unknown }).transcripts;
-  if (!Array.isArray(transcriptsRaw)) return [];
-
-  const segments: VideoTranscriptSegment[] = [];
-  for (const item of transcriptsRaw as readonly DashScopeTranscript[]) {
-    if (!item || typeof item !== 'object') continue;
-    if (Array.isArray(item.sentences) && item.sentences.length > 0) {
-      for (const rawSentence of item.sentences as readonly unknown[]) {
-        if (!rawSentence || typeof rawSentence !== 'object') continue;
-        const s = rawSentence as DashScopeSentence;
-        const text = strField(s.text);
-        if (!text) continue;
-        const startMs =
-          typeof s.begin_time === 'number' && Number.isFinite(s.begin_time) ? s.begin_time : 0;
-        const endMs =
-          typeof s.end_time === 'number' && Number.isFinite(s.end_time) ? s.end_time : startMs;
-        const startSec = Math.max(0, startMs / 1000);
-        const endSec = Math.max(startSec, endMs / 1000);
-        segments.push({ startSec, endSec, text });
-      }
-      continue;
-    }
-    const text = strField(item.text);
-    if (text) {
-      segments.push({ startSec: 0, endSec: 0, text });
-    }
-  }
-  return segments;
 }
 
 export class DashScopeAsrAdapter implements AsrPort {
@@ -120,14 +44,14 @@ export class DashScopeAsrAdapter implements AsrPort {
   private async fetchUploadPolicy(
     baseUrl: string,
     model: string,
+    signal?: AsrTranscriptionRequest['signal'],
   ): Promise<Result<UploadPolicyData, AppError>> {
-    const resp = await this.fetchImpl(
-      `${baseUrl}/uploads?action=getPolicy&model=${encodeURIComponent(model)}`,
-      {
+    const resp = await withCombinedSignal(signal, 15_000, (combined) =>
+      this.fetchImpl(`${baseUrl}/uploads?action=getPolicy&model=${encodeURIComponent(model)}`, {
         method: 'GET',
         headers: { Authorization: `Bearer ${this.config.apiKey.trim()}` },
-        signal: AbortSignal.timeout(15_000),
-      },
+        signal: combined,
+      }),
     );
     if (resp.status === 404 || resp.status === 405) {
       return err(
@@ -194,7 +118,7 @@ export class DashScopeAsrAdapter implements AsrPort {
     const uploadTimeoutMs = Math.max(10 * 60_000, pollTimeoutMs);
 
     try {
-      const policyRes = await this.fetchUploadPolicy(baseUrl, model);
+      const policyRes = await this.fetchUploadPolicy(baseUrl, model, request.signal);
       if (!policyRes.ok) return policyRes;
       if (request.signal?.aborted) {
         return err(createAppError('FORBIDDEN', 'DashScope 转写已取消', { retryable: true }));
@@ -206,7 +130,9 @@ export class DashScopeAsrAdapter implements AsrPort {
         basename(request.audioFilePath).replace(/[^A-Za-z0-9._-]/g, '_') || 'audio.mp3';
       const key = `${uploadDir}/${safeName}`;
 
-      const buf = await readFile(request.audioFilePath);
+      const audioBlob = await openAsBlob(request.audioFilePath, {
+        type: request.mimeType ?? 'audio/mpeg',
+      });
       const form = new FormData();
       form.append('OSSAccessKeyId', strField(p.oss_access_key_id));
       form.append('Signature', strField(p.signature));
@@ -215,17 +141,15 @@ export class DashScopeAsrAdapter implements AsrPort {
       form.append('x-oss-forbid-overwrite', strField(p.x_oss_forbid_overwrite) || 'true');
       form.append('key', key);
       form.append('success_action_status', '200');
-      form.append(
-        'file',
-        new Blob([new Uint8Array(buf)], { type: request.mimeType ?? 'audio/mpeg' }),
-        safeName,
-      );
+      form.append('file', audioBlob, safeName);
 
-      const uploadResp = await this.fetchImpl(uploadHost, {
-        method: 'POST',
-        body: form,
-        signal: AbortSignal.timeout(uploadTimeoutMs),
-      });
+      const uploadResp = await withCombinedSignal(request.signal, uploadTimeoutMs, (combined) =>
+        this.fetchImpl(uploadHost, {
+          method: 'POST',
+          body: form,
+          signal: combined,
+        }),
+      );
       if (!uploadResp.ok) {
         const bodyText = await uploadResp.text().catch(() => '');
         return err(
@@ -241,22 +165,24 @@ export class DashScopeAsrAdapter implements AsrPort {
         return err(createAppError('FORBIDDEN', 'DashScope 转写已取消', { retryable: true }));
       }
       const ossUrl = `oss://${key}`;
-      const languageHints = parseLanguageHints(request.language ?? this.config.language);
-      const submitResp = await this.fetchImpl(`${baseUrl}/services/audio/asr/transcription`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.config.apiKey.trim()}`,
-          'Content-Type': 'application/json',
-          'X-DashScope-Async': 'enable',
-          'X-DashScope-OssResourceResolve': 'enable',
-        },
-        body: JSON.stringify({
-          model,
-          input: { file_urls: [ossUrl] },
-          parameters: { language_hints: languageHints },
+      const languageHints = parseDashScopeLanguageHints(request.language ?? this.config.language);
+      const submitResp = await withCombinedSignal(request.signal, 30_000, (combined) =>
+        this.fetchImpl(`${baseUrl}/services/audio/asr/transcription`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.config.apiKey.trim()}`,
+            'Content-Type': 'application/json',
+            'X-DashScope-Async': 'enable',
+            'X-DashScope-OssResourceResolve': 'enable',
+          },
+          body: JSON.stringify({
+            model,
+            input: { file_urls: [ossUrl] },
+            parameters: { language_hints: languageHints },
+          }),
+          signal: combined,
         }),
-        signal: AbortSignal.timeout(30_000),
-      });
+      );
       if (!submitResp.ok) {
         const bodyText = await submitResp.text().catch(() => '');
         return err(mapHttpError(submitResp.status, bodyText, 'DashScope'));
@@ -277,11 +203,13 @@ export class DashScopeAsrAdapter implements AsrPort {
         if (request.signal?.aborted) {
           return err(createAppError('FORBIDDEN', 'DashScope 转写已取消', { retryable: true }));
         }
-        const pollResp = await this.fetchImpl(`${baseUrl}/tasks/${encodeURIComponent(taskId)}`, {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${this.config.apiKey.trim()}` },
-          signal: AbortSignal.timeout(15_000),
-        });
+        const pollResp = await withCombinedSignal(request.signal, 15_000, (combined) =>
+          this.fetchImpl(`${baseUrl}/tasks/${encodeURIComponent(taskId)}`, {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${this.config.apiKey.trim()}` },
+            signal: combined,
+          }),
+        );
         if (!pollResp.ok) {
           const bodyText = await pollResp.text().catch(() => '');
           return err(mapHttpError(pollResp.status, bodyText, 'DashScope'));
@@ -312,7 +240,7 @@ export class DashScopeAsrAdapter implements AsrPort {
             }),
           );
         }
-        await sleep(this.pollIntervalMs, request.signal);
+        await sleepWithAbort(this.pollIntervalMs, request.signal);
       }
 
       if (request.signal?.aborted) {
@@ -326,15 +254,17 @@ export class DashScopeAsrAdapter implements AsrPort {
         );
       }
 
-      const resultResp = await this.fetchImpl(transcriptionUrl, {
-        method: 'GET',
-        signal: AbortSignal.timeout(60_000),
-      });
+      const resultResp = await withCombinedSignal(request.signal, 60_000, (combined) =>
+        this.fetchImpl(transcriptionUrl, {
+          method: 'GET',
+          signal: combined,
+        }),
+      );
       if (!resultResp.ok) {
         const bodyText = await resultResp.text().catch(() => '');
         return err(mapHttpError(resultResp.status, bodyText, 'DashScope'));
       }
-      const segments = parseTranscriptionJson(await resultResp.json());
+      const segments = parseDashScopeTranscriptionJson(await resultResp.json());
       if (segments.length === 0) {
         return err(
           createAppError('INTERNAL_ERROR', 'DashScope 返回空转写结果', { retryable: false }),
@@ -342,6 +272,9 @@ export class DashScopeAsrAdapter implements AsrPort {
       }
       return ok({ segments, language: languageHints[0], model });
     } catch (error: unknown) {
+      if (request.signal?.aborted) {
+        return err(createAppError('FORBIDDEN', 'DashScope 转写已取消', { retryable: true }));
+      }
       return err(
         createAppError(
           'INTERNAL_ERROR',

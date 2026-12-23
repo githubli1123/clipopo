@@ -235,4 +235,39 @@ describe('YtDlpService', () => {
     }
     expect(run).not.toHaveBeenCalled();
   });
+
+  it('passes --max-filesize when maxFilesizeBytes is provided', async () => {
+    const finalFile = join(rootDir, 'cap.mp4');
+    let capturedArgs: readonly string[] = [];
+    const run = vi.fn<(opts: ProcessRunOptions) => Promise<ProcessRunResult>>(async (opts) => {
+      capturedArgs = opts.args;
+      const idx = opts.args.indexOf('--print-to-file');
+      const recordPath = opts.args[idx + 2] ?? '';
+      await writeFile(finalFile, 'ok', 'utf8');
+      await writeFile(recordPath, `${finalFile}\n`, 'utf8');
+      return { exitCode: 0, stdout: '', stderr: '', aborted: false, timedOut: false };
+    });
+    const toolchain: ToolchainResolverPort = {
+      resolveToolPath: () => Promise.resolve(ok('yt-dlp')),
+      isToolReady: () => Promise.resolve(true),
+      probeTool: (tool) => Promise.resolve({ tool, ready: true, source: 'path' }),
+    };
+    const service = new YtDlpService({
+      toolchain,
+      logger: createNoopLogger(),
+      run,
+      tempDir: rootDir,
+    });
+    const res = await service.downloadVideo(
+      'https://www.youtube.com/watch?v=cap1',
+      rootDir,
+      'cap',
+      '1080p',
+      { maxFilesizeBytes: 500 * 1024 * 1024 },
+    );
+    expect(res.ok).toBe(true);
+    const maxIdx = capturedArgs.indexOf('--max-filesize');
+    expect(maxIdx).toBeGreaterThan(-1);
+    expect(capturedArgs[maxIdx + 1]).toBe(String(500 * 1024 * 1024));
+  });
 });

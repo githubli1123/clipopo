@@ -169,15 +169,20 @@ export async function runRegenerateVideoNote(
       return err(createAppError('FORBIDDEN', '重新总结已取消', { retryable: true }));
     }
 
-    const nextManifest =
-      effectiveDurationSec !== undefined && asset.durationSec === undefined
-        ? doc.mediaManifest.map((m, i) =>
-            i === 0 ? { ...m, durationSec: effectiveDurationSec } : m,
-          )
-        : undefined;
-    const updated = rt.deps.localStore.updateDocument(doc.id, {
-      contentMd: built.contentMd,
-      ...(nextManifest ? { mediaManifest: nextManifest } : {}),
+    const updated = rt.deps.localStore.updateDocumentAtomic(doc.id, (latest) => {
+      const idx = latest.mediaManifest.findIndex((m) => m.id === asset.id);
+      const nextManifest =
+        idx >= 0 &&
+        effectiveDurationSec !== undefined &&
+        latest.mediaManifest[idx]?.durationSec === undefined
+          ? latest.mediaManifest.map((m, i) =>
+              i === idx ? { ...m, durationSec: effectiveDurationSec } : m,
+            )
+          : undefined;
+      return {
+        contentMd: built.contentMd,
+        ...(nextManifest ? { mediaManifest: nextManifest } : {}),
+      };
     });
     if (!updated) {
       await reclaimUnreferencedBlobsNow({

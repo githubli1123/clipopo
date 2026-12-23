@@ -25,7 +25,9 @@ import {
   buildSourceFromBrowserCapture,
   processCapturedVideoSource,
 } from './remote-media-materializer.js';
+import { buildClippedVideoAsset, isWithinNotesOnlyValves } from './remote-video-asset.js';
 import { pickVideoSourceResolver, type VideoTraceCallback } from './resolvers/registry.js';
+import { DEFAULT_HARD_MEDIA_DOWNLOAD_BYTES } from './safe-media-fetch.js';
 import {
   buildVideoNoteContent,
   type ResolvedTranscript,
@@ -139,8 +141,11 @@ export async function runClipVideoUrl(
   let effectiveHeight = meta.height;
   let archiveState: MediaAsset['archiveState'] =
     decision.action === 'needs_confirm' ? 'needs_confirm' : 'metadata_only';
-  const extraAssetHashes: string[] = [];
   let documentCommitted = false;
+  const maxDownloadBytes = input.forceArchive
+    ? DEFAULT_HARD_MEDIA_DOWNLOAD_BYTES
+    : settings.safetyValves.maxAutoArchiveBytes;
+  const isSoftAutoLimit = !input.forceArchive;
 
   try {
     const posterBlobHash = await rt.archivePoster(meta.thumbnailUrl, effectiveUrl);
@@ -163,6 +168,8 @@ export async function runClipVideoUrl(
           shouldArchive: decision.action === 'archive',
           allowAsr: settings.preset !== 'lightweight' || Boolean(input.forceArchive),
           asrConfig,
+          maxDownloadBytes,
+          isSoftAutoLimit,
           signal,
           onProgress,
           onTrace,
@@ -190,6 +197,8 @@ export async function runClipVideoUrl(
           shouldArchive: decision.action === 'archive',
           allowAsr: settings.preset !== 'lightweight' || Boolean(input.forceArchive),
           asrConfig,
+          maxDownloadBytes,
+          isSoftAutoLimit,
           signal,
           onProgress,
           onTrace,
@@ -231,9 +240,11 @@ export async function runClipVideoUrl(
         onTrace,
       });
 
+      const withinNotesOnlyValves = isWithinNotesOnlyValves(meta, settings.safetyValves);
       const shouldDownloadVideo =
         decision.action === 'archive' ||
         (decision.action === 'download_and_discard' &&
+          withinNotesOnlyValves &&
           Boolean(llmConfig) &&
           transcript.segments.length > 0);
       if (shouldDownloadVideo && !signal?.aborted) {
@@ -241,7 +252,7 @@ export async function runClipVideoUrl(
           ytTargetUrl,
           `${input.taskId}-video`,
           settings.safetyValves.qualityCap,
-          ytWithReferer,
+          { ...ytWithReferer, maxFilesizeBytes: maxDownloadBytes },
           decision.action === 'archive',
           onProgress,
         );
@@ -288,33 +299,22 @@ export async function runClipVideoUrl(
       },
     );
     const contentMd = built.contentMd;
-    extraAssetHashes.push(...built.extraAssetHashes);
     ingestedHashes.push(...built.extraAssetHashes);
     if (signal?.aborted) return await cancelAndReclaim();
 
-    const mimeType = meta.isAudioOnly
-      ? tempMediaPath?.endsWith('.m4a')
-        ? 'audio/mp4'
-        : 'audio/mpeg'
-      : 'video/mp4';
-    const asset: MediaAsset = {
-      id: 'v1',
-      kind: meta.isAudioOnly ? 'audio' : 'video',
-      provider: platform,
-      sourceUrl: meta.webpageUrl ?? effectiveUrl,
-      title: meta.title,
-      mimeType,
-      ...(effectiveDurationSec !== undefined ? { durationSec: effectiveDurationSec } : {}),
-      ...(effectiveWidth !== undefined ? { width: effectiveWidth } : {}),
-      ...(effectiveHeight !== undefined ? { height: effectiveHeight } : {}),
-      ...(meta.thumbnailUrl ? { posterUrl: meta.thumbnailUrl } : {}),
-      role: 'content',
+    const asset = buildClippedVideoAsset({
+      meta,
+      platform,
+      effectiveUrl,
+      tempMediaPath,
+      effectiveDurationSec,
+      effectiveWidth,
+      effectiveHeight,
       archiveState,
-      blobHash: mediaBlobHash,
+      mediaBlobHash,
       posterBlobHash,
-      status: mediaBlobHash ? 'local' : 'remote_only',
-    };
-    const assetHashes = [...new Set([...ingestedHashes, ...extraAssetHashes])];
+    });
+    const assetHashes = [...new Set(ingestedHashes)];
     const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
     const effective = resolveEffectiveSyncPolicy(
       requestedPolicy,

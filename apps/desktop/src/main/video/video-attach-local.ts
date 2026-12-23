@@ -117,27 +117,27 @@ export async function attachLocalMediaToDocument(
     }
   }
 
-  const patchedAsset: MediaAsset = {
-    ...existingAsset,
-    kind: isAudio ? 'audio' : 'video',
-    mimeType,
-    ...(probed?.durationSec !== undefined ? { durationSec: probed.durationSec } : {}),
-    ...(probed?.width !== undefined ? { width: probed.width } : {}),
-    ...(probed?.height !== undefined ? { height: probed.height } : {}),
-    role: 'content',
-    archiveState: 'archived',
-    blobHash,
-    posterBlobHash,
-    status: 'local',
-  };
-
-  const nextManifest = doc.mediaManifest.map((m, i) => (i === targetIdx ? patchedAsset : m));
-  const nextAssetHashes = [
-    ...new Set([...doc.assetHashes, blobHash, ...(posterBlobHash ? [posterBlobHash] : [])]),
-  ];
-  const updated = deps.localStore.updateDocument(doc.id, {
-    mediaManifest: nextManifest,
-    assetHashes: nextAssetHashes,
+  const updated = deps.localStore.updateDocumentAtomic(doc.id, (latest) => {
+    const latestIdx = latest.mediaManifest.findIndex((m) => m.id === input.mediaId);
+    const latestAsset = latestIdx >= 0 ? latest.mediaManifest[latestIdx] : undefined;
+    if (!latestAsset) {
+      return null;
+    }
+    const mergedAsset: MediaAsset = {
+      ...latestAsset,
+      kind: isAudio ? 'audio' : 'video',
+      mimeType,
+      ...(probed?.durationSec !== undefined ? { durationSec: probed.durationSec } : {}),
+      ...(probed?.width !== undefined ? { width: probed.width } : {}),
+      ...(probed?.height !== undefined ? { height: probed.height } : {}),
+      role: 'content',
+      archiveState: 'archived',
+      blobHash,
+      posterBlobHash: posterBlobHash ?? latestAsset.posterBlobHash ?? null,
+      status: 'local',
+    };
+    const nextManifest = latest.mediaManifest.map((m, i) => (i === latestIdx ? mergedAsset : m));
+    return { mediaManifest: nextManifest };
   });
   if (!updated) {
     return err(createAppError('NOT_FOUND', '文档已删除', { retryable: false }));
@@ -185,18 +185,27 @@ export async function releaseArchivedVideoFromDocument(
       }),
     );
   }
-  const oldBlobHash = asset.blobHash;
-  const nextManifest = doc.mediaManifest.map((m, i) =>
-    i === targetIdx
-      ? {
-          ...m,
-          blobHash: null,
-          status: 'remote_only' as const,
-          archiveState: 'metadata_only' as const,
-        }
-      : m,
-  );
-  const updated = deps.localStore.updateDocument(doc.id, { mediaManifest: nextManifest });
+  let oldBlobHash: string | null = asset.blobHash ?? null;
+  const updated = deps.localStore.updateDocumentAtomic(doc.id, (latest) => {
+    const latestIdx = latest.mediaManifest.findIndex((m) => m.id === input.mediaId);
+    const latestAsset = latestIdx >= 0 ? latest.mediaManifest[latestIdx] : undefined;
+    if (!latestAsset) {
+      oldBlobHash = null;
+      return null;
+    }
+    oldBlobHash = latestAsset.blobHash ?? null;
+    const nextManifest = latest.mediaManifest.map((m, i) =>
+      i === latestIdx
+        ? {
+            ...m,
+            blobHash: null,
+            status: 'remote_only' as const,
+            archiveState: 'metadata_only' as const,
+          }
+        : m,
+    );
+    return { mediaManifest: nextManifest };
+  });
   if (!updated) {
     return err(createAppError('NOT_FOUND', '文档已删除', { retryable: false }));
   }

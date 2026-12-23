@@ -1,7 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { LoggerPort, ToolchainResolverPort } from '@clipopo/core';
-import type { AppError, Result } from '@clipopo/shared';
 import type { FfmpegService, ProbedMediaInfo } from './ffmpeg-service.js';
 import {
   downloadStreamToTemp,
@@ -18,6 +17,7 @@ export interface MaterializedMedia {
   readonly probed: ProbedMediaInfo | null;
   readonly method: 'dash_remux' | 'l2_replay';
   readonly errorMessage?: string;
+  readonly exceededMaxBytes?: boolean;
 }
 
 interface TrackEntry {
@@ -71,6 +71,7 @@ export async function materializeCapturedMedia(
     readonly meta: ResolvedVideoSource;
     readonly signal?: AbortSignal;
     readonly onTrace?: VideoTraceCallback;
+    readonly maxDownloadBytes?: number;
   },
   deps: {
     readonly tempDir: string;
@@ -87,6 +88,7 @@ export async function materializeCapturedMedia(
   const downloadedUrls = new Set<string>();
   let winner: MaterializedMedia | null = null;
   let lastErr: string | undefined;
+  let exceededMaxBytes = false;
   let remuxSeq = 0;
 
   const probe = async (path: string): Promise<ProbedMediaInfo | null> => {
@@ -164,9 +166,11 @@ export async function materializeCapturedMedia(
       cookieSourceUrl: meta.webpageUrl ?? meta.normalizedUrl,
       signal,
       fetchImpl: deps.fetchImpl,
+      maxBytes: params.maxDownloadBytes,
     });
     if (!dl.ok) {
       lastErr = dl.error.message;
+      if (dl.exceededMaxBytes) exceededMaxBytes = true;
       return false;
     }
     return registerCandidateFile(dl.value, await probe(dl.value), 'l2_replay');
@@ -174,7 +178,7 @@ export async function materializeCapturedMedia(
 
   const tryDash = async (): Promise<boolean> => {
     if (!meta.dashPair) return false;
-    const dl: Result<string, AppError> = await remuxDashPairToMp4({
+    const dl = await remuxDashPairToMp4({
       taskId,
       tempDir: deps.tempDir,
       dashPair: meta.dashPair,
@@ -183,9 +187,11 @@ export async function materializeCapturedMedia(
       toolchain: deps.toolchain,
       signal,
       fetchImpl: deps.fetchImpl,
+      maxBytes: params.maxDownloadBytes,
     });
     if (!dl.ok) {
       lastErr = dl.error.message;
+      if (dl.exceededMaxBytes) exceededMaxBytes = true;
       return false;
     }
     return registerCandidateFile(dl.value, await probe(dl.value), 'dash_remux');
@@ -270,5 +276,6 @@ export async function materializeCapturedMedia(
     probed: null,
     method: 'l2_replay',
     ...(lastErr ? { errorMessage: lastErr } : {}),
+    ...(exceededMaxBytes ? { exceededMaxBytes: true } : {}),
   };
 }

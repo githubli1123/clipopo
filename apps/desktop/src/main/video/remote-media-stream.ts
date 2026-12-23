@@ -1,18 +1,15 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ToolchainResolverPort } from '@clipopo/core';
-import {
-  createAppError,
-  err,
-  ok,
-  type AppError,
-  type ClipUrlRouteResult,
-  type Result,
-} from '@clipopo/shared';
+import { createAppError, err, ok, type AppError, type ClipUrlRouteResult } from '@clipopo/shared';
 import type { BrowserCapturedVideo } from './browser-video-capture.js';
 import { runProcess } from './process-runner.js';
 import type { ResolvedVideoSource } from './resolvers/registry.js';
 import { fetchSafeExternal, writeResponseBodyToFile } from './safe-media-fetch.js';
+
+export type MediaStreamResult =
+  | { readonly ok: true; readonly value: string }
+  | { readonly ok: false; readonly error: AppError; readonly exceededMaxBytes?: boolean };
 
 export function buildSourceFromBrowserCapture(
   cap: BrowserCapturedVideo,
@@ -46,7 +43,7 @@ export async function downloadStreamToTemp(params: {
   readonly signal?: AbortSignal;
   readonly fetchImpl?: typeof fetch;
   readonly maxBytes?: number;
-}): Promise<Result<string, AppError>> {
+}): Promise<MediaStreamResult> {
   try {
     const fetched = await fetchSafeExternal({
       url: params.url,
@@ -74,7 +71,11 @@ export async function downloadStreamToTemp(params: {
       signal: params.signal,
     });
     if (!written.ok) {
-      return err(written.error);
+      return {
+        ok: false,
+        error: written.error,
+        ...(written.exceededMaxBytes ? { exceededMaxBytes: true } : {}),
+      };
     }
     return ok(written.value.outPath);
   } catch (error: unknown) {
@@ -97,7 +98,7 @@ export async function remuxLocalStreamsToMp4(params: {
   readonly mergedPath: string;
   readonly toolchain?: ToolchainResolverPort;
   readonly signal?: AbortSignal;
-}): Promise<Result<string, AppError>> {
+}): Promise<MediaStreamResult> {
   if (!params.toolchain) {
     return err(
       createAppError('INTERNAL_ERROR', '缺少 ffmpeg 工具链，无法合并音视频流', {
@@ -195,7 +196,7 @@ export async function remuxDashPairToMp4(params: {
   readonly signal?: AbortSignal;
   readonly fetchImpl?: typeof fetch;
   readonly maxBytes?: number;
-}): Promise<Result<string, AppError>> {
+}): Promise<MediaStreamResult> {
   if (!params.toolchain) {
     return err(
       createAppError('INTERNAL_ERROR', '缺少 ffmpeg 工具链，无法合并 DASH 流', {

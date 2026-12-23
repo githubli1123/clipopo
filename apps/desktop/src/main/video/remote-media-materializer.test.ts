@@ -393,4 +393,46 @@ describe('processCapturedVideoSource', () => {
     expect(res.transcript.source).toBe('asr');
     expect(res.transcript.segments[0]?.text).toBe('纯音频转写内容');
   });
+
+  it('downgrades captured video download to needs_confirm when soft auto limit is exceeded', async () => {
+    const res = await processCapturedVideoSource(
+      {
+        taskId: 't-soft-limit',
+        meta: {
+          normalizedUrl: 'https://www.douyin.com/video/12345',
+          platform: 'douyin',
+          title: 'Oversized Video',
+          directVideoUrl: 'https://v26-web.douyinvod.com/huge.mp4',
+        },
+        sourceKey: 'url:huge',
+        shouldArchive: true,
+        allowAsr: false,
+        asrConfig: null,
+        maxDownloadBytes: 100,
+        isSoftAutoLimit: true,
+      },
+      {
+        tempDir: join(rootDir, 'tmp'),
+        casStore,
+        ffmpegService: {
+          probeMedia: vi.fn(),
+          extractMonoAudio: vi.fn(),
+          splitAudioIntoChunks: vi.fn(),
+        },
+        transcriptCache,
+        createAsr: vi.fn(),
+        logger: createNoopLogger(),
+        fetchImpl: vi.fn(() =>
+          Promise.resolve(
+            new Response(new Uint8Array(200), {
+              status: 200,
+              headers: { 'content-length': '200' },
+            }),
+          ),
+        ),
+      },
+    );
+    expect(res.archiveState).toBe('needs_confirm');
+    expect(res.mediaBlobHash).toBeNull();
+  });
 });

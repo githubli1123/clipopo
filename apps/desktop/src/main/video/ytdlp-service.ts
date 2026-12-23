@@ -43,6 +43,7 @@ export interface YtDlpRequestOptions {
   readonly userAgent?: string;
   readonly netscapeCookies?: string | null;
   readonly proxyUrl?: string;
+  readonly maxFilesizeBytes?: number;
   readonly signal?: AbortSignal;
   readonly onProgressLine?: (line: string) => void;
 }
@@ -300,12 +301,17 @@ export class YtDlpService {
     return this.withBaseArgs(opts, async (binPath, baseArgs) => {
       await mkdir(outDir, { recursive: true });
       const filepathRecord = join(outDir, `${taskId}.filepath.txt`);
+      const maxSizeArgs =
+        opts.maxFilesizeBytes !== undefined && opts.maxFilesizeBytes > 0
+          ? ['--max-filesize', String(Math.floor(opts.maxFilesizeBytes))]
+          : [];
       try {
         const res = await this.run({
           command: binPath,
           args: [
             ...baseArgs,
             '--newline',
+            ...maxSizeArgs,
             ...formatArgs,
             '--print-to-file',
             'after_move:filepath',

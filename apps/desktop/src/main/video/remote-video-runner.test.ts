@@ -1002,4 +1002,155 @@ describe('RemoteVideoRunner', () => {
     }
     expect(dumpMetadata).not.toHaveBeenCalled();
   });
+
+  it('merges backfill result onto latest doc without clobbering concurrent user edit or local attach', async () => {
+    const attachedHash = 'c'.repeat(64);
+    const doc = localStore.createDocument({
+      kind: 'article_clip',
+      title: 'Race Doc',
+      contentMd: 'Original body\n\n![e](media://e1)',
+      sourceUrl: 'https://blog.example.com/race',
+      mediaManifest: [
+        {
+          id: 'e1',
+          kind: 'embed',
+          provider: 'youtube',
+          sourceUrl: 'https://www.youtube.com/watch?v=race1',
+          title: 'Race Video',
+          role: 'content',
+          archiveState: 'metadata_only',
+          blobHash: null,
+          status: 'remote_only',
+        },
+      ],
+      syncPolicy: 'local_only',
+    });
+
+    const runner = new RemoteVideoRunner({
+      localStore,
+      casStore,
+      mdMirror,
+      ytDlp: {
+        dumpMetadata: vi.fn().mockImplementation(() => {
+          // Simulate concurrent user edit + local attach while metadata probe is running
+          localStore.updateDocument(doc.id, {
+            contentMd: 'Edited by user concurrently\n\n![e](media://e1)',
+            mediaManifest: [
+              {
+                id: 'e1',
+                kind: 'video',
+                provider: 'youtube',
+                sourceUrl: 'https://www.youtube.com/watch?v=race1',
+                title: 'Race Video',
+                role: 'content',
+                archiveState: 'archived',
+                blobHash: attachedHash,
+                status: 'local',
+              },
+            ],
+          });
+          return Promise.resolve(ok({ id: 'race1', title: 'Race Video', durationSec: 90 }));
+        }),
+        downloadSubtitles: vi
+          .fn()
+          .mockResolvedValue(
+            ok({ language: 'zh', segments: [{ startSec: 1, endSec: 5, text: '字幕内容' }] }),
+          ),
+        downloadVideo: vi.fn(),
+        downloadAudio: vi.fn(),
+      },
+      ffmpegService: {
+        extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi.fn(),
+      },
+      imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
+      transcriptCache,
+      settingsStore: {
+        getSettings: () => VideoClipSettingsSchema.parse({ preset: 'notes_only' }),
+        getProxyUrl: () => '',
+        getResolvedLlmConfig: () => null,
+        getResolvedAsrConfig: () => null,
+      },
+      logger: createNoopLogger(),
+      tempDir: join(rootDir, 'tmp'),
+      exportNetscapeCookies: () => Promise.resolve(null),
+      getCookieHeader: () => Promise.resolve(''),
+    });
+
+    const res = await runner.backfillEmbeddedVideo({
+      taskId: 't-race',
+      docId: doc.id,
+      mediaId: 'e1',
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.contentMd).toContain('Edited by user concurrently');
+    expect(res.value.contentMd).toContain('<summary>视频笔记与字幕：Race Video</summary>');
+    expect(res.value.mediaManifest[0]?.blobHash).toBe(attachedHash);
+    expect(res.value.mediaManifest[0]?.archiveState).toBe('archived');
+    expect(res.value.assetHashes).toContain(attachedHash);
+  });
+
+  it('skips notes_only video download when duration or filesize exceeds safety valves', async () => {
+    const downloadVideo = vi.fn();
+    const runner = new RemoteVideoRunner({
+      localStore,
+      casStore,
+      mdMirror,
+      ytDlp: {
+        dumpMetadata: vi.fn().mockResolvedValue(
+          ok({
+            id: 'huge-notes',
+            title: 'Huge Lecture',
+            durationSec: 7200,
+            filesizeApprox: 900 * 1024 * 1024,
+          }),
+        ),
+        downloadSubtitles: vi
+          .fn()
+          .mockResolvedValue(
+            ok({ language: 'en', segments: [{ startSec: 1, endSec: 5, text: 'hello' }] }),
+          ),
+        downloadVideo,
+        downloadAudio: vi.fn(),
+      },
+      ffmpegService: {
+        extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi.fn(),
+      },
+      imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
+      transcriptCache,
+      settingsStore: {
+        getSettings: () => VideoClipSettingsSchema.parse({ preset: 'notes_only' }),
+        getProxyUrl: () => '',
+        getResolvedLlmConfig: () => ({
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'k',
+          model: 'm',
+        }),
+        getResolvedAsrConfig: () => null,
+      },
+      logger: createNoopLogger(),
+      tempDir: join(rootDir, 'tmp'),
+      exportNetscapeCookies: () => Promise.resolve(null),
+      getCookieHeader: () => Promise.resolve(''),
+      createLlm: () => ({
+        complete: vi.fn().mockResolvedValue(ok({ content: '## 摘要', model: 'm' })),
+      }),
+    });
+
+    const res = await runner.clipVideoUrl({
+      taskId: 't-notes-valve',
+      url: 'https://www.youtube.com/watch?v=huge-notes',
+      syncPolicy: 'local_only',
+    });
+    expect(res.ok).toBe(true);
+    expect(downloadVideo).not.toHaveBeenCalled();
+  });
 });

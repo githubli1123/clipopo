@@ -41,6 +41,8 @@ export async function processCapturedVideoSource(
     readonly signal?: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
     readonly onTrace?: VideoTraceCallback;
+    readonly maxDownloadBytes?: number;
+    readonly isSoftAutoLimit?: boolean;
   },
   deps: {
     readonly tempDir: string;
@@ -106,7 +108,10 @@ export async function processCapturedVideoSource(
 
   await mkdir(deps.tempDir, { recursive: true });
   onProgress?.('downloading', '正在回放下载浏览器捕获的媒体流...');
-  const materialized = await materializeCapturedMedia({ taskId, meta, signal, onTrace }, deps);
+  const materialized = await materializeCapturedMedia(
+    { taskId, meta, signal, onTrace, maxDownloadBytes: params.maxDownloadBytes },
+    deps,
+  );
   const failEmpty = (diagnostic: string): ResolvedTranscript =>
     transcript.segments.length > 0
       ? transcript
@@ -195,10 +200,12 @@ export async function processCapturedVideoSource(
   }
 
   if (materialized.kind === 'none' || !materialized.path) {
+    const needsConfirm =
+      Boolean(materialized.exceededMaxBytes) && Boolean(params.isSoftAutoLimit) && shouldArchive;
     return {
       tempMediaPath: null,
       mediaBlobHash: null,
-      archiveState: shouldArchive ? 'failed' : 'metadata_only',
+      archiveState: needsConfirm ? 'needs_confirm' : shouldArchive ? 'failed' : 'metadata_only',
       transcript: failEmpty(materialized.errorMessage ?? '媒体流下载失败'),
       probed: materialized.probed,
     };
