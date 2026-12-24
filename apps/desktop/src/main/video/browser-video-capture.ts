@@ -16,14 +16,16 @@ import {
   sleep,
   waitForInitialDocument,
 } from '../clip/capture-gates.js';
+import { recoverFromCapturedChallenge } from '../clip/challenge-recovery.js';
 import { isSafeExternalUrl } from '../clip/capturer-security.js';
+import { getBrowserTabService } from '../browser/browser-window-host.js';
 import { installCaptureNavigationGuard } from '../clip/navigation-guard.js';
 import {
   CLIP_PARTITION,
   ensureClipSession,
   registerClipBeforeRequestObserver,
   registerClipResponseHeaderObserver,
-  resolveDesktopChromeUserAgent,
+  resolveClipClientUserAgent,
 } from '../clip/clip-session.js';
 import { getClipSessionCookieHeader } from '../clip/clip-cookies.js';
 import {
@@ -163,6 +165,35 @@ export async function captureVideoViaBrowser(
     });
     assertNotAborted(signal);
     await waitForInitialDocument(win, 12_000);
+    const activeSpecs =
+      params.siteSpecs && params.siteSpecs.length > 0 ? params.siteSpecs : getDefaultSiteSpecs();
+    let riskCookieCleaned = false;
+    let challengeHumanWaits = 0;
+    const runChallengeRecovery = async (): Promise<void> => {
+      const action = await recoverFromCapturedChallenge({
+        win,
+        host: new URL(url).hostname.toLowerCase(),
+        targetUrl: url,
+        signature: 'challenge',
+        riskCookieCleaned,
+        humanWaitsUsed: challengeHumanWaits,
+        siteSpecs: activeSpecs,
+        openTab: (target) => getBrowserTabService(deps.logger).openOrFocusTab(target),
+        options: {
+          signal,
+          onProgress: (ev) => {
+            onProgress?.('probing', ev.message);
+          },
+        },
+        logger: deps.logger,
+        emitStep: () => undefined,
+      });
+      if (action === 'cookie_cleaned') {
+        riskCookieCleaned = true;
+      } else {
+        challengeHumanWaits += 1;
+      }
+    };
     await settleAndBypassGates(
       win,
       url,
@@ -171,9 +202,10 @@ export async function captureVideoViaBrowser(
         onProgress: (ev) => {
           onProgress?.('probing', ev.message);
         },
+        onChallenge: runChallengeRecovery,
       },
       deps.logger,
-      params.siteSpecs && params.siteSpecs.length > 0 ? params.siteSpecs : getDefaultSiteSpecs(),
+      activeSpecs,
     );
     assertNotAborted(signal);
 
@@ -232,7 +264,7 @@ export async function captureVideoViaBrowser(
     });
     const cookie = await getClipSessionCookieHeader(finalUrl);
     const headers: Record<string, string> = {
-      'User-Agent': resolveDesktopChromeUserAgent(),
+      'User-Agent': resolveClipClientUserAgent(),
       Referer: defaultRefererForUrl(finalUrl),
       ...(cookie ? { Cookie: cookie } : {}),
     };

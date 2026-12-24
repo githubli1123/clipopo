@@ -21,18 +21,15 @@ import {
   type SiteSpec,
 } from '@clipopo/shared';
 import { getDefaultSiteSpecs } from '@clipopo/site-specs';
-import { BrowserWindow, type Session } from 'electron';
+import { BrowserWindow } from 'electron';
 import { captureScaledJpeg, rescueFailureScene } from '../diagnostics/capture-scene-rescue.js';
 import type { FailureSceneSnapshot } from '../diagnostics/trace-types.js';
-import {
-  assertNotAborted,
-  settleAndBypassGates,
-  waitForInitialDocument,
-  type GateWaitOptions,
-} from './capture-gates.js';
+import { getBrowserTabService } from '../browser/browser-window-host.js';
+import { assertNotAborted, settleAndBypassGates, type GateWaitOptions } from './capture-gates.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import { recoverFromCapturedChallenge } from './challenge-recovery.js';
 import { installCaptureNavigationGuard } from './navigation-guard.js';
+import { loadWithProxyFallback } from './proxy-load.js';
 import {
   isCleanMediaCandidateUrl,
   pickBestCleanMedia,
@@ -68,30 +65,6 @@ export interface PageCaptureRunOptions extends GateWaitOptions {
 
 export interface PageCapturer {
   capture(url: string, options?: PageCaptureRunOptions): Promise<CapturedPage>;
-}
-
-async function loadWithProxyFallback(
-  win: BrowserWindow,
-  ses: Session,
-  pageUrl: string,
-  logger: LoggerPort,
-  signal?: AbortSignal,
-): Promise<'system' | 'direct'> {
-  for (const mode of ['system', 'direct'] as const) {
-    assertNotAborted(signal);
-    await ses.setProxy({ mode }).catch(() => undefined);
-    let loadFailed = false;
-    try {
-      await win.loadURL(pageUrl);
-    } catch (error: unknown) {
-      loadFailed = true;
-      logger.warn('clip window loadURL warning', { mode, error });
-    }
-    if (win.isDestroyed() || signal?.aborted) return mode;
-    if (loadFailed) continue;
-    if (await waitForInitialDocument(win, 12_000)) return mode;
-  }
-  return 'direct';
 }
 
 function mergeHints(
@@ -230,6 +203,35 @@ export function createElectronCapturer(
         const clipHost = new URL(pageUrl).hostname.toLowerCase();
         let riskCookieCleaned = false;
         let challengeHumanWaits = 0;
+        const configuredSpecs = capturerOptions?.getSiteSpecs?.();
+        const activeSpecs =
+          configuredSpecs && configuredSpecs.length > 0 ? configuredSpecs : getDefaultSiteSpecs();
+        // 门禁级与快照级共用的挑战恢复闭包：单点管理风控 Cookie 清理、
+        // 内置浏览器验证标签的去重打开与人工等待计数（上限 3 次）。
+        const runChallengeRecovery = async (): Promise<void> => {
+          const action = await recoverFromCapturedChallenge({
+            win,
+            host: clipHost,
+            targetUrl: pageUrl,
+            signature: 'challenge',
+            riskCookieCleaned,
+            humanWaitsUsed: challengeHumanWaits,
+            siteSpecs: activeSpecs,
+            openTab: (url) => getBrowserTabService(logger).openOrFocusTab(url),
+            options,
+            logger,
+            emitStep,
+          });
+          if (action === 'cookie_cleaned') {
+            riskCookieCleaned = true;
+          } else {
+            challengeHumanWaits += 1;
+          }
+        };
+        const gateOptions: GateWaitOptions = {
+          ...options,
+          onChallenge: runChallengeRecovery,
+        };
         for (;;) {
           assertNotAborted(options?.signal);
           options?.onProgress?.({ stage: 'loading', message: '正在打开页面并等待正文就绪...' });
@@ -244,10 +246,7 @@ export function createElectronCapturer(
           emitStep('loading', 'proxy_load', loadStart, 'ok', `proxy=${proxyMode}`);
 
           const gateStart = Date.now();
-          const configuredSpecs = capturerOptions?.getSiteSpecs?.();
-          const activeSpecs =
-            configuredSpecs && configuredSpecs.length > 0 ? configuredSpecs : getDefaultSiteSpecs();
-          const spec = await settleAndBypassGates(win, pageUrl, options, logger, activeSpecs);
+          const spec = await settleAndBypassGates(win, pageUrl, gateOptions, logger, activeSpecs);
           emitStep('loading', 'gate_settle', gateStart, 'ok', `spec=${spec.id}`);
 
           assertNotAborted(options?.signal);
@@ -317,29 +316,13 @@ export function createElectronCapturer(
 
           // 快照层硬闸：CF 的新版混淆拦截页可能在门禁通过后的懒滚动提取期间
           // 被 JS 检测二次弹出，必须在快照后复核，绝不把拦截页当正文返回。
-          // 首次命中静默清理该域风控 Cookie 后重采；仍命中则自动在内置浏览器
-          // 中以新标签打开目标页，等用户完成人工验证后继续（最多 3 次）。
+          // 恢复动作与门禁级共用同一闭包（清 Cookie → 弹浏览器等人工，计数共享）。
           const challengeSignature = detectChallengeSignature(
             result.html,
             result.metaHints?.title ?? '',
           );
           if (challengeSignature) {
-            const recovery = await recoverFromCapturedChallenge({
-              win,
-              host: clipHost,
-              targetUrl: pageUrl,
-              signature: challengeSignature,
-              riskCookieCleaned,
-              humanWaitsUsed: challengeHumanWaits,
-              options,
-              logger,
-              emitStep,
-            });
-            if (recovery === 'cookie_cleaned') {
-              riskCookieCleaned = true;
-            } else {
-              challengeHumanWaits += 1;
-            }
+            await runChallengeRecovery();
             continue;
           }
           emitStep(

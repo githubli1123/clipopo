@@ -9,6 +9,7 @@ import {
 } from '../clip/clip-session.js';
 import { installCaptureNavigationGuard } from '../clip/navigation-guard.js';
 import { createSecureWebPreferences } from '../security.js';
+import { BROWSER_TAB_STATE_PUSH_CHANNEL } from '../../shared/browser-tabs-ipc.js';
 import { isAllowedBrowserTabUrl, normalizeBrowserTabUrl } from './browser-url.js';
 import {
   MAX_BROWSER_TABS,
@@ -17,8 +18,6 @@ import {
   type BrowserTabsState,
 } from './browser-types.js';
 
-type StateListener = (state: BrowserTabsState) => void;
-export const BROWSER_TAB_STATE_PUSH = 'clipopo:browser-tab:state-push';
 const CHROME_HEIGHT = 52;
 
 /**
@@ -36,7 +35,6 @@ export class BrowserTabService {
   private tabOrder: string[] = [];
   private activeTabId: string | null = null;
   private hostWindow: BrowserWindow | null = null;
-  private readonly stateListeners = new Set<StateListener>();
   private readonly trackedContents = new Set<Electron.WebContents>();
   private unregisterDownloadPolicy: (() => void) | null = null;
   private chromeDevUrl: string | null = null;
@@ -99,6 +97,29 @@ export class BrowserTabService {
     return this.snapshotOf(tab);
   }
 
+  /**
+   * 剪藏/自动流程用的打开方式：同 URL 已有标签则直接激活复用（避免重复等待时
+   * 堆积同 URL 标签），否则新开；无论新建还是复用都把容器窗带到前台，
+   * 保证"自动弹出"对用户可见（含最小化恢复）。
+   */
+  openOrFocusTab(rawUrl: string): void {
+    const url = normalizeBrowserTabUrl(rawUrl);
+    const existing = [...this.tabs.values()].find((tab) => tab.url === url);
+    if (existing) {
+      this.activateTab(existing.id);
+    } else {
+      this.openTab(url);
+    }
+    const win = this.hostWindow;
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) {
+        win.restore();
+      }
+      win.show();
+      win.focus();
+    }
+  }
+
   activateTab(tabId: string): void {
     const win = this.ensureHostWindow();
     const tab = this.tabs.get(tabId);
@@ -112,7 +133,9 @@ export class BrowserTabService {
           win.contentView.addChildView(record.view);
         }
         record.view.setBounds(this.viewportBounds());
-        record.view.setVisible(true);
+      } else if (win.contentView.children.indexOf(record.view) >= 0) {
+        // 非激活标签必须显式摘除：避免僵尸子视图遮挡、泄漏与音频残留
+        win.contentView.removeChildView(record.view);
       }
     }
     this.emitState();
@@ -126,6 +149,9 @@ export class BrowserTabService {
     this.tabOrder = this.tabOrder.filter((id) => id !== tabId);
     this.tabs.delete(tabId);
     this.trackedContents.delete(tab.view.webContents);
+    if (this.hostWindow && !this.hostWindow.isDestroyed()) {
+      this.hostWindow.contentView.removeChildView(tab.view);
+    }
     try {
       tab.view.webContents.close();
     } catch {
@@ -189,13 +215,6 @@ export class BrowserTabService {
     return { tabs, activeTabId: this.activeTabId };
   }
 
-  onState(listener: StateListener): () => void {
-    this.stateListeners.add(listener);
-    return () => {
-      this.stateListeners.delete(listener);
-    };
-  }
-
   closeAllTabs(): void {
     for (const id of [...this.tabOrder]) {
       this.closeTab(id);
@@ -205,7 +224,6 @@ export class BrowserTabService {
 
   dispose(): void {
     this.closeAllTabs();
-    this.stateListeners.clear();
     this.unregisterDownloadPolicy?.();
     this.unregisterDownloadPolicy = null;
   }
@@ -285,8 +303,10 @@ export class BrowserTabService {
     });
     wc.setWindowOpenHandler(({ url: popupUrl }) => {
       if (!isAllowedBrowserTabUrl(popupUrl)) {
+        this.logger.debug('browser tab popup denied by allowlist', { url: popupUrl });
         return { action: 'deny' };
       }
+      // 有意覆盖 navigation-guard 的"popup→子窗口"语义：内置浏览器内弹窗一律转新标签
       this.openTab(popupUrl);
       return { action: 'deny' };
     });
@@ -338,20 +358,9 @@ export class BrowserTabService {
     const state = this.getState();
     const win = this.hostWindow;
     if (win && !win.isDestroyed()) {
-      win.webContents.send(BROWSER_TAB_STATE_PUSH, state);
-      const active = this.activeTabId
-        ? (this.tabs.get(this.activeTabId)?.title ?? '')
-        : '内置浏览器 — Clipopo';
-      if (active) {
-        win.setTitle(`${active} — Clipopo 内置浏览器`);
-      }
-    }
-    for (const listener of this.stateListeners) {
-      try {
-        listener(state);
-      } catch {
-        // listener failure must not break tabs
-      }
+      win.webContents.send(BROWSER_TAB_STATE_PUSH_CHANNEL, state);
+      const activeTitle = this.activeTabId ? (this.tabs.get(this.activeTabId)?.title ?? '') : '';
+      win.setTitle(activeTitle ? `${activeTitle} — Clipopo 内置浏览器` : '内置浏览器 — Clipopo');
     }
   }
 }

@@ -1,0 +1,34 @@
+import type { LoggerPort } from '@clipopo/core';
+import type { BrowserWindow, Session } from 'electron';
+import { assertNotAborted, waitForInitialDocument } from './capture-gates.js';
+
+export type ClipProxyMode = 'system' | 'direct';
+
+/**
+ * 采集窗口加载：优先走系统代理（clash 等），失败再尝试直连。
+ * 被墙站点（如 v2ex.com）直连必然超时，只有系统代理线路可达。
+ * 返回实际生效的线路；窗口销毁/取消时返回尝试中的线路，由调用方继续。
+ */
+export async function loadWithProxyFallback(
+  win: BrowserWindow,
+  ses: Session,
+  pageUrl: string,
+  logger: LoggerPort,
+  signal?: AbortSignal,
+): Promise<ClipProxyMode> {
+  for (const mode of ['system', 'direct'] as const) {
+    assertNotAborted(signal);
+    await ses.setProxy({ mode }).catch(() => undefined);
+    let loadFailed = false;
+    try {
+      await win.loadURL(pageUrl);
+    } catch (error: unknown) {
+      loadFailed = true;
+      logger.warn('clip window loadURL warning', { mode, error });
+    }
+    if (win.isDestroyed() || signal?.aborted) return mode;
+    if (loadFailed) continue;
+    if (await waitForInitialDocument(win, 12_000)) return mode;
+  }
+  return 'direct';
+}

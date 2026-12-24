@@ -1,5 +1,5 @@
 import type { LoggerPort } from '@clipopo/core';
-import { throwAppError } from '@clipopo/shared';
+import { throwAppError, type SiteSpec } from '@clipopo/shared';
 import type { BrowserWindow } from 'electron';
 import { waitForChallengeHumanPass, type GateWaitOptions } from './capture-gates.js';
 import { clearClipSessionRiskCookies } from './clip-cookies.js';
@@ -19,8 +19,8 @@ export type ChallengeTraceEmitter = (
 /**
  * 快照层检出人机校验拦截页后的恢复动作（供采集循环调用）：
  * 1. 首次命中：静默清理该域 CF 风控 Cookie（不动登录态），调用方重采；
- * 2. 仍命中：自动在内置浏览器中以新标签打开目标页，等待用户人工完成验证
- *    （最多 3 次，180s/次）；
+ * 2. 仍命中：通过注入的 openTab 在内置浏览器中以新标签打开目标页（打开失败
+ *    直接向上抛错快速中止，不静默空等），等待用户人工完成验证（最多 3 次）；
  * 3. 全部失败：明确报错中止，绝不把拦截页当正文返回。
  */
 export async function recoverFromCapturedChallenge(params: {
@@ -30,6 +30,8 @@ export async function recoverFromCapturedChallenge(params: {
   readonly signature: string;
   readonly riskCookieCleaned: boolean;
   readonly humanWaitsUsed: number;
+  readonly siteSpecs: readonly SiteSpec[];
+  readonly openTab: (url: string) => void;
   readonly options?: GateWaitOptions;
   readonly logger: LoggerPort;
   readonly emitStep: ChallengeTraceEmitter;
@@ -64,9 +66,12 @@ export async function recoverFromCapturedChallenge(params: {
     signature,
     attempt: params.humanWaitsUsed + 1,
   });
+  // 打开失败（如 URL 非法/窗口无法创建）直接抛错，绝不静默空等到超时
+  params.openTab(targetUrl);
   await waitForChallengeHumanPass({
     win,
     targetUrl,
+    siteSpecs: params.siteSpecs,
     options: params.options,
     logger,
   });

@@ -13,12 +13,16 @@ import {
 } from '@clipopo/site-specs';
 import type { BrowserWindow } from 'electron';
 import type { ClipProgressEvent } from '../../shared/ipc.js';
-import { getBrowserTabService } from '../browser/browser-window-host.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 
 export interface GateWaitOptions {
   readonly signal?: AbortSignal;
   readonly onProgress?: (event: ClipProgressEvent) => void;
+  /**
+   * 人机校验联动回调（由采集管线注入，内部打开内置浏览器验证标签并等待）。
+   * 缺省时退回"显示采集窗口"的旧行为，保证未接线路径可用。
+   */
+  readonly onChallenge?: () => Promise<void>;
 }
 
 export function sleep(ms: number): Promise<void> {
@@ -104,31 +108,22 @@ function pickIntendedTarget(
 /** 门禁/快照硬闸等待人工过验证时的轮询与超时参数。 */
 const CHALLENGE_WAIT_TIMEOUT_MS = DEFAULT_GATE_TIMINGS.humanGateTimeoutMs;
 const CHALLENGE_WAIT_POLL_MS = DEFAULT_GATE_TIMINGS.humanGatePollMs;
-const CHALLENGE_TAB_URL_MAX = 2000;
+const RELOAD_EVERY_N_POLLS = 3;
 
 /**
- * 剪藏遇到人机校验时的全自动联动：
- * 1. 调用内置浏览器单例，把目标页用「新标签」在多标签浏览器窗口中打开并聚焦
- *    （不打断用户正在看的页面；窗口若未开则自动创建）；
- * 2. 隐藏采集窗留在后台按固定间隔重新探测——用户在弹出的浏览器里点完验证后，
- *    cf_clearance 写入共享的 persist:webclip 分区，采集窗重载即放行；
- * 3. 正文就绪（contentReady 且无挑战 gate）即返回，验证页绝不进入剪藏管线；
- * 4. 超时/用户取消才抛可重试错误。
+ * 剪藏遇到人机校验时的等待循环（弹窗动作由调用方注入的 onChallenge 完成）：
+ * 隐藏采集窗按固定节奏重载目标页并探测——用户在内置浏览器弹出的标签里点完
+ * 验证后，cf_clearance 写入共享的 persist:webclip 分区，采集窗重载即放行；
+ * 正文就绪即返回；超时/用户取消才抛可重试错误。
  */
 export async function waitForChallengeHumanPass(params: {
   readonly win: BrowserWindow;
   readonly targetUrl: string;
+  readonly siteSpecs: readonly SiteSpec[];
   readonly options?: GateWaitOptions;
   readonly logger: LoggerPort;
 }): Promise<void> {
-  const { win, targetUrl, options, logger } = params;
-
-  const tabService = getBrowserTabService(logger);
-  try {
-    tabService.openTab(targetUrl.slice(0, CHALLENGE_TAB_URL_MAX));
-  } catch (error: unknown) {
-    logger.warn('failed to open challenge tab in browser window', { error });
-  }
+  const { win, targetUrl, siteSpecs, options, logger } = params;
 
   options?.onProgress?.({
     stage: 'waiting_user',
@@ -136,8 +131,9 @@ export async function waitForChallengeHumanPass(params: {
     gateKind: 'challenge',
     siteLabel: '当前网站',
   });
-  logger.info('challenge detected during capture; opened browser tab for human verification');
+  logger.info('challenge detected during capture; waiting for human verification');
 
+  const spec = matchSiteSpecForCapture(targetUrl, siteSpecs);
   const started = Date.now();
   let pollCount = 0;
   for (;;) {
@@ -149,16 +145,19 @@ export async function waitForChallengeHumanPass(params: {
     pollCount += 1;
 
     // 采集隐藏窗定期重载目标页并探测：共享分区的通行证生效即视为通过
-    if (pollCount % 3 === 1) {
+    if (pollCount % RELOAD_EVERY_N_POLLS === 1) {
       await win.webContents.loadURL(targetUrl).catch(() => undefined);
     }
-    const spec = matchSiteSpecForCapture(targetUrl, getDefaultSiteSpecs());
     const probe = await runProbe(win, spec, false);
     if (probe?.contentReady && probe.gate === null) {
       return;
     }
     if (probe && !probe.gate && probe.hasBodyContent) {
       return;
+    }
+    if (probe?.gate?.kind === 'soft_modal') {
+      // 等待期出现软弹窗（如站点公告）先关闭再继续探测，避免死等
+      await win.webContents.executeJavaScript(buildDismissModalScript(spec)).catch(() => 0);
     }
 
     if (Date.now() - started > CHALLENGE_WAIT_TIMEOUT_MS) {
@@ -181,11 +180,16 @@ async function waitForHumanGatePass(params: {
   const actionLabel = gateKind === 'challenge' ? '安全验证' : '登录';
 
   if (gateKind === 'challenge') {
-    // 人机校验：自动在内置浏览器中以新标签打开目标页，等用户点完验证，
-    // 采集窗利用共享分区的通行证重载放行（见 waitForChallengeHumanPass）。
+    // 人机校验：由采集管线注入的 onChallenge 统一处理（打开内置浏览器验证标签
+    // 并等待通过，含风控 Cookie 清理与计数）；未注入时退回旧行为。
+    if (options?.onChallenge) {
+      await options.onChallenge();
+      return targetUrl;
+    }
     await waitForChallengeHumanPass({
       win,
       targetUrl,
+      siteSpecs,
       options,
       logger,
     });

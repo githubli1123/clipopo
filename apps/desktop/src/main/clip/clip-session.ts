@@ -186,7 +186,11 @@ export function normalizeClipUserAgent(rawUa: string): string {
     .trim();
 }
 
-export function resolveDesktopChromeUserAgent(): string {
+/**
+ * 供 Node 侧外部请求（媒体回放下载、字幕抓取等非会话请求）使用的 UA：
+ * 与会话 UA 同源（仅剥离 Clipopo 自身 app token），保证同一链路身份一致。
+ */
+export function resolveClipClientUserAgent(): string {
   let defaultUa: string;
   try {
     defaultUa = session.defaultSession?.getUserAgent() ?? '';

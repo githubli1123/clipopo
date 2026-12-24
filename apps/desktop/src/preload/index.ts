@@ -1,7 +1,10 @@
 import { parseSystemHealthEnvelope, ToolchainStatusSchema } from '@clipopo/shared';
 import { contextBridge, ipcRenderer } from 'electron';
 import { z } from 'zod';
-import { BrowserTabsStateSchema } from '../shared/browser-tabs-ipc.js';
+import {
+  BrowserTabsStateSchema,
+  BROWSER_TAB_STATE_PUSH_CHANNEL,
+} from '../shared/browser-tabs-ipc.js';
 import {
   AiTestConnectionResultSchema,
   BlobsIngestImageResultSchema,
@@ -312,9 +315,9 @@ const bridge: ClipopoDesktopBridge = {
         listener(parsed.data);
       }
     };
-    ipcRenderer.on('clipopo:browser-tab:state-push', handler);
+    ipcRenderer.on(BROWSER_TAB_STATE_PUSH_CHANNEL, handler);
     return () => {
-      ipcRenderer.removeListener('clipopo:browser-tab:state-push', handler);
+      ipcRenderer.removeListener(BROWSER_TAB_STATE_PUSH_CHANNEL, handler);
     };
   },
   getDiagnosticsStatus: async () =>
