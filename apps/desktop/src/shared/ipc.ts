@@ -15,6 +15,14 @@ import type {
   BrowserOpenWindowInput,
 } from './browser-ipc-schemas.js';
 import type {
+  BrowserTabActionInput,
+  BrowserTabActivateInput,
+  BrowserTabCloseInput,
+  BrowserTabNavigateInput,
+  BrowserTabOpenInput,
+  BrowserTabsState,
+} from './browser-tabs-ipc.js';
+import type {
   ClipEnqueueInput,
   ClipEnqueueResult,
   ClipQueueUpdateEvent,
@@ -130,6 +138,12 @@ export const IPC_CHANNELS = {
   BROWSER_LIST_COOKIE_SITES: 'clipopo:browser:list-cookie-sites',
   BROWSER_OPEN_WINDOW: 'clipopo:browser:open-window',
   BROWSER_CLEAR_COOKIES: 'clipopo:browser:clear-cookies',
+  BROWSER_TAB_OPEN: 'clipopo:browser-tab:open',
+  BROWSER_TAB_STATE: 'clipopo:browser-tab:state',
+  BROWSER_TAB_NAVIGATE: 'clipopo:browser-tab:navigate',
+  BROWSER_TAB_ACTIVATE: 'clipopo:browser-tab:activate',
+  BROWSER_TAB_CLOSE: 'clipopo:browser-tab:close',
+  BROWSER_TAB_ACTION: 'clipopo:browser-tab:action',
   DIAGNOSTICS_GET_STATUS: 'clipopo:diagnostics:get-status',
   DIAGNOSTICS_SET_UPLOAD: 'clipopo:diagnostics:set-upload',
   DIAGNOSTICS_GET_TRACE: 'clipopo:diagnostics:get-trace',
@@ -223,6 +237,13 @@ export interface ClipopoDesktopBridge {
   clearBrowserCookies(
     input: BrowserClearCookiesInput,
   ): Promise<ResultEnvelope<BrowserClearCookiesResult>>;
+  browserTabsOpen(input: BrowserTabOpenInput): Promise<ResultEnvelope<Ack>>;
+  browserTabsState(): Promise<ResultEnvelope<BrowserTabsState>>;
+  browserTabsNavigate(input: BrowserTabNavigateInput): Promise<ResultEnvelope<Ack>>;
+  browserTabsActivate(input: BrowserTabActivateInput): Promise<ResultEnvelope<Ack>>;
+  browserTabsClose(input: BrowserTabCloseInput): Promise<ResultEnvelope<Ack>>;
+  browserTabsAction(input: BrowserTabActionInput): Promise<ResultEnvelope<Ack>>;
+  onBrowserTabsStatePush(listener: (state: BrowserTabsState) => void): () => void;
   getDiagnosticsStatus?(): Promise<ResultEnvelope<DiagnosticsStatusDto>>;
   setDiagnosticsUpload?(
     input: DiagnosticsSetUploadInput,

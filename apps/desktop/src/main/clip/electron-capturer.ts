@@ -158,7 +158,7 @@ export function createElectronCapturer(
       }
       assertNotAborted(options?.signal);
 
-      const { session: clipSes, userAgent } = ensureClipSession(logger);
+      const { session: clipSes } = ensureClipSession(logger);
       const win = new BrowserWindow({
         width: 1280,
         height: 900,
@@ -173,7 +173,8 @@ export function createElectronCapturer(
           backgroundThrottling: false,
         },
       });
-      win.webContents.setUserAgent(userAgent);
+      // UA 由 CLIP_PARTITION 会话统一提供（见 ensureClipSession），
+      // 不逐窗口覆写，保证同一分区所有请求 UA 一致。
       installCaptureNavigationGuard(win.webContents, logger);
 
       const sniffedVideos: CleanMediaCandidate[] = [];

@@ -1,6 +1,6 @@
 import type { LoggerPort } from '@clipopo/core';
 import { MAX_CLOUD_BLOB_BYTES, type MediaArchiveFailureReason } from '@clipopo/shared';
-import { session, type Session } from 'electron';
+import { session, type Session, type WebContents } from 'electron';
 import { guessMimeFromPath } from '../storage/mime.js';
 import { isAllowedClipSubresourceUrl, isSafeExternalUrl } from './capturer-security.js';
 import {
@@ -43,6 +43,25 @@ export interface ImageFetcher {
 }
 
 const guardedSessions = new WeakSet<Session>();
+
+type ClipDownloadVerdict = 'cancel' | 'default';
+type ClipDownloadPolicy = (contents: WebContents) => ClipDownloadVerdict;
+const downloadPolicies: ClipDownloadPolicy[] = [];
+
+/**
+ * 注册会话级下载策略：返回 'default' 放行给 Electron 默认保存对话框，
+ * 返回/不返回则走默认取消（保护隐藏采集窗口不被下载弹窗打断）。
+ * 典型用途：内置浏览器标签页允许下载（参考 ekko-studio 下载语义）。
+ */
+export function registerClipDownloadPolicy(policy: ClipDownloadPolicy): () => void {
+  downloadPolicies.push(policy);
+  return () => {
+    const index = downloadPolicies.indexOf(policy);
+    if (index >= 0) {
+      downloadPolicies.splice(index, 1);
+    }
+  };
+}
 
 type BeforeRequestObserver = (url: string, resourceType: string) => void;
 const beforeRequestObservers = new WeakMap<Session, Map<number, Set<BeforeRequestObserver>>>();
@@ -154,19 +173,31 @@ export function registerClipResponseHeaderObserver(
   };
 }
 
-export function sanitizeElectronUserAgent(rawUa: string, chromeVersion?: string): string {
-  const cleaned = rawUa
-    .replace(/\s+Electron\/[^\s]+/gi, '')
+/**
+ * 会话 UA 策略（参考 ekko-studio 内置浏览器：环境零伪装）。
+ * 仅剥离 Clipopo 自身 app token，保留 Electron 原始 UA——UA 与二进制
+ * Client Hints（Sec-CH-UA: Chromium）保持自洽，不给人机校验留下
+ * "UA 声称 Chrome 而 Client Hints 报 Chromium"的机器人矛盾特征。
+ */
+export function normalizeClipUserAgent(rawUa: string): string {
+  return rawUa
     .replace(/\s+@?clipopo(?:\/[^\s]+)?/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
 
-  if (cleaned && /Chrome\/\d+/i.test(cleaned)) {
-    return cleaned;
+export function resolveDesktopChromeUserAgent(): string {
+  let defaultUa: string;
+  try {
+    defaultUa = session.defaultSession?.getUserAgent() ?? '';
+  } catch {
+    defaultUa = '';
   }
-
-  const resolvedChrome = chromeVersion?.trim() || '136.0.0.0';
-  return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${resolvedChrome} Safari/537.36`;
+  if (defaultUa) {
+    return normalizeClipUserAgent(defaultUa);
+  }
+  const chrome = process.versions.chrome || '136.0.0.0';
+  return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome} Electron/${process.versions.electron ?? '0'} Safari/537.36`;
 }
 
 export function inferMediaMimeType(
@@ -200,27 +231,19 @@ export function inferMediaMimeType(
   return null;
 }
 
-export function resolveDesktopChromeUserAgent(): string {
-  let defaultUa: string;
-  try {
-    defaultUa = session.defaultSession?.getUserAgent() ?? '';
-  } catch {
-    defaultUa = '';
-  }
-  return sanitizeElectronUserAgent(defaultUa, process.versions.chrome);
-}
-
 export function ensureClipSession(logger: LoggerPort): {
   readonly session: Session;
-  readonly userAgent: string;
 } {
   const clipSes = session.fromPartition(CLIP_PARTITION);
-  const userAgent = resolveDesktopChromeUserAgent();
-  clipSes.setUserAgent(userAgent);
 
   if (!guardedSessions.has(clipSes)) {
     guardedSessions.add(clipSes);
-    clipSes.on('will-download', (_event, item) => {
+    clipSes.on('will-download', (_event, item, contents) => {
+      for (const policy of downloadPolicies) {
+        if (policy(contents) === 'default') {
+          return;
+        }
+      }
       logger.warn('blocked download in clip session', { url: item.getURL() });
       item.cancel();
     });
@@ -235,7 +258,7 @@ export function ensureClipSession(logger: LoggerPort): {
     ensureBeforeRequestHook(clipSes, logger);
   }
 
-  return { session: clipSes, userAgent };
+  return { session: clipSes };
 }
 
 export async function getClipSessionCookieHeader(targetUrl: string): Promise<string> {

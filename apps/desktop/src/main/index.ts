@@ -15,7 +15,9 @@ import {
 } from './diagnostics/diagnostics-subsystem.js';
 import { loadDesktopEnv, resolveDebugDumpEnabled } from './env.js';
 import { IPC_CHANNELS } from '../shared/ipc.js';
+import { disposeBrowserTabService, getBrowserTabService } from './browser/browser-window-host.js';
 import { registerIpcHandlers } from './ipc.js';
+import { registerBrowserTabHandlers } from './ipc-browser-tabs.js';
 import { createFileLogger } from './logger.js';
 import { MdMirrorService } from './mirror/md-mirror.js';
 import { createSecureWebPreferences } from './security.js';
@@ -286,6 +288,7 @@ void app
     activeDiagnostics = diagnostics;
 
     registerBlobProtocolHandler(casStore, { resolver: cloudBlobResolver, logger });
+    registerBrowserTabHandlers({ logger, service: getBrowserTabService(logger) });
     registerIpcHandlers(logger, {
       localStore,
       casStore,
@@ -348,6 +351,7 @@ app.on('before-quit', () => {
     startupGcTimer = null;
   }
   activeDiagnostics?.dispose();
+  disposeBrowserTabService();
   activeClipQueue?.dispose();
   activeVideoQueue?.dispose();
   activeSyncEngine?.stop();

@@ -1,6 +1,7 @@
 import { parseSystemHealthEnvelope, ToolchainStatusSchema } from '@clipopo/shared';
 import { contextBridge, ipcRenderer } from 'electron';
 import { z } from 'zod';
+import { BrowserTabsStateSchema } from '../shared/browser-tabs-ipc.js';
 import {
   AiTestConnectionResultSchema,
   BlobsIngestImageResultSchema,
@@ -289,6 +290,33 @@ const bridge: ClipopoDesktopBridge = {
       BrowserClearCookiesResultSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.BROWSER_CLEAR_COOKIES, input),
     ),
+  browserTabsOpen: async (input) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.BROWSER_TAB_OPEN, input)),
+  browserTabsState: async () =>
+    parseTypedEnvelope(
+      BrowserTabsStateSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.BROWSER_TAB_STATE),
+    ),
+  browserTabsNavigate: async (input) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.BROWSER_TAB_NAVIGATE, input)),
+  browserTabsActivate: async (input) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.BROWSER_TAB_ACTIVATE, input)),
+  browserTabsClose: async (input) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.BROWSER_TAB_CLOSE, input)),
+  browserTabsAction: async (input) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.BROWSER_TAB_ACTION, input)),
+  onBrowserTabsStatePush: (listener) => {
+    const handler = (_event: unknown, payload: unknown): void => {
+      const parsed = BrowserTabsStateSchema.safeParse(payload);
+      if (parsed.success) {
+        listener(parsed.data);
+      }
+    };
+    ipcRenderer.on('clipopo:browser-tab:state-push', handler);
+    return () => {
+      ipcRenderer.removeListener('clipopo:browser-tab:state-push', handler);
+    };
+  },
   getDiagnosticsStatus: async () =>
     parseTypedEnvelope(
       DiagnosticsStatusDtoSchema,

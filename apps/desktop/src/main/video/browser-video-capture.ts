@@ -24,6 +24,7 @@ import {
   getClipSessionCookieHeader,
   registerClipBeforeRequestObserver,
   registerClipResponseHeaderObserver,
+  resolveDesktopChromeUserAgent,
 } from '../clip/clip-session.js';
 import {
   inspectPageDom,
@@ -121,7 +122,7 @@ export async function captureVideoViaBrowser(
     return err(createAppError('FORBIDDEN', '浏览器捕获已取消', { retryable: true }));
   }
 
-  const { session: clipSes, userAgent } = ensureClipSession(deps.logger);
+  const { session: clipSes } = ensureClipSession(deps.logger);
   const win = new BrowserWindow({
     width: 1120,
     height: 760,
@@ -136,7 +137,7 @@ export async function captureVideoViaBrowser(
       backgroundThrottling: false,
     },
   });
-  win.webContents.setUserAgent(userAgent);
+  // UA 由 CLIP_PARTITION 会话统一提供（见 ensureClipSession），窗口不再单独覆写。
   installCaptureNavigationGuard(win.webContents, deps.logger);
 
   const sniffedByUrl = new Map<string, CleanMediaCandidate>();
@@ -231,7 +232,7 @@ export async function captureVideoViaBrowser(
     });
     const cookie = await getClipSessionCookieHeader(finalUrl);
     const headers: Record<string, string> = {
-      'User-Agent': userAgent,
+      'User-Agent': resolveDesktopChromeUserAgent(),
       Referer: defaultRefererForUrl(finalUrl),
       ...(cookie ? { Cookie: cookie } : {}),
     };

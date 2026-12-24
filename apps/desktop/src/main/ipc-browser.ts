@@ -7,6 +7,7 @@ import {
   type Ack,
   type BrowserClearCookiesResult,
 } from '../shared/ipc.js';
+import { getBrowserTabService } from './browser/browser-window-host.js';
 import {
   clearClipSessionCookies,
   listClipSessionCookieSites,
@@ -29,7 +30,7 @@ export function registerBrowserHandlers(deps: { readonly logger: LoggerPort }): 
     logger,
     inputSchema: BrowserOpenWindowInputSchema,
     handler: async ({ input }): Promise<Ack> => {
-      await openClipSessionBrowserWindow(input.url, logger);
+      await openClipSessionBrowserWindow(input.url, logger, getBrowserTabService(logger));
       return { accepted: true };
     },
   });

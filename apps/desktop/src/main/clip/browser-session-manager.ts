@@ -1,6 +1,7 @@
 import type { LoggerPort } from '@clipopo/core';
 import { throwAppError } from '@clipopo/shared';
 import { BrowserWindow, session } from 'electron';
+import type { BrowserTabService } from '../browser/browser-tab-service.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import { CLIP_PARTITION, ensureClipSession } from './clip-session.js';
 import { installCaptureNavigationGuard } from './navigation-guard.js';
@@ -84,16 +85,26 @@ export async function clearClipSessionCookies(domain?: string): Promise<number> 
   return removed;
 }
 
+/**
+ * 设置页「打开内置浏览器」入口：升级为 ekko 式多标签浏览器窗口。
+ * 会话仍是 persist:webclip（与采集共享登录态与 cf_clearance）。
+ */
 export async function openClipSessionBrowserWindow(
   rawUrl: string,
   logger: LoggerPort,
+  tabService?: BrowserTabService,
 ): Promise<void> {
   const trimmed = rawUrl.trim();
   if (!isSafeExternalUrl(trimmed)) {
     throwAppError('INVALID_INPUT', '仅支持打开 http/https 链接', { retryable: false });
   }
-
-  const { userAgent } = ensureClipSession(logger);
+  if (tabService) {
+    ensureClipSession(logger);
+    tabService.openTab(trimmed);
+    return;
+  }
+  // 兜底：测试或未接线路径走原单窗口行为
+  ensureClipSession(logger);
   if (activeBrowserWindow && !activeBrowserWindow.isDestroyed()) {
     activeBrowserWindow.show();
     activeBrowserWindow.focus();
@@ -117,7 +128,7 @@ export async function openClipSessionBrowserWindow(
       allowRunningInsecureContent: false,
     },
   });
-  win.webContents.setUserAgent(userAgent);
+  // UA 由 CLIP_PARTITION 会话统一提供（见 ensureClipSession），窗口不再单独覆写。
   installCaptureNavigationGuard(win.webContents, logger, {
     allowSafePopups: true,
     partition: CLIP_PARTITION,

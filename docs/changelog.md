@@ -15,6 +15,11 @@
 
 ### 关键变更
 
+- **内置浏览器移植：ekko-studio 式多标签浏览器（`apps/desktop`）**：
+  - 参考开源项目 ekko-studio 的内置浏览器实现（`WebContentsView` 多标签 + 真实持久会话 + 环境零伪装），在独立容器窗口中落地 Clipopo 版多标签内置浏览器；裁剪其 Profile 多开/CDP 自动化/批注/Broker，保留核心体验：真实可见标签页（人机校验可正常交互）、`persist:webclip` 会话与剪藏采集共享登录态及 `cf_clearance`、下载走系统保存对话框。
+  - 新增 `main/browser/`（`browser-tab-service.ts` 标签页生命周期与视图挂载、`browser-url.ts` SSRF 导航白名单、`browser-types.ts`、`browser-window-host.ts` 单例宿主）与 `main/ipc-browser-tabs.ts`；新增 `renderer/browser-chrome/`（零依赖标签条/地址栏 chrome 页，经 contextBridge 受控 IPC）与 `shared/browser-tabs-ipc.ts`（open/state/navigate/activate/close/action 六通道 + zod Schema）；`electron.vite.config.ts` 增加第二 renderer 入口。
+  - `clip-session.ts`：UA 策略对齐 ekko——`normalizeClipUserAgent` 仅剥离 Clipopo 自身 app token，保留 Electron 原始 UA（与二进制 Client Hints 自洽，消除"UA 称 Chrome 而 Client Hints 报 Chromium"的机器人矛盾特征）；移除采集/视频/浏览器窗口的逐窗口 `setUserAgent`，统一会话级 UA；新增 `registerClipDownloadPolicy`（内置浏览器标签允许下载，隐藏采集窗口维持取消策略）。
+  - `browser-session-manager.ts` 的设置页「打开内置浏览器」入口升级为多标签窗口（保留原单窗口行为作兜底）；采集链路（隐藏捕获窗/门禁/媒体嗅探/图片抓取/Cookie 设置页）行为不变。
 - **统一剪藏黑匣子记录与隐私合规云端失败案例收集（`docs/adr/0008` · `packages/shared` · `apps/server` · `apps/desktop` · `scripts`）**：
   - 落地 `ADR-0008` 并更新 `docs/spec.md` 与 `docs/deploy-vps.md`：明确本地 25MB 环形黑匣子、云端 500MB/30天/1000条自动 GC 及 `local_only` / `local_file` 绝不上报的隐私红线。
   - `@clipopo/shared`：扩展 `redact.ts`（`sanitizeDiagnosticUrl` 脱敏查询参数凭证、`sanitizeDiagnosticHtml` 剥离内联大媒体与 `<input>`/`csrf` 敏感值、`extractSafeDomain`），新增 `diagnostics.ts`（统一 `ClipTraceRecord`、`buildDiagnosticFingerprint` 及 `/v1/diagnostics` 上传/查询契约，在 Schema 层硬性禁止 `local_video` 与 `ok`/`canceled` 上报）。

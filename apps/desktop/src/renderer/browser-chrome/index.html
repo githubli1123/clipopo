@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:"
+    />
+    <title>内置浏览器 — Clipopo</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body {
+        height: 100%;
+        font-family: 'Segoe UI', system-ui, sans-serif;
+        background: #f5f5f4;
+        overflow: hidden;
+      }
+      #chrome {
+        display: flex;
+        flex-direction: column;
+        height: 52px;
+        border-bottom: 1px solid #e0dedb;
+        background: #fbfaf9;
+        user-select: none;
+      }
+      #tabs {
+        display: flex;
+        align-items: flex-end;
+        gap: 2px;
+        padding: 6px 8px 0;
+        height: 30px;
+        overflow-x: auto;
+      }
+      .tab {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 120px;
+        max-width: 200px;
+        height: 26px;
+        padding: 0 8px;
+        border: 1px solid transparent;
+        border-bottom: none;
+        border-radius: 6px 6px 0 0;
+        font-size: 12px;
+        color: #57534e;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .tab.active {
+        background: #fff;
+        border-color: #e0dedb;
+        color: #1c1917;
+        font-weight: 600;
+      }
+      .tab .t {
+        flex: 1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .tab .x {
+        width: 14px;
+        height: 14px;
+        line-height: 13px;
+        text-align: center;
+        border-radius: 3px;
+        font-size: 11px;
+        color: #a8a29e;
+      }
+      .tab .x:hover {
+        background: #e7e5e4;
+        color: #44403c;
+      }
+      #bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px 6px;
+      }
+      button {
+        border: 1px solid #e0dedb;
+        background: #fff;
+        border-radius: 6px;
+        width: 28px;
+        height: 26px;
+        font-size: 13px;
+        color: #44403c;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #f0efee;
+      }
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      #url {
+        flex: 1;
+        height: 26px;
+        border: 1px solid #e0dedb;
+        border-radius: 13px;
+        padding: 0 12px;
+        font-size: 12px;
+        color: #1c1917;
+        background: #fff;
+        outline: none;
+      }
+      #url:focus {
+        border-color: #2563eb;
+      }
+      #newtab {
+        width: 24px;
+        height: 24px;
+        margin-left: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="chrome">
+      <div id="tabs"></div>
+      <div id="bar">
+        <button id="back" title="后退">←</button>
+        <button id="fwd" title="前进">→</button>
+        <button id="reload" title="刷新">⟳</button>
+        <input id="url" type="text" spellcheck="false" placeholder="输入网址，回车打开" />
+        <button id="newtab" title="新标签页">＋</button>
+      </div>
+    </div>
+    <script src="./chrome.js"></script>
+  </body>
+</html>
