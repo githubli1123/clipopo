@@ -261,66 +261,6 @@ export function ensureClipSession(logger: LoggerPort): {
   return { session: clipSes };
 }
 
-export async function getClipSessionCookieHeader(targetUrl: string): Promise<string> {
-  if (!isSafeExternalUrl(targetUrl)) {
-    return '';
-  }
-  const clipSes = session.fromPartition(CLIP_PARTITION);
-  const cookies = await clipSes.cookies.get({ url: targetUrl }).catch(() => []);
-  return cookies
-    .filter((c) => Boolean(c.name))
-    .map((c) => `${c.name}=${c.value}`)
-    .join('; ');
-}
-
-export async function exportClipSessionNetscapeCookies(targetUrl: string): Promise<string | null> {
-  if (!isSafeExternalUrl(targetUrl)) {
-    return null;
-  }
-  const clipSes = session.fromPartition(CLIP_PARTITION);
-  const cookies = await clipSes.cookies.get({ url: targetUrl }).catch(() => []);
-  const lines: string[] = ['# Netscape HTTP Cookie File'];
-  for (const c of cookies) {
-    if (!c.name || !c.domain) continue;
-    const includeSubdomains = c.domain.startsWith('.') ? 'TRUE' : 'FALSE';
-    const secure = c.secure ? 'TRUE' : 'FALSE';
-    const expiry =
-      typeof c.expirationDate === 'number' && Number.isFinite(c.expirationDate)
-        ? String(Math.max(0, Math.floor(c.expirationDate)))
-        : '0';
-    lines.push(
-      `${c.domain}\t${includeSubdomains}\t${c.path || '/'}\t${secure}\t${expiry}\t${c.name}\t${c.value}`,
-    );
-  }
-  return lines.length > 1 ? `${lines.join('\n')}\n` : null;
-}
-
-export async function clearClipSessionCookies(domainFilter?: string): Promise<number> {
-  const clipSes = session.fromPartition(CLIP_PARTITION);
-  const normalizedDomain = domainFilter?.trim().toLowerCase();
-  const cookies = await clipSes.cookies.get({});
-  let removed = 0;
-
-  for (const cookie of cookies) {
-    const cookieDomain = (cookie.domain ?? '').replace(/^\./, '').toLowerCase();
-    if (!cookieDomain) {
-      continue;
-    }
-    if (
-      normalizedDomain &&
-      cookieDomain !== normalizedDomain &&
-      !cookieDomain.endsWith(`.${normalizedDomain}`)
-    ) {
-      continue;
-    }
-    const protocol = cookie.secure ? 'https:' : 'http:';
-    const cookieUrl = `${protocol}//${cookieDomain}${cookie.path || '/'}`;
-    await clipSes.cookies.remove(cookieUrl, cookie.name).catch(() => undefined);
-    removed++;
-  }
-  return removed;
-}
-
 export function createClipImageFetcher(logger: LoggerPort): ImageFetcher {
   const fetchMedia = async (
     mediaUrl: string,

@@ -11,6 +11,7 @@ import {
   buildProbeScript,
   buildSnapshotScript,
   buildStateExtractorScript,
+  detectChallengeSignature,
   resolveCaptureOptions,
   runDismissSoftModals,
   runLazyScroll,
@@ -18,6 +19,7 @@ import {
   runPageStateExtractor,
   runSnapshotCollector,
   scrollOptionsForPreset,
+  type ProbeScriptConfig,
   type SnapshotCollectorConfig,
 } from './index.js';
 
@@ -388,6 +390,89 @@ describe('@clipopo/capture-engine', () => {
       },
     );
     expect(cfProbe.gate?.kind).toBe('challenge');
+  });
+
+  it('flags Cloudflare interstitial pages even when generic body text looks content-ready', () => {
+    const probeConfig: ProbeScriptConfig = {
+      specId: 'generic',
+      readySelectors: [],
+      minReadyTextLength: 1,
+      transientPathPrefixes: [],
+      softModalCloseSelectors: [],
+      softModalContainerSelectors: [],
+      hardLoginPathPrefixes: [],
+      hardLoginSelectors: [],
+      hardLoginTexts: [],
+      challengeTitlePatterns: [],
+      challengeHtmlPatterns: [],
+      allowTransientWait: false,
+    };
+
+    // V2EX 风格 Managed Challenge：正文文字量足以让 generic 判定 contentReady，
+    // 但强特征元素存在时必须优先判为 challenge，绝不允许拦截页被当正文采集。
+    const { document: cfDoc } = parseHTML(
+      `<html><head><title>Just a moment...</title></head><body><div id="challenge-running"></div><form id="challenge-form" action="/cdn-cgi/l"></form><p>${'正在检查站点连接是否安全，请稍候。'.repeat(10)}</p></body></html>`,
+    );
+    const cfProbe = runPageProbe(
+      cfDoc,
+      { location: { href: 'https://www.v2ex.com/t/1262135', pathname: '/t/1262135' } },
+      probeConfig,
+    );
+    expect(cfProbe.gate?.kind).toBe('challenge');
+    expect(cfProbe.gate?.reason).toBe('cf_interstitial');
+
+    // 普通页面内嵌 Turnstile 组件（弱特征）不得误判为拦截页
+    const { document: okDoc } = parseHTML(
+      `<html><head><title>正常文章</title></head><body><article><p>${'这是一篇正常的文章正文内容，用于验证不会被误判。'.repeat(12)}</p><div class="cf-turnstile"></div></article></body></html>`,
+    );
+    Object.defineProperty(okDoc, 'readyState', { value: 'complete', configurable: true });
+    const okProbe = runPageProbe(
+      okDoc,
+      { location: { href: 'https://example.com/post', pathname: '/post' } },
+      probeConfig,
+    );
+    expect(okProbe.contentReady).toBe(true);
+    expect(okProbe.gate).toBeNull();
+  });
+
+  it('detects challenge signatures in captured DOM without flagging normal pages', () => {
+    // Cloudflare 2025+ 混淆拦截页（真实 DOM 结构节选，id/class 已随机化，无稳定选择器）
+    const obfuscatedHtml = [
+      '<!doctype html><html lang="zh-cn" dir="ltr"><head>',
+      '<meta http-equiv="content-security-policy" content="default-src \'none\'; script-src \'nonce-x\' https://challenges.cloudflare.com;">',
+      '<meta http-equiv="refresh" content="360"></head><body>',
+      '<div class="main-wrapper _2824359339e9021e1f4e1bbf" role="main"><div class="main-content">',
+      '<h1>www.v2ex.com</h1></div>',
+      '<h2 id="_ec1eb69aceb77433fbc2a013">正在进行安全验证</h2>',
+      '<p id="_edfb4d880def4411a14d1026">本网站使用安全服务防护恶意自动程序。在验证您不是自动程序期间，将显示此页面。</p>',
+      '</div></div>',
+      '<div class="footer"><a href="https://www.cloudflare.com?utm_source=challenge&amp;utm_campaign=l">Cloudflare</a></div>',
+      '</body></html>',
+    ].join('');
+    expect(detectChallengeSignature(obfuscatedHtml, '')).toBe('utm_source=challenge');
+    expect(
+      detectChallengeSignature(obfuscatedHtml.replace(/utm_source=challenge&amp;[^"]*/, ''), ''),
+    ).toBe('cf_interstitial_text');
+    expect(detectChallengeSignature('<script>window._cf_chlOpt={}</script>', '')).toBe(
+      '_cf_chlOpt',
+    );
+    expect(detectChallengeSignature('<form id="challenge-form"></form>', '')).toBe(
+      'challenge-form',
+    );
+    expect(detectChallengeSignature('<body></body>', '请稍候…')).toBe('title:请稍候…');
+    expect(detectChallengeSignature('<body></body>', 'Just a moment...')).toBe(
+      'title:Just a moment...',
+    );
+    expect(detectChallengeSignature('<body></body>', 'Attention Required! | Cloudflare')).toBe(
+      'title:Attention Required! | Cloudflare',
+    );
+
+    // 普通页面：携带 JS Detections 脚本 / 内嵌 Turnstile 组件 → 刻意不参与判定，绝不误伤
+    const normalHtml =
+      '<html><head><script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script></head><body><article><h1>正常文章</h1><p>正文内容。</p><div class="cf-turnstile"></div></article></body></html>';
+    expect(detectChallengeSignature(normalHtml, '正常文章标题')).toBeNull();
+    // 含"请稍候"前缀的普通标题不应被整句精确匹配误伤
+    expect(detectChallengeSignature('<body>正文</body>', '请稍候，精彩即将开始')).toBeNull();
   });
 
   it('extracts Xiaohongshu __INITIAL_STATE__ 18 LivePhotos, metadata, and video notes cleanly', () => {

@@ -21,11 +21,11 @@ import { installCaptureNavigationGuard } from '../clip/navigation-guard.js';
 import {
   CLIP_PARTITION,
   ensureClipSession,
-  getClipSessionCookieHeader,
   registerClipBeforeRequestObserver,
   registerClipResponseHeaderObserver,
   resolveDesktopChromeUserAgent,
 } from '../clip/clip-session.js';
+import { getClipSessionCookieHeader } from '../clip/clip-cookies.js';
 import {
   inspectPageDom,
   tryExtractBilibiliPageSubtitles,

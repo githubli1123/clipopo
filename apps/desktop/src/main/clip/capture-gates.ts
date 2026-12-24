@@ -13,6 +13,7 @@ import {
 } from '@clipopo/site-specs';
 import type { BrowserWindow } from 'electron';
 import type { ClipProgressEvent } from '../../shared/ipc.js';
+import { getBrowserTabService } from '../browser/browser-window-host.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 
 export interface GateWaitOptions {
@@ -100,6 +101,72 @@ function pickIntendedTarget(
   return currentTarget;
 }
 
+/** 门禁/快照硬闸等待人工过验证时的轮询与超时参数。 */
+const CHALLENGE_WAIT_TIMEOUT_MS = DEFAULT_GATE_TIMINGS.humanGateTimeoutMs;
+const CHALLENGE_WAIT_POLL_MS = DEFAULT_GATE_TIMINGS.humanGatePollMs;
+const CHALLENGE_TAB_URL_MAX = 2000;
+
+/**
+ * 剪藏遇到人机校验时的全自动联动：
+ * 1. 调用内置浏览器单例，把目标页用「新标签」在多标签浏览器窗口中打开并聚焦
+ *    （不打断用户正在看的页面；窗口若未开则自动创建）；
+ * 2. 隐藏采集窗留在后台按固定间隔重新探测——用户在弹出的浏览器里点完验证后，
+ *    cf_clearance 写入共享的 persist:webclip 分区，采集窗重载即放行；
+ * 3. 正文就绪（contentReady 且无挑战 gate）即返回，验证页绝不进入剪藏管线；
+ * 4. 超时/用户取消才抛可重试错误。
+ */
+export async function waitForChallengeHumanPass(params: {
+  readonly win: BrowserWindow;
+  readonly targetUrl: string;
+  readonly options?: GateWaitOptions;
+  readonly logger: LoggerPort;
+}): Promise<void> {
+  const { win, targetUrl, options, logger } = params;
+
+  const tabService = getBrowserTabService(logger);
+  try {
+    tabService.openTab(targetUrl.slice(0, CHALLENGE_TAB_URL_MAX));
+  } catch (error: unknown) {
+    logger.warn('failed to open challenge tab in browser window', { error });
+  }
+
+  options?.onProgress?.({
+    stage: 'waiting_user',
+    message: '检测到人机校验，已在内置浏览器中打开该页面，请完成验证，完成后自动继续剪藏',
+    gateKind: 'challenge',
+    siteLabel: '当前网站',
+  });
+  logger.info('challenge detected during capture; opened browser tab for human verification');
+
+  const started = Date.now();
+  let pollCount = 0;
+  for (;;) {
+    await sleep(CHALLENGE_WAIT_POLL_MS);
+    assertNotAborted(options?.signal);
+    if (win.isDestroyed()) {
+      throwAppError('FORBIDDEN', '剪藏窗口已关闭，剪藏已中止', { retryable: true });
+    }
+    pollCount += 1;
+
+    // 采集隐藏窗定期重载目标页并探测：共享分区的通行证生效即视为通过
+    if (pollCount % 3 === 1) {
+      await win.webContents.loadURL(targetUrl).catch(() => undefined);
+    }
+    const spec = matchSiteSpecForCapture(targetUrl, getDefaultSiteSpecs());
+    const probe = await runProbe(win, spec, false);
+    if (probe?.contentReady && probe.gate === null) {
+      return;
+    }
+    if (probe && !probe.gate && probe.hasBodyContent) {
+      return;
+    }
+
+    if (Date.now() - started > CHALLENGE_WAIT_TIMEOUT_MS) {
+      throwAppError('FORBIDDEN', '等待安全验证超时，剪藏已中止', { retryable: true });
+    }
+  }
+}
+
 async function waitForHumanGatePass(params: {
   readonly win: BrowserWindow;
   readonly initialSpec: SiteSpec;
@@ -112,6 +179,18 @@ async function waitForHumanGatePass(params: {
   const { win, initialSpec, siteSpecs, gateKind, options, logger } = params;
   let targetUrl = params.intendedTargetUrl;
   const actionLabel = gateKind === 'challenge' ? '安全验证' : '登录';
+
+  if (gateKind === 'challenge') {
+    // 人机校验：自动在内置浏览器中以新标签打开目标页，等用户点完验证，
+    // 采集窗利用共享分区的通行证重载放行（见 waitForChallengeHumanPass）。
+    await waitForChallengeHumanPass({
+      win,
+      targetUrl,
+      options,
+      logger,
+    });
+    return targetUrl;
+  }
 
   if (!win.isDestroyed()) {
     win.setTitle(`请完成${initialSpec.label}${actionLabel} — Clipopo`);

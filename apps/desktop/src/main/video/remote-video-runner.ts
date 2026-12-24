@@ -5,7 +5,7 @@ import type { AppError, Result } from '@clipopo/shared';
 import {
   exportClipSessionNetscapeCookies,
   getClipSessionCookieHeader,
-} from '../clip/clip-session.js';
+} from '../clip/clip-cookies.js';
 import type { LocalDocument } from '../db/types.js';
 import { createAsrAdapter } from './asr-factory.js';
 import { captureVideoViaBrowser } from './browser-video-capture.js';

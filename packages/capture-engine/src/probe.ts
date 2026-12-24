@@ -127,20 +127,46 @@ export function runPageProbe(
   };
 
   const contentReady = hasReadyMatch();
-  if (!contentReady) {
-    const titleHit = matchesAnyPattern(title, config.challengeTitlePatterns);
-    if (titleHit) {
-      return {
-        url,
-        pathname,
-        title,
-        readyState,
-        contentReady,
-        hasBodyContent,
-        redirectTargetUrl,
-        gate: { kind: 'challenge', reason: `title:${titleHit}` },
-      };
+
+  // Cloudflare 拦截页强特征：这些元素/对象只存在于人机校验与拦截页本身。
+  // 普通页面内嵌的 Turnstile 组件（.cf-turnstile）属于弱特征，不参与强判定，
+  // 避免把带验证组件的正常页面误判为拦截页。
+  const CF_CHALLENGE_STRONG_SELECTOR = '#challenge-form, #challenge-running, #challenge-error-text';
+  const challengeWindow = win as { _cf_chlOpt?: unknown; _cf_chl_opt?: unknown };
+  const hasStrongCfChallenge = (): boolean => {
+    if (challengeWindow._cf_chlOpt || challengeWindow._cf_chl_opt) {
+      return true;
     }
+    if (bodyText.includes('本网站使用安全服务防护恶意自动程序')) {
+      return true;
+    }
+    try {
+      return Boolean(doc.querySelector(CF_CHALLENGE_STRONG_SELECTOR));
+    } catch {
+      return false;
+    }
+  };
+
+  // 挑战检测必须先于 contentReady 判定：拦截页自带大段提示文字，
+  // generic 规格会误判 contentReady，把拦截页当正文采集。
+  const titleHit = matchesAnyPattern(title, config.challengeTitlePatterns);
+  if (titleHit || hasStrongCfChallenge()) {
+    return {
+      url,
+      pathname,
+      title,
+      readyState,
+      contentReady,
+      hasBodyContent,
+      redirectTargetUrl,
+      gate: {
+        kind: 'challenge',
+        reason: titleHit ? `title:${titleHit}` : 'cf_interstitial',
+      },
+    };
+  }
+
+  if (!contentReady) {
     const html = doc.documentElement?.innerHTML || '';
     const htmlHit = matchesAnyPattern(html, config.challengeHtmlPatterns);
     if (htmlHit) {

@@ -4,6 +4,7 @@ import {
   buildLazyScrollScript,
   buildSnapshotScript,
   buildStateExtractorScript,
+  detectChallengeSignature,
   scrollOptionsForPreset,
   type ExtractedPageState,
 } from '@clipopo/capture-engine';
@@ -30,6 +31,7 @@ import {
   type GateWaitOptions,
 } from './capture-gates.js';
 import { isSafeExternalUrl } from './capturer-security.js';
+import { recoverFromCapturedChallenge } from './challenge-recovery.js';
 import { installCaptureNavigationGuard } from './navigation-guard.js';
 import {
   isCleanMediaCandidateUrl,
@@ -225,101 +227,137 @@ export function createElectronCapturer(
       win.webContents.on('did-redirect-navigation', onRedirect);
 
       try {
-        options?.onProgress?.({ stage: 'loading', message: '正在打开页面并等待正文就绪...' });
-        const loadStart = Date.now();
-        const proxyMode = await loadWithProxyFallback(
-          win,
-          clipSes,
-          pageUrl,
-          logger,
-          options?.signal,
-        );
-        emitStep('loading', 'proxy_load', loadStart, 'ok', `proxy=${proxyMode}`);
+        const clipHost = new URL(pageUrl).hostname.toLowerCase();
+        let riskCookieCleaned = false;
+        let challengeHumanWaits = 0;
+        for (;;) {
+          assertNotAborted(options?.signal);
+          options?.onProgress?.({ stage: 'loading', message: '正在打开页面并等待正文就绪...' });
+          const loadStart = Date.now();
+          const proxyMode = await loadWithProxyFallback(
+            win,
+            clipSes,
+            pageUrl,
+            logger,
+            options?.signal,
+          );
+          emitStep('loading', 'proxy_load', loadStart, 'ok', `proxy=${proxyMode}`);
 
-        const gateStart = Date.now();
-        const configuredSpecs = capturerOptions?.getSiteSpecs?.();
-        const activeSpecs =
-          configuredSpecs && configuredSpecs.length > 0 ? configuredSpecs : getDefaultSiteSpecs();
-        const spec = await settleAndBypassGates(win, pageUrl, options, logger, activeSpecs);
-        emitStep('loading', 'gate_settle', gateStart, 'ok', `spec=${spec.id}`);
+          const gateStart = Date.now();
+          const configuredSpecs = capturerOptions?.getSiteSpecs?.();
+          const activeSpecs =
+            configuredSpecs && configuredSpecs.length > 0 ? configuredSpecs : getDefaultSiteSpecs();
+          const spec = await settleAndBypassGates(win, pageUrl, options, logger, activeSpecs);
+          emitStep('loading', 'gate_settle', gateStart, 'ok', `spec=${spec.id}`);
 
-        assertNotAborted(options?.signal);
-        options?.onProgress?.({ stage: 'extracting', message: '正在提取图文与媒体资源...' });
+          assertNotAborted(options?.signal);
+          options?.onProgress?.({ stage: 'extracting', message: '正在提取图文与媒体资源...' });
 
-        let stateSnap: ExtractedPageState | null = null;
-        if (spec.capture?.stateExtractorId) {
-          const stateStart = Date.now();
-          const rawState = (await win.webContents
-            .executeJavaScript(
-              buildStateExtractorScript(spec, DESKTOP_CAPTURE_OPTIONS.maxMediaHints),
-            )
-            .catch(() => null)) as unknown;
-          if (rawState && typeof rawState === 'object') {
-            stateSnap = rawState as ExtractedPageState;
+          let stateSnap: ExtractedPageState | null = null;
+          if (spec.capture?.stateExtractorId) {
+            const stateStart = Date.now();
+            const rawState = (await win.webContents
+              .executeJavaScript(
+                buildStateExtractorScript(spec, DESKTOP_CAPTURE_OPTIONS.maxMediaHints),
+              )
+              .catch(() => null)) as unknown;
+            if (rawState && typeof rawState === 'object') {
+              stateSnap = rawState as ExtractedPageState;
+            }
+            emitStep(
+              'extracting',
+              'state_extract',
+              stateStart,
+              stateSnap ? 'ok' : 'warn',
+              `extractor=${spec.capture.stateExtractorId}, hints=${String(stateSnap?.mediaHints?.length ?? 0)}`,
+            );
+          }
+
+          const scrollStart = Date.now();
+          const scrollPreset = spec.capture?.scrollPreset ?? 'default';
+          const scrollOpts = scrollOptionsForPreset(scrollPreset);
+          await win.webContents
+            .executeJavaScript(buildLazyScrollScript({ ...DESKTOP_CAPTURE_OPTIONS, ...scrollOpts }))
+            .catch(() => false);
+          await win.webContents.executeJavaScript(buildDismissModalScript(spec)).catch(() => 0);
+          emitStep('extracting', 'lazy_scroll', scrollStart, 'ok', `preset=${scrollPreset}`);
+
+          const snapStart = Date.now();
+          const collected = (await win.webContents.executeJavaScript(snapshotScript)) as unknown;
+          if (
+            !collected ||
+            typeof collected !== 'object' ||
+            typeof (collected as { html?: unknown }).html !== 'string'
+          ) {
+            throw new Error('Failed to capture DOM from target page');
+          }
+          const finalUrl = win.webContents.getURL() || pageUrl;
+          let screenshotJpeg: Uint8Array | undefined;
+          if (options?.captureScreenshot && !win.isDestroyed()) {
+            screenshotJpeg = await captureScaledJpeg(win);
+          }
+          const merged = mergeHints(
+            collected as { html: string; metaHints?: unknown; mediaHints?: unknown },
+            stateSnap,
+            finalUrl,
+          );
+          const existingHints = merged.mediaHints ? [...merged.mediaHints] : [];
+          const hasVideoOrEmbed = existingHints.some(
+            (h) => h.kind === 'video' || h.kind === 'embed',
+          );
+          const sniffedBest = pickBestCleanMedia(sniffedVideos).video;
+          if (!hasVideoOrEmbed && sniffedBest) {
+            existingHints.push({ kind: 'video', url: sniffedBest.url, role: 'content' });
+          }
+          const withSniffed: CapturedPage =
+            existingHints.length > 0 ? { ...merged, mediaHints: existingHints } : merged;
+          const result: CapturedPage = screenshotJpeg
+            ? { ...withSniffed, screenshotJpeg }
+            : withSniffed;
+
+          // 快照层硬闸：CF 的新版混淆拦截页可能在门禁通过后的懒滚动提取期间
+          // 被 JS 检测二次弹出，必须在快照后复核，绝不把拦截页当正文返回。
+          // 首次命中静默清理该域风控 Cookie 后重采；仍命中则自动在内置浏览器
+          // 中以新标签打开目标页，等用户完成人工验证后继续（最多 3 次）。
+          const challengeSignature = detectChallengeSignature(
+            result.html,
+            result.metaHints?.title ?? '',
+          );
+          if (challengeSignature) {
+            const recovery = await recoverFromCapturedChallenge({
+              win,
+              host: clipHost,
+              targetUrl: pageUrl,
+              signature: challengeSignature,
+              riskCookieCleaned,
+              humanWaitsUsed: challengeHumanWaits,
+              options,
+              logger,
+              emitStep,
+            });
+            if (recovery === 'cookie_cleaned') {
+              riskCookieCleaned = true;
+            } else {
+              challengeHumanWaits += 1;
+            }
+            continue;
           }
           emitStep(
             'extracting',
-            'state_extract',
-            stateStart,
-            stateSnap ? 'ok' : 'warn',
-            `extractor=${spec.capture.stateExtractorId}, hints=${String(stateSnap?.mediaHints?.length ?? 0)}`,
+            'dom_snapshot',
+            snapStart,
+            'ok',
+            `htmlBytes=${String(Buffer.byteLength(result.html, 'utf8'))}, mediaHints=${String(result.mediaHints?.length ?? 0)}`,
           );
+          logger.info('page capture completed', {
+            initialUrl: pageUrl,
+            finalUrl,
+            specId: spec.id,
+            proxyMode,
+            mediaHintsCount: result.mediaHints?.length ?? 0,
+          });
+          return result;
         }
-
-        const scrollStart = Date.now();
-        const scrollPreset = spec.capture?.scrollPreset ?? 'default';
-        const scrollOpts = scrollOptionsForPreset(scrollPreset);
-        await win.webContents
-          .executeJavaScript(buildLazyScrollScript({ ...DESKTOP_CAPTURE_OPTIONS, ...scrollOpts }))
-          .catch(() => false);
-        await win.webContents.executeJavaScript(buildDismissModalScript(spec)).catch(() => 0);
-        emitStep('extracting', 'lazy_scroll', scrollStart, 'ok', `preset=${scrollPreset}`);
-
-        const snapStart = Date.now();
-        const collected = (await win.webContents.executeJavaScript(snapshotScript)) as unknown;
-        if (
-          !collected ||
-          typeof collected !== 'object' ||
-          typeof (collected as { html?: unknown }).html !== 'string'
-        ) {
-          throw new Error('Failed to capture DOM from target page');
-        }
-        const finalUrl = win.webContents.getURL() || pageUrl;
-        let screenshotJpeg: Uint8Array | undefined;
-        if (options?.captureScreenshot && !win.isDestroyed()) {
-          screenshotJpeg = await captureScaledJpeg(win);
-        }
-        const merged = mergeHints(
-          collected as { html: string; metaHints?: unknown; mediaHints?: unknown },
-          stateSnap,
-          finalUrl,
-        );
-        const existingHints = merged.mediaHints ? [...merged.mediaHints] : [];
-        const hasVideoOrEmbed = existingHints.some((h) => h.kind === 'video' || h.kind === 'embed');
-        const sniffedBest = pickBestCleanMedia(sniffedVideos).video;
-        if (!hasVideoOrEmbed && sniffedBest) {
-          existingHints.push({ kind: 'video', url: sniffedBest.url, role: 'content' });
-        }
-        const withSniffed: CapturedPage =
-          existingHints.length > 0 ? { ...merged, mediaHints: existingHints } : merged;
-        const result: CapturedPage = screenshotJpeg
-          ? { ...withSniffed, screenshotJpeg }
-          : withSniffed;
-        emitStep(
-          'extracting',
-          'dom_snapshot',
-          snapStart,
-          'ok',
-          `htmlBytes=${String(Buffer.byteLength(result.html, 'utf8'))}, mediaHints=${String(result.mediaHints?.length ?? 0)}`,
-        );
-        logger.info('page capture completed', {
-          initialUrl: pageUrl,
-          finalUrl,
-          specId: spec.id,
-          proxyMode,
-          mediaHintsCount: result.mediaHints?.length ?? 0,
-        });
-        return result;
       } catch (error: unknown) {
         if (options?.onFailureScene && !options.signal?.aborted && !win.isDestroyed()) {
           options.onFailureScene(await rescueFailureScene(win, pageUrl));
