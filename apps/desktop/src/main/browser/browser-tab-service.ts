@@ -8,6 +8,7 @@ import {
   registerClipDownloadPolicy,
 } from '../clip/clip-session.js';
 import { installCaptureNavigationGuard } from '../clip/navigation-guard.js';
+import { createSecureWebPreferences } from '../security.js';
 import { isAllowedBrowserTabUrl, normalizeBrowserTabUrl } from './browser-url.js';
 import {
   MAX_BROWSER_TABS,
@@ -59,13 +60,8 @@ export class BrowserTabService {
       show: false,
       title: '内置浏览器 — Clipopo',
       backgroundColor: '#f5f5f4',
-      webPreferences: {
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        webSecurity: true,
-        allowRunningInsecureContent: false,
-      },
+      // chrome 页需经 contextBridge 调用受控 IPC，必须挂与应用一致的沙箱 preload
+      webPreferences: createSecureWebPreferences(join(__dirname, '../preload/index.cjs')),
     });
     win.once('ready-to-show', () => win.show());
     void this.loadChromePage(win);
