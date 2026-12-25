@@ -5,6 +5,10 @@ export const ScrollPresetSchema = z.enum(['article_long', 'gallery_light', 'defa
 
 export type ScrollPreset = z.infer<typeof ScrollPresetSchema>;
 
+export const CaptureUaModeSchema = z.enum(['chrome', 'native']);
+
+export type CaptureUaMode = z.infer<typeof CaptureUaModeSchema>;
+
 export const SiteIdSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'Site id must be lowercase alphanumeric with - or _');
@@ -18,6 +22,7 @@ export const SiteCaptureConfigSchema = z.object({
   transientGraceMs: z.number().int().positive().optional(),
   scrollPreset: ScrollPresetSchema.default('default'),
   stateExtractorId: z.string().min(1).optional(),
+  uaMode: CaptureUaModeSchema.optional(),
 });
 
 export type SiteCaptureConfig = z.infer<typeof SiteCaptureConfigSchema>;

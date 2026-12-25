@@ -15,6 +15,10 @@
 
 ### 关键变更
 
+- **双档站点 UA 策略与重定向代理防误降级（`packages/shared` · `packages/site-specs` · `apps/desktop`）**：
+  - `@clipopo/shared` 新增 `CaptureUaModeSchema`（`'chrome' | 'native'`）与 `SiteCaptureConfig.uaMode` 可选字段；`@clipopo/site-specs` 新增 `v2ex` 捕获规格（`uaMode: 'native'`）并支持 override 合并。
+  - `apps/desktop` 新增 `clip-ua.ts`：启动时清洗 `app.userAgentFallback` 剥离 `@clipopo/desktop/...` 保留原生 Electron UA；默认 `'chrome'` 档剥离 `Electron/...` 并按 UA Reduction 收敛为 `Chrome/<MAJOR>.0.0.0`（修复知乎问答页未登录触发 `/account/unhuman`）；`'native'` 档保留原生 Electron UA 与 `Sec-CH-UA` 自洽；遇到 Cloudflare 人机校验时运行时自动将该主域升档为 `'native'` 并同步到 `ElectronCapturer`、`captureVideoViaBrowser` 与 `BrowserTabService` 多标签内置浏览器，以及修复 `electron-capturer.ts` 门禁级风控 Cookie 清理后立即重采。
+  - `proxy-load.ts` 修复将 `ERR_ABORTED (-3)` 页面 JS 重定向误判为代理故障并把共享会话降级为 `direct` 的问题，并补齐 `clip-ua.test.ts` 与 `proxy-load.test.ts` 单测。
 - **剪藏自动过人机校验：检测到拦截页自动弹出内置浏览器（`packages/capture-engine` · `apps/desktop`）**：
   - `capture-engine`：挑战检测提升为优先于 contentReady（强特征 `_cf_chlOpt` / `#challenge-form` / CF 中文文案 / 挑战标题整句匹配），并新增纯函数 `detectChallengeSignature`（快照层硬闸签名，覆盖 CF 2025+ 混淆拦截页；普通页面的 JS Detections 脚本与内嵌 Turnstile 刻意不参与判定防误伤）；同步单测。
   - `capture-gates.ts` 新增 `waitForChallengeHumanPass`：剪藏检测到人机校验时**自动在内置浏览器中以新标签打开目标页**（单例 `BrowserTabService`，不打断用户正在看的页面），隐藏采集窗后台定期重载探测，共享分区的 `cf_clearance` 生效即自动继续剪藏；180s/次、超时/取消才报可重试错误。门禁期与快照硬闸统一走该流程。

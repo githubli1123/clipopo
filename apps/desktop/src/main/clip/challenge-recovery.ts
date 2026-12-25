@@ -3,6 +3,7 @@ import { throwAppError, type SiteSpec } from '@clipopo/shared';
 import type { BrowserWindow } from 'electron';
 import { waitForChallengeHumanPass, type GateWaitOptions } from './capture-gates.js';
 import { clearClipSessionRiskCookies } from './clip-cookies.js';
+import { applyClipUserAgent, markHostNativeUa } from './clip-ua.js';
 
 const MAX_CHALLENGE_HUMAN_WAITS = 3;
 
@@ -37,6 +38,9 @@ export async function recoverFromCapturedChallenge(params: {
   readonly emitStep: ChallengeTraceEmitter;
 }): Promise<ChallengeRecoveryAction> {
   const { win, host, targetUrl, signature, logger, emitStep } = params;
+  // 命中人机校验即在运行时将该域升档为 native UA，确保隐藏采集窗与内置浏览器标签同源。
+  markHostNativeUa(host);
+  applyClipUserAgent(win.webContents, targetUrl, params.siteSpecs);
 
   if (!params.riskCookieCleaned) {
     emitStep('loading', 'challenge_cookie_retry', Date.now(), 'warn', `signature=${signature}`);

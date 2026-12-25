@@ -1,6 +1,16 @@
 import type { LoggerPort } from '@clipopo/core';
-import { MAX_CLOUD_BLOB_BYTES, type MediaArchiveFailureReason } from '@clipopo/shared';
+import {
+  MAX_CLOUD_BLOB_BYTES,
+  type MediaArchiveFailureReason,
+  type SiteSpec,
+} from '@clipopo/shared';
 import { session, type Session, type WebContents } from 'electron';
+import {
+  formatNativeClipUserAgent,
+  initClipUserAgentFallback,
+  resolveClipUaMode,
+  resolveClipUserAgent,
+} from './clip-ua.js';
 import { guessMimeFromPath } from '../storage/mime.js';
 import { isAllowedClipSubresourceUrl, isSafeExternalUrl } from './capturer-security.js';
 import {
@@ -174,34 +184,18 @@ export function registerClipResponseHeaderObserver(
 }
 
 /**
- * 会话 UA 策略（参考 ekko-studio 内置浏览器：环境零伪装）。
- * 仅剥离 Clipopo 自身 app token，保留 Electron 原始 UA——UA 与二进制
- * Client Hints（Sec-CH-UA: Chromium）保持自洽，不给人机校验留下
- * "UA 声称 Chrome 而 Client Hints 报 Chromium"的机器人矛盾特征。
+ * 保留兼容导出：清洗默认 UA 时仅剥离 Clipopo app token，保留 Electron 原始标识。
  */
 export function normalizeClipUserAgent(rawUa: string): string {
-  return rawUa
-    .replace(/\s+@?clipopo(?:\/[^\s]+)?/gi, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+  return formatNativeClipUserAgent(rawUa);
 }
 
 /**
  * 供 Node 侧外部请求（媒体回放下载、字幕抓取等非会话请求）使用的 UA：
- * 与会话 UA 同源（仅剥离 Clipopo 自身 app token），保证同一链路身份一致。
+ * 按目标 URL 匹配同一套站点档位（chrome / native），保证与浏览器窗口同源。
  */
-export function resolveClipClientUserAgent(): string {
-  let defaultUa: string;
-  try {
-    defaultUa = session.defaultSession?.getUserAgent() ?? '';
-  } catch {
-    defaultUa = '';
-  }
-  if (defaultUa) {
-    return normalizeClipUserAgent(defaultUa);
-  }
-  const chrome = process.versions.chrome || '136.0.0.0';
-  return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome} Electron/${process.versions.electron ?? '0'} Safari/537.36`;
+export function resolveClipClientUserAgent(url?: string, siteSpecs?: readonly SiteSpec[]): string {
+  return resolveClipUserAgent(url ? resolveClipUaMode(url, siteSpecs) : 'chrome');
 }
 
 export function inferMediaMimeType(
@@ -238,6 +232,7 @@ export function inferMediaMimeType(
 export function ensureClipSession(logger: LoggerPort): {
   readonly session: Session;
 } {
+  initClipUserAgentFallback();
   const clipSes = session.fromPartition(CLIP_PARTITION);
 
   if (!guardedSessions.has(clipSes)) {

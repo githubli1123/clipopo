@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CaptureUaModeSchema,
   ScrollPresetSchema,
   SiteSpecOverrideSchema,
   SiteSpecSchema,
@@ -16,6 +17,7 @@ describe('@clipopo/shared site-spec contracts', () => {
       capture: {
         readySelectors: ['#js_content'],
         scrollPreset: 'article_long',
+        uaMode: 'chrome',
       },
       gates: {
         challengeTitlePatterns: ['环境异常'],
@@ -29,8 +31,10 @@ describe('@clipopo/shared site-spec contracts', () => {
 
     expect(parsed.enabled).toBe(true);
     expect(parsed.capture?.scrollPreset).toBe('article_long');
+    expect(parsed.capture?.uaMode).toBe('chrome');
     expect(parsed.clean?.adapterId).toBe('weixin');
     expect(ScrollPresetSchema.options).toEqual(['article_long', 'gallery_light', 'default']);
+    expect(CaptureUaModeSchema.options).toEqual(['chrome', 'native']);
   });
 
   it('rejects invalid site ids and empty hostPatterns', () => {
@@ -54,13 +58,26 @@ describe('@clipopo/shared site-spec contracts', () => {
   it('validates strict SiteSpecOverride and rejects unknown keys', () => {
     const override = SiteSpecOverrideSchema.parse({
       id: 'xiaohongshu',
+      capture: {
+        uaMode: 'native',
+      },
       clean: {
         removeSelectors: ['.new-banner'],
       },
       arrayMergeMode: 'append',
     });
     expect(override.id).toBe('xiaohongshu');
+    expect(override.capture?.uaMode).toBe('native');
     expect(override.arrayMergeMode).toBe('append');
+
+    expect(() =>
+      SiteSpecOverrideSchema.parse({
+        id: 'xiaohongshu',
+        capture: {
+          uaMode: 'safari',
+        },
+      }),
+    ).toThrow();
 
     expect(() =>
       SiteSpecOverrideSchema.parse({

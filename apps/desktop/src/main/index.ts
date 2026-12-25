@@ -1,8 +1,10 @@
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
+import type { SiteSpec } from '@clipopo/shared';
 import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import { app, BrowserWindow, safeStorage, shell } from 'electron';
 import { isAllowedCaptureNavigationUrl } from './clip/capturer-security.js';
+import { initClipUserAgentFallback } from './clip/clip-ua.js';
 import { createClipDebugDumper } from './clip/clip-debug-dumper.js';
 import { ClipQueueService } from './clip/clip-queue-service.js';
 import { ClipService } from './clip/clip-service.js';
@@ -175,6 +177,7 @@ let startupGcTimer: NodeJS.Timeout | null = null;
 void app
   .whenReady()
   .then(() => {
+    initClipUserAgentFallback();
     const appDataDir = app.getPath('appData');
     const userDataDir = app.getPath('userData');
     const instanceName = env.debugInstance ?? null;
@@ -196,11 +199,12 @@ void app
     const syncEngine = new SyncEngine(localStore, casStore, mdMirror, cloudClient, logger, {
       blobResolver: cloudBlobResolver,
     });
+    const getActiveSiteSpecs = (): readonly SiteSpec[] => {
+      const cached = localStore.getCachedSiteSpecsList();
+      return cached.length > 0 ? cached : getDefaultSiteSpecs();
+    };
     const { capturer, imageFetcher } = createElectronCapturer(logger, {
-      getSiteSpecs: () => {
-        const cached = localStore.getCachedSiteSpecsList();
-        return cached.length > 0 ? cached : getDefaultSiteSpecs();
-      },
+      getSiteSpecs: getActiveSiteSpecs,
     });
     const forceFullDump = resolveDebugDumpEnabled(env.debugDumpClip, app.isPackaged);
     const diagnostics = createDiagnosticsSubsystem({
@@ -288,7 +292,9 @@ void app
     activeDiagnostics = diagnostics;
 
     registerBlobProtocolHandler(casStore, { resolver: cloudBlobResolver, logger });
-    registerBrowserTabHandlers({ logger, service: getBrowserTabService(logger) });
+    const browserTabService = getBrowserTabService(logger);
+    browserTabService.setSiteSpecsProvider(getActiveSiteSpecs);
+    registerBrowserTabHandlers({ logger, service: browserTabService });
     registerIpcHandlers(logger, {
       localStore,
       casStore,

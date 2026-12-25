@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
+import type { SiteSpec } from '@clipopo/shared';
+import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import { BrowserWindow, WebContentsView } from 'electron';
 import {
   CLIP_PARTITION,
   ensureClipSession,
   registerClipDownloadPolicy,
 } from '../clip/clip-session.js';
+import { applyClipUserAgent } from '../clip/clip-ua.js';
 import { installCaptureNavigationGuard } from '../clip/navigation-guard.js';
 import { createSecureWebPreferences } from '../security.js';
 import { BROWSER_TAB_STATE_PUSH_CHANNEL } from '../../shared/browser-tabs-ipc.js';
@@ -38,8 +41,13 @@ export class BrowserTabService {
   private readonly trackedContents = new Set<Electron.WebContents>();
   private unregisterDownloadPolicy: (() => void) | null = null;
   private chromeDevUrl: string | null = null;
+  private getSiteSpecs: () => readonly SiteSpec[] = getDefaultSiteSpecs;
 
   constructor(private readonly logger: LoggerPort) {}
+
+  setSiteSpecsProvider(provider: () => readonly SiteSpec[]): void {
+    this.getSiteSpecs = provider;
+  }
 
   setChromeDevUrl(devUrl: string | null | undefined): void {
     this.chromeDevUrl = devUrl ? `${devUrl.replace(/\/+$/, '')}/browser-chrome/index.html` : null;
@@ -106,6 +114,10 @@ export class BrowserTabService {
     const url = normalizeBrowserTabUrl(rawUrl);
     const existing = [...this.tabs.values()].find((tab) => tab.url === url);
     if (existing) {
+      const { changed } = applyClipUserAgent(existing.view.webContents, url, this.getSiteSpecs());
+      if (changed) {
+        existing.view.webContents.reload();
+      }
       this.activateTab(existing.id);
     } else {
       this.openTab(url);
@@ -177,6 +189,7 @@ export class BrowserTabService {
     }
     const url = normalizeBrowserTabUrl(rawUrl);
     tab.loading = true;
+    applyClipUserAgent(tab.view.webContents, url, this.getSiteSpecs());
     void tab.view.webContents.loadURL(url).catch((error: unknown) => {
       this.logger.warn('browser tab navigate warning', { url, error });
     });
@@ -267,6 +280,7 @@ export class BrowserTabService {
       partition: CLIP_PARTITION,
     });
     this.attachTabEvents(tab);
+    applyClipUserAgent(view.webContents, url, this.getSiteSpecs());
     void view.webContents.loadURL(url).catch((error: unknown) => {
       this.logger.warn('browser tab initial load warning', { url, error });
     });

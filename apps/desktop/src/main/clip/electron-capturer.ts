@@ -28,6 +28,7 @@ import { getBrowserTabService } from '../browser/browser-window-host.js';
 import { assertNotAborted, settleAndBypassGates, type GateWaitOptions } from './capture-gates.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import { recoverFromCapturedChallenge } from './challenge-recovery.js';
+import { applyClipUserAgent } from './clip-ua.js';
 import { installCaptureNavigationGuard } from './navigation-guard.js';
 import { loadWithProxyFallback } from './proxy-load.js';
 import {
@@ -203,11 +204,10 @@ export function createElectronCapturer(
         const clipHost = new URL(pageUrl).hostname.toLowerCase();
         let riskCookieCleaned = false;
         let challengeHumanWaits = 0;
+        let challengeRetryRequested = false;
         const configuredSpecs = capturerOptions?.getSiteSpecs?.();
         const activeSpecs =
           configuredSpecs && configuredSpecs.length > 0 ? configuredSpecs : getDefaultSiteSpecs();
-        // 门禁级与快照级共用的挑战恢复闭包：单点管理风控 Cookie 清理、
-        // 内置浏览器验证标签的去重打开与人工等待计数（上限 3 次）。
         const runChallengeRecovery = async (): Promise<void> => {
           const action = await recoverFromCapturedChallenge({
             win,
@@ -224,6 +224,7 @@ export function createElectronCapturer(
           });
           if (action === 'cookie_cleaned') {
             riskCookieCleaned = true;
+            challengeRetryRequested = true;
           } else {
             challengeHumanWaits += 1;
           }
@@ -233,8 +234,10 @@ export function createElectronCapturer(
           onChallenge: runChallengeRecovery,
         };
         for (;;) {
+          challengeRetryRequested = false;
           assertNotAborted(options?.signal);
           options?.onProgress?.({ stage: 'loading', message: '正在打开页面并等待正文就绪...' });
+          applyClipUserAgent(win.webContents, pageUrl, activeSpecs);
           const loadStart = Date.now();
           const proxyMode = await loadWithProxyFallback(
             win,
@@ -248,6 +251,10 @@ export function createElectronCapturer(
           const gateStart = Date.now();
           const spec = await settleAndBypassGates(win, pageUrl, gateOptions, logger, activeSpecs);
           emitStep('loading', 'gate_settle', gateStart, 'ok', `spec=${spec.id}`);
+          if (challengeRetryRequested) {
+            challengeRetryRequested = false;
+            continue;
+          }
 
           assertNotAborted(options?.signal);
           options?.onProgress?.({ stage: 'extracting', message: '正在提取图文与媒体资源...' });

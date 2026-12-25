@@ -205,6 +205,18 @@ export const BUILTIN_SITE_SPECS: readonly SiteSpec[] = [
     },
   },
   {
+    id: 'v2ex',
+    label: 'V2EX',
+    enabled: true,
+    hostPatterns: ['v2ex.com', '*.v2ex.com'],
+    capture: {
+      readySelectors: ['.topic_content', '#Main .box'],
+      minReadyTextLength: 1,
+      scrollPreset: 'default',
+      uaMode: 'native',
+    },
+  },
+  {
     id: 'generic',
     label: '网页',
     enabled: true,
@@ -230,6 +242,7 @@ export function cloneSiteSpec(spec: SiteSpec): SiteSpec {
             ...(spec.capture.transientPathPrefixes
               ? { transientPathPrefixes: [...spec.capture.transientPathPrefixes] }
               : {}),
+            ...(spec.capture.uaMode ? { uaMode: spec.capture.uaMode } : {}),
           },
         }
       : {}),

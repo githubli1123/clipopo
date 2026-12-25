@@ -1,9 +1,11 @@
 import type { LoggerPort } from '@clipopo/core';
 import { throwAppError } from '@clipopo/shared';
+import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import { BrowserWindow, session } from 'electron';
 import type { BrowserTabService } from '../browser/browser-tab-service.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import { CLIP_PARTITION, ensureClipSession } from './clip-session.js';
+import { applyClipUserAgent } from './clip-ua.js';
 import { installCaptureNavigationGuard } from './navigation-guard.js';
 
 export interface BrowserCookieSiteSummary {
@@ -108,6 +110,7 @@ export async function openClipSessionBrowserWindow(
   if (activeBrowserWindow && !activeBrowserWindow.isDestroyed()) {
     activeBrowserWindow.show();
     activeBrowserWindow.focus();
+    applyClipUserAgent(activeBrowserWindow.webContents, trimmed, getDefaultSiteSpecs());
     await activeBrowserWindow.loadURL(trimmed).catch((error: unknown) => {
       logger.warn('browser window loadURL warning', { url: trimmed, error });
     });
@@ -128,7 +131,6 @@ export async function openClipSessionBrowserWindow(
       allowRunningInsecureContent: false,
     },
   });
-  // UA 由 CLIP_PARTITION 会话统一提供（见 ensureClipSession），窗口不再单独覆写。
   installCaptureNavigationGuard(win.webContents, logger, {
     allowSafePopups: true,
     partition: CLIP_PARTITION,
@@ -139,6 +141,7 @@ export async function openClipSessionBrowserWindow(
       activeBrowserWindow = null;
     }
   });
+  applyClipUserAgent(win.webContents, trimmed, getDefaultSiteSpecs());
   await win.loadURL(trimmed).catch((error: unknown) => {
     logger.warn('browser window loadURL warning', { url: trimmed, error });
   });

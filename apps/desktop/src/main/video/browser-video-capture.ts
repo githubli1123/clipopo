@@ -18,6 +18,7 @@ import {
 } from '../clip/capture-gates.js';
 import { recoverFromCapturedChallenge } from '../clip/challenge-recovery.js';
 import { isSafeExternalUrl } from '../clip/capturer-security.js';
+import { applyClipUserAgent } from '../clip/clip-ua.js';
 import { getBrowserTabService } from '../browser/browser-window-host.js';
 import { installCaptureNavigationGuard } from '../clip/navigation-guard.js';
 import {
@@ -139,7 +140,7 @@ export async function captureVideoViaBrowser(
       backgroundThrottling: false,
     },
   });
-  // UA 由 CLIP_PARTITION 会话统一提供（见 ensureClipSession），窗口不再单独覆写。
+  // 按 SiteSpec 档位设置捕获窗 UA（确保与内置浏览器标签页保持同源）
   installCaptureNavigationGuard(win.webContents, deps.logger);
 
   const sniffedByUrl = new Map<string, CleanMediaCandidate>();
@@ -158,15 +159,17 @@ export async function captureVideoViaBrowser(
   };
   signal?.addEventListener('abort', onAbort, { once: true });
 
+  const activeSpecs =
+    params.siteSpecs && params.siteSpecs.length > 0 ? params.siteSpecs : getDefaultSiteSpecs();
+
   try {
     onProgress?.('probing', '正在使用内置浏览器打开页面并检测媒体流...');
+    applyClipUserAgent(win.webContents, url, activeSpecs);
     await win.loadURL(url).catch((error: unknown) => {
       deps.logger.warn('video browser loadURL warning', { url, error });
     });
     assertNotAborted(signal);
     await waitForInitialDocument(win, 12_000);
-    const activeSpecs =
-      params.siteSpecs && params.siteSpecs.length > 0 ? params.siteSpecs : getDefaultSiteSpecs();
     let riskCookieCleaned = false;
     let challengeHumanWaits = 0;
     const runChallengeRecovery = async (): Promise<void> => {
@@ -264,7 +267,7 @@ export async function captureVideoViaBrowser(
     });
     const cookie = await getClipSessionCookieHeader(finalUrl);
     const headers: Record<string, string> = {
-      'User-Agent': resolveClipClientUserAgent(),
+      'User-Agent': resolveClipClientUserAgent(finalUrl, activeSpecs),
       Referer: defaultRefererForUrl(finalUrl),
       ...(cookie ? { Cookie: cookie } : {}),
     };

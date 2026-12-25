@@ -37,6 +37,9 @@ describe('@clipopo/site-specs', () => {
     expect(matchSiteSpecForCapture('https://mp.weixin.qq.com/s/abc').id).toBe('weixin');
     expect(matchSiteSpecForCapture('https://www.zhihu.com/question/123').id).toBe('zhihu');
     expect(matchSiteSpecForCapture('https://zhuanlan.zhihu.com/p/456').id).toBe('zhihu');
+    const v2exCapture = matchSiteSpecForCapture('https://www.v2ex.com/t/1262135');
+    expect(v2exCapture.id).toBe('v2ex');
+    expect(v2exCapture.capture?.uaMode).toBe('native');
 
     // Clean-only sites fall back to generic capture config
     expect(matchSiteSpecForCapture('https://www.cnblogs.com/user/p/1.html').id).toBe('generic');
@@ -54,6 +57,7 @@ describe('@clipopo/site-specs', () => {
 
     expect(matchSiteSpecForClean('https://zhuanlan.zhihu.com/p/123')?.id).toBe('zhihu');
     expect(matchSiteSpecForClean('https://www.zhihu.com/question/123')).toBeNull();
+    expect(matchSiteSpecForClean('https://www.v2ex.com/t/1262135')).toBeNull();
 
     expect(matchSiteSpecForClean('https://mp.weixin.qq.com/s/abc')?.id).toBe('weixin');
     expect(matchSiteSpecForClean('https://www.cnblogs.com/foo/p/123.html')?.id).toBe('cnblogs');
@@ -80,7 +84,16 @@ describe('@clipopo/site-specs', () => {
           },
         },
       },
+      {
+        id: 'zhihu',
+        capture: {
+          uaMode: 'native',
+        },
+      },
     ]);
+
+    const zhihuAppend = mergedAppend.find((s) => s.id === 'zhihu');
+    expect(zhihuAppend?.capture?.uaMode).toBe('native');
 
     const xhsAppend = mergedAppend.find((s) => s.id === 'xiaohongshu');
     expect(xhsAppend?.gates?.hardLoginTexts).toContain('小红书如何扫码');

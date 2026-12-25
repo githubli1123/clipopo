@@ -80,6 +80,11 @@ function mergeCaptureConfig(
       : base?.stateExtractorId !== undefined
         ? { stateExtractorId: base.stateExtractorId }
         : {}),
+    ...(patch?.uaMode !== undefined
+      ? { uaMode: patch.uaMode }
+      : base?.uaMode !== undefined
+        ? { uaMode: base.uaMode }
+        : {}),
   };
 }
 
