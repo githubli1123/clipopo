@@ -231,7 +231,7 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
             showToast(res.error.message);
             return false;
           }
-          showToast(res.value ? '已加入重新生成 AI 笔记队列' : '该文档正在重新生成中');
+          showToast(res.value ? '已加入队列，生成后将另存为副本' : '该文档正在重新生成中');
           return true;
         },
         showToast,

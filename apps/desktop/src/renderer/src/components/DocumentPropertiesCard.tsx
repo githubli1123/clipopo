@@ -176,7 +176,7 @@ export function DocumentPropertiesCard({
               className="prose-media-live-btn"
               onClick={() => onRegenerateNote(noteStyle)}
             >
-              <span>重新生成 AI 笔记</span>
+              <span>重新生成并另存为副本</span>
             </button>
           </div>
         </div>

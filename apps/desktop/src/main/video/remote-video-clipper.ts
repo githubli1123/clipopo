@@ -5,13 +5,13 @@ import {
   err,
   evaluateVideoAutoArchive,
   ok,
-  resolveEffectiveSyncPolicy,
   type AppError,
   type MediaAsset,
   type Result,
   type SyncPolicy,
   type VideoAutoArchiveAction,
 } from '@clipopo/shared';
+import { mutationSignal, publishDocument } from '../document-mutations.js';
 import { isSafeExternalUrl } from '../clip/capturer-security.js';
 import type { LocalDocument } from '../db/types.js';
 import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
@@ -74,7 +74,8 @@ export async function runClipVideoUrl(
       createAppError('INVALID_INPUT', '仅支持安全的公网 http/https 视频链接', { retryable: false }),
     );
   }
-  const { signal, onProgress, onTrace } = runOptions ?? {};
+  const signal = mutationSignal(rt.deps.localStore, runOptions?.signal);
+  const { onProgress, onTrace } = runOptions ?? {};
   const route = classifyClipUrl(url);
   const resolver = pickVideoSourceResolver(url, route);
   const settings = rt.deps.settingsStore.getSettings();
@@ -97,7 +98,7 @@ export async function runClipVideoUrl(
     signal,
     onTrace,
   });
-  if (!metaRes.ok && !signal?.aborted && resolver.id !== 'douyin' && browserCaptureFn) {
+  if (!metaRes.ok && !signal.aborted && resolver.id !== 'douyin' && browserCaptureFn) {
     onTrace?.('probing', 'l2_browser_fallback', `直连解析失败，尝试内置浏览器 L2 捕获`);
     const capRes = await browserCaptureFn(url);
     if (capRes.ok) {
@@ -247,7 +248,7 @@ export async function runClipVideoUrl(
           withinNotesOnlyValves &&
           Boolean(llmConfig) &&
           transcript.segments.length > 0);
-      if (shouldDownloadVideo && !signal?.aborted) {
+      if (shouldDownloadVideo && !signal.aborted) {
         const dl = await rt.downloadAndIngestVideo(
           ytTargetUrl,
           `${input.taskId}-video`,
@@ -273,7 +274,7 @@ export async function runClipVideoUrl(
       }
     }
 
-    if (signal?.aborted) return await cancelAndReclaim();
+    if (signal.aborted) return await cancelAndReclaim();
 
     const built = await buildVideoNoteContent(
       {
@@ -300,7 +301,7 @@ export async function runClipVideoUrl(
     );
     const contentMd = built.contentMd;
     ingestedHashes.push(...built.extraAssetHashes);
-    if (signal?.aborted) return await cancelAndReclaim();
+    if (signal.aborted) return await cancelAndReclaim();
 
     const asset = buildClippedVideoAsset({
       meta,
@@ -316,10 +317,6 @@ export async function runClipVideoUrl(
     });
     const assetHashes = [...new Set(ingestedHashes)];
     const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
-    const effective = resolveEffectiveSyncPolicy(
-      requestedPolicy,
-      rt.deps.localStore.getDefaultSyncPolicy(),
-    );
     const doc = rt.deps.localStore.createDocument({
       kind: 'video_note',
       title: meta.title,
@@ -334,14 +331,13 @@ export async function runClipVideoUrl(
     });
     documentCommitted = true;
 
-    await rt.deps.mdMirror.syncDocument(doc);
-    if (effective === 'cloud_sync') rt.deps.onDocumentChanged?.();
+    await publishDocument(rt.deps, doc);
     return ok(doc);
   } catch (error: unknown) {
     if (!documentCommitted) {
       await reclaimIngested();
     }
-    if (signal?.aborted) {
+    if (signal.aborted) {
       return err(createAppError('FORBIDDEN', '视频剪藏已取消', { retryable: true }));
     }
     return err(

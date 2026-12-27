@@ -16,6 +16,7 @@ import {
   type DesktopDocDto,
   type DesktopDocSummaryDto,
 } from '../shared/ipc.js';
+import { publishDocument } from './document-mutations.js';
 import type { ClipQueueService } from './clip/clip-queue-service.js';
 import type { ClipService } from './clip/clip-service.js';
 import type { LocalStore } from './db/local-store.js';
@@ -67,6 +68,8 @@ export function registerDocAndClipHandlers(deps: {
 }): void {
   const { logger, localStore, casStore, mdMirror, clipService, clipQueue, syncEngine } = deps;
 
+  const changes = { logger, mdMirror, onDocumentChanged: () => syncEngine.schedulePush() };
+
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.DOCS_LIST,
     logger,
@@ -102,10 +105,7 @@ export function registerDocAndClipHandlers(deps: {
         tags: input.tags,
         syncPolicy: input.syncPolicy,
       });
-      await mdMirror.syncDocument(doc);
-      if (doc.syncStatus === 'pending_upload') {
-        syncEngine.schedulePush();
-      }
+      await publishDocument(changes, doc);
       return toDocDto(doc);
     },
   });
@@ -123,10 +123,7 @@ export function registerDocAndClipHandlers(deps: {
       if (!updated) {
         throwAppError('NOT_FOUND', 'Document not found', { retryable: false });
       }
-      await mdMirror.syncDocument(updated);
-      if (updated.syncStatus === 'pending_upload') {
-        syncEngine.schedulePush();
-      }
+      await publishDocument(changes, updated);
       return toDocDto(updated);
     },
   });
@@ -140,13 +137,7 @@ export function registerDocAndClipHandlers(deps: {
       if (!updated) {
         throwAppError('NOT_FOUND', 'Document not found', { retryable: false });
       }
-      await mdMirror.syncDocument(updated);
-      if (
-        updated.syncStatus === 'pending_upload' ||
-        updated.syncStatus === 'pending_cloud_revoke'
-      ) {
-        syncEngine.schedulePush();
-      }
+      await publishDocument(changes, updated);
       return toDocDto(updated);
     },
   });
@@ -166,6 +157,7 @@ export function registerDocAndClipHandlers(deps: {
       if (!deleted) {
         throwAppError('NOT_FOUND', 'Document not found', { retryable: false });
       }
+      await publishDocument(changes, deleted);
       if (mediaHashes.length > 0) {
         await reclaimUnreferencedBlobsNow({
           localStore,
@@ -173,10 +165,6 @@ export function registerDocAndClipHandlers(deps: {
           logger,
           hashes: mediaHashes,
         });
-      }
-      await mdMirror.syncDocument(deleted);
-      if (deleted.syncStatus === 'pending_upload') {
-        syncEngine.schedulePush();
       }
       return { accepted: true };
     },

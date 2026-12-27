@@ -6,12 +6,12 @@ import {
   err,
   evaluateVideoAutoArchive,
   ok,
-  resolveEffectiveSyncPolicy,
   type AppError,
   type MediaAsset,
   type Result,
   type VideoAutoArchiveAction,
 } from '@clipopo/shared';
+import { mutationSignal, publishDocument } from '../document-mutations.js';
 import { isSafeExternalUrl } from '../clip/capturer-security.js';
 import type { ImageFetcher } from '../clip/clip-session.js';
 import type { LocalDocument } from '../db/types.js';
@@ -48,7 +48,9 @@ export function escapeSummaryTitle(raw: string): string {
 }
 
 function isPlaceholderVideoNoteContent(contentMd: string): boolean {
-  return contentMd.includes('转写来源：暂无字幕') && contentMd.includes('暂无可用字幕或转写内容');
+  return /^!\[[^\n]*\]\(media:\/\/[^)\n]+\)\n\n(?:> 时长：[\d:]+\n)?> 转写来源：暂无字幕\n(?:> 来源：\[原链接\]\([^\n]+\)\n)?\n## 字幕与时间轴\n\n暂无可用字幕或转写内容。(?:（原因：[^）\n]*）)?$/.test(
+    contentMd.trim(),
+  );
 }
 
 export async function archiveRemotePoster(
@@ -75,14 +77,7 @@ async function persistDocAndNotify(
   if (!updated) {
     return err(createAppError('NOT_FOUND', '文档已删除', { retryable: false }));
   }
-  await rt.deps.mdMirror.syncDocument(updated);
-  const effective = resolveEffectiveSyncPolicy(
-    updated.syncPolicy,
-    rt.deps.localStore.getDefaultSyncPolicy(),
-  );
-  if (effective === 'cloud_sync') {
-    rt.deps.onDocumentChanged?.();
-  }
+  await publishDocument(rt.deps, updated);
   return ok(updated);
 }
 
@@ -92,7 +87,7 @@ export async function runEmbeddedVideoBackfill(
   runOptions?: RemoteVideoRunOptions,
 ): Promise<Result<LocalDocument, AppError>> {
   const doc = rt.deps.localStore.getDocument(input.docId);
-  if (!doc) {
+  if (!doc || doc.deletedAt) {
     return err(createAppError('NOT_FOUND', '文档不存在', { retryable: false }));
   }
   const targetIdx = doc.mediaManifest.findIndex((m) => m.id === input.mediaId);
@@ -101,6 +96,8 @@ export async function runEmbeddedVideoBackfill(
     return err(createAppError('NOT_FOUND', '未找到对应的视频资源', { retryable: false }));
   }
 
+  const signal = mutationSignal(rt.deps.localStore, runOptions?.signal);
+  const { onProgress, onTrace } = runOptions ?? {};
   const updateAsset = (
     patch: Partial<MediaAsset>,
     opts?: {
@@ -109,6 +106,10 @@ export async function runEmbeddedVideoBackfill(
       readonly marker?: string;
     },
   ): Promise<Result<LocalDocument, AppError>> => {
+    if (signal.aborted)
+      return Promise.resolve(
+        err(createAppError('FORBIDDEN', '视频回填已取消', { retryable: true })),
+      );
     const updated = rt.deps.localStore.updateDocumentAtomic(doc.id, (latest) => {
       const idx = latest.mediaManifest.findIndex((m) => m.id === input.mediaId);
       const current = idx >= 0 ? latest.mediaManifest[idx] : undefined;
@@ -126,7 +127,11 @@ export async function runEmbeddedVideoBackfill(
       };
       const manifest = latest.mediaManifest.map((m, i) => (i === idx ? mergedAsset : m));
       let nextContentMd: string | undefined;
-      if (opts?.noteContentMd !== undefined && isPlaceholderVideoNoteContent(latest.contentMd)) {
+      if (
+        opts?.noteContentMd !== undefined &&
+        latest.localRev === doc.localRev &&
+        latest.contentMd === doc.contentMd
+      ) {
         nextContentMd = opts.noteContentMd;
       } else if (
         opts?.detailsBlock !== undefined &&
@@ -143,7 +148,6 @@ export async function runEmbeddedVideoBackfill(
     return persistDocAndNotify(rt, updated);
   };
 
-  const { signal, onProgress, onTrace } = runOptions ?? {};
   if (!isSafeExternalUrl(asset.sourceUrl)) {
     rt.deps.logger.warn('blocked unsafe embedded video url before backfill', {
       docId: doc.id,
@@ -209,7 +213,7 @@ export async function runEmbeddedVideoBackfill(
 
   const isStandaloneVideoNote = doc.kind === 'video_note';
   const shouldGenerateNotes = isStandaloneVideoNote
-    ? isPlaceholderVideoNoteContent(doc.contentMd)
+    ? doc.localRev === 1 && isPlaceholderVideoNoteContent(doc.contentMd)
     : settings.preset !== 'lightweight' || Boolean(input.forceArchive);
 
   const route = classifyClipUrl(asset.sourceUrl);
@@ -238,7 +242,7 @@ export async function runEmbeddedVideoBackfill(
     ? DEFAULT_HARD_MEDIA_DOWNLOAD_BYTES
     : settings.safetyValves.maxAutoArchiveBytes;
   try {
-    if (decision.action === 'archive' && !signal?.aborted) {
+    if (decision.action === 'archive' && !signal.aborted) {
       const dl = await rt.downloadAndIngestVideo(
         asset.sourceUrl,
         `${input.taskId}-emb`,
@@ -271,7 +275,7 @@ export async function runEmbeddedVideoBackfill(
       }
     }
 
-    if (signal?.aborted) {
+    if (signal.aborted) {
       await reclaimIngested();
       return err(createAppError('FORBIDDEN', '视频回填已取消', { retryable: true }));
     }
@@ -304,7 +308,7 @@ export async function runEmbeddedVideoBackfill(
           },
         );
         ingestedHashes.push(...built.extraAssetHashes);
-        if (signal?.aborted) {
+        if (signal.aborted) {
           await reclaimIngested();
           return err(createAppError('FORBIDDEN', '视频回填已取消', { retryable: true }));
         }
@@ -331,7 +335,7 @@ export async function runEmbeddedVideoBackfill(
     if (!committed) {
       await reclaimIngested();
     }
-    if (signal?.aborted) {
+    if (signal.aborted) {
       return err(createAppError('FORBIDDEN', '视频回填已取消', { retryable: true }));
     }
     return err(

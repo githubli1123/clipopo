@@ -73,10 +73,82 @@ function setupHarness(cloudClient: CloudApiClient) {
     onDocumentChanged,
   });
 
-  return { localStore, casStore, service, capturer, imageFetcher, onDocumentChanged };
+  return { localStore, casStore, service, capturer, imageFetcher, onDocumentChanged, mdMirror };
 }
 
 describe('ClipService', () => {
+  it('does not commit a document after logout during cloud cleaning or asset archival', async () => {
+    const clean = vi.fn();
+    const { service, localStore, imageFetcher, onDocumentChanged } = setupHarness({
+      clean,
+    } as unknown as CloudApiClient);
+    try {
+      localStore.setAuthSession({
+        serverUrl: 'http://127.0.0.1:8787',
+        accessToken: 'tok',
+        user: { id: 'u1', email: 'a@b.com', createdAt: '2026-12-09T00:00:00.000Z' },
+        device: {
+          id: 'd1',
+          userId: 'u1',
+          name: 'PC',
+          platform: 'desktop_win',
+          lastSeenAt: '2026-12-09T00:00:00.000Z',
+          createdAt: '2026-12-09T00:00:00.000Z',
+        },
+      });
+
+      const session = localStore.getAuthSession();
+      const result = ok({
+        status: 'ok',
+        markdown: '![pic](https://img.example.com/pic.png)',
+        doc: { title: 'private' },
+        media: [
+          {
+            id: 'm1',
+            kind: 'image',
+            sourceUrl: 'https://img.example.com/pic.png',
+            status: 'pending',
+          },
+        ],
+        rule: 'weixin',
+        wordCount: 1,
+      });
+      clean.mockImplementationOnce(() => {
+        localStore.setAuthSession(null);
+        return Promise.resolve(result);
+      });
+      const input = { url: 'https://mp.weixin.qq.com/s/test' };
+      expect((await service.clipUrl(input)).ok).toBe(false);
+      expect(localStore.listDocuments()).toHaveLength(0);
+      localStore.setAuthSession(session);
+      clean.mockResolvedValue(result);
+      imageFetcher.fetchImage.mockImplementationOnce(async () => {
+        await Promise.resolve();
+        localStore.setAuthSession(null);
+        return { data: new Uint8Array([1, 2, 3]), mimeType: 'image/png' };
+      });
+      expect((await service.clipUrl(input)).ok).toBe(false);
+      expect(imageFetcher.fetchImage).toHaveBeenCalledOnce();
+      expect(localStore.listDocuments()).toHaveLength(0);
+      expect(onDocumentChanged).not.toHaveBeenCalled();
+    } finally {
+      localStore.close();
+    }
+  });
+
+  it('schedules sync once even if exporting the committed article fails', async () => {
+    const { localStore, service, mdMirror, onDocumentChanged } = setupHarness({} as CloudApiClient);
+    try {
+      vi.spyOn(mdMirror, 'syncDocument').mockRejectedValue(new Error('read-only vault'));
+      const saved = await service.clipUrl({ url: 'https://mp.weixin.qq.com/s/export' });
+      expect(saved.ok).toBe(true);
+      expect(localStore.listDocuments()).toHaveLength(1);
+      expect(onDocumentChanged).toHaveBeenCalledOnce();
+    } finally {
+      localStore.close();
+    }
+  });
+
   it('uses cloud cleaning for cloud_sync when authenticated and archives used images in CAS', async () => {
     const cloudClean = vi.fn(() =>
       Promise.resolve(

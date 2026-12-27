@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { workspaceKey } from '../db/workspace.js';
+import { openMirror } from './managed-files.js';
 import { rewriteImageUrls } from '@clipopo/clip-engine';
 import type { LoggerPort } from '@clipopo/core';
 import { replaceMarkdownMediaRefs, type MediaAsset } from '@clipopo/shared';
@@ -110,8 +111,11 @@ export class MdMirrorService {
   ) {}
 
   syncDocument(doc: LocalDocument): Promise<void> {
+    const scope = this.localStore.workspaceSignal;
     const previous = this.pendingByDoc.get(doc.id) ?? Promise.resolve();
-    const run = previous.catch(() => undefined).then(() => this.syncDocumentInternal(doc));
+    const run = previous
+      .catch(() => undefined)
+      .then(() => (scope.aborted ? undefined : this.syncDocumentInternal(doc)));
     this.pendingByDoc.set(doc.id, run);
     return run.finally(() => {
       if (this.pendingByDoc.get(doc.id) === run) {
@@ -127,23 +131,21 @@ export class MdMirrorService {
     }
 
     const absRoot = resolve(config.targetDir);
-    const shortId = doc.id.slice(0, 8);
+    const shortId = doc.id.slice(0, 8).replace(/[^a-zA-Z0-9_-]/g, '_');
     const folderName = `${safeSlug(doc.title)}-${shortId}`;
-    const docDir = resolve(absRoot, folderName);
-    if (!docDir.startsWith(absRoot)) {
-      return;
-    }
-
+    const key = workspaceKey(
+      JSON.stringify(['mirror', absRoot, doc.id]),
+      this.localStore.getAuthSession(),
+    );
     await mkdir(absRoot, { recursive: true });
-    await this.cleanupStaleFolders(absRoot, shortId, folderName);
-
-    if (doc.deletedAt !== null) {
-      await rm(docDir, { recursive: true, force: true });
-      return;
-    }
-
-    const assetsDir = join(docDir, 'assets');
-    await mkdir(assetsDir, { recursive: true });
+    const mirror = await openMirror(
+      this.localStore,
+      absRoot,
+      key,
+      folderName,
+      doc.deletedAt !== null,
+    );
+    if (!mirror) return;
 
     const allHashes = new Set([
       ...extractBlobHashesFromMarkdown(doc.contentMd),
@@ -159,7 +161,7 @@ export class MdMirrorService {
         continue;
       }
       const relPath = `assets/${hash.slice(0, 12)}.${extFromMime(blob.mimeType)}`;
-      await writeFile(join(docDir, relPath), blob.data);
+      await mirror.asset(relPath, blob.data, hash);
       replacements.set(`blob://${hash}`, relPath);
       blobRelByHash.set(hash, relPath);
     }
@@ -167,9 +169,7 @@ export class MdMirrorService {
     let bodyMd = rewriteImageUrls(doc.contentMd, replacements);
     bodyMd = rewriteMirrorMediaRefs(bodyMd, doc.mediaManifest, blobRelByHash);
     const fullMd = `${buildMirrorFrontmatter(doc)}\n${bodyMd}\n`;
-    const tmpFile = join(docDir, `.tmp-${randomUUID()}.md`);
-    await writeFile(tmpFile, fullMd, 'utf8');
-    await rename(tmpFile, join(docDir, 'index.md'));
+    await mirror.commit(fullMd);
   }
 
   async mirrorAll(): Promise<{ readonly mirrored: number }> {
@@ -177,9 +177,11 @@ export class MdMirrorService {
     if (!config.enabled || !config.targetDir.trim()) {
       return { mirrored: 0 };
     }
+    const scope = this.localStore.workspaceSignal;
     const docs = this.localStore.listDocuments({ includeDeleted: false });
     let mirrored = 0;
     for (const doc of docs) {
+      if (scope.aborted) break;
       try {
         await this.syncDocument(doc);
         mirrored++;
@@ -188,25 +190,5 @@ export class MdMirrorService {
       }
     }
     return { mirrored };
-  }
-
-  private async cleanupStaleFolders(
-    absRoot: string,
-    shortId: string,
-    activeFolderName: string,
-  ): Promise<void> {
-    const suffix = `-${shortId}`;
-    const entries = await readdir(absRoot, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (!entry.isDirectory()) {
-        continue;
-      }
-      if (entry.name.endsWith(suffix) && entry.name !== activeFolderName) {
-        const candidate = resolve(absRoot, entry.name);
-        if (candidate.startsWith(absRoot)) {
-          await rm(candidate, { recursive: true, force: true });
-        }
-      }
-    }
   }
 }

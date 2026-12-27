@@ -479,14 +479,13 @@ describe('RemoteVideoRunner', () => {
       syncPolicy: 'local_only',
     });
 
-    const llm: LlmPort = {
-      complete: vi.fn().mockResolvedValue(
-        ok({
-          content: '## 一句话核心摘要\n\n重新生成的笔记 [00:12](#t=12)\n\n[Screenshot-00:12]',
-          model: 'kimi-regen',
-        }),
-      ),
-    };
+    const complete = vi.fn<LlmPort['complete']>().mockResolvedValue(
+      ok({
+        content: '## 一句话核心摘要\n\n重新生成的笔记 [00:12](#t=12)\n\n[Screenshot-00:12]',
+        model: 'kimi-regen',
+      }),
+    );
+    const llm = { complete };
     const extractKeyframeAt = vi
       .fn()
       .mockImplementation(async (_in: string, _sec: number, out: string) => {
@@ -534,10 +533,29 @@ describe('RemoteVideoRunner', () => {
     });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
+    expect(res.value.id).not.toBe(doc.id);
+    expect(res.value.syncPolicy).toBe('local_only');
+    expect(res.value.assetHashes).toContain(vHash);
+    expect(localStore.getDocument(doc.id)).toEqual(doc);
     expect(res.value.contentMd).toContain('重新生成的笔记');
     expect(res.value.contentMd).toContain('![关键帧 00:12](blob://');
     expect(res.value.contentMd).toContain('<summary>原始字幕与时间轴（共 2 段）</summary>');
     expect(extractKeyframeAt).toHaveBeenCalledTimes(1);
+
+    complete.mockImplementationOnce(async () => {
+      await Promise.resolve();
+      localStore.updateDocument(doc.id, { contentMd: '手写批注' });
+      return ok({ content: 'AI 新总结', model: 'kimi-regen' });
+    });
+    const concurrent = await runner.regenerateVideoNote({ taskId: 'regen-race', docId: doc.id });
+    expect(concurrent.ok).toBe(false);
+    expect(localStore.getDocument(doc.id)?.contentMd).toBe('手写批注');
+    expect(localStore.listDocuments()).toHaveLength(2);
+    complete.mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'model unavailable')));
+    const failed = await runner.regenerateVideoNote({ taskId: 'regen-fail', docId: doc.id });
+    expect(failed.ok).toBe(false);
+    expect(localStore.listDocuments()).toHaveLength(2);
+    expect(localStore.getDocument(doc.id)?.contentMd).toBe('手写批注');
   });
 
   it('probes missing durationSec on regenerateVideoNote, backfills manifest, and extracts preview frames', async () => {
@@ -693,10 +711,11 @@ describe('RemoteVideoRunner', () => {
     });
 
     const res = await runner.regenerateVideoNote({ taskId: 'regen-diag', docId: doc.id });
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-    expect(res.value.contentMd).toContain('不包含音轨');
-    expect(res.value.contentMd).toContain('该视频需要登录凭证');
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.error.message).toContain('不包含音轨');
+    expect(res.error.message).toContain('该视频需要登录凭证');
+    expect(localStore.listDocuments()).toEqual([doc]);
   });
 
   it('replaces placeholder video_note markdown instead of appending details block on forceArchive, and updates assetHashes', async () => {
@@ -804,7 +823,7 @@ describe('RemoteVideoRunner', () => {
     const fakeVideoPath = join(rootDir, 'vn-only-arch.mp4');
     await writeFile(fakeVideoPath, Buffer.from('vn-only-bytes'));
     const existingMd =
-      '![Existing Note](media://v1)\n\n> 时长：02:00\n> 转写来源：平台字幕\n\n## 一句话核心摘要\n\n已有笔记内容。';
+      '![Existing Note](media://v1)\n\n> 时长：02:00\n> 转写来源：暂无字幕\n\n## 字幕与时间轴\n\n暂无可用字幕或转写内容。\n\n已有笔记内容。';
     const videoDoc = localStore.createDocument({
       kind: 'video_note',
       title: 'Existing Note',

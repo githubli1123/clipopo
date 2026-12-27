@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
@@ -31,6 +31,49 @@ afterEach(() => {
 });
 
 describe('MdMirrorService (Scheme A+)', () => {
+  it('leaves suffix collisions, unowned folders, edited files and extra user files alone', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clipopo-vault-'));
+    tempDirs.push(dir);
+    const store = new LocalStore(':memory:');
+    const mirror = new MdMirrorService(
+      store,
+      new CasBlobStore(join(dir, 'blobs'), store),
+      createNoopLogger(),
+    );
+    try {
+      store.setMirrorConfig({ enabled: true, targetDir: dir });
+      const userDir = join(dir, 'Private-12345678');
+      mkdirSync(userDir);
+      writeFileSync(join(userDir, 'index.md'), 'private');
+      const doc = store.createDocument({
+        id: '12345678-a',
+        title: 'First',
+        kind: 'note',
+        contentMd: 'test',
+      });
+      await mirror.syncDocument(doc);
+      const other = store.createDocument({
+        id: '12345678-b',
+        title: 'Second',
+        kind: 'note',
+        contentMd: 'other',
+      });
+      await mirror.syncDocument(other);
+      const custom = join(dir, 'First-12345678', 'mine.txt');
+      writeFileSync(custom, 'handmade');
+      const edited = join(dir, 'Second-12345678', 'index.md');
+      writeFileSync(edited, 'edited');
+      await mirror.syncDocument({ ...doc, title: 'Private' });
+      await mirror.syncDocument({ ...other, deletedAt: 'today' });
+      await mirror.syncDocument({ ...doc, title: 'Private', deletedAt: 'today' });
+      expect(readFileSync(join(userDir, 'index.md'), 'utf8')).toBe('private');
+      expect(readFileSync(custom, 'utf8')).toBe('handmade');
+      expect(readFileSync(edited, 'utf8')).toBe('edited');
+    } finally {
+      store.close();
+    }
+  });
+
   it('exports readable markdown with relative assets, handles rename, and cleans up deletions', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-mirror-'));
     tempDirs.push(dir);
@@ -107,7 +150,7 @@ describe('MdMirrorService (Scheme A+)', () => {
       expect(existsSync(join(videoFolder, 'assets', `${vHash.slice(0, 12)}.mp4`))).toBe(true);
 
       // Concurrent syncDocument calls for the same document serialize cleanly
-      const rev1 = store.updateDocument(doc.id === vDoc.id ? vDoc.id : vDoc.id, {
+      const rev1 = store.updateDocument(vDoc.id, {
         title: 'Concurrent One',
       });
       const rev2 = store.updateDocument(vDoc.id, { title: 'Concurrent Final' });

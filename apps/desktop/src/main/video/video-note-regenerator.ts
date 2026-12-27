@@ -2,11 +2,11 @@ import {
   createAppError,
   err,
   ok,
-  resolveEffectiveSyncPolicy,
   type AppError,
   type Result,
   type VideoNoteStyle,
 } from '@clipopo/shared';
+import { mutationSignal, publishDocument } from '../document-mutations.js';
 import type { LocalDocument } from '../db/types.js';
 import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
 import type { ProbedMediaInfo } from './ffmpeg-service.js';
@@ -31,7 +31,7 @@ export async function runRegenerateVideoNote(
   runOptions?: RemoteVideoRunOptions,
 ): Promise<Result<LocalDocument, AppError>> {
   const doc = rt.deps.localStore.getDocument(input.docId);
-  if (!doc) {
+  if (!doc || doc.deletedAt || doc.kind !== 'video_note') {
     return err(createAppError('NOT_FOUND', '文档不存在', { retryable: false }));
   }
   const asset = doc.mediaManifest[0];
@@ -41,7 +41,8 @@ export async function runRegenerateVideoNote(
     );
   }
 
-  const { signal, onProgress, onTrace } = runOptions ?? {};
+  const signal = mutationSignal(rt.deps.localStore, runOptions?.signal);
+  const { onProgress, onTrace } = runOptions ?? {};
   const settings = rt.deps.settingsStore.getSettings();
   const noteStyle: VideoNoteStyle = input.noteStyle ?? settings.noteStyle;
   const videoFilePath = asset.blobHash
@@ -73,7 +74,7 @@ export async function runRegenerateVideoNote(
   if (
     videoFilePath &&
     (transcript.segments.length === 0 || !asset.durationSec) &&
-    !signal?.aborted
+    !signal.aborted
   ) {
     onProgress?.('probing', '正在探测本地归档媒体...');
     const probedRes = await rt.deps.ffmpegService.probeMedia(videoFilePath, signal);
@@ -81,7 +82,7 @@ export async function runRegenerateVideoNote(
   }
   const effectiveDurationSec = asset.durationSec ?? probed?.durationSec;
 
-  if (transcript.segments.length === 0 && videoFilePath && !signal?.aborted) {
+  if (transcript.segments.length === 0 && videoFilePath && !signal.aborted) {
     transcript = await extractLocalVideoTranscript(
       {
         taskId: input.taskId,
@@ -103,7 +104,7 @@ export async function runRegenerateVideoNote(
     );
   }
 
-  if (transcript.segments.length === 0 && isHttpUrl(asset.sourceUrl) && !signal?.aborted) {
+  if (transcript.segments.length === 0 && isHttpUrl(asset.sourceUrl) && !signal.aborted) {
     const ytDlpOpts = await rt.buildYtDlpOpts(asset.sourceUrl, undefined, signal);
     const remoteTranscript = await rt.resolveTranscriptForUrl({
       taskId: input.taskId,
@@ -134,6 +135,7 @@ export async function runRegenerateVideoNote(
   let extraAssetHashes: string[] = [];
   let committed = false;
   try {
+    const llmConfig = rt.deps.settingsStore.getResolvedLlmConfig(true);
     const built = await buildVideoNoteContent(
       {
         taskId: input.taskId,
@@ -144,7 +146,7 @@ export async function runRegenerateVideoNote(
         transcript,
         noteStyle,
         videoFilePath,
-        llmConfig: rt.deps.settingsStore.getResolvedLlmConfig(true),
+        llmConfig,
         signal,
         onProgress,
         onTrace,
@@ -159,60 +161,46 @@ export async function runRegenerateVideoNote(
     );
     extraAssetHashes = built.extraAssetHashes;
 
-    if (signal?.aborted) {
-      await reclaimUnreferencedBlobsNow({
-        localStore: rt.deps.localStore,
-        casStore: rt.deps.casStore,
-        logger: rt.deps.logger,
-        hashes: extraAssetHashes,
-      });
+    if (signal.aborted) {
       return err(createAppError('FORBIDDEN', '重新总结已取消', { retryable: true }));
     }
+    const latest = rt.deps.localStore.getDocument(doc.id);
+    if (!latest || latest.deletedAt || latest.localRev !== doc.localRev) {
+      return err(
+        createAppError('INVALID_INPUT', '原笔记已变更，已停止生成副本', { retryable: true }),
+      );
+    }
+    if (transcript.segments.length === 0 && extraAssetHashes.length === 0) {
+      return err(
+        createAppError('INVALID_INPUT', transcript.diagnostic || '没有可用字幕或画面', {
+          retryable: true,
+        }),
+      );
+    }
+    if (llmConfig && transcript.segments.length > 0 && !built.summaryMd?.trim()) {
+      return err(
+        createAppError('INTERNAL_ERROR', 'AI 总结失败，原笔记已保留', { retryable: true }),
+      );
+    }
 
-    const updated = rt.deps.localStore.updateDocumentAtomic(doc.id, (latest) => {
-      const idx = latest.mediaManifest.findIndex((m) => m.id === asset.id);
-      const nextManifest =
-        idx >= 0 &&
-        effectiveDurationSec !== undefined &&
-        latest.mediaManifest[idx]?.durationSec === undefined
-          ? latest.mediaManifest.map((m, i) =>
-              i === idx ? { ...m, durationSec: effectiveDurationSec } : m,
-            )
-          : undefined;
-      return {
-        contentMd: built.contentMd,
-        ...(nextManifest ? { mediaManifest: nextManifest } : {}),
-      };
+    const copy = rt.deps.localStore.createDocument({
+      kind: 'video_note',
+      title: doc.title + '（重新生成）',
+      contentMd: built.contentMd,
+      tags: doc.tags,
+      sourceUrl: doc.sourceUrl,
+      author: doc.author,
+      publishedAt: doc.publishedAt,
+      clipRule: doc.clipRule,
+      syncPolicy: doc.syncPolicy,
+      mediaManifest: [{ ...asset, durationSec: effectiveDurationSec }],
+      assetHashes: extraAssetHashes,
     });
-    if (!updated) {
-      await reclaimUnreferencedBlobsNow({
-        localStore: rt.deps.localStore,
-        casStore: rt.deps.casStore,
-        logger: rt.deps.logger,
-        hashes: extraAssetHashes,
-      });
-      return err(createAppError('NOT_FOUND', '文档已删除', { retryable: false }));
-    }
     committed = true;
-    await rt.deps.mdMirror.syncDocument(updated);
-    const effective = resolveEffectiveSyncPolicy(
-      updated.syncPolicy,
-      rt.deps.localStore.getDefaultSyncPolicy(),
-    );
-    if (effective === 'cloud_sync') {
-      rt.deps.onDocumentChanged?.();
-    }
-    return ok(updated);
+    await publishDocument(rt.deps, copy);
+    return ok(copy);
   } catch (error: unknown) {
-    if (!committed) {
-      await reclaimUnreferencedBlobsNow({
-        localStore: rt.deps.localStore,
-        casStore: rt.deps.casStore,
-        logger: rt.deps.logger,
-        hashes: extraAssetHashes,
-      });
-    }
-    if (signal?.aborted) {
+    if (signal.aborted) {
       return err(createAppError('FORBIDDEN', '重新总结已取消', { retryable: true }));
     }
     return err(
@@ -221,5 +209,14 @@ export async function runRegenerateVideoNote(
         cause: error,
       }),
     );
+  } finally {
+    if (!committed) {
+      await reclaimUnreferencedBlobsNow({
+        localStore: rt.deps.localStore,
+        casStore: rt.deps.casStore,
+        logger: rt.deps.logger,
+        hashes: extraAssetHashes,
+      });
+    }
   }
 }

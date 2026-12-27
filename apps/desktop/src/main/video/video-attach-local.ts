@@ -5,11 +5,11 @@ import {
   createAppError,
   err,
   ok,
-  resolveEffectiveSyncPolicy,
   type AppError,
   type MediaAsset,
   type Result,
 } from '@clipopo/shared';
+import { mutationSignal, publishDocument } from '../document-mutations.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
 import type { MdMirrorService } from '../mirror/md-mirror.js';
@@ -43,6 +43,7 @@ export async function attachLocalMediaToDocument(
   deps: AttachLocalMediaDeps,
   input: AttachLocalMediaInput,
 ): Promise<Result<LocalDocument, AppError>> {
+  const signal = mutationSignal(deps.localStore);
   const doc = deps.localStore.getDocument(input.docId);
   if (!doc) {
     return err(createAppError('NOT_FOUND', '文档不存在', { retryable: false }));
@@ -117,6 +118,7 @@ export async function attachLocalMediaToDocument(
     }
   }
 
+  if (signal.aborted) return err(createAppError('FORBIDDEN', '账号已切换', { retryable: false }));
   const updated = deps.localStore.updateDocumentAtomic(doc.id, (latest) => {
     const latestIdx = latest.mediaManifest.findIndex((m) => m.id === input.mediaId);
     const latestAsset = latestIdx >= 0 ? latest.mediaManifest[latestIdx] : undefined;
@@ -148,14 +150,7 @@ export async function attachLocalMediaToDocument(
     byteSize: fileSize,
     mimeType,
   });
-  await deps.mdMirror.syncDocument(updated);
-  const effective = resolveEffectiveSyncPolicy(
-    updated.syncPolicy,
-    deps.localStore.getDefaultSyncPolicy(),
-  );
-  if (effective === 'cloud_sync') {
-    deps.onDocumentChanged?.();
-  }
+  await publishDocument(deps, updated);
   return ok(updated);
 }
 
@@ -209,14 +204,7 @@ export async function releaseArchivedVideoFromDocument(
   if (!updated) {
     return err(createAppError('NOT_FOUND', '文档已删除', { retryable: false }));
   }
-  await deps.mdMirror.syncDocument(updated);
-  const effective = resolveEffectiveSyncPolicy(
-    updated.syncPolicy,
-    deps.localStore.getDefaultSyncPolicy(),
-  );
-  if (effective === 'cloud_sync') {
-    deps.onDocumentChanged?.();
-  }
+  await publishDocument(deps, updated);
   if (oldBlobHash) {
     await reclaimUnreferencedBlobsNow({
       localStore: deps.localStore,

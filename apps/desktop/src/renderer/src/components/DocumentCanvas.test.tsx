@@ -312,6 +312,6 @@ describe('MarkdownMedia & DocumentCanvas', () => {
     );
     expect(html).toContain('class="prose-timestamp-link"');
     expect(html).not.toContain('prose-raw-markdown-body');
-    expect(html).toContain('重新生成 AI 笔记');
+    expect(html).toContain('重新生成并另存为副本');
   });
 });

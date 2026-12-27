@@ -272,7 +272,7 @@ describe('LocalVideoImporter', () => {
       videoFile,
       2,
       expect.stringContaining('loc-emb-embedded.vtt'),
-      undefined,
+      expect.any(AbortSignal),
     );
     expect(res.value.contentMd).toContain('内嵌中文字幕');
   });

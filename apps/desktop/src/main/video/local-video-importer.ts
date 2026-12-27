@@ -6,12 +6,12 @@ import {
   createAppError,
   err,
   ok,
-  resolveEffectiveSyncPolicy,
   type AppError,
   type MediaAsset,
   type Result,
   type SyncPolicy,
 } from '@clipopo/shared';
+import { mutationSignal, publishDocument } from '../document-mutations.js';
 import type { VideoJobStage } from '../../shared/ipc.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
@@ -80,8 +80,9 @@ export class LocalVideoImporter {
     input: LocalVideoImportInput,
     runOptions?: LocalVideoImportRunOptions,
   ): Promise<Result<LocalDocument, AppError>> {
-    const { signal, onProgress, onTrace } = runOptions ?? {};
-    if (signal?.aborted) {
+    const signal = mutationSignal(this.deps.localStore, runOptions?.signal);
+    const { onProgress, onTrace } = runOptions ?? {};
+    if (signal.aborted) {
       return err(createAppError('FORBIDDEN', '视频导入已取消', { retryable: true }));
     }
 
@@ -120,7 +121,7 @@ export class LocalVideoImporter {
     const probeRes = await this.deps.ffmpegService.probeMedia(input.filePath, signal);
     if (probeRes.ok) {
       probed = probeRes.value;
-    } else if (signal?.aborted || probeRes.error.code === 'FORBIDDEN') {
+    } else if (signal.aborted || probeRes.error.code === 'FORBIDDEN') {
       return err(createAppError('FORBIDDEN', '视频导入已取消', { retryable: true }));
     } else {
       this.deps.logger.warn(
@@ -133,7 +134,7 @@ export class LocalVideoImporter {
       );
     }
 
-    if (signal?.aborted) {
+    if (signal.aborted) {
       return err(createAppError('FORBIDDEN', '视频导入已取消', { retryable: true }));
     }
 
@@ -167,7 +168,7 @@ export class LocalVideoImporter {
     );
 
     let posterBlobHash: string | null = null;
-    if (isVideo && (probed === null || probed.hasVideo) && !signal?.aborted) {
+    if (isVideo && (probed === null || probed.hasVideo) && !signal.aborted) {
       const coverPath = join(this.tempDir, `${input.taskId}-cover.jpg`);
       try {
         await mkdir(this.tempDir, { recursive: true });
@@ -189,7 +190,7 @@ export class LocalVideoImporter {
             posterBlobHash = coverIngest.value.hash;
             assetHashes.push(posterBlobHash);
           }
-        } else if (signal?.aborted || coverRes.error.code === 'FORBIDDEN') {
+        } else if (signal.aborted || coverRes.error.code === 'FORBIDDEN') {
           return await cancelAndReclaim();
         } else {
           this.deps.logger.warn('cover frame extraction skipped', {
@@ -202,7 +203,7 @@ export class LocalVideoImporter {
       }
     }
 
-    if (signal?.aborted) {
+    if (signal.aborted) {
       return await cancelAndReclaim();
     }
 
@@ -216,7 +217,7 @@ export class LocalVideoImporter {
     const createAsr = this.deps.createAsr ?? ((cfg) => createAsrAdapter(cfg));
 
     let transcript: ResolvedTranscript = { source: 'none', language: null, segments: [] };
-    if (this.deps.transcriptCache && this.deps.settingsStore && !signal?.aborted) {
+    if (this.deps.transcriptCache && this.deps.settingsStore && !signal.aborted) {
       transcript = await extractLocalVideoTranscript(
         {
           taskId: input.taskId,
@@ -260,7 +261,7 @@ export class LocalVideoImporter {
       },
     );
     assetHashes.push(...built.extraAssetHashes);
-    if (signal?.aborted) {
+    if (signal.aborted) {
       return await cancelAndReclaim();
     }
 
@@ -281,11 +282,6 @@ export class LocalVideoImporter {
     };
 
     const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
-    const effective = resolveEffectiveSyncPolicy(
-      requestedPolicy,
-      this.deps.localStore.getDefaultSyncPolicy(),
-    );
-
     const doc = this.deps.localStore.createDocument({
       kind: 'video_note',
       title,
@@ -298,10 +294,7 @@ export class LocalVideoImporter {
       syncPolicy: requestedPolicy,
     });
 
-    await this.deps.mdMirror.syncDocument(doc);
-    if (effective === 'cloud_sync') {
-      this.deps.onDocumentChanged?.();
-    }
+    await publishDocument(this.deps, doc);
     return ok(doc);
   }
 }

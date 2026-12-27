@@ -19,6 +19,7 @@ import {
   type Result,
   type SyncPolicy,
 } from '@clipopo/shared';
+import { mutationSignal, publishDocument } from '../document-mutations.js';
 import type { ClipProgressEvent } from '../../shared/ipc.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
@@ -106,6 +107,7 @@ export class ClipService {
     this.busy = true;
     const abortController = new AbortController();
     this.activeAbortController = abortController;
+    const signal = mutationSignal(this.deps.localStore, abortController.signal);
     const startedAtMs = Date.now();
     const startedAt = new Date(startedAtMs).toISOString();
     const steps: ClipTraceStep[] = [];
@@ -153,14 +155,14 @@ export class ClipService {
         screenshotJpeg: captured?.screenshotJpeg ?? failureScene?.screenshotJpeg,
         outputMarkdown: opts.outputMarkdown,
       });
-      if (saved) {
+      if (saved && !signal.aborted) {
         this.deps.onTraceRecorded?.(saved.record);
       }
     };
 
     try {
       captured = await this.deps.capturer.capture(parsedUrl.href, {
-        signal: abortController.signal,
+        signal,
         onProgress: (ev) => {
           currentStage = ev.stage;
           emitProgress?.(ev);
@@ -173,10 +175,7 @@ export class ClipService {
           failureScene = scene;
         },
       });
-      if (abortController.signal.aborted) {
-        await persistTrace({ canceled: true });
-        return err(createAppError('FORBIDDEN', '剪藏已取消', { retryable: true }));
-      }
+      signal.throwIfAborted();
 
       currentStage = 'archiving';
       emitProgress?.({
@@ -196,6 +195,7 @@ export class ClipService {
 
       const cleanStart = Date.now();
       const cleaned = await this.cleanWithPolicy(cleanReq, effective);
+      signal.throwIfAborted();
       cleanSource = cleaned.source;
       cleanResult = cleaned.result;
       steps.push({
@@ -251,6 +251,7 @@ export class ClipService {
       });
 
       const contentMd = rewriteImageUrls(cleanResult.markdown, replacements);
+      signal.throwIfAborted();
       const doc = this.deps.localStore.createDocument({
         kind: 'article_clip',
         title: cleanResult.doc.title || parsedUrl.hostname,
@@ -266,10 +267,8 @@ export class ClipService {
         syncPolicy: requestedPolicy,
       });
 
-      await this.deps.mdMirror.syncDocument(doc);
-      if (effective === 'cloud_sync') {
-        this.deps.onDocumentChanged?.();
-      }
+      await publishDocument(this.deps, doc);
+      signal.throwIfAborted();
       const embeddedVideoIds = doc.mediaManifest
         .filter(
           (m) =>
@@ -303,6 +302,10 @@ export class ClipService {
       });
       return ok(doc);
     } catch (error: unknown) {
+      if (signal.aborted) {
+        await persistTrace({ canceled: true });
+        return err(createAppError('FORBIDDEN', '剪藏已取消', { retryable: true }));
+      }
       const appErr =
         error instanceof AppException || isAppError(error)
           ? createAppError(error.code, error.message, {
@@ -330,7 +333,6 @@ export class ClipService {
         });
       }
       await persistTrace({
-        canceled: abortController.signal.aborted,
         error: { code: appErr.code, message: appErr.message },
       });
       return err(appErr);
