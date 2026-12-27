@@ -7,6 +7,7 @@ export * from './errors.js';
 export * from './health.js';
 export * from './media-uri.js';
 export * from './redact.js';
+export * from './release.js';
 export * from './site-spec.js';
 export * from './sync.js';
 export * from './video.js';

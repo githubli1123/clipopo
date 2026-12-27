@@ -187,6 +187,30 @@ button {
   background: var(--surface-hover);
 }
 
+.update-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: none;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.28);
+}
+
+.update-pill-btn:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.update-pill-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 .primary-btn {
   display: inline-flex;
   align-items: center;

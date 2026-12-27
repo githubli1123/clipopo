@@ -7,6 +7,7 @@ import { loadDotEnvFiles, loadServerEnv } from './env.js';
 import { createServerApp } from './http.js';
 import { createServerLogger } from './logger.js';
 import { createPgRepositories } from './repositories/pg-repositories.js';
+import { CosReleaseStore } from './releases/cos-release-store.js';
 import { createCloudBlobStorage } from './storage/factory.js';
 
 async function main(): Promise<void> {
@@ -27,6 +28,24 @@ async function main(): Promise<void> {
   const repos = createPgRepositories(pgConn.db);
 
   const blobStorage = createCloudBlobStorage(env);
+  const releaseStore =
+    env.cosBucket && env.cosSecretId && env.cosSecretKey
+      ? new CosReleaseStore({
+          endpoint: env.cosEndpoint,
+          bucket: env.cosBucket,
+          region: env.cosRegion,
+          accessKeyId: env.cosSecretId,
+          secretAccessKey: env.cosSecretKey,
+          releasePrefix: env.cosReleasePrefix,
+          presignExpiresInSeconds: env.releasePresignExpiresSec,
+          forcePathStyle: false,
+        })
+      : undefined;
+  logger.info(
+    releaseStore
+      ? 'desktop release updater endpoint enabled'
+      : 'desktop release updater endpoint disabled (missing COS env)',
+  );
   const siteSpecRegistry = await createSiteSpecRegistry(logger, env.clipSiteSpecsDir);
   const diagnosticsJanitor = createDiagnosticsJanitor({
     repo: repos.diagnostics,
@@ -60,6 +79,7 @@ async function main(): Promise<void> {
       maxTotalBytes: env.diagnosticsMaxTotalMb * 1024 * 1024,
       janitor: diagnosticsJanitor,
     },
+    releaseStore,
   });
 
   const server = serve(

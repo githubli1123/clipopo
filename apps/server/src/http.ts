@@ -18,7 +18,9 @@ import { createAuthRoutes, type AuthRateLimitConfig } from './routes/auth.js';
 import { createBlobRoutes } from './routes/blobs.js';
 import { createClipRoutes } from './routes/clip.js';
 import { createDiagnosticsRoutes, type DiagnosticsRateLimitConfig } from './routes/diagnostics.js';
+import { createReleaseRoutes, type ReleasesRateLimitConfig } from './routes/releases.js';
 import { createSyncRoutes } from './routes/sync.js';
+import type { ReleaseStore } from './releases/cos-release-store.js';
 import {
   createDiagnosticsJanitor,
   type DiagnosticsJanitor,
@@ -59,6 +61,8 @@ export interface ServerAppDeps {
   readonly allowRegistration?: boolean;
   readonly registrationInviteCode?: string;
   readonly diagnostics?: ServerDiagnosticsConfig;
+  readonly releaseStore?: ReleaseStore;
+  readonly releasesRateLimit?: ReleasesRateLimitConfig;
 }
 
 export type ServerApp = Hono<{ Variables: ServerAppVariables }>;
@@ -214,6 +218,14 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
         adminEmails: deps.diagnostics?.adminEmails ?? [],
         janitor: diagJanitor,
         rateLimit: deps.diagnostics?.rateLimit,
+      }),
+    );
+    app.route(
+      '/v1/releases',
+      createReleaseRoutes({
+        releaseStore: deps.releaseStore,
+        trustProxy: deps.trustProxy,
+        rateLimit: deps.releasesRateLimit,
       }),
     );
   }

@@ -15,6 +15,7 @@
 
 ### 关键变更
 
+- 新增桌面端静默自动更新体系（[ADR-0009](./adr/0009-desktop-self-update-ed25519-cos.md)）：`packages/shared` 新增版本清单契约（`release.ts`）；`apps/server` 新增免登录 `GET /v1/releases/latest` 路由与私有腾讯云 COS SigV4 GET 预签名存储（`s3-presign.ts`、`cos-release-store.ts`，零私钥/零客户端 COS 凭证）；`apps/desktop` 升版至 `0.1.0`，新增离线 Ed25519 签名脚本 `scripts/release-manifest.mjs` 与后台静默下载/双重校验/预解压/脱离式热替换回滚引擎（`src/main/updater/`），仅在更新就绪后于顶部栏右侧显示醒目「更新 vX.Y.Z」胶囊按钮。
 - 桌面端 BYOK 预填百炼工作空间的 kimi-k3.1-pro 摘要与 Paraformer 中文转写配置。两项服务分别保存密钥，已有配置继续生效。系统加密不可用时拒绝保存新密钥，测试和保存新地址时不会沿用其他地址的密钥。
 - 修复首次上传中删除笔记后条目重新出现的问题。创建回执丢失时，拉取到云端首版也能补发删除。上传前就已删除的草稿仍留在本地。
 - 推送冲突和普通拉取共用一个写入入口。附件下载完成后，SQLite 在同一事务内保留最新本地修订并写入云端版本，写入失败时整体回滚。

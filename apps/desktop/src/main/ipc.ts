@@ -13,7 +13,9 @@ import { registerBrowserHandlers } from './ipc-browser.js';
 import { registerDiagnosticsHandlers } from './ipc-diagnostics.js';
 import { registerDocAndClipHandlers } from './ipc-docs.js';
 import { registerAuthSyncAndSettingsHandlers } from './ipc-sync.js';
+import { registerUpdaterHandlers } from './ipc-updater.js';
 import { registerVideoHandlers } from './ipc-video.js';
+import type { UpdateService } from './updater/update-service.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 import type { MdMirrorService } from './mirror/md-mirror.js';
 import type { AuthProfileStore } from './storage/auth-profile-store.js';
@@ -48,6 +50,7 @@ export interface DesktopIpcServices {
   readonly defaultServerUrl: string;
   readonly instanceName: string | null;
   readonly diagnostics?: DiagnosticsSubsystem;
+  readonly updater?: UpdateService;
 }
 
 export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServices): void {
@@ -108,5 +111,8 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
   registerBrowserHandlers({ logger });
   if (services.diagnostics) {
     registerDiagnosticsHandlers({ logger, diagnostics: services.diagnostics });
+  }
+  if (services.updater) {
+    registerUpdaterHandlers({ logger, updater: services.updater });
   }
 }

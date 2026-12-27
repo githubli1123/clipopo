@@ -39,6 +39,7 @@ import {
   VideoSettingsDtoSchema,
   type ClipopoDesktopBridge,
 } from '../shared/ipc.js';
+import { updaterBridgeMethods } from './updater-bridge.js';
 
 const bridge: ClipopoDesktopBridge = {
   getHealth: async () =>
@@ -342,6 +343,7 @@ const bridge: ClipopoDesktopBridge = {
       DiagnosticsClearResultSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_CLEAR),
     ),
+  ...updaterBridgeMethods,
 };
 
 contextBridge.exposeInMainWorld('clipopoBridge', bridge);

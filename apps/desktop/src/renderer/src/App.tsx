@@ -7,6 +7,7 @@ import { RightOutlinePanel } from './components/RightOutlinePanel.js';
 import { SettingsPage, type SettingsSectionId } from './components/settings/SettingsPage.js';
 import { Sidebar } from './components/Sidebar.js';
 import { VideoJobView } from './components/VideoJobView.js';
+import { useAppUpdate } from './hooks/useAppUpdate.js';
 import { useClipopoApp } from './hooks/useClipopoApp.js';
 import { useClipQueue } from './hooks/useClipQueue.js';
 import { useGlobalErrorReporter } from './hooks/useGlobalErrorReporter.js';
@@ -16,6 +17,7 @@ export function App(): JSX.Element {
   useGlobalErrorReporter();
 
   const app = useClipopoApp();
+  const appUpdate = useAppUpdate(app.showToast);
   const clipQueue = useClipQueue({
     hasActiveDoc: app.activeDoc !== null,
     onTaskCompleted: (docId, title, shouldSelect) => {
@@ -183,6 +185,9 @@ export function App(): JSX.Element {
             void app.deleteDoc(app.activeDoc.id);
           }}
           onCopyText={handleCopyText}
+          readyUpdate={appUpdate.readyUpdate}
+          applyingUpdate={appUpdate.applyingUpdate}
+          onApplyUpdate={() => void appUpdate.applyUpdate()}
         />
 
         <div className="workspace-body">

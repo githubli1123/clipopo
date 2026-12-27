@@ -1,4 +1,5 @@
 import {
+  ArrowUpCircle,
   Check,
   Copy,
   Eye,
@@ -11,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useState, type JSX } from 'react';
+import type { ReadyUpdateView } from '../hooks/useAppUpdate.js';
 import { syncBadgeText } from './sync-status.js';
 import type { DesktopDocDto } from '../../../shared/ipc.js';
 
@@ -28,6 +30,9 @@ interface HeaderBarProps {
   readonly onToggleTheme: () => void;
   readonly onDeleteDoc: () => void;
   readonly onCopyText: (text: string, label: string) => void;
+  readonly readyUpdate?: ReadyUpdateView | null;
+  readonly applyingUpdate?: boolean;
+  readonly onApplyUpdate?: () => void;
 }
 
 export function HeaderBar(props: HeaderBarProps): JSX.Element {
@@ -45,6 +50,9 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
     onToggleTheme,
     onDeleteDoc,
     onCopyText,
+    readyUpdate,
+    applyingUpdate,
+    onApplyUpdate,
   } = props;
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -93,6 +101,23 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+        {readyUpdate && onApplyUpdate && (
+          <button
+            type="button"
+            className="update-pill-btn"
+            disabled={applyingUpdate}
+            onClick={onApplyUpdate}
+            title={
+              readyUpdate.notes?.trim()
+                ? `更新到 v${readyUpdate.version}\n${readyUpdate.notes.trim()}`
+                : `更新到 v${readyUpdate.version}`
+            }
+          >
+            <ArrowUpCircle size={13} />
+            <span>{applyingUpdate ? '正在更新...' : `更新 v${readyUpdate.version}`}</span>
+          </button>
+        )}
+
         {badge && (
           <span
             style={{

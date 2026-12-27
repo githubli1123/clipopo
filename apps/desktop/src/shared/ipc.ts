@@ -64,6 +64,7 @@ import type {
   SyncRunSummaryDto,
   SyncStatusDto,
 } from './ipc-schemas.js';
+import type { ApplyUpdateResult, AppUpdateStatusDto } from './updater-ipc-schemas.js';
 import type {
   AiTestConnectionInput,
   AiTestConnectionResult,
@@ -87,6 +88,7 @@ export * from './clip-queue-schemas.js';
 export * from './clip-urls.js';
 export * from './diagnostics-ipc-schemas.js';
 export * from './ipc-schemas.js';
+export * from './updater-ipc-schemas.js';
 export * from './video-ipc-schemas.js';
 
 export const IPC_CHANNELS = {
@@ -155,6 +157,9 @@ export const IPC_CHANNELS = {
   DIAGNOSTICS_GET_TRACE: 'clipopo:diagnostics:get-trace',
   DIAGNOSTICS_OPEN_DIR: 'clipopo:diagnostics:open-dir',
   DIAGNOSTICS_CLEAR: 'clipopo:diagnostics:clear',
+  UPDATER_GET_STATUS: 'clipopo:updater:get-status',
+  UPDATER_APPLY: 'clipopo:updater:apply',
+  UPDATER_STATUS_PUSH: 'clipopo:updater:status-push',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -259,4 +264,7 @@ export interface ClipopoDesktopBridge {
   ): Promise<ResultEnvelope<ClipTraceRecord | null>>;
   openDiagnosticsDir?(input?: DiagnosticsOpenDirInput): Promise<ResultEnvelope<Ack>>;
   clearDiagnostics?(): Promise<ResultEnvelope<DiagnosticsClearResult>>;
+  getAppUpdateStatus?(): Promise<ResultEnvelope<AppUpdateStatusDto>>;
+  applyAppUpdate?(): Promise<ResultEnvelope<ApplyUpdateResult>>;
+  onAppUpdateStatus?(listener: (status: AppUpdateStatusDto) => void): () => void;
 }

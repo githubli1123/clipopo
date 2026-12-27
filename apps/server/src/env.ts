@@ -55,6 +55,13 @@ const ServerEnvSchema = z.object({
   DIAGNOSTICS_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   DIAGNOSTICS_MAX_REPORTS: z.coerce.number().int().min(10).max(50_000).default(1000),
   DIAGNOSTICS_MAX_TOTAL_MB: z.coerce.number().int().min(10).max(10_240).default(500),
+  COS_SECRET_ID: z.string().min(1).optional(),
+  COS_SECRET_KEY: z.string().min(1).optional(),
+  COS_BUCKET: z.string().min(1).optional(),
+  COS_REGION: z.string().min(1).default('ap-shanghai'),
+  COS_ENDPOINT: z.string().min(1).default('https://cos.ap-shanghai.myqcloud.com'),
+  COS_RELEASE_PREFIX: z.string().min(1).default('releases/'),
+  RELEASE_PRESIGN_EXPIRES_SEC: z.coerce.number().int().min(60).max(3600).default(900),
 });
 
 export type BlobStorageDriver = 'local' | 's3';
@@ -83,6 +90,13 @@ export interface ServerEnv {
   readonly diagnosticsRetentionDays: number;
   readonly diagnosticsMaxReports: number;
   readonly diagnosticsMaxTotalMb: number;
+  readonly cosSecretId: string | undefined;
+  readonly cosSecretKey: string | undefined;
+  readonly cosBucket: string | undefined;
+  readonly cosRegion: string;
+  readonly cosEndpoint: string;
+  readonly cosReleasePrefix: string;
+  readonly releasePresignExpiresSec: number;
 }
 
 export interface SafeTestDatabaseInfo {
@@ -168,6 +182,13 @@ export function loadServerEnv(
     DIAGNOSTICS_RETENTION_DAYS: emptyToUndefined(rawEnv['DIAGNOSTICS_RETENTION_DAYS']),
     DIAGNOSTICS_MAX_REPORTS: emptyToUndefined(rawEnv['DIAGNOSTICS_MAX_REPORTS']),
     DIAGNOSTICS_MAX_TOTAL_MB: emptyToUndefined(rawEnv['DIAGNOSTICS_MAX_TOTAL_MB']),
+    COS_SECRET_ID: emptyToUndefined(rawEnv['COS_SECRET_ID']),
+    COS_SECRET_KEY: emptyToUndefined(rawEnv['COS_SECRET_KEY']),
+    COS_BUCKET: emptyToUndefined(rawEnv['COS_BUCKET']),
+    COS_REGION: emptyToUndefined(rawEnv['COS_REGION']),
+    COS_ENDPOINT: emptyToUndefined(rawEnv['COS_ENDPOINT']),
+    COS_RELEASE_PREFIX: emptyToUndefined(rawEnv['COS_RELEASE_PREFIX']),
+    RELEASE_PRESIGN_EXPIRES_SEC: emptyToUndefined(rawEnv['RELEASE_PRESIGN_EXPIRES_SEC']),
   });
 
   const corsAllowedOrigins = parsed.CORS_ALLOWED_ORIGINS
@@ -206,5 +227,12 @@ export function loadServerEnv(
     diagnosticsRetentionDays: parsed.DIAGNOSTICS_RETENTION_DAYS,
     diagnosticsMaxReports: parsed.DIAGNOSTICS_MAX_REPORTS,
     diagnosticsMaxTotalMb: parsed.DIAGNOSTICS_MAX_TOTAL_MB,
+    cosSecretId: parsed.COS_SECRET_ID,
+    cosSecretKey: parsed.COS_SECRET_KEY,
+    cosBucket: parsed.COS_BUCKET,
+    cosRegion: parsed.COS_REGION,
+    cosEndpoint: parsed.COS_ENDPOINT,
+    cosReleasePrefix: parsed.COS_RELEASE_PREFIX,
+    releasePresignExpiresSec: parsed.RELEASE_PRESIGN_EXPIRES_SEC,
   };
 }
