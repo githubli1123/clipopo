@@ -53,7 +53,7 @@ const NAV_ITEMS: readonly NavItemMeta[] = [
   {
     id: 'ai',
     label: 'AI 与转写',
-    description: 'BYOK OpenAI 兼容 LLM 与 Whisper 语音转写（系统密钥加密）',
+    description: 'BYOK 摘要与语音转写，支持阿里云百炼和 OpenAI 兼容服务',
     icon: <Sparkles size={15} />,
   },
   {

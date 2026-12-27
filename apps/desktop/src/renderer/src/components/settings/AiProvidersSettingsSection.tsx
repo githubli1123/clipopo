@@ -29,15 +29,18 @@ export function AiProvidersSettingsSection(props: {
     return <div style={{ color: 'var(--muted)', fontSize: 13 }}>正在加载 AI 与转写配置...</div>;
   }
 
-  const effLlmEnabled = llmEnabled ?? llmPub?.enabled ?? false;
-  const effLlmBaseUrl = llmBaseUrl ?? llmPub?.baseUrl ?? 'https://api.openai.com/v1';
-  const effLlmModel = llmModel ?? llmPub?.model ?? 'gpt-4o-mini';
+  if (!llmPub || !asrPub) {
+    return <div style={{ color: 'var(--danger)' }}>{state.error ?? '无法读取 AI 与转写配置'}</div>;
+  }
 
-  const effAsrEnabled = asrEnabled ?? asrPub?.enabled ?? false;
-  const effAsrProtocol: AsrProtocol = asrProtocol ?? asrPub?.protocol ?? 'openai_compatible';
-  const effAsrBaseUrl = asrBaseUrl ?? asrPub?.baseUrl ?? 'https://api.openai.com/v1';
-  const effAsrModel = asrModel ?? asrPub?.model ?? 'whisper-1';
-  const effAsrLang = asrLanguage ?? asrPub?.language ?? 'zh';
+  const effLlmEnabled = llmEnabled ?? llmPub.enabled;
+  const effLlmBaseUrl = llmBaseUrl ?? llmPub.baseUrl;
+  const effLlmModel = llmModel ?? llmPub.model;
+  const effAsrEnabled = asrEnabled ?? asrPub.enabled;
+  const effAsrProtocol = asrProtocol ?? asrPub.protocol;
+  const effAsrBaseUrl = asrBaseUrl ?? asrPub.baseUrl;
+  const effAsrModel = asrModel ?? asrPub.model;
+  const effAsrLang = asrLanguage ?? asrPub.language;
 
   async function handleSave(): Promise<void> {
     setSavedNotice(false);
@@ -125,7 +128,7 @@ export function AiProvidersSettingsSection(props: {
               type="text"
               value={effLlmBaseUrl}
               onChange={(e) => setLlmBaseUrl(e.target.value)}
-              placeholder="https://api.openai.com/v1"
+              placeholder="OpenAI 兼容接口地址"
             />
           </label>
           <label className="settings-field">
@@ -135,7 +138,7 @@ export function AiProvidersSettingsSection(props: {
               type="text"
               value={effLlmModel}
               onChange={(e) => setLlmModel(e.target.value)}
-              placeholder="gpt-4o-mini / deepseek-chat"
+              placeholder="kimi-k3.1-pro / gpt-4o-mini"
             />
           </label>
         </div>
@@ -153,12 +156,12 @@ export function AiProvidersSettingsSection(props: {
                 if (e.target.value) setClearLlmKey(false);
               }}
               placeholder={
-                llmPub?.hasApiKey && !clearLlmKey
+                llmPub.hasApiKey && !clearLlmKey
                   ? '已加密保存（留空保持不变）'
                   : '输入 sk-... 或兼容服务 API Key'
               }
             />
-            {llmPub?.hasApiKey && (
+            {llmPub.hasApiKey && (
               <button
                 type="button"
                 className="pill-btn"
@@ -284,12 +287,12 @@ export function AiProvidersSettingsSection(props: {
                 if (e.target.value) setClearAsrKey(false);
               }}
               placeholder={
-                asrPub?.hasApiKey && !clearAsrKey
+                asrPub.hasApiKey && !clearAsrKey
                   ? '已加密保存（留空保持不变）'
                   : '输入转写服务 API Key'
               }
             />
-            {asrPub?.hasApiKey && (
+            {asrPub.hasApiKey && (
               <button
                 type="button"
                 className="pill-btn"
@@ -313,8 +316,7 @@ export function AiProvidersSettingsSection(props: {
       </div>
 
       <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-        未启用或未配置 Key
-        时，视频笔记会自动降级为离线结构化字幕时间轴，不影响采集与播放。填写后可直接点击「测试连接」，验证通过后再保存。
+        默认使用阿里云百炼。两项服务分别设置密钥，保存后在本机生效。启用后，音频或字幕会发送至对应服务，调用可能产生费用。未启用时仍可采集、播放并查看已有字幕。
       </div>
 
       {state.error && <div style={{ color: 'var(--danger)', fontSize: 12 }}>{state.error}</div>}

@@ -248,55 +248,24 @@ export function registerVideoHandlers(deps: {
     logger,
     inputSchema: AiTestConnectionInputSchema,
     handler: async ({ input }): Promise<AiTestConnectionResult> => {
-      if (input.kind === 'llm') {
-        const stored = videoSettingsStore.getResolvedLlmConfig(false);
-        const baseUrl = (input.baseUrl ?? stored?.baseUrl ?? '').trim();
-        const model = (input.model ?? stored?.model ?? '').trim();
-        const apiKey =
-          input.apiKey !== undefined ? input.apiKey.trim() : (stored?.apiKey ?? '').trim();
-        if (!baseUrl || !model || !apiKey) {
-          return {
-            ok: false,
-            message: '请先填写完整的 LLM Base URL、模型与 API Key',
-            latencyMs: 0,
-          };
-        }
-        const res = await new OpenAiCompatibleLlmAdapter(
-          {
-            baseUrl,
-            apiKey,
-            model,
-          },
-          undefined,
-          logger,
-        ).testConnection();
-        return res.ok
-          ? {
-              ok: true,
-              message: `LLM 连接成功（${res.value.model}）`,
-              latencyMs: res.value.latencyMs,
-            }
-          : { ok: false, message: res.error.message, latencyMs: 0 };
+      const config = videoSettingsStore.getConnectionTestConfig(input);
+      const isLlm = input.kind === 'llm';
+      const label = isLlm ? 'LLM' : 'ASR';
+      if (!config) {
+        return {
+          ok: false,
+          message: `请先填写完整的 ${label} Base URL、模型与 API Key`,
+          latencyMs: 0,
+        };
       }
-      const stored = videoSettingsStore.getResolvedAsrConfig(false);
-      const baseUrl = (input.baseUrl ?? stored?.baseUrl ?? '').trim();
-      const model = (input.model ?? stored?.model ?? '').trim();
-      const apiKey =
-        input.apiKey !== undefined ? input.apiKey.trim() : (stored?.apiKey ?? '').trim();
-      const protocol = input.protocol ?? stored?.protocol;
-      if (!baseUrl || !model || !apiKey) {
-        return { ok: false, message: '请先填写完整的 ASR Base URL、模型与 API Key', latencyMs: 0 };
-      }
-      const res = await createAsrAdapter({
-        protocol,
-        baseUrl,
-        apiKey,
-        model,
-      }).testConnection();
+      const provider = isLlm
+        ? new OpenAiCompatibleLlmAdapter(config, undefined, logger)
+        : createAsrAdapter(config);
+      const res = await provider.testConnection();
       return res.ok
         ? {
             ok: true,
-            message: `ASR 连接成功（${res.value.model}）`,
+            message: `${label} 连接成功（${res.value.model}）`,
             latencyMs: res.value.latencyMs,
           }
         : { ok: false, message: res.error.message, latencyMs: 0 };
