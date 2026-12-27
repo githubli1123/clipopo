@@ -30,11 +30,9 @@ export function MarkdownImage({ src, alt }: MarkdownImageProps): JSX.Element | n
     const label = alt?.trim() ? `图片加载失败：${alt.trim()}` : '图片加载失败';
     return (
       <span className="prose-img-fallback" role="img" aria-label={alt || '图片加载失败'}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <ImageOff size={16} style={{ flexShrink: 0 }} />
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {label}
-          </span>
+        <span className="prose-img-fallback-main">
+          <ImageOff size={16} className="prose-img-fallback-icon" aria-hidden="true" />
+          <span className="prose-img-fallback-text">{label}</span>
         </span>
         <button
           type="button"

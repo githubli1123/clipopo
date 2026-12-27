@@ -14,6 +14,8 @@ import {
 import type { JSX } from 'react';
 import type { VideoJobDto, VideoJobStage } from '../../../shared/ipc.js';
 import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
+import { Button, IconButton } from './ui/index.js';
+import styles from './TaskView.module.css';
 
 interface VideoJobViewProps {
   readonly job: VideoJobDto;
@@ -79,9 +81,7 @@ function activeStepIndex(steps: readonly StageStepDef[], stage: VideoJobStage): 
 }
 
 function statusBadgeLabel(job: VideoJobDto): string {
-  if (job.status === 'failed') {
-    return '任务失败';
-  }
+  if (job.status === 'failed') return '任务失败';
   if (job.status === 'queued') {
     return job.queuePosition > 0 ? `排队中 · 第 ${String(job.queuePosition)} 位` : '排队中';
   }
@@ -103,77 +103,44 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
     enabled: job.status === 'failed',
   });
 
+  const tone = job.status === 'failed' ? 'failed' : job.status === 'running' ? 'running' : 'queued';
+
   return (
     <div className="canvas-scroll">
-      <div className="canvas-inner" style={{ paddingTop: 48 }}>
-        <div className="clip-task-card">
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-              <span className="domain-badge">
-                <Film size={12} />
+      <div className={`canvas-inner ${styles.wrap}`}>
+        <div className={styles.card}>
+          <div className={styles.head}>
+            <div className={styles.sourceMeta}>
+              <span className={styles.kindBadge}>
+                <Film size={12} aria-hidden="true" />
               </span>
-              <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-                {sourceKindLabel(job.sourceKind)}
-              </span>
+              <span>{sourceKindLabel(job.sourceKind)}</span>
             </div>
-            <span
-              className={`clip-task-status-pill ${
-                job.status === 'failed' ? 'failed' : job.status === 'running' ? 'running' : 'queued'
-              }`}
-            >
-              {job.status === 'running' && <Loader2 size={12} className="spin-icon" />}
-              {job.status === 'queued' && <Clock size={12} />}
-              {job.status === 'failed' && <AlertTriangle size={12} />}
+            <span className={styles.statusPill} data-tone={tone}>
+              {job.status === 'running' && (
+                <Loader2 size={12} className={styles.spin} aria-hidden="true" />
+              )}
+              {job.status === 'queued' && <Clock size={12} aria-hidden="true" />}
+              {job.status === 'failed' && <AlertTriangle size={12} aria-hidden="true" />}
               <span>{statusBadgeLabel(job)}</span>
             </span>
           </div>
 
-          <h1 style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.35, margin: '4px 0 0' }}>
-            {job.displayTitle}
-          </h1>
+          <h1 className={styles.title}>{job.displayTitle}</h1>
 
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 12,
-              color: 'var(--muted)',
-              padding: '8px 10px',
-              borderRadius: 8,
-              border: '1px solid var(--border)',
-              background: 'var(--surface)',
-            }}
-          >
-            <span
-              style={{
-                flex: 1,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-              title={job.sourceLabel}
-            >
+          <div className={styles.urlBar}>
+            <span className={styles.urlText} title={job.sourceLabel}>
               {job.sourceLabel}
             </span>
-            <button
-              type="button"
-              className="icon-btn"
+            <IconButton
+              size="small"
+              icon={Copy}
+              label="复制来源信息"
               onClick={() => onCopySource(job.sourceLabel)}
-              title="复制来源信息"
-            >
-              <Copy size={13} />
-            </button>
+            />
           </div>
 
-          <div className="clip-stage-steps">
+          <div className={styles.steps}>
             {steps.map((step, idx) => {
               const stepState =
                 job.status === 'failed'
@@ -188,103 +155,68 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
                       ? 'active'
                       : 'pending';
               return (
-                <div key={step.label} className={`clip-stage-step ${stepState}`}>
-                  <span className="clip-stage-dot" />
+                <div key={step.label} className={styles.step} data-state={stepState}>
+                  <span className={styles.stepDot} aria-hidden="true" />
                   <span>{step.label}</span>
                 </div>
               );
             })}
           </div>
 
-          <div className={`capture-progress-box ${job.status === 'failed' ? 'failed' : ''}`}>
-            <span style={{ flex: 1, lineHeight: 1.55 }}>
-              {job.status === 'failed' ? (job.error ?? job.message) : job.message}
-            </span>
+          <div
+            className={styles.messageBox}
+            data-tone={tone}
+            role={tone === 'failed' ? 'alert' : 'status'}
+          >
+            <span>{job.status === 'failed' ? (job.error ?? job.message) : job.message}</span>
           </div>
 
           {job.steps.length > 0 && (
-            <div
-              style={{
-                border: '1px solid var(--border)',
-                borderRadius: 8,
-                background: 'var(--surface)',
-                padding: '10px 12px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-              }}
-            >
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>执行轨迹</div>
+            <div className={styles.traceCard}>
+              <div className={styles.traceTitle}>执行轨迹</div>
               {job.steps.map((entry, idx) => (
-                <div
-                  key={`${entry.ts}-${String(idx)}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'baseline',
-                    gap: 8,
-                    fontSize: 12,
-                    lineHeight: 1.45,
-                  }}
-                >
-                  <span style={{ color: 'var(--muted)', fontFamily: 'monospace', fontSize: 11 }}>
-                    {entry.ts.slice(11, 19)}
-                  </span>
-                  <span className="profile-badge">{entry.method}</span>
-                  <span style={{ flex: 1, wordBreak: 'break-word' }}>{entry.detail}</span>
+                <div key={`${entry.ts}-${String(idx)}`} className={styles.traceRow}>
+                  <span className={styles.traceTime}>{entry.ts.slice(11, 19)}</span>
+                  <span className={styles.traceBadge}>{entry.method}</span>
+                  <span className={styles.traceDetail}>{entry.detail}</span>
                 </div>
               ))}
             </div>
           )}
 
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: docId && onOpenDoc ? 'space-between' : 'flex-end',
-              alignItems: 'center',
-              gap: 8,
-              paddingTop: 4,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {docId && onOpenDoc ? (
-                <button type="button" className="pill-btn" onClick={() => onOpenDoc(docId)}>
-                  <FileText size={13} />
-                  <span>返回原文档</span>
-                </button>
-              ) : null}
-              {canOpenBrowser && onOpenBrowser ? (
-                <button
-                  type="button"
-                  className="pill-btn"
-                  onClick={() => onOpenBrowser(job.sourceLabel)}
-                >
-                  <Globe size={13} />
-                  <span>内置浏览器登录/验证</span>
-                </button>
-              ) : null}
-            </div>
+          <div className={docId && onOpenDoc ? styles.actionsSplit : styles.actions}>
+            {(docId && onOpenDoc) || (canOpenBrowser && onOpenBrowser) ? (
+              <div className={styles.actionGroup}>
+                {docId && onOpenDoc && (
+                  <Button icon={FileText} onClick={() => onOpenDoc(docId)}>
+                    返回原文档
+                  </Button>
+                )}
+                {canOpenBrowser && onOpenBrowser && (
+                  <Button icon={Globe} onClick={() => onOpenBrowser(job.sourceLabel)}>
+                    内置浏览器登录/验证
+                  </Button>
+                )}
+              </div>
+            ) : null}
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div className={styles.actionGroup}>
               {job.status === 'failed' ? (
                 <>
-                  <button type="button" className="pill-btn" onClick={() => void openFolder()}>
-                    <FolderOpen size={13} />
-                    <span>打开现场记录</span>
-                  </button>
-                  <button type="button" className="pill-btn" onClick={() => onDismiss(job.id)}>
-                    <Trash2 size={13} />
-                    <span>移除任务</span>
-                  </button>
-                  <button type="button" className="primary-btn" onClick={() => onRetry(job.id)}>
-                    <RotateCcw size={13} />
-                    <span>重新运行</span>
-                  </button>
+                  <Button icon={FolderOpen} onClick={() => void openFolder()}>
+                    打开现场记录
+                  </Button>
+                  <Button icon={Trash2} onClick={() => onDismiss(job.id)}>
+                    移除任务
+                  </Button>
+                  <Button variant="primary" icon={RotateCcw} onClick={() => onRetry(job.id)}>
+                    重新运行
+                  </Button>
                 </>
               ) : (
-                <button type="button" className="pill-btn" onClick={() => onCancel(job.id)}>
-                  <XCircle size={13} />
-                  <span>取消任务</span>
-                </button>
+                <Button icon={XCircle} onClick={() => onCancel(job.id)}>
+                  取消任务
+                </Button>
               )}
             </div>
           </div>

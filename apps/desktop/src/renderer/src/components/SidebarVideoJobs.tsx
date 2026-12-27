@@ -1,6 +1,8 @@
 import { Film, RotateCcw, X } from 'lucide-react';
 import type { JSX } from 'react';
 import type { VideoJobDto, VideoJobStage } from '../../../shared/ipc.js';
+import { IconButton } from './ui/index.js';
+import styles from './SidebarVideoJobs.module.css';
 
 interface SidebarVideoJobsProps {
   readonly jobs: readonly VideoJobDto[];
@@ -36,9 +38,7 @@ function stageLabel(stage: VideoJobStage): string {
 
 export function SidebarVideoJobs(props: SidebarVideoJobsProps): JSX.Element | null {
   const { jobs, activeJobId, onSelectJob, onCancelJob, onRetryJob, onDismissJob } = props;
-  if (jobs.length === 0) {
-    return null;
-  }
+  if (jobs.length === 0) return null;
 
   return (
     <>
@@ -46,7 +46,7 @@ export function SidebarVideoJobs(props: SidebarVideoJobsProps): JSX.Element | nu
         const isFailed = job.status === 'failed';
         const isRunning = job.status === 'running';
         const isActive = job.id === activeJobId;
-        const dotColor = isFailed ? 'var(--danger)' : isRunning ? 'var(--accent)' : 'var(--muted)';
+        const tone = isFailed ? 'failed' : isRunning ? 'running' : 'queued';
         const label = isFailed ? '失败' : stageLabel(job.stage);
 
         return (
@@ -54,7 +54,8 @@ export function SidebarVideoJobs(props: SidebarVideoJobsProps): JSX.Element | nu
             key={`video-${job.id}`}
             role="button"
             tabIndex={0}
-            className={`doc-item sidebar-video-job ${isActive ? 'active' : ''}`}
+            className={styles.row}
+            data-active={isActive || undefined}
             title={job.message}
             onClick={() => onSelectJob(job.id)}
             onKeyDown={(e) => {
@@ -64,80 +65,53 @@ export function SidebarVideoJobs(props: SidebarVideoJobsProps): JSX.Element | nu
               }
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
-              <span className="domain-badge">
-                <Film size={11} />
+            <div className={styles.main}>
+              <span className={styles.icon}>
+                <Film size={11} aria-hidden="true" />
               </span>
-              <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
-                <span
-                  style={{
-                    fontSize: 12,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {job.displayTitle}
-                </span>
+              <div className={styles.texts}>
+                <span className={styles.title}>{job.displayTitle}</span>
                 {(isRunning || isFailed) && job.message ? (
-                  <span
-                    style={{
-                      fontSize: 11,
-                      lineHeight: 1.3,
-                      color: isFailed ? 'var(--danger)' : 'var(--muted)',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
+                  <span className={styles.sub} data-tone={tone}>
                     {job.message}
                   </span>
                 ) : null}
               </div>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-              <span className="task-item-tag">{label}</span>
-              <span
-                className={`status-dot ${isRunning ? 'pulsing' : ''}`}
-                style={{ background: dotColor }}
-              />
+            <div className={styles.trailing}>
+              <span className={styles.tag}>{label}</span>
+              <span className={styles.dot} data-tone={tone} aria-hidden="true" />
               {isFailed ? (
                 <>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="重试"
+                  <IconButton
+                    size="small"
+                    icon={RotateCcw}
+                    label="重试"
                     onClick={(e) => {
                       e.stopPropagation();
                       onRetryJob(job.id);
                     }}
-                  >
-                    <RotateCcw size={11} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="移除"
+                  />
+                  <IconButton
+                    size="small"
+                    icon={X}
+                    label="移除"
                     onClick={(e) => {
                       e.stopPropagation();
                       onDismissJob(job.id);
                     }}
-                  >
-                    <X size={11} />
-                  </button>
+                  />
                 </>
               ) : (
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title="取消"
+                <IconButton
+                  size="small"
+                  icon={X}
+                  label="取消"
                   onClick={(e) => {
                     e.stopPropagation();
                     onCancelJob(job.id);
                   }}
-                >
-                  <X size={11} />
-                </button>
+                />
               )}
             </div>
           </div>

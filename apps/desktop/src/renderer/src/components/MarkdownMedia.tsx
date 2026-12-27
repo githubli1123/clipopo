@@ -231,7 +231,11 @@ export function MarkdownMedia({
       )}
       <span className="prose-media-meta">
         <span className="prose-media-badge">{badgeText}</span>
-        {statePill && <span className="prose-media-badge">{statePill}</span>}
+        {statePill && (
+          <span className="prose-media-badge" data-state={asset.archiveState}>
+            {statePill}
+          </span>
+        )}
         <span className="prose-media-title">{label}</span>
         {canArchive && onArchiveMedia && (
           <button

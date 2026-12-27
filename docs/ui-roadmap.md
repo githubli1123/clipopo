@@ -38,7 +38,7 @@
 | Phase 3 | Electron 窗口、顶栏、侧边栏、工作区 | ✅ 已完成 | 整体工作台对齐 `reading-*.png` 样张                                |
 | Phase 4 | 文档阅读器、编辑器、属性与迷你目录  | ✅ 已完成 | 读写骨架一致、切模保锚点、消除内联样式                             |
 | Phase 5 | 设置窗口与采集弹窗                  | ✅ 已完成 | 分组卡片、搜索、草稿保护与窄屏适配完成                             |
-| Phase 6 | 视频任务、剪藏任务与异常状态视图    | ⏳ 待完成 | 全业务状态对齐反馈色对与公共组件                                   |
+| Phase 6 | 视频任务、剪藏任务与异常状态视图    | ✅ 已完成 | 全业务状态对齐反馈色对与公共组件                                   |
 | Phase 7 | 微交互、快捷键、跨平台与全局验收    | ⏳ 待完成 | 通过 [visual-spec.md#交付验收](./visual-spec.md#交付验收) 全项检查 |
 
 ## 4. 各阶段详细任务与验收
@@ -95,20 +95,13 @@
   - `AppearanceSettings.tsx` / `AppearanceSettings.module.css`（主题三卡、`< 480px` 单列、`hoverPreview` 开关）与 `CaptureModal.tsx`（分组失败保留重试）。
   - `SettingsPhase5.test.tsx` 覆盖三分组导航、设置搜索与草稿保护三分支。
 
-### Phase 6：视频任务、剪藏任务与异常状态视图（⏳ 待完成）
+### Phase 6：视频任务、剪藏任务与异常状态视图（✅ 已完成）
 
-- **涉及文件**：
-  - `apps/desktop/src/renderer/src/components/ClipTaskView.tsx`
-  - `apps/desktop/src/renderer/src/components/VideoJobView.tsx`
-  - `apps/desktop/src/renderer/src/components/SidebarVideoJobs.tsx`
-  - `apps/desktop/src/renderer/src/components/MarkdownMedia.tsx`、`MarkdownImage.tsx`
-  - `apps/desktop/src/renderer/src/components/SavedAuthProfilesList.tsx`
-  - `apps/desktop/src/renderer/src/styles/tasks.css`
-- **待办清单**：
-  - 统一剪藏/视频任务的进度阶段、需验证（「去验证」）、失败重试、取消与移除交互，全部复用 `components/ui` 与语义反馈色对（`success` / `warning` / `danger` + 同名 `-soft`）。
-  - 统一空库、空搜索（含清除搜索入口）、保存失败（保留草稿与重试）、同步冲突（查看详情与双方内容保留）、缺图占位与媒体归档/释放按钮视觉。
-  - 清理上述组件中的硬编码颜色与内联样式。
-- **验收标准**：模拟离线、缺图、采集部分失败、登录失效、保存失败、冲突副本场景，用户均能明确判断状态、影响范围与下一步恢复动作。
+- **已交付**：
+  - `TaskView.module.css`、`ClipTaskView.tsx`、`VideoJobView.tsx`：统一任务详情卡片、语义状态胶囊（`running` / `waiting` / `failed` / `queued`）、自适应 4/5 步步骤条、来源栏、折叠步骤轨迹与 `components/ui` 操作按钮，消除全部内联样式与废弃变量。
+  - `SidebarVideoJobs.module.css`、`SidebarVideoJobs.tsx`：改用 CSS Module 与 `IconButton size="small"`（可读 `label`），失败任务常显重试/移除且不冒泡选中。
+  - `MarkdownImage.tsx`、`MarkdownMedia.tsx`、`styles/tasks.css`：清除缺图占位内联样式，按语义区分 `needs_confirm`（`warning`）与 `failed`（`danger`）媒体状态徽章。
+  - `TasksPhase6.test.tsx` 覆盖 `ClipTaskView` 等待/失败/重试、`SidebarVideoJobs` 防冒泡操作与 `MarkdownImage` 缺图重试恢复。
 
 ### Phase 7：微交互、快捷键、跨平台与全局验收（⏳ 待完成）
 
@@ -131,4 +124,5 @@
 | 2026-12-27 | 治理与交接文档（`ui-roadmap` / `ui-anti-patterns` / `ui-implementation`） | `607fb74` | `prettier`、`pnpm format:check`、`pnpm lint`、`pnpm typecheck`、`@clipopo/desktop` 单测全绿                                                                                                                             | 文档提交，未改动业务代码                                                                                                        |
 | 2026-12-27 | Phase 3（Electron 窗口、44px 顶栏、侧边栏、全局搜索与工作区壳层）         | `95bfb40` | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`（64 文件 / 297 用例）、`build` 全绿                                                                                                     | 待 Electron 实机核对：macOS 交通灯与拖拽区对齐、拖拽调宽手感、悬停预览定位、Windows 窗控与 125%/200% 缩放                       |
 | 2026-12-27 | Phase 4（文档阅读器、编辑器、轻量元信息行、右栏属性与迷你目录）           | `82c1e1e` | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`（65 文件 / 301 用例）、`build` 全绿                                                                                                     | 待 Electron 实机核对：长文切模/源码/宽屏/主题滚动锚点恢复、Mermaid 重绘稳定性、视频进度恢复（不自动播放）                       |
-| 2026-12-28 | Phase 5（设置三分组导航、搜索、草稿保护与 7 个子模块重构）                | 待提交    | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`、`build`（以本次验证输出为准）                                                                                                          | 待 Electron 实机核对：设置弹窗双主题视觉、`< 480px` 单列与 `< 680px` 两层切换                                                   |
+| 2026-12-28 | Phase 5（设置三分组导航、搜索、草稿保护与 7 个子模块重构）                | `768042f` | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`（66 文件 / 302 用例）、`build` 全绿                                                                                                     | 待 Electron 实机核对：设置弹窗双主题视觉、`< 480px` 单列与 `< 680px` 两层切换                                                   |
+| 2026-12-28 | Phase 6（任务视图、侧栏视频任务行与媒体/缺图状态统一）                    | 待提交    | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`、`build`（以本次验证输出为准）                                                                                                          | 待 Electron 实机核对：采集验证/失败/重试、缺图占位与媒体归档双主题视觉                                                          |

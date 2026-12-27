@@ -12,6 +12,8 @@ import type { JSX } from 'react';
 import type { ClipTaskDto, ClipTaskStage } from '../../../shared/ipc.js';
 import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
 import { domainLabelFromUrl } from '../utils/markdown.js';
+import { Button, IconButton } from './ui/index.js';
+import styles from './TaskView.module.css';
 
 interface ClipTaskViewProps {
   readonly task: ClipTaskDto;
@@ -29,23 +31,17 @@ const STAGE_STEPS: readonly { readonly id: ClipTaskStage; readonly label: string
 ];
 
 function stageIndex(stage: ClipTaskStage): number {
-  if (stage === 'waiting_user') {
-    return 1;
-  }
+  if (stage === 'waiting_user') return 1;
   const idx = STAGE_STEPS.findIndex((s) => s.id === stage);
   return idx === -1 ? 0 : idx;
 }
 
 function statusBadgeLabel(task: ClipTaskDto): string {
-  if (task.status === 'failed') {
-    return '采集失败';
-  }
+  if (task.status === 'failed') return '采集失败';
   if (task.status === 'queued') {
     return task.queuePosition > 0 ? `排队中 · 第 ${String(task.queuePosition)} 位` : '排队中';
   }
-  if (task.stage === 'waiting_user') {
-    return '等待人工验证';
-  }
+  if (task.stage === 'waiting_user') return '等待人工验证';
   return '采集中';
 }
 
@@ -58,83 +54,49 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
     enabled: task.status === 'failed',
   });
 
+  const tone =
+    task.status === 'failed'
+      ? 'failed'
+      : task.stage === 'waiting_user'
+        ? 'waiting'
+        : task.status === 'running'
+          ? 'running'
+          : 'queued';
+
   return (
     <div className="canvas-scroll">
-      <div className="canvas-inner" style={{ paddingTop: 48 }}>
-        <div className="clip-task-card">
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-              <span className="domain-badge">{domain.badge}</span>
-              <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-                {task.siteLabel ?? domain.label}
-              </span>
+      <div className={`canvas-inner ${styles.wrap}`}>
+        <div className={styles.card}>
+          <div className={styles.head}>
+            <div className={styles.sourceMeta}>
+              <span className={styles.kindBadge}>{domain.badge}</span>
+              <span>{task.siteLabel ?? domain.label}</span>
             </div>
-            <span
-              className={`clip-task-status-pill ${
-                task.status === 'failed'
-                  ? 'failed'
-                  : task.stage === 'waiting_user'
-                    ? 'waiting'
-                    : task.status === 'running'
-                      ? 'running'
-                      : 'queued'
-              }`}
-            >
+            <span className={styles.statusPill} data-tone={tone}>
               {task.status === 'running' && task.stage !== 'waiting_user' && (
-                <Loader2 size={12} className="spin-icon" />
+                <Loader2 size={12} className={styles.spin} aria-hidden="true" />
               )}
-              {task.status === 'queued' && <Clock size={12} />}
-              {task.status === 'failed' && <AlertTriangle size={12} />}
+              {task.status === 'queued' && <Clock size={12} aria-hidden="true" />}
+              {task.status === 'failed' && <AlertTriangle size={12} aria-hidden="true" />}
               <span>{statusBadgeLabel(task)}</span>
             </span>
           </div>
 
-          <h1 style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.35, margin: '4px 0 0' }}>
-            {task.displayTitle}
-          </h1>
+          <h1 className={styles.title}>{task.displayTitle}</h1>
 
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 12,
-              color: 'var(--muted)',
-              padding: '8px 10px',
-              borderRadius: 8,
-              border: '1px solid var(--border)',
-              background: 'var(--surface)',
-            }}
-          >
-            <span
-              style={{
-                flex: 1,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-              title={task.url}
-            >
+          <div className={styles.urlBar}>
+            <span className={styles.urlText} title={task.url}>
               {task.url}
             </span>
-            <button
-              type="button"
-              className="icon-btn"
+            <IconButton
+              size="small"
+              icon={Copy}
+              label="复制来源链接"
               onClick={() => onCopyUrl(task.url)}
-              title="复制来源链接"
-            >
-              <Copy size={13} />
-            </button>
+            />
           </div>
 
-          <div className="clip-stage-steps">
+          <div className={styles.steps}>
             {STAGE_STEPS.map((step, idx) => {
               const stepState =
                 task.status === 'failed'
@@ -149,8 +111,8 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
                       ? 'active'
                       : 'pending';
               return (
-                <div key={step.id} className={`clip-stage-step ${stepState}`}>
-                  <span className="clip-stage-dot" />
+                <div key={step.id} className={styles.step} data-state={stepState}>
+                  <span className={styles.stepDot} aria-hidden="true" />
                   <span>{step.label}</span>
                 </div>
               );
@@ -158,68 +120,47 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
           </div>
 
           <div
-            className={`capture-progress-box ${
-              task.status === 'failed'
-                ? 'failed'
-                : task.stage === 'waiting_user'
-                  ? 'waiting-user'
-                  : ''
-            }`}
+            className={styles.messageBox}
+            data-tone={tone}
+            role={tone === 'failed' ? 'alert' : 'status'}
           >
-            <span style={{ flex: 1, lineHeight: 1.55 }}>
-              {task.status === 'failed' ? (task.error ?? task.message) : task.message}
-            </span>
+            <span>{task.status === 'failed' ? (task.error ?? task.message) : task.message}</span>
           </div>
 
           {task.status === 'failed' && trace && trace.steps.length > 0 && (
-            <details
-              style={{
-                border: '1px solid var(--border)',
-                borderRadius: 8,
-                background: 'var(--surface)',
-                padding: '8px 12px',
-                fontSize: 12,
-              }}
-            >
-              <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--muted)' }}>
+            <details className={styles.traceCard}>
+              <summary className={styles.traceSummary}>
                 查看采集步骤记录（{trace.steps.length} 步，总耗时 {trace.totalDurationMs} ms）
               </summary>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 8 }}>
+              <div className={styles.traceList}>
                 {trace.steps.map((s, idx) => (
-                  <div
-                    key={`${s.startedAt}-${String(idx)}`}
-                    style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}
-                  >
-                    <span className="profile-badge">{s.step}</span>
-                    <span style={{ color: 'var(--muted)', fontSize: 11 }}>{s.durationMs}ms</span>
-                    <span style={{ flex: 1, wordBreak: 'break-word' }}>{s.detail ?? s.status}</span>
+                  <div key={`${s.startedAt}-${String(idx)}`} className={styles.traceRow}>
+                    <span className={styles.traceBadge}>{s.step}</span>
+                    <span className={styles.traceTime}>{s.durationMs}ms</span>
+                    <span className={styles.traceDetail}>{s.detail ?? s.status}</span>
                   </div>
                 ))}
               </div>
             </details>
           )}
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 4 }}>
+          <div className={styles.actions}>
             {task.status === 'failed' ? (
               <>
-                <button type="button" className="pill-btn" onClick={() => void openFolder()}>
-                  <FolderOpen size={13} />
-                  <span>打开现场记录</span>
-                </button>
-                <button type="button" className="pill-btn" onClick={() => onDismiss(task.id)}>
-                  <Trash2 size={13} />
-                  <span>移除任务</span>
-                </button>
-                <button type="button" className="primary-btn" onClick={() => onRetry(task.id)}>
-                  <RotateCcw size={13} />
-                  <span>重新采集</span>
-                </button>
+                <Button icon={FolderOpen} onClick={() => void openFolder()}>
+                  打开现场记录
+                </Button>
+                <Button icon={Trash2} onClick={() => onDismiss(task.id)}>
+                  移除任务
+                </Button>
+                <Button variant="primary" icon={RotateCcw} onClick={() => onRetry(task.id)}>
+                  重新采集
+                </Button>
               </>
             ) : (
-              <button type="button" className="pill-btn" onClick={() => onCancel(task.id)}>
-                <XCircle size={13} />
-                <span>取消采集</span>
-              </button>
+              <Button icon={XCircle} onClick={() => onCancel(task.id)}>
+                取消采集
+              </Button>
             )}
           </div>
         </div>
