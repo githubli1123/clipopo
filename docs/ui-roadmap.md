@@ -1,0 +1,148 @@
+# Clipopo 桌面端视觉改造路线图与交接记录
+
+**基线规范**：[全局视觉规范](./visual-spec.md) · [设计禁忌](./ui-anti-patterns.md) · [实施与交接指南](./ui-implementation.md)
+
+本文记录桌面端 UI / UX 分阶段改造范围、已锁定决策、涉及文件、验收条件与进度交接。任何 AI 或开发者接手前端改造前，应先阅读本文确认当前阶段边界。
+
+## 1. 改造目标与范围红线
+
+本次视觉改造只重构界面表现、信息架构入口与交互体验，**保留所有现有业务能力、数据结构、IPC 契约与核心业务逻辑**：
+
+- 网页剪藏与清洗、内置浏览器与站点登录态
+- Markdown 阅读与编辑、源码切换、自动保存与防丢稿保护
+- 视频采集、转写、AI 总结与重新生成笔记
+- 云端同步、冲突副本保护、本地 Markdown 镜像与 CAS 附件管理
+- 账号登录与多账号隔离、静默自动更新、剪藏黑匣子诊断与异常处理
+
+涉及新增业务能力（如文件夹、收藏、标签导航系统）、修改 `packages/shared` 契约、SQLite / PostgreSQL 表结构或同步逻辑的需求，须单独规划并先走 ADR / 方案评审，不得混入视觉改造阶段。
+
+## 2. 已锁定产品与工程决策
+
+| 决策项     | 锁定方案                                                                                                                                                                                                                                                                                |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 窗口结构   | macOS 一体化融合标题栏（`hiddenInset`）+ Windows 原生窗控兼容；左栏默认 `240px`（可调 `200–320px`、可折叠）、顶栏 `44px`、主画布内嵌圆角卡片、右栏默认隐藏（可调 `240–360px`）、自动记忆布局状态                                                                                        |
+| 侧边栏架构 | 重组既有功能入口：采集/新建、`⌘K` 全局搜索、分类导航、任务区域、按时间分组的文档列表、底部设置与同步摘要；正常同步降权，异常状态主动展示；为文件夹/收藏/标签预留扩展位                                                                                                                  |
+| 读写模式   | 保留显式「阅读 / 编辑」双模式，防止误修改网页剪藏原文；共享固定文档骨架（标题置顶、轻量元信息行、完整属性移入右栏），切换模式/主题/宽度保持阅读锚点与草稿                                                                                                                               |
+| 外观自定义 | 本机持久化（`clipopo.appearance.v1`）：主题（浅色/深色/跟随系统）、界面密度（紧凑/标准/宽松）、正文字号（`14–20px`）、正文行高（`1.5–2.0`）、阅读宽度（标准 `740px` / 宽屏 `1080px`）、迷你目录开关、减少动态效果（Phase 3 补齐列表悬停预览开关）；暂不开放任意主题色、圆角或阴影自定义 |
+| 样式体系   | React + TypeScript + CSS Variables（原生 `light-dark()`）+ CSS Modules + Lucide React；不引入 Tailwind CSS，暂不引入 Motion                                                                                                                                                             |
+| 基础组件层 | 现状为 `apps/desktop/src/renderer/src/components/ui/` 自建零依赖无障碍原语（原生 `<dialog>` + HTML Popover API + 键盘/焦点管理）；若后续复杂复合浮层（如多级子菜单、命令面板）超出原生原语能力，可按需评估局部引入 Radix UI 无样式原语                                                  |
+| 组件预览页 | 开发环境提供独立双主题预览页（`pnpm dev:desktop` 后在渲染地址末尾加 `#ui` 访问），生产构建自动排除                                                                                                                                                                                      |
+| 主题策略   | 所有阶段同步完成浅色、深色与跟随系统三种外观，首帧无闪白，保持图片/视频/第三方网页原始配色                                                                                                                                                                                              |
+
+## 3. 分阶段实施总览
+
+| 阶段    | 核心内容                            | 状态        | 目标验收                                                           |
+| ------- | ----------------------------------- | ----------- | ------------------------------------------------------------------ |
+| Phase 1 | 设计系统、主题基础与样式模块化      | ✅ 已完成   | 明暗 37 色与对比度基线通过自动化测试                               |
+| Phase 2 | 公共组件体系与双主题组件预览页      | ✅ 已完成   | 全部基础组件可在 `#ui` 独立操作与验收                              |
+| Phase 3 | Electron 窗口、顶栏、侧边栏、工作区 | ⏳ 待完成   | 整体工作台对齐 `reading-*.png` 样张                                |
+| Phase 4 | 文档阅读器、编辑器、属性与迷你目录  | ⏳ 待完成   | 读写骨架一致、切模保锚点、消除内联样式                             |
+| Phase 5 | 设置窗口与采集弹窗                  | 🟡 部分完成 | 分组卡片、搜索、草稿保护与窄屏适配完成                             |
+| Phase 6 | 视频任务、剪藏任务与异常状态视图    | ⏳ 待完成   | 全业务状态对齐反馈色对与公共组件                                   |
+| Phase 7 | 微交互、快捷键、跨平台与全局验收    | ⏳ 待完成   | 通过 [visual-spec.md#交付验收](./visual-spec.md#交付验收) 全项检查 |
+
+## 4. 各阶段详细任务与验收
+
+### Phase 1：设计系统与主题基础（✅ 已完成）
+
+- **已交付**：
+  - [docs/visual-spec.md](./visual-spec.md) 及 5 张对照样张（`docs/visual-spec/*.png`）。
+  - `apps/desktop/src/renderer/src/styles/tokens.css`（37 个语义色、阴影、字体、间距、圆角、密度与动效变量）与 `foundations.css`（全局重置、选区、焦点环、减少动态效果）。
+  - 拆分原 2000 行 `styles.css` 为 8 个领域样式文件：`navigation.css`、`workspace.css`、`overlays.css`、`tasks.css`、`editor.css`、`editor-menus.css`、`rich-text.css`、`settings.css`。
+  - `apps/desktop/src/renderer/src/appearance/{preferences.ts,bootstrap.ts,preferences.test.ts}`（首帧前同步主题/密度/字号/行高/减少动态效果并监听系统变化与跨窗口 `storage` 事件）。
+  - `apps/desktop/src/main/show-app-window.ts`（等待 `ready-to-show` + `dom-ready` 后再展示窗口，避免启动闪白）。
+  - `apps/desktop/src/main/renderer-styles.test.ts`（校验 `tokens.css` 与 `docs/visual-spec.md` 色表一致及明暗对比度基线）。
+  - `apps/desktop/src/renderer/browser-chrome/` 与 `apps/desktop/src/main/browser/browser-tab-service.ts` 初步主题联动。
+
+### Phase 2：公共组件体系与组件预览页（✅ 已完成）
+
+- **已交付**：
+  - `apps/desktop/src/renderer/src/components/ui/`：`Controls.tsx`、`Controls.module.css`、`Dialog.tsx`、`DropdownMenu.tsx`、`Popover.tsx`、`Tooltip.tsx`、`Overlays.module.css`、`floating.ts`、`index.ts`、`interaction.test.tsx`。
+  - 导出组件：`Button`、`IconButton`、`Input`、`TextArea`、`SegmentedControl`、`Switch`、`Dialog`、`DropdownMenu`（含 `MenuAction`）、`Popover`、`Tooltip`。
+  - 开发态预览页：`apps/desktop/src/renderer/src/dev/{ComponentGallery.tsx,ComponentGallery.module.css}`（`#ui` 入口，生产构建不包含）。
+  - `HeaderBar`（`HeaderBar.tsx` + `HeaderBar.module.css`）：接入 `DropdownMenu` 与删除确认 `Dialog`。
+  - `CaptureModal`（`CaptureModal.tsx` + `CaptureModal.module.css`）：接入 `Dialog`、`SegmentedControl` 与按网页/视频分组失败保留重试。
+  - `Sidebar.tsx`：接入 `Button`、`IconButton`、`SegmentedControl`，支持 `all` / `article_clip` / `note` / `video_note` 四类筛选并与文档计数一致。
+
+### Phase 3：Electron 窗口、顶栏、侧边栏与工作区（⏳ 待完成）
+
+- **涉及文件**：
+  - `apps/desktop/src/main/index.ts`
+  - `apps/desktop/src/renderer/src/App.tsx`
+  - `apps/desktop/src/renderer/src/components/HeaderBar.tsx`、`HeaderBar.module.css`
+  - `apps/desktop/src/renderer/src/components/Sidebar.tsx`（及建议新增 CSS Module、行预览卡片与右键菜单组件）
+  - `apps/desktop/src/renderer/src/styles/navigation.css`、`workspace.css`
+  - 新增全局搜索弹窗（`⌘K` / `Ctrl+K`）
+  - `apps/desktop/src/renderer/src/appearance/preferences.ts`、`AppearanceSettings.tsx`（补齐「悬停预览」开关）
+- **待办清单**：
+  - macOS 启用一体化融合标题栏（`hiddenInset`）并为交通灯保留安全区与空白拖拽区；Windows 保留符合系统习惯的窗口控制。
+  - 实现左右栏拖拽调宽（左栏 `200–320px`，右栏 `240–360px`）与布局状态本机持久化。
+  - 窄窗口自适应：正文可用宽度不足 `560px` 时先将右栏切换为覆盖面板，仍不足时自动收起左栏；窗口恢复后还原用户偏好。
+  - 侧边栏信息架构重构：按「今天 / 昨天 / 过去 7 天 / 更早」分组文档列表；实现固定尾区悬停原位操作、400ms 文档悬停预览卡片与右键菜单；底部正常同步状态收起降权，异常状态主动提示。
+  - 顶栏精简重复同步徽章，右侧操作按「编辑 → 更多 → 信息面板」排序，安装包就绪后才展示更新入口；增加 `⌘K` / `Ctrl+K` 全局搜索弹窗。
+- **验收标准**：对照 `docs/visual-spec/reading-light.png` 与 `reading-dark.png`，在 `900×640`、`1200×780`、`1440×900` 下验证双主题、选中 A 悬停 B 并打开 B 菜单不切换当前文档、键盘操作与拖拽调宽无抖动。
+
+### Phase 4：文档阅读器、编辑器、属性与迷你目录（⏳ 待完成）
+
+- **涉及文件**：
+  - `apps/desktop/src/renderer/src/components/DocumentCanvas.tsx`
+  - `apps/desktop/src/renderer/src/components/DocumentPropertiesCard.tsx`
+  - `apps/desktop/src/renderer/src/components/RightOutlinePanel.tsx`
+  - `apps/desktop/src/renderer/src/components/reader/{MarkdownReader.tsx,ReaderCodeBlock.tsx}`
+  - `apps/desktop/src/renderer/src/components/editor/{EditorPanel.tsx,EditorBubbleMenu.tsx,EditorSlashMenu.tsx,TableControlsBar.tsx,CodeBlockView.tsx,MermaidPreview.tsx,CalloutNodeView.tsx}`
+  - `apps/desktop/src/renderer/src/styles/{workspace.css,editor.css,editor-menus.css,rich-text.css}`
+- **待办清单**：
+  - 固定阅读与编辑文档骨架：标题置顶、编辑态标题原位变为可换行输入框，避免工具区挤动正文。
+  - 精简 `DocumentPropertiesCard` 为轻量元信息行（来源、时间、可选标签）；完整文档属性、镜像、版本、CAS 资产与采集诊断迁入 `RightOutlinePanel`。
+  - 切换读写、源码、主题、宽屏或面板前记录可见段落与相对顶部距离，布局完成后恢复锚点；切换文档后恢复各自阅读位置与视频播放进度（返回不自动播放）。
+  - 升级左侧迷你目录：当前章节高亮加长指示线、悬停/聚焦显示标题预览、密集目录合并热区与键盘可达。
+  - 代码块复制按钮提供 1.2 秒原位对勾反馈并播报辅助技术状态；Mermaid 按生效主题原尺寸重绘；清理编辑器与 `RightOutlinePanel` 残余内联样式。
+- **验收标准**：在长文中段切换阅读/编辑/源码/主题/宽度，标题顺序一致、不丢草稿与撤销历史、滚动锚点不跳失。
+
+### Phase 5：设置窗口与采集弹窗（🟡 部分完成）
+
+- **已完成**：
+  - `SettingsPage.tsx` 接入 `Dialog(layout="settings")`。
+  - `AppearanceSettings.tsx` / `AppearanceSettings.module.css` 及单测（主题卡片、密度、字号、行高、阅读宽度、迷你目录、减少动态效果、恢复默认）。
+  - `CaptureModal.tsx` / `CaptureModal.module.css` 组件化与分组提交失败保留重试。
+- **待办清单**：
+  - `SettingsPage` 左侧导航按「偏好设置 / 采集与存储 / 系统」三组组织，并支持按名称或说明搜索定位。
+  - 有效内容宽度 `< 480px` 时主题卡与双栏输入切为单列；极窄窗口下导航与详情分两层展示并提供返回入口。
+  - AI、工具路径、代理、账号配置采用显式保存，未保存切换分类 / 按 Esc / 点击遮罩时提供「保存更改 / 放弃更改 / 继续编辑」保护弹窗。
+  - 将 `AccountSettingsSection`、`MirrorSettingsTab`、`BrowserSettingsSection`、`VideoSettingsSection`、`AiProvidersSettingsSection`、`ToolchainSettingsSection` 统一迁至分组卡片（`12px` 圆角容器、内缩分割线）、CSS Modules 与 `components/ui` 原语。
+  - 配合 Phase 3 在 `AppearanceSettings` 中补齐「悬停预览」开关。
+- **验收标准**：对照 `docs/visual-spec/settings-light.png` 与 `settings-dark.png`，验证双主题、方向键切换主题卡、窄屏降级与未保存草稿保护。
+
+### Phase 6：视频任务、剪藏任务与异常状态视图（⏳ 待完成）
+
+- **涉及文件**：
+  - `apps/desktop/src/renderer/src/components/ClipTaskView.tsx`
+  - `apps/desktop/src/renderer/src/components/VideoJobView.tsx`
+  - `apps/desktop/src/renderer/src/components/SidebarVideoJobs.tsx`
+  - `apps/desktop/src/renderer/src/components/MarkdownMedia.tsx`、`MarkdownImage.tsx`
+  - `apps/desktop/src/renderer/src/components/SavedAuthProfilesList.tsx`
+  - `apps/desktop/src/renderer/src/styles/tasks.css`
+- **待办清单**：
+  - 统一剪藏/视频任务的进度阶段、需验证（「去验证」）、失败重试、取消与移除交互，全部复用 `components/ui` 与语义反馈色对（`success` / `warning` / `danger` + 同名 `-soft`）。
+  - 统一空库、空搜索（含清除搜索入口）、保存失败（保留草稿与重试）、同步冲突（查看详情与双方内容保留）、缺图占位与媒体归档/释放按钮视觉。
+  - 清理上述组件中的硬编码颜色与内联样式。
+- **验收标准**：模拟离线、缺图、采集部分失败、登录失效、保存失败、冲突副本场景，用户均能明确判断状态、影响范围与下一步恢复动作。
+
+### Phase 7：微交互、快捷键、跨平台与全局验收（⏳ 待完成）
+
+- **涉及文件**：
+  - `apps/desktop/src/renderer/browser-chrome/{index.html,chrome.js}`
+  - `apps/desktop/src/renderer/src/styles/tokens.css`（清理废弃兼容别名 `--bg`、`--border`、`--surface-hover`）
+  - 全渲染器残留内联样式与硬编码色值清扫
+- **待办清单**：
+  - 补齐并核对平台快捷键标注与绑定（macOS `⌘K` / `⌘S`，Windows `Ctrl+K` / `Ctrl+S`，`Esc` 分层先关菜单再关弹窗）。
+  - 核对内置浏览器标签条高 `30px`、地址栏行高 `40px`、活动标签与画布同色、关闭按钮悬停/聚焦出现且切换主题不刷新网页。
+  - 按 [visual-spec.md#交付验收](./visual-spec.md#交付验收) 完成冷启动三种偏好、`900×640` / `1200×780` / `1440×900`、`125%` 与 `200%` 缩放、键盘全流程、减少动态效果及 macOS / Windows 跨平台验收。
+
+## 5. 交接记录（Handoff Log）
+
+每次完成阶段或重要子任务后，在此表顶部或末尾追加记录，写明提交哈希、实际执行的验证与尚未实机核对的事项。
+
+| 日期       | 阶段 / 范围                                                           | Commit    | 已验证项                                                                                                                                                                                                                | 待实机核对 / 备注                                                                                                               |
+| ---------- | --------------------------------------------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-27 | Phase 1（设计系统与主题基础）+ Phase 2（公共组件体系与 `#ui` 预览页） | `ea3ef47` | `pre-commit`（`eslint` + `prettier`）通过；`pnpm --filter @clipopo/desktop test` 全绿（61 文件 / 291 用例，含 `renderer-styles.test.ts`、`preferences.test.ts`、`interaction.test.tsx`、`AppearanceSettings.test.tsx`） | 本地 PostgreSQL 未启动，`@clipopo/server#test` 未跑；Electron 实机双主题启动、`#ui` 交互、Windows 缩放与读屏待 Phase 7 统一核对 |
