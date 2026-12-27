@@ -142,7 +142,14 @@ describe('DiagnosticUploadService privacy & cooldown boundaries', () => {
         rawHtml: '<html><body><p>Err page</p></body></html>',
       });
       expect(saved).not.toBeNull();
+      const session = localStore.getAuthSession();
       expect(uploader.enqueueIfEligible(saved!.record)).toBe(true);
+      localStore.setAuthSession(null);
+      await uploader.flushPending();
+      expect(uploadMock).not.toHaveBeenCalled();
+      expect(uploader.getPendingCount()).toBe(0);
+      localStore.setAuthSession(session);
+      expect(uploader.getPendingCount()).toBe(1);
       await uploader.flushPending();
       expect(uploadMock).toHaveBeenCalledTimes(1);
 

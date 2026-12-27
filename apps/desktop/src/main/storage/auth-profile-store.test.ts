@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElectronSafeStorageCodec } from '../db/secret-codec.js';
 import { AuthProfileStore, buildAuthProfileId } from './auth-profile-store.js';
 
@@ -17,6 +17,27 @@ afterEach(() => {
 });
 
 describe('AuthProfileStore', () => {
+  it('only decrypts a saved password on explicit credential lookup', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clipopo-profiles-'));
+    tempDirs.push(dir);
+    const decrypt = vi.fn(() => null);
+    const store = new AuthProfileStore(join(dir, 'profiles.json'), {
+      encrypt: () => 'sealed',
+      decrypt,
+    });
+    const saved = store.save({
+      serverUrl: 'https://example.com',
+      email: 'test@example.com',
+      deviceName: 'test',
+      password: 'example',
+    });
+    expect(store.list()).toEqual([saved]);
+    expect(saved.hasSavedPassword).toBe(true);
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(store.getCredentials(saved.id)?.password).toBeNull();
+    expect(decrypt).toHaveBeenCalledOnce();
+  });
+
   it('saves, deduplicates, encrypts passwords, shares across instances, and supports clearing/removal', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-profiles-'));
     tempDirs.push(dir);

@@ -52,6 +52,58 @@ function makeDoc(id: string, title: string): LocalDocument {
 }
 
 describe('VideoJobQueue', () => {
+  it('isolates saved work and ignores late completions across account changes', async () => {
+    const store = new LocalStore(':memory:', { onWorkspaceChange: () => queue.resetWorkspace() });
+    const persistence = createKvVideoJobStore(store);
+    const done = vi.fn();
+    const blocked = Promise.withResolvers<void>();
+    const importLocalFile = vi.fn<LocalVideoImporter['importLocalFile']>(async (input) => {
+      await blocked.promise;
+      return ok(makeDoc(input.taskId, input.filePath));
+    });
+    store.setKv(
+      VIDEO_JOB_QUEUE_KV_KEY,
+      JSON.stringify([{ id: 'old', sourceKind: 'local_file', status: 'queued', dedupeKey: 'old' }]),
+    );
+    const queue = new VideoJobQueue({
+      localImporter: { importLocalFile },
+      logger: createNoopLogger(),
+      persistence,
+      onJobFinished: done,
+    });
+    try {
+      expect(queue.listJobs()).toEqual([]);
+      queue.enqueueLocalFiles({ filePaths: ['private.mp4', 'queued.mp4'] });
+      const signal = importLocalFile.mock.calls[0]?.[1]?.signal;
+      const date = '2026-12-01T00:00:00Z';
+      store.setAuthSession({
+        user: { id: 'b', email: 'b@example.com', createdAt: date },
+        accessToken: 'token',
+        serverUrl: 'https://example.com',
+        device: {
+          id: 'b1',
+          userId: 'b',
+          platform: 'desktop_mac',
+          name: 'mac',
+          lastSeenAt: date,
+          createdAt: date,
+        },
+      });
+      expect(signal?.aborted).toBe(true);
+      expect(queue.listJobs()).toEqual([]);
+      expect(persistence.load()).toEqual([]);
+      blocked.resolve();
+      await vi.waitFor(() =>
+        expect(importLocalFile.mock.settledResults[0]?.type).toBe('fulfilled'),
+      );
+      expect(done).not.toHaveBeenCalled();
+      expect(importLocalFile).toHaveBeenCalledTimes(1);
+      expect(store.getKv(VIDEO_JOB_QUEUE_KV_KEY)).toContain('old');
+    } finally {
+      queue.dispose();
+      store.close();
+    }
+  });
   it('deduplicates active paths and processes jobs sequentially in FIFO order', async () => {
     const order: string[] = [];
     const resolvers: Array<() => void> = [];
@@ -224,7 +276,7 @@ describe('VideoJobQueue', () => {
     try {
       const persistence = createKvVideoJobStore(store);
       store.setKv(
-        VIDEO_JOB_QUEUE_KV_KEY,
+        VIDEO_JOB_QUEUE_KV_KEY + ':guest',
         JSON.stringify([
           {
             id: 'int-1',

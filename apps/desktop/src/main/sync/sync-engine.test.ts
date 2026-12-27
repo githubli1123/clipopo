@@ -4,8 +4,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
-import type { CloudDocument, SyncPushRequest } from '@clipopo/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { ok, type CloudDocument, type SyncPushRequest } from '@clipopo/shared';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalStore } from '../db/local-store.js';
 import type { DesktopAuthSession } from '../db/types.js';
 import { MdMirrorService } from '../mirror/md-mirror.js';
@@ -271,10 +271,84 @@ function createDeviceNode(
   });
 
   store.setAuthSession(createSessionForUser(userId, 'sync@example.com', serverUrl, deviceId));
-  return { store, cas, mirror, dir, engine };
+  return { store, cas, mirror, dir, engine, client };
 }
 
 describe('SyncEngine (Device A <-> Device B)', () => {
+  it('does not send the new account’s pending documents after awaiting site specs', async () => {
+    const { store, engine, client } = createDeviceNode('https://example.com', 'device');
+    try {
+      const push = vi.spyOn(client, 'pushSync');
+      const pull = vi.spyOn(client, 'pullSync');
+      vi.spyOn(client, 'getSiteSpecs').mockImplementation(async () => {
+        await Promise.resolve();
+        store.setAuthSession(
+          createSessionForUser('u2', 'other@example.com', 'https://example.com', 'device'),
+        );
+        store.createDocument({ kind: 'note', title: 'private B', contentMd: 'secret' });
+        return ok({ version: 'v1', count: 0, specs: [] });
+      });
+      expect((await engine.syncNow('switch')).status).toBe('unauthenticated');
+      expect(push).not.toHaveBeenCalled();
+      expect(pull).not.toHaveBeenCalled();
+      expect(store.getPendingUploadDocs()).toHaveLength(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('stops before posting documents after switching accounts during blob checks, even after returning', async () => {
+    const { store, engine, client } = createDeviceNode('https://example.com', 'device');
+    try {
+      const push = vi.spyOn(client, 'pushSync');
+      const original = store.getAuthSession();
+      store.createDocument({
+        kind: 'note',
+        title: 'A',
+        contentMd: '',
+        assetHashes: ['a'.repeat(64)],
+      });
+      vi.spyOn(client, 'getSiteSpecs').mockResolvedValue(
+        ok({ version: 'v1', count: 0, specs: [] }),
+      );
+      const check = vi.spyOn(client, 'checkBlobs').mockImplementation(async () => {
+        await Promise.resolve();
+        store.setAuthSession(null);
+        store.setAuthSession(original);
+        return ok({ existing: [], missing: [] });
+      });
+      expect((await engine.syncNow('switch')).status).toBe('unauthenticated');
+      expect(check).toHaveBeenCalledOnce();
+      expect(push).not.toHaveBeenCalled();
+      expect(store.getAuthSession()).toEqual(original);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('never advances a different workspace cursor when switching during pull mirroring', async () => {
+    const mock = await startMockCloudServer();
+    const a = createDeviceNode(mock.baseUrl, 'sender');
+    const b = createDeviceNode(mock.baseUrl, 'receiver');
+    try {
+      a.store.createDocument({ kind: 'note', title: 'A', contentMd: 'private' });
+      await a.engine.syncNow('seed');
+      const mirror = vi.spyOn(b.mirror, 'syncDocument').mockImplementationOnce(() => {
+        b.store.setAuthSession(createSessionForUser('u2', 'b@example.com', mock.baseUrl, 'other'));
+        b.store.setSyncCursor(80);
+        return Promise.resolve();
+      });
+      expect((await b.engine.syncNow('pull')).status).toBe('unauthenticated');
+      expect(mirror).toHaveBeenCalledOnce();
+      expect(b.store.getSyncCursor()).toBe(80);
+      expect(b.store.listDocuments()).toEqual([]);
+    } finally {
+      a.store.close();
+      b.store.close();
+      await mock.close();
+    }
+  });
+
   it('syncs documents and CAS blobs across two devices, handles conflicts, and propagates revokes', async () => {
     const mock = await startMockCloudServer();
     const devA = createDeviceNode(mock.baseUrl, 'devA');

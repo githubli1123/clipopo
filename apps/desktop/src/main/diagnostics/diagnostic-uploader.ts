@@ -8,6 +8,7 @@ import {
   type DevicePlatform,
   type DiagnosticReportUploadRequest,
 } from '@clipopo/shared';
+import { workspaceKey } from '../db/workspace.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { CloudApiClient } from '../sync/cloud-client.js';
 import type { ClipTraceRecorder } from './trace-recorder.js';
@@ -26,7 +27,7 @@ interface PendingUploadEntry {
 }
 
 export interface DiagnosticUploadServiceDeps {
-  readonly localStore: Pick<LocalStore, 'getKv' | 'setKv' | 'getAuthSession'>;
+  readonly localStore: Pick<LocalStore, 'getKv' | 'setKv' | 'getAuthSession' | 'workspaceSignal'>;
   readonly recorder: Pick<ClipTraceRecorder, 'findTrace' | 'readUploadBundle'>;
   readonly cloudClient: Pick<CloudApiClient, 'uploadDiagnosticReport'>;
   readonly logger: LoggerPort;
@@ -71,7 +72,7 @@ export class DiagnosticUploadService {
   setUploadEnabled(enabled: boolean): void {
     this.deps.localStore.setKv(KV_UPLOAD_ENABLED, enabled ? 'true' : 'false');
     if (!enabled) {
-      this.deps.localStore.setKv(KV_PENDING_QUEUE, '[]');
+      this.clearPending();
     }
   }
 
@@ -80,7 +81,7 @@ export class DiagnosticUploadService {
   }
 
   clearPending(): void {
-    this.deps.localStore.setKv(KV_PENDING_QUEUE, '[]');
+    this.writePendingQueue([]);
   }
 
   enqueueIfEligible(record: ClipTraceRecord): boolean {
@@ -131,6 +132,7 @@ export class DiagnosticUploadService {
     const session = this.deps.localStore.getAuthSession();
     if (!session) return 0;
 
+    const scope = this.deps.localStore.workspaceSignal;
     let uploaded = 0;
     const queue = this.readPendingQueue();
     if (queue.length === 0) return 0;
@@ -141,6 +143,7 @@ export class DiagnosticUploadService {
       if (this.isOnCooldown(item.fingerprint)) continue;
 
       const found = await this.deps.recorder.findTrace({ traceId: item.traceId });
+      if (scope.aborted || !this.isUploadEnabled()) return uploaded;
       if (!found) continue;
       const { record } = found;
       if (
@@ -152,6 +155,7 @@ export class DiagnosticUploadService {
       }
 
       const bundle = await this.deps.recorder.readUploadBundle(record.traceId);
+      if (scope.aborted || !this.isUploadEnabled()) return uploaded;
       const reqBody: DiagnosticReportUploadRequest = {
         clientReportId: item.clientReportId,
         fingerprint: record.fingerprint,
@@ -177,6 +181,7 @@ export class DiagnosticUploadService {
       };
 
       const res = await this.deps.cloudClient.uploadDiagnosticReport(session, reqBody);
+      if (scope.aborted || !this.isUploadEnabled()) return uploaded;
       if (res.ok) {
         uploaded += 1;
         this.markCooldown(record.fingerprint);
@@ -196,12 +201,18 @@ export class DiagnosticUploadService {
       }
     }
 
-    this.writePendingQueue(remaining);
+    const processed = new Set(queue.map((item) => item.traceId));
+    this.writePendingQueue([
+      ...remaining,
+      ...this.readPendingQueue().filter((item) => !processed.has(item.traceId)),
+    ]);
     return uploaded;
   }
 
   private readCooldowns(): Record<string, number> {
-    const raw = this.deps.localStore.getKv(KV_COOLDOWNS);
+    const raw = this.deps.localStore.getKv(
+      workspaceKey(KV_COOLDOWNS, this.deps.localStore.getAuthSession()),
+    );
     if (!raw) return {};
     try {
       const parsed = JSON.parse(raw) as unknown;
@@ -231,11 +242,16 @@ export class DiagnosticUploadService {
     const entries = Object.entries(map)
       .sort((a, b) => b[1] - a[1])
       .slice(0, MAX_COOLDOWN_ENTRIES);
-    this.deps.localStore.setKv(KV_COOLDOWNS, JSON.stringify(Object.fromEntries(entries)));
+    this.deps.localStore.setKv(
+      workspaceKey(KV_COOLDOWNS, this.deps.localStore.getAuthSession()),
+      JSON.stringify(Object.fromEntries(entries)),
+    );
   }
 
   private readPendingQueue(): PendingUploadEntry[] {
-    const raw = this.deps.localStore.getKv(KV_PENDING_QUEUE);
+    const raw = this.deps.localStore.getKv(
+      workspaceKey(KV_PENDING_QUEUE, this.deps.localStore.getAuthSession()),
+    );
     if (!raw) return [];
     try {
       const parsed = JSON.parse(raw) as unknown;
@@ -254,6 +270,9 @@ export class DiagnosticUploadService {
   }
 
   private writePendingQueue(entries: readonly PendingUploadEntry[]): void {
-    this.deps.localStore.setKv(KV_PENDING_QUEUE, JSON.stringify(entries));
+    this.deps.localStore.setKv(
+      workspaceKey(KV_PENDING_QUEUE, this.deps.localStore.getAuthSession()),
+      JSON.stringify(entries),
+    );
   }
 }

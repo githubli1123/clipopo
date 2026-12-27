@@ -1,3 +1,4 @@
+import { workspaceKey } from '../db/workspace.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { MutableVideoJob } from './video-job-builders.js';
 
@@ -62,11 +63,12 @@ function sanitizePersistedJob(raw: unknown): MutableVideoJob | null {
 }
 
 export function createKvVideoJobStore(
-  kv: Pick<LocalStore, 'getKv' | 'setKv'>,
+  kv: Pick<LocalStore, 'getKv' | 'setKv' | 'getAuthSession'>,
 ): VideoJobPersistencePort {
+  const key = (): string => workspaceKey(VIDEO_JOB_QUEUE_KV_KEY, kv.getAuthSession());
   return {
     load(): MutableVideoJob[] {
-      const raw = kv.getKv(VIDEO_JOB_QUEUE_KV_KEY);
+      const raw = kv.getKv(key());
       if (!raw) return [];
       try {
         const parsed: unknown = JSON.parse(raw);
@@ -104,7 +106,7 @@ export function createKvVideoJobStore(
           createdAt: j.createdAt,
           updatedAt: j.updatedAt,
         }));
-      kv.setKv(VIDEO_JOB_QUEUE_KV_KEY, JSON.stringify(compact));
+      kv.setKv(key(), JSON.stringify(compact));
     },
   };
 }

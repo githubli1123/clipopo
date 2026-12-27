@@ -15,6 +15,8 @@
 
 ### 关键变更
 
+- 桌面端列出已保存账号时只读取元数据，使用快捷登录时才解密对应密码，避免启动时因账号列表触发系统钥匙串访问。
+- 修复同步、剪藏、视频队列和诊断上传在切换账号时可能沿用旧任务的问题。旧版没有账号标识的队列不自动执行，保留原始记录。
 - 新增 [桌面端开发和内测打包](./desktop-packaging.md)，为 macOS arm64、macOS x64、Windows x64 准备 FFmpeg、FFprobe、yt-dlp 和 Deno，支持版本检测、内容校验、媒体探测、按需构建 ZIP 和解压启动验证。
 
 - **双档站点 UA 策略与重定向代理防误降级（`packages/shared` · `packages/site-specs` · `apps/desktop`）**：

@@ -24,6 +24,7 @@ export async function uploadMissingAssetsForDocs(
   deps: SyncAssetDeps,
   session: SyncSession,
   docs: readonly SyncLocalDocument[],
+  assertActive: () => void,
 ): Promise<void> {
   const uniqueHashes = collectUniqueDocHashes(docs);
   if (uniqueHashes.length === 0) {
@@ -45,6 +46,7 @@ export async function uploadMissingAssetsForDocs(
   }
 
   for (const hashChunk of chunkArray(eligibleHashes, BLOB_CHECK_MAX_HASHES)) {
+    assertActive();
     const checkRes = await deps.cloudClient.checkBlobs(session, hashChunk);
     if (!checkRes.ok) {
       throw new AppException(checkRes.error);
@@ -54,6 +56,7 @@ export async function uploadMissingAssetsForDocs(
       if (!localBlob) {
         continue;
       }
+      assertActive();
       const upRes = await deps.cloudClient.uploadBlob(
         session,
         missingHash,
@@ -71,6 +74,7 @@ export async function cacheRemoteDocAssets(
   deps: Pick<SyncAssetDeps, 'blobStore' | 'cloudClient' | 'logger'>,
   session: SyncSession,
   remoteDoc: CloudDocument,
+  assertActive: () => void,
 ): Promise<void> {
   if (remoteDoc.deletedAt !== null) {
     return;
@@ -80,6 +84,7 @@ export async function cacheRemoteDocAssets(
     if (existsRes.ok && existsRes.value) {
       continue;
     }
+    assertActive();
     const dlRes = await deps.cloudClient.downloadBlob(session, hash);
     if (!dlRes.ok) {
       if (dlRes.error.code === 'UNAUTHORIZED') {
@@ -88,6 +93,7 @@ export async function cacheRemoteDocAssets(
       deps.logger.warn('failed to download remote blob', { hash, message: dlRes.error.message });
       continue;
     }
+    assertActive();
     await deps.blobStore.ingestBytes(dlRes.value.data, dlRes.value.mimeType);
   }
 }

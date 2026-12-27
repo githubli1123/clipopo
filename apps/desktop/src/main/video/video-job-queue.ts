@@ -55,22 +55,30 @@ export type VideoJobTraceCallback = (stage: VideoJobStage, method: string, detai
 export class VideoJobQueue {
   private jobs: MutableVideoJob[] = [];
   private readonly canceledJobIds = new Set<string>();
-  private activeJobId: string | null = null;
   private activeAbortController: AbortController | null = null;
   private processing = false;
   private disposed = false;
 
   constructor(private readonly deps: VideoJobQueueDeps) {
+    this.restore();
+  }
+
+  resetWorkspace(): void {
+    this.activeAbortController?.abort();
+    this.canceledJobIds.clear();
+    this.restore();
+    this.emitUpdate();
+  }
+
+  private restore(): void {
     try {
-      this.jobs = deps.persistence?.load() ?? [];
+      this.jobs = this.deps.persistence?.load() ?? [];
     } catch (error: unknown) {
-      deps.logger.warn('failed to load persisted video jobs', { error });
+      this.deps.logger.warn('failed to load persisted video jobs', { error });
       this.jobs = [];
     }
     recomputeVideoQueuePositions(this.jobs);
-    if (this.jobs.some((j) => j.status === 'queued')) {
-      void this.pump();
-    }
+    void this.pump();
   }
 
   private persist(): void {
@@ -178,9 +186,7 @@ export class VideoJobQueue {
       this.jobs.splice(index, 1);
       recomputeVideoQueuePositions(this.jobs);
       this.persist();
-      if (this.activeJobId === jobId) {
-        this.activeAbortController?.abort();
-      }
+      this.activeAbortController?.abort();
       this.emitUpdate();
       return true;
     }
@@ -237,8 +243,7 @@ export class VideoJobQueue {
     job: MutableVideoJob,
     signal: AbortSignal,
   ): Promise<Result<LocalDocument, AppError>> {
-    const isActive = (): boolean =>
-      !this.disposed && !this.canceledJobIds.has(job.id) && job.status === 'running';
+    const isActive = (): boolean => !signal.aborted && !this.disposed && job.status === 'running';
     const onProgress = (stage: VideoJobStage, message: string): void => {
       if (!isActive()) return;
       job.stage = stage;
@@ -300,7 +305,6 @@ export class VideoJobQueue {
         next.stage = 'probing';
         next.message = '正在探测媒体元信息...';
         next.updatedAt = new Date().toISOString();
-        this.activeJobId = next.id;
         const abortController = new AbortController();
         this.activeAbortController = abortController;
         recomputeVideoQueuePositions(this.jobs);
@@ -327,7 +331,6 @@ export class VideoJobQueue {
         }
 
         const durationMs = Math.max(0, Date.now() - startedAtMs);
-        this.activeJobId = null;
         this.activeAbortController = null;
         if (this.disposed) break;
         if (this.canceledJobIds.has(next.id)) {
@@ -336,6 +339,7 @@ export class VideoJobQueue {
           continue;
         }
 
+        if (!this.jobs.includes(next)) continue;
         if (res.ok) {
           this.jobs = this.jobs.filter((j) => j.id !== next.id);
           recomputeVideoQueuePositions(this.jobs);
@@ -364,7 +368,6 @@ export class VideoJobQueue {
         }
       }
     } finally {
-      this.activeJobId = null;
       this.activeAbortController = null;
       this.processing = false;
     }

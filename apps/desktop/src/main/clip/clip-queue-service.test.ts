@@ -51,6 +51,24 @@ interface DeferredRun {
 }
 
 describe('ClipQueueService', () => {
+  it('discards pending, running and late completion events on account change', async () => {
+    const updates: ClipQueueUpdateEvent[] = [];
+    const pending = Promise.withResolvers<Result<LocalDocument, AppError>>();
+    const clipUrl = vi.fn(() => pending.promise);
+    const queue = new ClipQueueService({
+      clipService: { cancelActiveClip: () => true, clipUrl },
+      logger: createNoopLogger(),
+      onUpdate: (event) => updates.push(event),
+    });
+    queue.enqueue({ urls: ['https://example.com/one', 'https://example.com/two'] });
+    queue.resetWorkspace();
+    pending.resolve(ok(makeDoc('id', 'private', 'https://example.com/one')));
+    await pending.promise;
+    expect(queue.listTasks()).toEqual([]);
+    expect(clipUrl).toHaveBeenCalledOnce();
+    expect(updates.at(-1)).toEqual({ tasks: [] });
+  });
+
   it('runs tasks strictly FIFO (concurrency 1), skips duplicates, propagates progress, and emits completion', async () => {
     const runs: DeferredRun[] = [];
     const updates: ClipQueueUpdateEvent[] = [];

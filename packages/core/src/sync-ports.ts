@@ -89,6 +89,7 @@ export interface SyncRemoteApplyResult {
 }
 
 export interface SyncLocalStorePort {
+  readonly workspaceSignal?: { readonly aborted: boolean };
   getAuthSession(): SyncSession | null;
   setAuthSession(session: SyncSession | null): void;
   getCachedSiteSpecs(): SyncCachedSiteSpecs | null;

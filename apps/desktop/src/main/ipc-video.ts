@@ -38,7 +38,7 @@ function toVideoSettingsDto(store: VideoSettingsStore): VideoSettingsDto {
 
 export function registerVideoHandlers(deps: {
   readonly logger: LoggerPort;
-  readonly localStore: Pick<LocalStore, 'getDocument'>;
+  readonly localStore: Pick<LocalStore, 'getDocument' | 'workspaceSignal'>;
   readonly videoQueue: VideoJobQueue;
   readonly remoteVideoRunner: RemoteVideoRunner;
   readonly videoSettingsStore: VideoSettingsStore;
@@ -60,6 +60,7 @@ export function registerVideoHandlers(deps: {
     logger,
     inputSchema: EmptyIpcInputSchema,
     handler: async () => {
+      const scope = localStore.workspaceSignal;
       const picked = await dialog.showOpenDialog({
         properties: ['openFile', 'multiSelections'],
         filters: [
@@ -81,6 +82,7 @@ export function registerVideoHandlers(deps: {
           },
         ],
       });
+      if (scope.aborted) return { canceled: true, filePaths: [] };
       return {
         canceled: picked.canceled,
         filePaths: picked.canceled ? [] : picked.filePaths,

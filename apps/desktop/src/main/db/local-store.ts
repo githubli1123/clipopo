@@ -46,7 +46,18 @@ export class LocalStore {
   private readonly kv: LocalStoreKvAndBlobs;
   private readonly syncOps: LocalStoreSyncOps;
 
-  constructor(dbPath: string, options?: { readonly secretCodec?: SecretCodec }) {
+  private workspace = new AbortController();
+  private readonly onWorkspaceChange?: () => void;
+
+  get workspaceSignal(): AbortSignal {
+    return this.workspace.signal;
+  }
+
+  constructor(
+    dbPath: string,
+    options?: { readonly secretCodec?: SecretCodec; readonly onWorkspaceChange?: () => void },
+  ) {
+    this.onWorkspaceChange = options?.onWorkspaceChange;
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
@@ -177,7 +188,10 @@ export class LocalStore {
   ): LocalDocument | null {
     return runAtomicDocumentUpdateInDb(
       this.db,
-      () => this.getDocument(id),
+      () => {
+        const doc = this.getDocument(id);
+        return doc?.deletedAt ? null : doc;
+      },
       updater,
       (patch) => this.updateDocument(id, patch),
     );
@@ -295,7 +309,14 @@ export class LocalStore {
     return this.kv.getAuthSession();
   }
   setAuthSession(session: DesktopAuthSession | null): void {
+    const previous = this.getAuthSession();
     this.kv.setAuthSession(session);
+    if (previous?.user.id !== session?.user.id || previous?.serverUrl !== session?.serverUrl) {
+      const stale = this.workspace;
+      this.workspace = new AbortController();
+      stale.abort();
+      this.onWorkspaceChange?.();
+    }
   }
   getDeviceIdForEmail(email: string, serverUrl?: string): string | null {
     return this.kv.getDeviceIdForEmail(email, serverUrl);

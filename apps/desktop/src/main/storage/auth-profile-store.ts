@@ -111,15 +111,13 @@ export class AuthProfileStore {
   }
 
   private toPublicProfile(record: StoredAuthProfileRecord): SavedAuthProfile {
-    const decrypted = record.encryptedPassword
-      ? this.secretCodec.decrypt(record.encryptedPassword)
-      : null;
     return {
       id: record.id,
       serverUrl: record.serverUrl,
       email: record.email,
       deviceName: record.deviceName,
-      hasSavedPassword: typeof decrypted === 'string' && decrypted.length > 0,
+      // Listing accounts at startup must not prompt for keychain access.
+      hasSavedPassword: Boolean(record.encryptedPassword),
       lastUsedAt: record.lastUsedAt,
     };
   }

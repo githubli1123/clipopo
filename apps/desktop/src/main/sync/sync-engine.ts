@@ -88,8 +88,10 @@ export class SyncEngine {
   }
 
   async syncNow(reason: string): Promise<SyncRunSummary> {
+    const scope = this.localStore.workspaceSignal;
     const summary = await this.coreEngine.syncNow(reason);
     if (
+      !scope.aborted &&
       this.blobResolver &&
       summary.errorCode !== 'UNAUTHORIZED' &&
       this.localStore.getAuthSession() !== null

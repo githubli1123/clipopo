@@ -182,7 +182,13 @@ void app
     const userDataDir = app.getPath('userData');
     const instanceName = env.debugInstance ?? null;
     const secretCodec = createElectronSafeStorageCodec(safeStorage, logger);
-    const localStore = new LocalStore(join(userDataDir, 'clipopo.db'), { secretCodec });
+    const localStore = new LocalStore(join(userDataDir, 'clipopo.db'), {
+      secretCodec,
+      onWorkspaceChange() {
+        activeClipQueue?.resetWorkspace();
+        activeVideoQueue?.resetWorkspace();
+      },
+    });
     const authProfileStore = new AuthProfileStore(
       join(appDataDir, 'clipopo-shared', 'auth-profiles.json'),
       secretCodec,

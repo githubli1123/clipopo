@@ -226,7 +226,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
         throwAppError('NOT_FOUND', 'Saved auth profile not found', { retryable: false });
       }
       if (!creds.password) {
-        throwAppError('INVALID_INPUT', '该账号未记住密码，请手动输入密码登录', {
+        throwAppError('INVALID_INPUT', '无法读取已保存的密码，请手动输入密码登录', {
           retryable: false,
         });
       }

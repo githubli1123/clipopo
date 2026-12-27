@@ -54,7 +54,6 @@ function toDto(task: MutableClipTask): ClipTaskDto {
 
 export class ClipQueueService {
   private tasks: MutableClipTask[] = [];
-  private readonly canceledTaskIds = new Set<string>();
   private processing = false;
   private disposed = false;
 
@@ -138,7 +137,6 @@ export class ClipQueueService {
       return true;
     }
     if (target.status === 'running') {
-      this.canceledTaskIds.add(taskId);
       this.tasks.splice(index, 1);
       this.recomputeQueuePositions();
       this.deps.clipService.cancelActiveClip();
@@ -184,9 +182,13 @@ export class ClipQueueService {
 
   dispose(): void {
     this.disposed = true;
+    this.resetWorkspace();
+  }
+
+  resetWorkspace(): void {
     this.tasks = [];
-    this.canceledTaskIds.clear();
     this.deps.clipService.cancelActiveClip();
+    this.emitUpdate();
   }
 
   private recomputeQueuePositions(): void {
@@ -238,7 +240,7 @@ export class ClipQueueService {
           {
             taskId: next.id,
             onProgress: (event: ClipProgressEvent) => {
-              if (this.disposed || this.canceledTaskIds.has(next.id) || next.status !== 'running') {
+              if (this.disposed || !this.tasks.includes(next) || next.status !== 'running') {
                 return;
               }
               next.stage = event.stage;
@@ -254,8 +256,7 @@ export class ClipQueueService {
         if (this.disposed) {
           break;
         }
-        if (this.canceledTaskIds.has(next.id)) {
-          this.canceledTaskIds.delete(next.id);
+        if (!this.tasks.includes(next)) {
           continue;
         }
 

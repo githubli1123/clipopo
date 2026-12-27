@@ -61,8 +61,12 @@ export function createDiagnosticsSubsystem(deps: {
     },
 
     handleVideoJobFinished(event): void {
+      const scope = deps.localStore.workspaceSignal;
+      const policy = event.job.docId
+        ? (deps.localStore.getDocument(event.job.docId)?.syncPolicy ?? 'local_only')
+        : event.job.syncPolicy;
       const effectivePolicy = resolveEffectiveSyncPolicy(
-        event.job.syncPolicy,
+        policy,
         deps.localStore.getDefaultSyncPolicy(),
       );
       const record = buildVideoClipTraceRecord({
@@ -73,7 +77,7 @@ export function createDiagnosticsSubsystem(deps: {
         canceled: event.canceled,
       });
       void recorder.record({ record }).then((saved) => {
-        if (saved) {
+        if (saved && !scope.aborted) {
           uploader.enqueueIfEligible(saved.record);
         }
       });

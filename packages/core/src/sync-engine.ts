@@ -47,6 +47,27 @@ export interface CoreSyncEngineDeps {
   readonly maxCloudBlobBytes?: number;
 }
 
+type SyncRun = ReturnType<typeof startRun>;
+class SessionChanged extends Error {}
+
+function startRun(store: SyncLocalStorePort, session: SyncSession) {
+  const scope = store.workspaceSignal;
+  function isActive(): boolean {
+    if (scope?.aborted) return false;
+    const current = store.getAuthSession();
+    return (
+      current?.user.id === session.user.id &&
+      current.serverUrl === session.serverUrl &&
+      current.device.id === session.device.id &&
+      current.accessToken === session.accessToken
+    );
+  }
+  function assertActive(): void {
+    if (!isActive()) throw new SessionChanged();
+  }
+  return { session, isActive, assertActive };
+}
+
 export class CoreSyncEngine {
   private readonly localStore: SyncLocalStorePort;
   private readonly cloudClient: SyncCloudClientPort;
@@ -123,11 +144,13 @@ export class CoreSyncEngine {
       return { status: 'unauthenticated', ...ZERO_COUNTS };
     }
 
+    const run = startRun(this.localStore, session);
     this.statusState = 'syncing';
     try {
-      await this.maybeRefreshSiteSpecs(session);
-      const pushCounts = await this.pushPending(session);
-      const pullCounts = await this.pullRemote(session);
+      await this.maybeRefreshSiteSpecs(run);
+      const pushCounts = await this.pushPending(run);
+      const pullCounts = await this.pullRemote(run);
+      run.assertActive();
 
       this.statusState = 'idle';
       this.lastSyncedAt = this.clock.nowIso();
@@ -136,16 +159,18 @@ export class CoreSyncEngine {
       this.logger.info('sync completed', { reason, ...pushCounts, ...pullCounts });
       return { status: 'ok', ...pushCounts, pulled: pullCounts.pulled };
     } catch (error: unknown) {
-      return this.handleSyncError(session, reason, error);
+      if (error instanceof SessionChanged || !run.isActive()) {
+        this.statusState = 'idle';
+        this.lastError = this.lastErrorCode = null;
+        return { status: 'unauthenticated', ...ZERO_COUNTS };
+      }
+      return this.handleSyncError(reason, error);
     }
   }
 
-  private handleSyncError(session: SyncSession, reason: string, error: unknown): SyncRunSummary {
+  private handleSyncError(reason: string, error: unknown): SyncRunSummary {
     if (error instanceof AppException && error.code === 'UNAUTHORIZED') {
-      const current = this.localStore.getAuthSession();
-      if (current?.accessToken === session.accessToken) {
-        this.localStore.setAuthSession(null);
-      }
+      this.localStore.setAuthSession(null);
       this.statusState = 'error';
       this.lastError = error.message;
       this.lastErrorCode = 'UNAUTHORIZED';
@@ -166,7 +191,8 @@ export class CoreSyncEngine {
     return { status: 'error', ...ZERO_COUNTS, errorCode, error: message };
   }
 
-  private async maybeRefreshSiteSpecs(session: SyncSession): Promise<void> {
+  private async maybeRefreshSiteSpecs(run: SyncRun): Promise<void> {
+    const { session, assertActive } = run;
     const hasCached = Boolean(this.localStore.getCachedSiteSpecs());
     if (
       hasCached &&
@@ -175,6 +201,7 @@ export class CoreSyncEngine {
       return;
     }
     const res = await this.cloudClient.getSiteSpecs(session);
+    assertActive();
     if (!res.ok) {
       if (res.error.code === 'UNAUTHORIZED') {
         throw new AppException(res.error);
@@ -185,12 +212,13 @@ export class CoreSyncEngine {
     this.lastSiteSpecsRefreshMs = this.clock.nowMs();
   }
 
-  private async pushPending(session: SyncSession): Promise<{
+  private async pushPending(run: SyncRun): Promise<{
     readonly synced: number;
     readonly conflicts: number;
     readonly revoked: number;
     readonly rejected: number;
   }> {
+    run.assertActive();
     const batches = buildPushBatches(
       this.localStore.getPendingUploadDocs(),
       this.localStore.getPendingRevokeDocs(),
@@ -203,10 +231,8 @@ export class CoreSyncEngine {
     let rejected = 0;
 
     for (const batch of batches) {
-      const res = await this.pushSingleBatch(session, batch);
-      if (res === null) {
-        break;
-      }
+      const res = await this.pushSingleBatch(run, batch);
+      run.assertActive();
       synced += res.synced.length;
       conflicts += res.conflicts.length;
       revoked += res.revoked.length;
@@ -216,25 +242,25 @@ export class CoreSyncEngine {
     return { synced, conflicts, revoked, rejected };
   }
 
-  private async pushSingleBatch(
-    session: SyncSession,
-    batch: PushBatch,
-  ): Promise<SyncPushResponse | null> {
+  private async pushSingleBatch(run: SyncRun, batch: PushBatch): Promise<SyncPushResponse> {
+    const { session, assertActive } = run;
+    if ([...batch.docs, ...batch.revokes].some((doc) => doc.ownerUserId !== session.user.id)) {
+      throw new SessionChanged();
+    }
     const pushedRevById = new Map(batch.docs.map((d) => [d.id, d.localRev]));
     const revokedRevById = new Map(batch.revokes.map((d) => [d.id, d.localRev]));
 
-    await uploadMissingAssetsForDocs(this.assetDeps, session, batch.docs);
+    await uploadMissingAssetsForDocs(this.assetDeps, session, batch.docs, assertActive);
+    assertActive();
 
     const pushRes = await this.cloudClient.pushSync(session, {
       deviceId: session.device.id,
       docs: toSyncPushDocs(batch.docs, session.device.id),
       revokes: toSyncRevokeItems(batch.revokes),
     });
+    assertActive();
     if (!pushRes.ok) {
       throw new AppException(pushRes.error);
-    }
-    if (this.localStore.getAuthSession()?.user.id !== session.user.id) {
-      return null;
     }
 
     for (const ack of pushRes.value.synced) {
@@ -250,14 +276,18 @@ export class CoreSyncEngine {
       }
     }
     for (const conflict of pushRes.value.conflicts) {
+      if (conflict.serverDoc.userId !== session.user.id) throw new SessionChanged();
       const localDoc = this.localStore.getDocument(conflict.id);
       if (!localDoc) {
         continue;
       }
-      await cacheRemoteDocAssets(this.assetDeps, session, conflict.serverDoc);
+      await cacheRemoteDocAssets(this.assetDeps, session, conflict.serverDoc, assertActive);
+      assertActive();
       const recorded = this.localStore.recordConflictCopy(localDoc, conflict.serverDoc);
       await this.mirror?.syncDocument(recorded.conflictDoc);
+      assertActive();
       await this.mirror?.syncDocument(recorded.updatedDoc);
+      assertActive();
     }
     for (const rev of pushRes.value.revoked) {
       if (!this.localStore.markDocRevoked(rev.id, revokedRevById.get(rev.id))) {
@@ -274,26 +304,30 @@ export class CoreSyncEngine {
     return pushRes.value;
   }
 
-  private async pullRemote(session: SyncSession): Promise<{ readonly pulled: number }> {
+  private async pullRemote(run: SyncRun): Promise<{ readonly pulled: number }> {
+    const { session, assertActive } = run;
+    assertActive();
     let cursor = this.localStore.getSyncCursor();
     let pulled = 0;
     let hasMore = true;
 
     while (hasMore) {
       const pullRes = await this.cloudClient.pullSync(session, cursor, 100);
+      assertActive();
       if (!pullRes.ok) {
         throw new AppException(pullRes.error);
       }
-      if (this.localStore.getAuthSession()?.user.id !== session.user.id) {
-        break;
-      }
 
       for (const remote of pullRes.value.docs) {
-        await cacheRemoteDocAssets(this.assetDeps, session, remote);
+        if (remote.userId !== session.user.id) throw new SessionChanged();
+        await cacheRemoteDocAssets(this.assetDeps, session, remote, assertActive);
+        assertActive();
         const applied = this.localStore.applyRemoteDocument(remote, session.user.id);
         await this.mirror?.syncDocument(applied.doc);
+        assertActive();
         if (applied.conflictDoc) {
           await this.mirror?.syncDocument(applied.conflictDoc);
+          assertActive();
         }
         pulled += 1;
       }

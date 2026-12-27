@@ -38,6 +38,14 @@ export interface CloudBlobResolverOptions {
   readonly cooldownMs?: Partial<Record<CooldownReason, number>>;
 }
 
+const stale: BlobResolveOutcome = {
+  ok: false,
+  reason: 'unauthenticated',
+  retryable: false,
+  status: 404,
+  message: 'Workspace changed',
+};
+
 export class CloudBlobResolver {
   private readonly now: () => number;
   private readonly semaphore: AsyncSemaphore;
@@ -59,6 +67,7 @@ export class CloudBlobResolver {
     const nextScope = session ? `${session.user.id}|${session.serverUrl}` : null;
     if (nextScope !== this.activeScopeKey) {
       this.cooldowns.clear();
+      this.inFlight.clear();
       this.activeScopeKey = nextScope;
     }
     return nextScope;
@@ -94,6 +103,7 @@ export class CloudBlobResolver {
     hash: BlobHash,
     options?: { readonly source?: BlobResolveSource; readonly forceRetry?: boolean },
   ): Promise<BlobResolveOutcome> {
+    const signal = this.deps.localStore.workspaceSignal;
     const hex = hash.toLowerCase();
     const source: BlobResolveSource = options?.source ?? 'protocol';
     const forceRetry = options?.forceRetry ?? false;
@@ -102,6 +112,7 @@ export class CloudBlobResolver {
       return { ok: true, source: 'local', deduplicated: false };
     }
 
+    if (signal.aborted) return stale;
     const session = this.deps.localStore.getAuthSession();
     const scopeKey = this.syncScope(session);
     if (!session || !scopeKey) {
@@ -182,6 +193,7 @@ export class CloudBlobResolver {
     source: BlobResolveSource,
     forceRetry: boolean,
   ): Promise<BlobResolveOutcome> {
+    const signal = this.deps.localStore.workspaceSignal;
     await this.semaphore.acquire();
     const startedMs = this.now();
     try {
@@ -197,7 +209,9 @@ export class CloudBlobResolver {
         serverUrl: session.serverUrl,
       });
 
+      if (signal.aborted) return stale;
       const dlRes = await this.deps.cloudClient.downloadBlob(session, hex);
+      if (signal.aborted) return stale;
       const durationMs = Math.max(0, this.now() - startedMs);
       if (!dlRes.ok) {
         const mapped = mapBlobDownloadError(dlRes.error);
@@ -275,6 +289,7 @@ export class CloudBlobResolver {
       return EMPTY_BACKFILL_SUMMARY;
     }
 
+    const signal = this.deps.localStore.workspaceSignal;
     const docs = this.deps.localStore.listCloudSyncDocsWithAssets();
     return runBlobBackfillBatch({
       scannedDocs: docs.length,
@@ -283,8 +298,11 @@ export class CloudBlobResolver {
       docsByHash: collectDocsByBlobHash(docs),
       hasLocalBlob: async (hash) => (await this.deps.casStore.getBlobStat(hash)) !== null,
       hasActiveCooldown: (hash) => this.getActiveCooldown(hash) !== null,
-      ensureLocal: (hash) => this.ensureLocal(hash, { source: 'backfill' }),
-      onDocRecovered: options?.onDocRecovered,
+      ensureLocal: (hash) =>
+        signal.aborted ? Promise.resolve(stale) : this.ensureLocal(hash, { source: 'backfill' }),
+      onDocRecovered: async (doc) => {
+        if (!signal.aborted) await options?.onDocRecovered?.(doc);
+      },
       logger: this.deps.logger,
     });
   }
