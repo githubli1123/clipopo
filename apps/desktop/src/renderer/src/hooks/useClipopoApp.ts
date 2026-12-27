@@ -1,4 +1,3 @@
-import type { EffectiveSyncPolicy, SyncPolicy } from '@clipopo/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ClipStartInput,
@@ -21,7 +20,6 @@ import {
   executePickMirrorDir,
   executeRefreshDocList,
   executeRefreshWorkspace,
-  executeSetDefaultSyncPolicy,
   executeSetMirrorConfig,
   formatSyncSummaryToast,
   preserveIfUnchanged,
@@ -207,19 +205,6 @@ export function useClipopoApp(): ClipopoAppState {
     [refreshAll, refreshDocList, showToast],
   );
 
-  const setDocSyncPolicy = useCallback(
-    (id: string, syncPolicy: SyncPolicy): Promise<boolean> =>
-      runDocEnvelopeAction({
-        action: () => requireBridge().setDocSyncPolicy({ id, syncPolicy }),
-        setActiveDoc,
-        refreshAll,
-        showToast,
-        formatMessage: () =>
-          syncPolicy === 'local_only' ? '已设为仅本地 (local_only)' : '已设为云同步',
-      }),
-    [refreshAll, showToast],
-  );
-
   const deleteDoc = useCallback(
     (id: string): Promise<boolean> =>
       runEnvelopeBoolAction(
@@ -260,18 +245,6 @@ export function useClipopoApp(): ClipopoAppState {
       setSyncing(false);
     }
   }, [refreshAll, showToast]);
-
-  const setDefaultSyncPolicy = useCallback(
-    (policy: EffectiveSyncPolicy) =>
-      executeSetDefaultSyncPolicy({
-        bridge: requireBridge(),
-        policy,
-        setSettings,
-        refreshAll,
-        showToast,
-      }),
-    [refreshAll, showToast],
-  );
 
   const setMirrorConfig = useCallback(
     (input: SettingsSetMirrorConfigInput) =>
@@ -332,7 +305,6 @@ export function useClipopoApp(): ClipopoAppState {
     clipUrl,
     createNote,
     updateDoc,
-    setDocSyncPolicy,
     deleteDoc,
     register,
     login,
@@ -340,7 +312,6 @@ export function useClipopoApp(): ClipopoAppState {
     deleteAuthProfile,
     logout,
     syncNow,
-    setDefaultSyncPolicy,
     setMirrorConfig,
     pickMirrorDir,
     mirrorAll,

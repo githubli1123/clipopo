@@ -1,4 +1,3 @@
-import type { EffectiveSyncPolicy } from '@clipopo/shared';
 import { FolderOpen, Trash2 } from 'lucide-react';
 import { useState, type JSX } from 'react';
 import type { DesktopSettingsDto, SettingsSetMirrorConfigInput } from '../../../shared/ipc.js';
@@ -6,7 +5,6 @@ import { useDiagnosticsSettings } from '../hooks/useDiagnostics.js';
 
 interface MirrorSettingsTabProps {
   readonly settings: DesktopSettingsDto | null;
-  readonly onSetDefaultPolicy: (policy: EffectiveSyncPolicy) => Promise<void>;
   readonly onSetMirrorConfig: (input: SettingsSetMirrorConfigInput) => Promise<void>;
   readonly onPickMirrorDir: () => Promise<string | null>;
   readonly onMirrorAll: () => Promise<void>;
@@ -14,14 +12,7 @@ interface MirrorSettingsTabProps {
 }
 
 export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
-  const {
-    settings,
-    onSetDefaultPolicy,
-    onSetMirrorConfig,
-    onPickMirrorDir,
-    onMirrorAll,
-    onCleanupOrphanBlobs,
-  } = props;
+  const { settings, onSetMirrorConfig, onPickMirrorDir, onMirrorAll, onCleanupOrphanBlobs } = props;
 
   const [mirrorEnabled, setMirrorEnabled] = useState(settings?.mirrorEnabled ?? false);
   const [mirrorTargetDir, setMirrorTargetDir] = useState(settings?.mirrorTargetDir ?? '');
@@ -31,23 +22,9 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <span style={{ fontWeight: 600 }}>默认同步策略</span>
-        <select
-          value={settings?.defaultSyncPolicy ?? 'cloud_sync'}
-          onChange={(e) => void onSetDefaultPolicy(e.target.value as EffectiveSyncPolicy)}
-          style={{
-            padding: '7px 10px',
-            borderRadius: 8,
-            border: '1px solid var(--border)',
-            background: 'var(--bg)',
-          }}
-        >
-          <option value="cloud_sync">默认云同步 (cloud_sync)</option>
-          <option value="local_only">默认仅本地 (local_only)</option>
-        </select>
-      </label>
-
+      {settings?.defaultSyncPolicy === 'local_only' && (
+        <div>此设备沿用旧设置，新内容仅保存在本机。</div>
+      )}
       <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
           <input
@@ -55,15 +32,16 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
             checked={mirrorEnabled}
             onChange={(e) => setMirrorEnabled(e.target.checked)}
           />
-          <span style={{ fontWeight: 600 }}>开启 Obsidian 单向 MD 镜像（方案 A+）</span>
+          <span style={{ fontWeight: 600 }}>在本地文件夹保留 Markdown 副本（单向镜像）</span>
         </label>
 
+        <p>副本会跟随应用内的更新和删除。需要永久保留时，请另存到其他目录。</p>
         <div style={{ display: 'flex', gap: 6 }}>
           <input
             type="text"
             value={mirrorTargetDir}
             onChange={(e) => setMirrorTargetDir(e.target.value)}
-            placeholder="选择本地导出目录，如 D:\Obsidian\Clipopo"
+            placeholder="选择保存 Markdown 和附件的文件夹"
             style={{
               flex: 1,
               padding: '7px 10px',
@@ -145,8 +123,8 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
             style={{ marginTop: 3 }}
           />
           <span style={{ lineHeight: 1.45 }}>
-            自动上报剪藏失败与降级案例（仅已登录且 <code>cloud_sync</code> 任务生效，自动脱敏
-            Token/Cookie，绝不上报 <code>local_only</code>、个人笔记与本地视频）
+            自动上报剪藏失败与降级案例（仅已登录且 云同步 任务生效，自动脱敏 Token/Cookie，绝不上报
+            仅本地内容、个人笔记与本地视频）
           </span>
         </label>
 

@@ -178,11 +178,6 @@ export function App(): JSX.Element {
           onToggleWideMode={() => setWideMode((prev) => !prev)}
           onToggleEditMode={handleToggleEditMode}
           onToggleTheme={handleToggleTheme}
-          onToggleSyncPolicy={() => {
-            if (!app.activeDoc) return;
-            const next = app.activeDoc.syncPolicy === 'local_only' ? 'cloud_sync' : 'local_only';
-            void app.setDocSyncPolicy(app.activeDoc.id, next);
-          }}
           onDeleteDoc={() => {
             if (!app.activeDoc) return;
             void app.deleteDoc(app.activeDoc.id);
@@ -275,6 +270,7 @@ export function App(): JSX.Element {
 
       {captureOpen && (
         <CaptureModal
+          localOnly={app.settings?.defaultSyncPolicy === 'local_only'}
           activeTaskCount={
             clipQueue.tasks.filter((t) => t.status === 'running' || t.status === 'queued').length +
             videoQueue.jobs.filter((j) => j.status === 'running' || j.status === 'queued').length
@@ -308,7 +304,6 @@ export function App(): JSX.Element {
           onDeleteAuthProfile={app.deleteAuthProfile}
           onLogout={app.logout}
           onSyncNow={app.syncNow}
-          onSetDefaultPolicy={app.setDefaultSyncPolicy}
           onSetMirrorConfig={app.setMirrorConfig}
           onPickMirrorDir={app.pickMirrorDir}
           onMirrorAll={app.mirrorAll}

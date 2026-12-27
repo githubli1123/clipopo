@@ -1,5 +1,6 @@
 import { FolderOpen, X } from 'lucide-react';
 import type { JSX } from 'react';
+import { syncBadgeText } from './sync-status.js';
 import type { DesktopDocDto } from '../../../shared/ipc.js';
 import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
 import { extractHeadingsFromMarkdown } from '../markdown-codec/index.js';
@@ -71,8 +72,7 @@ export function RightOutlinePanel({ doc, onClose }: RightOutlinePanelProps): JSX
                   color: 'var(--muted)',
                 }}
               >
-                <div>策略：{doc.syncPolicy}</div>
-                <div>状态：{doc.syncStatus}</div>
+                <div>状态：{syncBadgeText(doc).label}</div>
                 <div>云端版本：v{doc.baseVersion}</div>
                 <div>字数：{doc.wordCount}</div>
                 <div>CAS 资产：{doc.assetHashes.length} 项</div>

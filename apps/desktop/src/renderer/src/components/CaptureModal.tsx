@@ -5,6 +5,7 @@ import { extractHttpUrlsFromBatchInput, type DocsCreateNoteInput } from '../../.
 
 interface CaptureModalProps {
   readonly activeTaskCount: number;
+  readonly localOnly: boolean;
   readonly onClose: () => void;
   readonly onEnqueueClips: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
   readonly onEnqueueVideoUrls: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
@@ -26,7 +27,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
   const [urlError, setUrlError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [noteTitle, setNoteTitle] = useState('');
-  const [syncPolicy, setSyncPolicy] = useState<SyncPolicy>('inherit');
+  const syncPolicy = 'inherit';
 
   const detectedUrls = urlInput.trim() ? extractHttpUrlsFromBatchInput(urlInput) : [];
   const videoUrls = detectedUrls.filter((u) => classifyClipUrl(u).kind === 'video');
@@ -107,6 +108,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
             </button>
           </div>
 
+          {props.localOnly && <small>沿用此设备的旧设置，新内容仅保存在本机。</small>}
           {tab === 'clip' ? (
             <form
               onSubmit={(e) => void handleClipSubmit(e)}
@@ -149,24 +151,6 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
 
               {urlError && <div style={{ color: 'var(--danger)', fontSize: 12 }}>{urlError}</div>}
 
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontWeight: 600 }}>同步策略</span>
-                <select
-                  value={syncPolicy}
-                  onChange={(e) => setSyncPolicy(e.target.value as SyncPolicy)}
-                  style={{
-                    padding: '7px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg)',
-                  }}
-                >
-                  <option value="inherit">跟随全局默认</option>
-                  <option value="cloud_sync">云同步 (cloud_sync)</option>
-                  <option value="local_only">仅本地 (local_only · 本地清洗)</option>
-                </select>
-              </label>
-
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 4 }}>
                 <button type="button" className="pill-btn" onClick={onClose}>
                   取消
@@ -179,27 +163,9 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
           ) : tab === 'video' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 12 }}>
               <div style={{ color: 'var(--muted)', lineHeight: 1.5 }}>
-                选择本地视频或音频文件（mp4 / mkv / webm / mov / mp3 / m4a 等），流式归档至本地 CAS
-                并生成视频笔记。大于 25MB 的视频仅保留在本地，笔记正文与封面照常同步。
+                选择本地视频或音频文件，保存到本机并生成笔记。
+                {!props.localOnly && '登录后笔记、封面和不超过 25 MB 的媒体文件会同步到云端。'}
               </div>
-
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontWeight: 600 }}>同步策略</span>
-                <select
-                  value={syncPolicy}
-                  onChange={(e) => setSyncPolicy(e.target.value as SyncPolicy)}
-                  style={{
-                    padding: '7px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg)',
-                  }}
-                >
-                  <option value="inherit">跟随全局默认</option>
-                  <option value="cloud_sync">云同步 (cloud_sync · 大视频留本地)</option>
-                  <option value="local_only">仅本地 (local_only)</option>
-                </select>
-              </label>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 4 }}>
                 <button type="button" className="pill-btn" onClick={onClose}>
@@ -244,24 +210,6 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
                     outline: 'none',
                   }}
                 />
-              </label>
-
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontWeight: 600 }}>同步策略</span>
-                <select
-                  value={syncPolicy}
-                  onChange={(e) => setSyncPolicy(e.target.value as SyncPolicy)}
-                  style={{
-                    padding: '7px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg)',
-                  }}
-                >
-                  <option value="inherit">跟随全局默认</option>
-                  <option value="cloud_sync">云同步 (cloud_sync)</option>
-                  <option value="local_only">仅本地 (local_only)</option>
-                </select>
               </label>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 4 }}>

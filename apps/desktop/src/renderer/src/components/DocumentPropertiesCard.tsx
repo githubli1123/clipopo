@@ -1,6 +1,7 @@
 import type { VideoNoteStyle } from '@clipopo/shared';
 import { Clock, Link2, Shield, Sparkles, Tag } from 'lucide-react';
 import { useState, type JSX } from 'react';
+import { syncBadgeText } from './sync-status.js';
 import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
 
 interface DocumentPropertiesCardProps {
@@ -133,11 +134,11 @@ export function DocumentPropertiesCard({
           同步与存储
         </span>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, color: 'var(--muted)' }}>
-          <span style={{ color: 'var(--text)', fontWeight: 500 }}>{doc.syncPolicy}</span>
+          <span style={{ color: 'var(--text)', fontWeight: 500 }}>{syncBadgeText(doc).label}</span>
           <span>·</span>
-          <span>CAS 图片 {doc.assetHashes.length} 份</span>
+          <span>本地附件 {doc.assetHashes.length} 份</span>
           <span>·</span>
-          <span>{settings?.mirrorEnabled ? 'MD 镜像已同步' : 'MD 镜像未开启'}</span>
+          <span>{settings?.mirrorEnabled ? 'MD 镜像已开启' : 'MD 镜像未开启'}</span>
         </div>
       </div>
 

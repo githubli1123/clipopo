@@ -1,9 +1,4 @@
-import type {
-  DocumentKind,
-  EffectiveSyncPolicy,
-  ResultEnvelope,
-  SyncPolicy,
-} from '@clipopo/shared';
+import type { DocumentKind, EffectiveSyncPolicy, ResultEnvelope } from '@clipopo/shared';
 import type {
   AuthLoginInput,
   AuthRegisterInput,
@@ -63,7 +58,6 @@ export interface ClipopoAppState {
   clipUrl: (input: ClipStartInput) => Promise<boolean>;
   createNote: (input: DocsCreateNoteInput) => Promise<boolean>;
   updateDoc: (input: DocsUpdateInput, options?: { readonly silent?: boolean }) => Promise<boolean>;
-  setDocSyncPolicy: (id: string, syncPolicy: SyncPolicy) => Promise<boolean>;
   deleteDoc: (id: string) => Promise<boolean>;
   register: (input: AuthRegisterInput) => Promise<boolean>;
   login: (input: AuthLoginInput) => Promise<boolean>;
@@ -71,7 +65,6 @@ export interface ClipopoAppState {
   deleteAuthProfile: (profileId: string) => Promise<void>;
   logout: () => Promise<void>;
   syncNow: () => Promise<void>;
-  setDefaultSyncPolicy: (policy: EffectiveSyncPolicy) => Promise<void>;
   setMirrorConfig: (input: SettingsSetMirrorConfigInput) => Promise<void>;
   pickMirrorDir: () => Promise<string | null>;
   mirrorAll: () => Promise<void>;

@@ -18,6 +18,7 @@ import type {
   SyncStatusDto,
   VideoJobDto,
 } from '../../../shared/ipc.js';
+import { syncBadgeText } from './sync-status.js';
 import type { DocFilterKind } from '../hooks/useClipopoApp.js';
 import { domainLabelFromUrl } from '../utils/markdown.js';
 import type { SettingsSectionId } from './settings/SettingsPage.js';
@@ -268,7 +269,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                 <span
                   className="status-dot"
                   style={{ background: statusColor(doc) }}
-                  title={`${doc.syncPolicy} / ${doc.syncStatus}`}
+                  title={syncBadgeText(doc).label}
                 />
               </button>
             );

@@ -88,12 +88,6 @@ function statusBadgeLabel(job: VideoJobDto): string {
   return '处理中';
 }
 
-function syncPolicyLabel(policy: VideoJobDto['syncPolicy']): string {
-  if (policy === 'local_only') return '仅本地 (local_only)';
-  if (policy === 'cloud_sync') return '云同步 (cloud_sync)';
-  return '跟随全局默认';
-}
-
 export function VideoJobView(props: VideoJobViewProps): JSX.Element {
   const { job, onCancel, onRetry, onDismiss, onCopySource, onOpenDoc, onOpenBrowser } = props;
   const steps = stepsForKind(job.sourceKind);
@@ -177,10 +171,6 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
             >
               <Copy size={13} />
             </button>
-          </div>
-
-          <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-            同步策略：{syncPolicyLabel(job.syncPolicy)}
           </div>
 
           <div className="clip-stage-steps">

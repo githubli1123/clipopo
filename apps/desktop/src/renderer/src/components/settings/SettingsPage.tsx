@@ -1,4 +1,3 @@
-import type { EffectiveSyncPolicy } from '@clipopo/shared';
 import { Film, FolderSync, Globe, Sparkles, User, Wrench, X } from 'lucide-react';
 import { useState, type JSX } from 'react';
 import type {
@@ -36,7 +35,7 @@ const NAV_ITEMS: readonly NavItemMeta[] = [
   {
     id: 'sync',
     label: '同步与镜像',
-    description: '全局默认同步策略、Obsidian 单向导出与本地缓存清理',
+    description: '本地 Markdown 副本与缓存清理',
     icon: <FolderSync size={15} />,
   },
   {
@@ -77,7 +76,6 @@ export interface SettingsPageProps {
   readonly onDeleteAuthProfile: (profileId: string) => Promise<void>;
   readonly onLogout: () => Promise<void>;
   readonly onSyncNow: () => Promise<void>;
-  readonly onSetDefaultPolicy: (policy: EffectiveSyncPolicy) => Promise<void>;
   readonly onSetMirrorConfig: (input: SettingsSetMirrorConfigInput) => Promise<void>;
   readonly onPickMirrorDir: () => Promise<string | null>;
   readonly onMirrorAll: () => Promise<void>;
@@ -146,7 +144,6 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
               <div className="settings-card">
                 <MirrorSettingsTab
                   settings={props.settings}
-                  onSetDefaultPolicy={props.onSetDefaultPolicy}
                   onSetMirrorConfig={props.onSetMirrorConfig}
                   onPickMirrorDir={props.onPickMirrorDir}
                   onMirrorAll={props.onMirrorAll}

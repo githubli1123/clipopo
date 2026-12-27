@@ -7,11 +7,11 @@ import {
   PanelLeftOpen,
   PanelRight,
   Pencil,
-  Shield,
   Sun,
   Trash2,
 } from 'lucide-react';
 import { useState, type JSX } from 'react';
+import { syncBadgeText } from './sync-status.js';
 import type { DesktopDocDto } from '../../../shared/ipc.js';
 
 interface HeaderBarProps {
@@ -26,22 +26,8 @@ interface HeaderBarProps {
   readonly onToggleWideMode: () => void;
   readonly onToggleEditMode: () => void;
   readonly onToggleTheme: () => void;
-  readonly onToggleSyncPolicy: () => void;
   readonly onDeleteDoc: () => void;
   readonly onCopyText: (text: string, label: string) => void;
-}
-
-function syncBadgeText(doc: DesktopDocDto): { readonly label: string; readonly color: string } {
-  if (doc.syncStatus === 'conflict') {
-    return { label: '冲突副本', color: 'var(--danger)' };
-  }
-  if (doc.syncPolicy === 'local_only' || doc.syncStatus === 'local') {
-    return { label: '仅本地', color: 'var(--warning)' };
-  }
-  if (doc.syncStatus === 'pending_upload' || doc.syncStatus === 'pending_cloud_revoke') {
-    return { label: '待同步', color: 'var(--accent)' };
-  }
-  return { label: `已同步 v${doc.baseVersion}`, color: 'var(--success)' };
 }
 
 export function HeaderBar(props: HeaderBarProps): JSX.Element {
@@ -57,7 +43,6 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
     onToggleWideMode,
     onToggleEditMode,
     onToggleTheme,
-    onToggleSyncPolicy,
     onDeleteDoc,
     onCopyText,
   } = props;
@@ -182,22 +167,6 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
                   <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <Copy size={13} />
                     <span>复制 Markdown</span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="menu-item"
-                  onClick={() => {
-                    onToggleSyncPolicy();
-                    setMenuOpen(false);
-                  }}
-                >
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Shield size={13} />
-                    <span>
-                      {doc.syncPolicy === 'local_only' ? '切换为云同步' : '设为仅本地 (local_only)'}
-                    </span>
                   </span>
                 </button>
 
