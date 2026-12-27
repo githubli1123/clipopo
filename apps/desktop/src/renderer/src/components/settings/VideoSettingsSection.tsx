@@ -3,8 +3,12 @@ import {
   type VideoPreset,
   type VideoQualityCap,
 } from '@clipopo/shared';
-import { useState, type JSX } from 'react';
+import { useCallback, useMemo, useState, type JSX, type RefObject } from 'react';
+import { useRegisterSettingsGuard } from '../../hooks/useRegisterSettingsGuard.js';
 import type { VideoSettingsState } from '../../hooks/useVideoSettings.js';
+import { Button } from '../ui/index.js';
+import type { SettingsDirtyGuard } from './settings-draft.js';
+import styles from './SettingsShared.module.css';
 
 interface PresetCardMeta {
   readonly id: VideoPreset;
@@ -30,12 +34,15 @@ const PRESET_CARDS: readonly PresetCardMeta[] = [
     id: 'full_archive',
     title: '完整归档',
     badge: '防失效',
-    desc: '原片完整存入本地 CAS 并提取笔记与关键帧（>25MB 仅留本地）。',
+    desc: '原片完整存入本地并提取笔记与关键帧（超过 25MB 仅留本地）。',
   },
 ];
 
-export function VideoSettingsSection(props: { readonly state: VideoSettingsState }): JSX.Element {
-  const { state } = props;
+export function VideoSettingsSection(props: {
+  readonly state: VideoSettingsState;
+  readonly dirtyGuardRef?: RefObject<SettingsDirtyGuard | null>;
+}): JSX.Element {
+  const { state, dirtyGuardRef } = props;
   const [draftPreset, setDraftPreset] = useState<VideoPreset | null>(null);
   const [draftQuality, setDraftQuality] = useState<VideoQualityCap | null>(null);
   const [draftMaxMb, setDraftMaxMb] = useState<string | null>(null);
@@ -45,15 +52,15 @@ export function VideoSettingsSection(props: { readonly state: VideoSettingsState
   const [savedNotice, setSavedNotice] = useState(false);
   const [cacheNotice, setCacheNotice] = useState<string | null>(null);
 
-  if (state.loading) {
-    return <div style={{ color: 'var(--muted)', fontSize: 13 }}>正在加载视频设置...</div>;
-  }
-
-  const base = state.settings ?? {
-    preset: 'lightweight' as const,
-    noteStyle: 'concise' as const,
-    safetyValves: { ...DEFAULT_VIDEO_SAFETY_VALVES },
-  };
+  const base = useMemo(
+    () =>
+      state.settings ?? {
+        preset: 'lightweight' as const,
+        noteStyle: 'concise' as const,
+        safetyValves: { ...DEFAULT_VIDEO_SAFETY_VALVES },
+      },
+    [state.settings],
+  );
   const preset = draftPreset ?? base.preset;
   const qualityCap = draftQuality ?? base.safetyValves.qualityCap;
   const maxMb =
@@ -64,9 +71,24 @@ export function VideoSettingsSection(props: { readonly state: VideoSettingsState
     draftMultiThreshold ?? String(base.safetyValves.multiVideoAutoArchiveThreshold);
   const proxyUrl = draftProxy ?? state.proxyUrl;
 
-  const markDirty = (): void => setSavedNotice(false);
+  const isDirty =
+    draftPreset !== null ||
+    draftQuality !== null ||
+    draftMaxMb !== null ||
+    draftMaxMin !== null ||
+    draftMultiThreshold !== null ||
+    draftProxy !== null;
 
-  async function handleSave(): Promise<void> {
+  const resetDrafts = useCallback(() => {
+    setDraftPreset(null);
+    setDraftQuality(null);
+    setDraftMaxMb(null);
+    setDraftMaxMin(null);
+    setDraftMultiThreshold(null);
+    setDraftProxy(null);
+  }, []);
+
+  const handleSave = useCallback(async (): Promise<boolean> => {
     const parsedMb = Math.max(10, Number.parseInt(maxMb, 10) || 500);
     const parsedMin = Math.max(1, Number.parseInt(maxMin, 10) || 30);
     const parsedMulti = Math.max(1, Number.parseInt(multiThreshold, 10) || 3);
@@ -86,174 +108,180 @@ export function VideoSettingsSection(props: { readonly state: VideoSettingsState
       proxyUrl,
     });
     if (ok) {
-      setDraftPreset(null);
-      setDraftQuality(null);
-      setDraftMaxMb(null);
-      setDraftMaxMin(null);
-      setDraftMultiThreshold(null);
-      setDraftProxy(null);
+      resetDrafts();
       setSavedNotice(true);
     }
+    return ok;
+  }, [base, maxMb, maxMin, multiThreshold, preset, proxyUrl, qualityCap, resetDrafts, state]);
+
+  const guard = useMemo<SettingsDirtyGuard>(
+    () => ({ isDirty: () => isDirty, save: handleSave, discard: resetDrafts }),
+    [handleSave, isDirty, resetDrafts],
+  );
+  useRegisterSettingsGuard(dirtyGuardRef, state.loading ? null : guard);
+
+  if (state.loading) {
+    return <div className={styles.loading}>正在加载视频设置...</div>;
   }
 
+  const markDirty = (): void => setSavedNotice(false);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div className="settings-card">
-        <div className="settings-card-title">默认采集预设</div>
-        <div className="settings-preset-grid">
+    <div className={styles.stack}>
+      <section className={styles.groupSection}>
+        <h3 className={styles.groupTitle}>默认采集预设</h3>
+        <div className={styles.presetGrid}>
           {PRESET_CARDS.map((card) => (
             <button
               key={card.id}
               type="button"
-              className={`settings-preset-card ${preset === card.id ? 'active' : ''}`}
+              className={styles.presetCard}
+              data-active={preset === card.id || undefined}
+              aria-pressed={preset === card.id}
               onClick={() => {
                 setDraftPreset(card.id);
                 markDirty();
               }}
             >
-              <div
-                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-              >
-                <span style={{ fontWeight: 600, fontSize: 13 }}>{card.title}</span>
-                <span className="profile-badge">{card.badge}</span>
+              <div className={styles.presetHead}>
+                <span className={styles.presetTitle}>{card.title}</span>
+                <span className={styles.badge}>{card.badge}</span>
               </div>
-              <span
-                style={{ color: 'var(--muted)', fontSize: 12, lineHeight: 1.45, textAlign: 'left' }}
-              >
-                {card.desc}
-              </span>
+              <span className={styles.presetDesc}>{card.desc}</span>
             </button>
           ))}
         </div>
-      </div>
+      </section>
 
-      <div className="settings-card">
-        <div className="settings-card-title">防爆安全阀</div>
-        <div className="settings-field-grid">
-          <label className="settings-field">
-            <span>画质上限（优先 H.264）</span>
-            <select
-              className="settings-input"
-              value={qualityCap}
+      <section className={styles.groupSection}>
+        <h3 className={styles.groupTitle}>防爆安全阀</h3>
+        <div className={styles.cardPadded}>
+          <div className={styles.fieldGrid}>
+            <label className={styles.field}>
+              <span>画质上限（优先 H.264）</span>
+              <select
+                className={styles.select}
+                value={qualityCap}
+                onChange={(e) => {
+                  setDraftQuality(e.target.value as VideoQualityCap);
+                  markDirty();
+                }}
+              >
+                <option value="720p">720p（省空间）</option>
+                <option value="1080p">1080p（推荐）</option>
+                <option value="best">原画（不限分辨率）</option>
+              </select>
+            </label>
+            <label className={styles.field}>
+              <span>单视频体积确认阈值（MB）</span>
+              <input
+                className={styles.input}
+                type="number"
+                min={10}
+                value={maxMb}
+                onChange={(e) => {
+                  setDraftMaxMb(e.target.value);
+                  markDirty();
+                }}
+              />
+            </label>
+            <label className={styles.field}>
+              <span>单视频时长确认阈值（分钟）</span>
+              <input
+                className={styles.input}
+                type="number"
+                min={1}
+                value={maxMin}
+                onChange={(e) => {
+                  setDraftMaxMin(e.target.value);
+                  markDirty();
+                }}
+              />
+            </label>
+            <label className={styles.field}>
+              <span>多视频页面保护阈值（个）</span>
+              <input
+                className={styles.input}
+                type="number"
+                min={1}
+                value={multiThreshold}
+                onChange={(e) => {
+                  setDraftMultiThreshold(e.target.value);
+                  markDirty();
+                }}
+              />
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section className={styles.groupSection}>
+        <h3 className={styles.groupTitle}>网络代理</h3>
+        <div className={styles.cardPadded}>
+          <label className={styles.field}>
+            <span>代理地址（留空则直连或使用系统默认）</span>
+            <input
+              className={styles.input}
+              type="text"
+              value={proxyUrl}
               onChange={(e) => {
-                setDraftQuality(e.target.value as VideoQualityCap);
+                setDraftProxy(e.target.value);
                 markDirty();
+              }}
+              placeholder="例如：http://127.0.0.1:7890"
+            />
+          </label>
+        </div>
+      </section>
+
+      <section className={styles.groupSection}>
+        <h3 className={styles.groupTitle}>本地字幕缓存</h3>
+        <div className={styles.card}>
+          <div className={styles.row}>
+            <div className={styles.rowText}>
+              <div className={styles.rowTitle}>复用已提取字幕</div>
+              <div className={styles.rowHint}>
+                {state.transcriptCacheStats
+                  ? `已缓存 ${String(state.transcriptCacheStats.count)} 条字幕，约 ${(state.transcriptCacheStats.totalBytes / 1024).toFixed(1)} KB。`
+                  : '用于避免重复调用语音转写接口。'}
+              </div>
+            </div>
+            <Button
+              disabled={!state.transcriptCacheStats || state.transcriptCacheStats.count === 0}
+              onClick={() => {
+                void state.clearTranscriptCache().then((removed) => {
+                  if (removed !== null) {
+                    setCacheNotice(`已清空 ${String(removed)} 条本地字幕缓存`);
+                  }
+                });
               }}
             >
-              <option value="720p">720p（省空间）</option>
-              <option value="1080p">1080p（推荐）</option>
-              <option value="best">原画（不限分辨率）</option>
-            </select>
-          </label>
-          <label className="settings-field">
-            <span>单视频体积确认阈值（MB）</span>
-            <input
-              className="settings-input"
-              type="number"
-              min={10}
-              value={maxMb}
-              onChange={(e) => {
-                setDraftMaxMb(e.target.value);
-                markDirty();
-              }}
-            />
-          </label>
-          <label className="settings-field">
-            <span>单视频时长确认阈值（分钟）</span>
-            <input
-              className="settings-input"
-              type="number"
-              min={1}
-              value={maxMin}
-              onChange={(e) => {
-                setDraftMaxMin(e.target.value);
-                markDirty();
-              }}
-            />
-          </label>
-          <label className="settings-field">
-            <span>多视频页面保护阈值（个）</span>
-            <input
-              className="settings-input"
-              type="number"
-              min={1}
-              value={multiThreshold}
-              onChange={(e) => {
-                setDraftMultiThreshold(e.target.value);
-                markDirty();
-              }}
-            />
-          </label>
-        </div>
-      </div>
-
-      <div className="settings-card">
-        <div className="settings-card-title">网络代理（透传给 yt-dlp）</div>
-        <input
-          className="settings-input"
-          type="text"
-          value={proxyUrl}
-          onChange={(e) => {
-            setDraftProxy(e.target.value);
-            markDirty();
-          }}
-          placeholder="例如：http://127.0.0.1:7890（留空则直连/使用系统默认）"
-        />
-      </div>
-
-      <div className="settings-card">
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
-          <div>
-            <div className="settings-card-title" style={{ marginBottom: 4 }}>
-              本地字幕缓存
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-              {state.transcriptCacheStats
-                ? `已缓存 ${String(state.transcriptCacheStats.count)} 条字幕，约 ${(state.transcriptCacheStats.totalBytes / 1024).toFixed(1)} KB（重总结可直接复用以省转写费用）`
-                : '用于避免重复调用语音转写接口'}
-            </div>
+              清空字幕缓存
+            </Button>
           </div>
-          <button
-            type="button"
-            className="pill-btn"
-            disabled={!state.transcriptCacheStats || state.transcriptCacheStats.count === 0}
-            onClick={() => {
-              void state.clearTranscriptCache().then((removed) => {
-                if (removed !== null) {
-                  setCacheNotice(`已清空 ${String(removed)} 条本地字幕缓存`);
-                }
-              });
-            }}
-          >
-            清空字幕缓存
-          </button>
         </div>
         {cacheNotice && (
-          <div style={{ color: 'var(--success)', fontSize: 12, marginTop: 8 }}>{cacheNotice}</div>
+          <div className={styles.notice} data-tone="success" role="status">
+            {cacheNotice}
+          </div>
         )}
-      </div>
+      </section>
 
-      {state.error && <div style={{ color: 'var(--danger)', fontSize: 12 }}>{state.error}</div>}
+      {state.error && (
+        <div className={styles.notice} data-tone="danger" role="alert">
+          {state.error}
+        </div>
+      )}
       {savedNotice && (
-        <div style={{ color: 'var(--success)', fontSize: 12 }}>已保存视频与代理设置</div>
+        <div className={styles.notice} data-tone="success" role="status">
+          已保存视频与代理设置
+        </div>
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-        <button
-          type="button"
-          className="primary-btn"
-          disabled={state.saving}
-          onClick={() => void handleSave()}
-        >
-          {state.saving ? '保存中...' : '保存视频设置'}
-        </button>
+      <div className={styles.actions}>
+        <Button variant="primary" busy={state.saving} onClick={() => void handleSave()}>
+          保存视频设置
+        </Button>
       </div>
     </div>
   );

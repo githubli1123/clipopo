@@ -1,6 +1,8 @@
 import { Trash2 } from 'lucide-react';
 import type { JSX } from 'react';
 import type { SavedAuthProfileDto } from '../../../shared/ipc.js';
+import styles from './settings/SettingsShared.module.css';
+import { Button, IconButton } from './ui/index.js';
 
 interface SavedAuthProfilesListProps {
   readonly profiles: readonly SavedAuthProfileDto[];
@@ -13,9 +15,7 @@ interface SavedAuthProfilesListProps {
 }
 
 function normalizeUrl(raw: string | null): string {
-  if (!raw) {
-    return '';
-  }
+  if (!raw) return '';
   const trimmed = raw.trim();
   try {
     const parsed = new URL(trimmed);
@@ -49,27 +49,15 @@ export function SavedAuthProfilesList(props: SavedAuthProfilesListProps): JSX.El
     onDeleteProfile,
   } = props;
 
-  if (profiles.length === 0) {
-    return null;
-  }
+  if (profiles.length === 0) return null;
 
   const normalizedActiveUrl = normalizeUrl(activeServerUrl);
   const normalizedActiveEmail = activeEmail?.trim().toLowerCase() ?? '';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)' }}>
-        已保存的登录账号（本机跨实例共享）
-      </div>
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 6,
-          maxHeight: 170,
-          overflowY: 'auto',
-        }}
-      >
+    <div className={styles.list}>
+      <div className={styles.mutedText}>已保存的登录账号（本机跨实例共享）</div>
+      <div className={styles.listScroll}>
         {profiles.map((profile) => {
           const isCurrent =
             Boolean(normalizedActiveEmail) &&
@@ -78,73 +66,42 @@ export function SavedAuthProfilesList(props: SavedAuthProfilesListProps): JSX.El
           const isBusy = busyProfileId === profile.id;
 
           return (
-            <div key={profile.id} className="profile-row">
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span className="profile-badge">{formatServerBadge(profile.serverUrl)}</span>
-                  <span
-                    style={{
-                      fontWeight: 600,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {profile.email}
-                  </span>
+            <div key={profile.id} className={styles.listItem}>
+              <div className={styles.listMain}>
+                <div className={styles.listTitleRow}>
+                  <span className={styles.badge}>{formatServerBadge(profile.serverUrl)}</span>
+                  <span className={styles.listTitle}>{profile.email}</span>
                   {isCurrent && (
-                    <span
-                      className="profile-badge"
-                      style={{ color: 'var(--success)', borderColor: 'var(--success)' }}
-                    >
+                    <span className={styles.badge} data-tone="success">
                       当前
                     </span>
                   )}
                 </div>
-                <div
-                  style={{
-                    fontSize: 11,
-                    color: 'var(--muted)',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    marginTop: 2,
-                  }}
-                >
+                <div className={styles.listSub}>
                   {profile.deviceName} · {profile.serverUrl}
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+              <div className={styles.inlineRow}>
                 {profile.hasSavedPassword && !isCurrent && (
-                  <button
-                    type="button"
-                    className="pill-btn"
+                  <Button
+                    busy={isBusy}
                     disabled={busyProfileId !== null}
                     onClick={() => onSwitchProfile(profile.id)}
-                    style={{ padding: '4px 8px', fontSize: 11 }}
                   >
-                    {isBusy ? '切换中...' : '一键切换'}
-                  </button>
+                    一键切换
+                  </Button>
                 )}
-                <button
-                  type="button"
-                  className="pill-btn"
-                  disabled={busyProfileId !== null}
-                  onClick={() => onFillProfile(profile)}
-                  style={{ padding: '4px 8px', fontSize: 11 }}
-                >
+                <Button disabled={busyProfileId !== null} onClick={() => onFillProfile(profile)}>
                   填入
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
+                </Button>
+                <IconButton
+                  size="small"
+                  icon={Trash2}
+                  label="删除此条记忆"
                   disabled={busyProfileId !== null}
                   onClick={() => onDeleteProfile(profile.id)}
-                  title="删除此条记忆"
-                >
-                  <Trash2 size={13} />
-                </button>
+                />
               </div>
             </div>
           );

@@ -31,15 +31,15 @@
 
 ## 3. 分阶段实施总览
 
-| 阶段    | 核心内容                            | 状态        | 目标验收                                                           |
-| ------- | ----------------------------------- | ----------- | ------------------------------------------------------------------ |
-| Phase 1 | 设计系统、主题基础与样式模块化      | ✅ 已完成   | 明暗 37 色与对比度基线通过自动化测试                               |
-| Phase 2 | 公共组件体系与双主题组件预览页      | ✅ 已完成   | 全部基础组件可在 `#ui` 独立操作与验收                              |
-| Phase 3 | Electron 窗口、顶栏、侧边栏、工作区 | ✅ 已完成   | 整体工作台对齐 `reading-*.png` 样张                                |
-| Phase 4 | 文档阅读器、编辑器、属性与迷你目录  | ✅ 已完成   | 读写骨架一致、切模保锚点、消除内联样式                             |
-| Phase 5 | 设置窗口与采集弹窗                  | 🟡 部分完成 | 分组卡片、搜索、草稿保护与窄屏适配完成                             |
-| Phase 6 | 视频任务、剪藏任务与异常状态视图    | ⏳ 待完成   | 全业务状态对齐反馈色对与公共组件                                   |
-| Phase 7 | 微交互、快捷键、跨平台与全局验收    | ⏳ 待完成   | 通过 [visual-spec.md#交付验收](./visual-spec.md#交付验收) 全项检查 |
+| 阶段    | 核心内容                            | 状态      | 目标验收                                                           |
+| ------- | ----------------------------------- | --------- | ------------------------------------------------------------------ |
+| Phase 1 | 设计系统、主题基础与样式模块化      | ✅ 已完成 | 明暗 37 色与对比度基线通过自动化测试                               |
+| Phase 2 | 公共组件体系与双主题组件预览页      | ✅ 已完成 | 全部基础组件可在 `#ui` 独立操作与验收                              |
+| Phase 3 | Electron 窗口、顶栏、侧边栏、工作区 | ✅ 已完成 | 整体工作台对齐 `reading-*.png` 样张                                |
+| Phase 4 | 文档阅读器、编辑器、属性与迷你目录  | ✅ 已完成 | 读写骨架一致、切模保锚点、消除内联样式                             |
+| Phase 5 | 设置窗口与采集弹窗                  | ✅ 已完成 | 分组卡片、搜索、草稿保护与窄屏适配完成                             |
+| Phase 6 | 视频任务、剪藏任务与异常状态视图    | ⏳ 待完成 | 全业务状态对齐反馈色对与公共组件                                   |
+| Phase 7 | 微交互、快捷键、跨平台与全局验收    | ⏳ 待完成 | 通过 [visual-spec.md#交付验收](./visual-spec.md#交付验收) 全项检查 |
 
 ## 4. 各阶段详细任务与验收
 
@@ -85,19 +85,15 @@
   - `components/reader/ReaderCodeBlock.tsx`、`components/editor/{CodeBlockView.tsx,MermaidPreview.tsx,EditorBubbleMenu.tsx}` 与 `styles/{foundations.css,workspace.css,editor.css,editor-menus.css}`：代码块复制 1.2s 对勾与读屏播报、Mermaid 重绘保原图不闪空、气泡菜单补全 `aria-label` 与 `Esc` 取消、表格表头 `subtle` 与引用线收敛。
   - `apps/desktop/src/renderer/src/components/DocumentPhase4.test.tsx` 覆盖骨架顺序、标签 IME 保护、右栏属性、迷你目录键盘交互与代码复制播报。
 
-### Phase 5：设置窗口与采集弹窗（🟡 部分完成）
+### Phase 5：设置窗口与采集弹窗（✅ 已完成）
 
-- **已完成**：
-  - `SettingsPage.tsx` 接入 `Dialog(layout="settings")`。
-  - `AppearanceSettings.tsx` / `AppearanceSettings.module.css` 及单测（主题卡片、密度、字号、行高、阅读宽度、迷你目录、减少动态效果、恢复默认）。
-  - `CaptureModal.tsx` / `CaptureModal.module.css` 组件化与分组提交失败保留重试。
-- **待办清单**：
-  - `SettingsPage` 左侧导航按「偏好设置 / 采集与存储 / 系统」三组组织，并支持按名称或说明搜索定位。
-  - 有效内容宽度 `< 480px` 时主题卡与双栏输入切为单列；极窄窗口下导航与详情分两层展示并提供返回入口。
-  - AI、工具路径、代理、账号配置采用显式保存，未保存切换分类 / 按 Esc / 点击遮罩时提供「保存更改 / 放弃更改 / 继续编辑」保护弹窗。
-  - 将 `AccountSettingsSection`、`MirrorSettingsTab`、`BrowserSettingsSection`、`VideoSettingsSection`、`AiProvidersSettingsSection`、`ToolchainSettingsSection` 统一迁至分组卡片（`12px` 圆角容器、内缩分割线）、CSS Modules 与 `components/ui` 原语。
-  - 配合 Phase 3 在 `AppearanceSettings` 中补齐「悬停预览」开关（已在 Phase 3 完成）。
-- **验收标准**：对照 `docs/visual-spec/settings-light.png` 与 `settings-dark.png`，验证双主题、方向键切换主题卡、窄屏降级与未保存草稿保护。
+- **已交付**：
+  - `SettingsPage.tsx` / `SettingsPage.module.css`：左侧导航分「偏好设置 / 采集与存储 / 系统」三组 + 底部账号入口、胶囊设置搜索（按标题/说明/关键词匹配与无结果提示）、常规/复杂弹窗目标尺寸切换（`880×660` / `960×700`）、`< 680px` 窄屏两层展示与返回入口。
+  - `settings-draft.ts` 与 `hooks/useRegisterSettingsGuard.ts`：未保存草稿守卫（切换分类、关闭、Esc 时弹出「保存更改 / 放弃更改 / 继续编辑」确认弹窗）。
+  - `SettingsShared.module.css`：统一分组卡片、1px 内缩分割线、表单网格（`@container < 480px` 单列降级）与语义反馈条，全部清除废弃变量与内联样式。
+  - 统一改造 7 个设置子模块：`AccountSettingsSection.tsx`、`SavedAuthProfilesList.tsx`、`MirrorSettingsTab.tsx`、`BrowserSettingsSection.tsx`、`VideoSettingsSection.tsx`、`AiProvidersSettingsSection.tsx`、`ToolchainSettingsSection.tsx`，接入 `components/ui`（`Button`、`IconButton`、`Switch`、`SegmentedControl`）。
+  - `AppearanceSettings.tsx` / `AppearanceSettings.module.css`（主题三卡、`< 480px` 单列、`hoverPreview` 开关）与 `CaptureModal.tsx`（分组失败保留重试）。
+  - `SettingsPhase5.test.tsx` 覆盖三分组导航、设置搜索与草稿保护三分支。
 
 ### Phase 6：视频任务、剪藏任务与异常状态视图（⏳ 待完成）
 
@@ -134,4 +130,5 @@
 | 2026-12-27 | Phase 1（设计系统与主题基础）+ Phase 2（公共组件体系与 `#ui` 预览页）     | `ea3ef47` | `pre-commit`（`eslint` + `prettier`）通过；`pnpm --filter @clipopo/desktop test` 全绿（61 文件 / 291 用例，含 `renderer-styles.test.ts`、`preferences.test.ts`、`interaction.test.tsx`、`AppearanceSettings.test.tsx`） | 本地 PostgreSQL 未启动，`@clipopo/server#test` 未跑；Electron 实机双主题启动、`#ui` 交互、Windows 缩放与读屏待 Phase 7 统一核对 |
 | 2026-12-27 | 治理与交接文档（`ui-roadmap` / `ui-anti-patterns` / `ui-implementation`） | `607fb74` | `prettier`、`pnpm format:check`、`pnpm lint`、`pnpm typecheck`、`@clipopo/desktop` 单测全绿                                                                                                                             | 文档提交，未改动业务代码                                                                                                        |
 | 2026-12-27 | Phase 3（Electron 窗口、44px 顶栏、侧边栏、全局搜索与工作区壳层）         | `95bfb40` | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`（64 文件 / 297 用例）、`build` 全绿                                                                                                     | 待 Electron 实机核对：macOS 交通灯与拖拽区对齐、拖拽调宽手感、悬停预览定位、Windows 窗控与 125%/200% 缩放                       |
-| 2026-12-27 | Phase 4（文档阅读器、编辑器、轻量元信息行、右栏属性与迷你目录）           | 待提交    | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`、`build`（以本次验证输出为准）                                                                                                          | 待 Electron 实机核对：长文切模/源码/宽屏/主题滚动锚点恢复、Mermaid 重绘稳定性、视频进度恢复（不自动播放）                       |
+| 2026-12-27 | Phase 4（文档阅读器、编辑器、轻量元信息行、右栏属性与迷你目录）           | `82c1e1e` | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`（65 文件 / 301 用例）、`build` 全绿                                                                                                     | 待 Electron 实机核对：长文切模/源码/宽屏/主题滚动锚点恢复、Mermaid 重绘稳定性、视频进度恢复（不自动播放）                       |
+| 2026-12-28 | Phase 5（设置三分组导航、搜索、草稿保护与 7 个子模块重构）                | 待提交    | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`、`build`（以本次验证输出为准）                                                                                                          | 待 Electron 实机核对：设置弹窗双主题视觉、`< 480px` 单列与 `< 680px` 两层切换                                                   |

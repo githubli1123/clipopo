@@ -1,11 +1,17 @@
-import { useState, type JSX } from 'react';
+import { useCallback, useMemo, useState, type JSX, type RefObject } from 'react';
 import type { AsrProtocol } from '../../../../shared/ipc.js';
+import { useRegisterSettingsGuard } from '../../hooks/useRegisterSettingsGuard.js';
 import type { VideoSettingsState } from '../../hooks/useVideoSettings.js';
+import { Button, Switch } from '../ui/index.js';
+import { ApiKeyField, ConnectionTestNotice } from './ApiKeyField.js';
+import type { SettingsDirtyGuard } from './settings-draft.js';
+import styles from './SettingsShared.module.css';
 
 export function AiProvidersSettingsSection(props: {
   readonly state: VideoSettingsState;
+  readonly dirtyGuardRef?: RefObject<SettingsDirtyGuard | null>;
 }): JSX.Element {
-  const { state } = props;
+  const { state, dirtyGuardRef } = props;
   const llmPub = state.aiProviders?.llm;
   const asrPub = state.aiProviders?.asr;
 
@@ -22,27 +28,47 @@ export function AiProvidersSettingsSection(props: {
   const [asrLanguage, setAsrLanguage] = useState<string | null>(null);
   const [asrApiKey, setAsrApiKey] = useState('');
   const [clearAsrKey, setClearAsrKey] = useState(false);
-
   const [savedNotice, setSavedNotice] = useState(false);
 
-  if (state.loading) {
-    return <div style={{ color: 'var(--muted)', fontSize: 13 }}>正在加载 AI 与转写配置...</div>;
-  }
+  const effLlmEnabled = llmEnabled ?? llmPub?.enabled ?? false;
+  const effLlmBaseUrl = llmBaseUrl ?? llmPub?.baseUrl ?? '';
+  const effLlmModel = llmModel ?? llmPub?.model ?? '';
+  const effAsrEnabled = asrEnabled ?? asrPub?.enabled ?? false;
+  const effAsrProtocol = asrProtocol ?? asrPub?.protocol ?? 'openai_compatible';
+  const effAsrBaseUrl = asrBaseUrl ?? asrPub?.baseUrl ?? '';
+  const effAsrModel = asrModel ?? asrPub?.model ?? '';
+  const effAsrLang = asrLanguage ?? asrPub?.language ?? '';
 
-  if (!llmPub || !asrPub) {
-    return <div style={{ color: 'var(--danger)' }}>{state.error ?? '无法读取 AI 与转写配置'}</div>;
-  }
+  const isDirty =
+    llmEnabled !== null ||
+    llmBaseUrl !== null ||
+    llmModel !== null ||
+    llmApiKey.length > 0 ||
+    clearLlmKey ||
+    asrEnabled !== null ||
+    asrProtocol !== null ||
+    asrBaseUrl !== null ||
+    asrModel !== null ||
+    asrLanguage !== null ||
+    asrApiKey.length > 0 ||
+    clearAsrKey;
 
-  const effLlmEnabled = llmEnabled ?? llmPub.enabled;
-  const effLlmBaseUrl = llmBaseUrl ?? llmPub.baseUrl;
-  const effLlmModel = llmModel ?? llmPub.model;
-  const effAsrEnabled = asrEnabled ?? asrPub.enabled;
-  const effAsrProtocol = asrProtocol ?? asrPub.protocol;
-  const effAsrBaseUrl = asrBaseUrl ?? asrPub.baseUrl;
-  const effAsrModel = asrModel ?? asrPub.model;
-  const effAsrLang = asrLanguage ?? asrPub.language;
+  const resetDrafts = useCallback(() => {
+    setLlmApiKey('');
+    setAsrApiKey('');
+    setClearLlmKey(false);
+    setClearAsrKey(false);
+    setLlmEnabled(null);
+    setLlmBaseUrl(null);
+    setLlmModel(null);
+    setAsrEnabled(null);
+    setAsrProtocol(null);
+    setAsrBaseUrl(null);
+    setAsrModel(null);
+    setAsrLanguage(null);
+  }, []);
 
-  async function handleSave(): Promise<void> {
+  const handleSave = useCallback(async (): Promise<boolean> => {
     setSavedNotice(false);
     const ok = await state.saveAllSettings({
       aiProviders: {
@@ -65,274 +91,262 @@ export function AiProvidersSettingsSection(props: {
       },
     });
     if (ok) {
-      setLlmApiKey('');
-      setAsrApiKey('');
-      setClearLlmKey(false);
-      setClearAsrKey(false);
-      setLlmEnabled(null);
-      setLlmBaseUrl(null);
-      setLlmModel(null);
-      setAsrEnabled(null);
-      setAsrProtocol(null);
-      setAsrBaseUrl(null);
-      setAsrModel(null);
-      setAsrLanguage(null);
+      resetDrafts();
       setSavedNotice(true);
     }
+    return ok;
+  }, [
+    asrApiKey,
+    clearAsrKey,
+    clearLlmKey,
+    effAsrBaseUrl,
+    effAsrEnabled,
+    effAsrLang,
+    effAsrModel,
+    effAsrProtocol,
+    effLlmBaseUrl,
+    effLlmEnabled,
+    effLlmModel,
+    llmApiKey,
+    resetDrafts,
+    state,
+  ]);
+
+  const guard = useMemo<SettingsDirtyGuard>(
+    () => ({ isDirty: () => isDirty, save: handleSave, discard: resetDrafts }),
+    [handleSave, isDirty, resetDrafts],
+  );
+  useRegisterSettingsGuard(dirtyGuardRef, !llmPub || !asrPub ? null : guard);
+
+  if (state.loading) return <div className={styles.loading}>正在加载 AI 与转写配置...</div>;
+  if (!llmPub || !asrPub) {
+    return (
+      <div className={styles.notice} data-tone="danger" role="alert">
+        {state.error ?? '无法读取 AI 与转写配置'}
+      </div>
+    );
   }
 
   const llmTest = state.testResults.llm;
   const asrTest = state.testResults.asr;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div className="settings-card">
-        <div className="settings-card-head">
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-            <input
-              type="checkbox"
-              checked={effLlmEnabled}
-              onChange={(e) => {
-                setLlmEnabled(e.target.checked);
-                setSavedNotice(false);
-              }}
-            />
-            <span>启用 BYOK LLM 摘要（OpenAI 兼容接口）</span>
-          </label>
-          <button
-            type="button"
-            className="pill-btn"
-            disabled={state.testingKind !== null}
-            onClick={() =>
-              void state.testAiConnection({
-                kind: 'llm',
-                baseUrl: effLlmBaseUrl,
-                model: effLlmModel,
-                ...(clearLlmKey
-                  ? { apiKey: '' }
-                  : llmApiKey.trim()
-                    ? { apiKey: llmApiKey.trim() }
-                    : {}),
-              })
-            }
-          >
-            {state.testingKind === 'llm' ? '测试中...' : '测试连接'}
-          </button>
-        </div>
+    <div className={styles.stack}>
+      <section className={styles.groupSection}>
+        <h3 className={styles.groupTitle}>LLM 摘要（OpenAI 兼容接口）</h3>
+        <div className={styles.card}>
+          <div className={styles.row}>
+            <div className={styles.rowText}>
+              <div className={styles.rowTitle}>启用 BYOK LLM 摘要</div>
+              <div className={styles.rowHint}>密钥经系统钥匙串加密存储在本地。</div>
+            </div>
+            <div className={styles.inlineRow}>
+              <Button
+                busy={state.testingKind === 'llm'}
+                disabled={state.testingKind !== null}
+                onClick={() =>
+                  void state.testAiConnection({
+                    kind: 'llm',
+                    baseUrl: effLlmBaseUrl,
+                    model: effLlmModel,
+                    ...(clearLlmKey
+                      ? { apiKey: '' }
+                      : llmApiKey.trim()
+                        ? { apiKey: llmApiKey.trim() }
+                        : {}),
+                  })
+                }
+              >
+                测试连接
+              </Button>
+              <Switch
+                label="启用 LLM 摘要"
+                checked={effLlmEnabled}
+                onChange={(checked) => {
+                  setLlmEnabled(checked);
+                  setSavedNotice(false);
+                }}
+              />
+            </div>
+          </div>
 
-        <div className="settings-field-grid">
-          <label className="settings-field">
-            <span>Base URL</span>
-            <input
-              className="settings-input"
-              type="text"
-              value={effLlmBaseUrl}
-              onChange={(e) => setLlmBaseUrl(e.target.value)}
-              placeholder="OpenAI 兼容接口地址"
-            />
-          </label>
-          <label className="settings-field">
-            <span>模型名称</span>
-            <input
-              className="settings-input"
-              type="text"
-              value={effLlmModel}
-              onChange={(e) => setLlmModel(e.target.value)}
-              placeholder="kimi-k3.1-pro / gpt-4o-mini"
-            />
-          </label>
-        </div>
-
-        <label className="settings-field">
-          <span>API Key（本地系统密钥加密存储）</span>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <input
-              className="settings-input"
-              style={{ flex: 1 }}
-              type="password"
+          <div className={styles.rowBlock}>
+            <div className={styles.fieldGrid}>
+              <label className={styles.field}>
+                <span>Base URL</span>
+                <input
+                  className={styles.input}
+                  type="text"
+                  value={effLlmBaseUrl}
+                  onChange={(e) => setLlmBaseUrl(e.target.value)}
+                  placeholder="OpenAI 兼容接口地址"
+                />
+              </label>
+              <label className={styles.field}>
+                <span>模型名称</span>
+                <input
+                  className={styles.input}
+                  type="text"
+                  value={effLlmModel}
+                  onChange={(e) => setLlmModel(e.target.value)}
+                  placeholder="kimi-k3.1-pro / gpt-4o-mini"
+                />
+              </label>
+            </div>
+            <ApiKeyField
               value={llmApiKey}
-              onChange={(e) => {
-                setLlmApiKey(e.target.value);
-                if (e.target.value) setClearLlmKey(false);
+              hasSavedKey={llmPub.hasApiKey}
+              clearFlag={clearLlmKey}
+              placeholder="输入 sk-... 或兼容服务 API Key"
+              onChange={(next) => {
+                setLlmApiKey(next);
+                if (next) setClearLlmKey(false);
               }}
-              placeholder={
-                llmPub.hasApiKey && !clearLlmKey
-                  ? '已加密保存（留空保持不变）'
-                  : '输入 sk-... 或兼容服务 API Key'
-              }
+              onToggleClear={() => {
+                setClearLlmKey((prev) => !prev);
+                setLlmApiKey('');
+              }}
             />
-            {llmPub.hasApiKey && (
-              <button
-                type="button"
-                className="pill-btn"
-                onClick={() => {
-                  setClearLlmKey((prev) => !prev);
-                  setLlmApiKey('');
-                }}
+            <ConnectionTestNotice result={llmTest} />
+          </div>
+        </div>
+      </section>
+
+      <section className={styles.groupSection}>
+        <h3 className={styles.groupTitle}>语音转写（ASR）</h3>
+        <div className={styles.card}>
+          <div className={styles.row}>
+            <div className={styles.rowText}>
+              <div className={styles.rowTitle}>启用 BYOK 语音转写</div>
+              <div className={styles.rowHint}>
+                支持阿里云百炼 DashScope 与 OpenAI Whisper 兼容接口。
+              </div>
+            </div>
+            <div className={styles.inlineRow}>
+              <Button
+                busy={state.testingKind === 'asr'}
+                disabled={state.testingKind !== null}
+                onClick={() =>
+                  void state.testAiConnection({
+                    kind: 'asr',
+                    protocol: effAsrProtocol,
+                    baseUrl: effAsrBaseUrl,
+                    model: effAsrModel,
+                    ...(clearAsrKey
+                      ? { apiKey: '' }
+                      : asrApiKey.trim()
+                        ? { apiKey: asrApiKey.trim() }
+                        : {}),
+                  })
+                }
               >
-                {clearLlmKey ? '撤销清除' : '清除密钥'}
-              </button>
-            )}
+                测试连接
+              </Button>
+              <Switch
+                label="启用语音转写"
+                checked={effAsrEnabled}
+                onChange={(checked) => {
+                  setAsrEnabled(checked);
+                  setSavedNotice(false);
+                }}
+              />
+            </div>
           </div>
-        </label>
 
-        {llmTest && (
-          <div style={{ fontSize: 12, color: llmTest.ok ? 'var(--success)' : 'var(--danger)' }}>
-            {llmTest.message}
-            {llmTest.ok ? ` · ${String(llmTest.latencyMs)}ms` : ''}
-          </div>
-        )}
-      </div>
-
-      <div className="settings-card">
-        <div className="settings-card-head">
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-            <input
-              type="checkbox"
-              checked={effAsrEnabled}
-              onChange={(e) => {
-                setAsrEnabled(e.target.checked);
-                setSavedNotice(false);
-              }}
-            />
-            <span>启用 BYOK 语音转写（ASR）</span>
-          </label>
-          <button
-            type="button"
-            className="pill-btn"
-            disabled={state.testingKind !== null}
-            onClick={() =>
-              void state.testAiConnection({
-                kind: 'asr',
-                protocol: effAsrProtocol,
-                baseUrl: effAsrBaseUrl,
-                model: effAsrModel,
-                ...(clearAsrKey
-                  ? { apiKey: '' }
-                  : asrApiKey.trim()
-                    ? { apiKey: asrApiKey.trim() }
-                    : {}),
-              })
-            }
-          >
-            {state.testingKind === 'asr' ? '测试中...' : '测试连接'}
-          </button>
-        </div>
-
-        <label className="settings-field">
-          <span>接口协议</span>
-          <select
-            className="settings-input"
-            value={effAsrProtocol}
-            onChange={(e) => setAsrProtocol(e.target.value as AsrProtocol)}
-          >
-            <option value="openai_compatible">
-              OpenAI Whisper 兼容（硅基流动 / Groq / OpenAI）
-            </option>
-            <option value="dashscope">阿里云百炼 DashScope（paraformer-v2 / sensevoice-v1）</option>
-          </select>
-        </label>
-
-        <div className="settings-field-grid">
-          <label className="settings-field">
-            <span>Base URL</span>
-            <input
-              className="settings-input"
-              type="text"
-              value={effAsrBaseUrl}
-              onChange={(e) => setAsrBaseUrl(e.target.value)}
-              placeholder={
-                effAsrProtocol === 'dashscope'
-                  ? 'https://dashscope.aliyuncs.com/api/v1'
-                  : 'https://api.siliconflow.cn/v1'
-              }
-            />
-          </label>
-          <label className="settings-field">
-            <span>模型名称</span>
-            <input
-              className="settings-input"
-              type="text"
-              value={effAsrModel}
-              onChange={(e) => setAsrModel(e.target.value)}
-              placeholder={
-                effAsrProtocol === 'dashscope'
-                  ? 'paraformer-v2 / sensevoice-v1'
-                  : 'whisper-1 / FunAudioLLM/SenseVoiceSmall'
-              }
-            />
-          </label>
-          <label className="settings-field">
-            <span>默认语言（可选）</span>
-            <input
-              className="settings-input"
-              type="text"
-              value={effAsrLang}
-              onChange={(e) => setAsrLanguage(e.target.value)}
-              placeholder="zh / en（留空自动检测）"
-            />
-          </label>
-        </div>
-
-        <label className="settings-field">
-          <span>API Key（本地系统密钥加密存储）</span>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <input
-              className="settings-input"
-              style={{ flex: 1 }}
-              type="password"
+          <div className={styles.rowBlock}>
+            <label className={styles.field}>
+              <span>接口协议</span>
+              <select
+                className={styles.select}
+                value={effAsrProtocol}
+                onChange={(e) => setAsrProtocol(e.target.value as AsrProtocol)}
+              >
+                <option value="openai_compatible">
+                  OpenAI Whisper 兼容（硅基流动 / Groq / OpenAI）
+                </option>
+                <option value="dashscope">
+                  阿里云百炼 DashScope（paraformer-v2 / sensevoice-v1）
+                </option>
+              </select>
+            </label>
+            <div className={styles.fieldGrid}>
+              <label className={styles.field}>
+                <span>Base URL</span>
+                <input
+                  className={styles.input}
+                  type="text"
+                  value={effAsrBaseUrl}
+                  onChange={(e) => setAsrBaseUrl(e.target.value)}
+                  placeholder={
+                    effAsrProtocol === 'dashscope'
+                      ? 'https://dashscope.aliyuncs.com/api/v1'
+                      : 'https://api.siliconflow.cn/v1'
+                  }
+                />
+              </label>
+              <label className={styles.field}>
+                <span>模型名称</span>
+                <input
+                  className={styles.input}
+                  type="text"
+                  value={effAsrModel}
+                  onChange={(e) => setAsrModel(e.target.value)}
+                  placeholder={
+                    effAsrProtocol === 'dashscope'
+                      ? 'paraformer-v2 / sensevoice-v1'
+                      : 'whisper-1 / FunAudioLLM/SenseVoiceSmall'
+                  }
+                />
+              </label>
+              <label className={styles.field}>
+                <span>默认语言（可选）</span>
+                <input
+                  className={styles.input}
+                  type="text"
+                  value={effAsrLang}
+                  onChange={(e) => setAsrLanguage(e.target.value)}
+                  placeholder="zh / en（留空自动检测）"
+                />
+              </label>
+            </div>
+            <ApiKeyField
               value={asrApiKey}
-              onChange={(e) => {
-                setAsrApiKey(e.target.value);
-                if (e.target.value) setClearAsrKey(false);
+              hasSavedKey={asrPub.hasApiKey}
+              clearFlag={clearAsrKey}
+              placeholder="输入转写服务 API Key"
+              onChange={(next) => {
+                setAsrApiKey(next);
+                if (next) setClearAsrKey(false);
               }}
-              placeholder={
-                asrPub.hasApiKey && !clearAsrKey
-                  ? '已加密保存（留空保持不变）'
-                  : '输入转写服务 API Key'
-              }
+              onToggleClear={() => {
+                setClearAsrKey((prev) => !prev);
+                setAsrApiKey('');
+              }}
             />
-            {asrPub.hasApiKey && (
-              <button
-                type="button"
-                className="pill-btn"
-                onClick={() => {
-                  setClearAsrKey((prev) => !prev);
-                  setAsrApiKey('');
-                }}
-              >
-                {clearAsrKey ? '撤销清除' : '清除密钥'}
-              </button>
-            )}
+            <ConnectionTestNotice result={asrTest} />
           </div>
-        </label>
+        </div>
+      </section>
 
-        {asrTest && (
-          <div style={{ fontSize: 12, color: asrTest.ok ? 'var(--success)' : 'var(--danger)' }}>
-            {asrTest.message}
-            {asrTest.ok ? ` · ${String(asrTest.latencyMs)}ms` : ''}
-          </div>
-        )}
+      <div className={styles.mutedText}>
+        启用后，音频或字幕会发送至对应服务，调用可能产生费用。未启用时仍可采集、播放并查看已有字幕。
       </div>
 
-      <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-        默认使用阿里云百炼。两项服务分别设置密钥，保存后在本机生效。启用后，音频或字幕会发送至对应服务，调用可能产生费用。未启用时仍可采集、播放并查看已有字幕。
-      </div>
-
-      {state.error && <div style={{ color: 'var(--danger)', fontSize: 12 }}>{state.error}</div>}
+      {state.error && (
+        <div className={styles.notice} data-tone="danger" role="alert">
+          {state.error}
+        </div>
+      )}
       {savedNotice && (
-        <div style={{ color: 'var(--success)', fontSize: 12 }}>已保存 AI 与转写设置</div>
+        <div className={styles.notice} data-tone="success" role="status">
+          已保存 AI 与转写设置
+        </div>
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-        <button
-          type="button"
-          className="primary-btn"
-          disabled={state.saving}
-          onClick={() => void handleSave()}
-        >
-          {state.saving ? '保存中...' : '保存 AI 设置'}
-        </button>
+      <div className={styles.actions}>
+        <Button variant="primary" busy={state.saving} onClick={() => void handleSave()}>
+          保存 AI 设置
+        </Button>
       </div>
     </div>
   );

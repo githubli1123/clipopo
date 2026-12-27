@@ -1,6 +1,8 @@
 import { ExternalLink, RefreshCw, Trash2 } from 'lucide-react';
 import { useState, type JSX } from 'react';
 import { useBrowserSession } from '../../hooks/useBrowserSession.js';
+import { Button } from '../ui/index.js';
+import styles from './SettingsShared.module.css';
 
 const QUICK_SITES: readonly {
   readonly label: string;
@@ -18,145 +20,124 @@ export function BrowserSettingsSection(): JSX.Element {
   const [customUrl, setCustomUrl] = useState('');
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div className="settings-card">
-        <div className="settings-card-title">快捷打开内置浏览器（登录或过安全验证）</div>
-        <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10, lineHeight: 1.5 }}>
-          登录态、人机验证凭证（如 Cloudflare <code>cf_clearance</code>）与访客风控 Cookie
-          均保存在独立的内置浏览器分区中，图文与视频剪藏共享。
-        </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-          {QUICK_SITES.map((site) => {
-            const matched = browser.sites.find((s) => s.domain === site.domain);
-            return (
-              <button
-                key={site.domain}
-                type="button"
-                className="pill-btn"
-                disabled={browser.busy}
-                onClick={() => void browser.openBrowser(site.url)}
-              >
-                <ExternalLink size={12} />
-                <span>{site.label}</span>
-                {matched ? (
-                  <span className="profile-badge">{String(matched.cookieCount)}</span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <input
-            className="settings-input"
-            type="text"
-            style={{ flex: 1 }}
-            value={customUrl}
-            onChange={(e) => setCustomUrl(e.target.value)}
-            placeholder="输入任意站点网址，如 v2ex.com / linux.do"
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && customUrl.trim()) {
-                void browser.openBrowser(customUrl);
-              }
-            }}
-          />
-          <button
-            type="button"
-            className="primary-btn"
-            disabled={browser.busy || !customUrl.trim()}
-            onClick={() => void browser.openBrowser(customUrl)}
-          >
-            打开浏览器
-          </button>
-        </div>
-      </div>
-
-      <div className="settings-card">
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: 10,
-          }}
-        >
-          <div className="settings-card-title" style={{ margin: 0 }}>
-            已保存的站点 Cookie（{String(browser.sites.length)} 个域名）
+    <div className={styles.stack}>
+      <section className={styles.groupSection}>
+        <h3 className={styles.groupTitle}>快捷打开内置浏览器</h3>
+        <div className={styles.cardPadded}>
+          <div className={styles.mutedText}>
+            登录态、人机验证凭证与访客 Cookie 保存在独立的内置浏览器分区中，图文与视频剪藏共享。
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button
-              type="button"
-              className="pill-btn"
+          <div className={styles.inlineRow}>
+            {QUICK_SITES.map((site) => {
+              const matched = browser.sites.find((s) => s.domain === site.domain);
+              return (
+                <Button
+                  key={site.domain}
+                  icon={ExternalLink}
+                  disabled={browser.busy}
+                  onClick={() => void browser.openBrowser(site.url)}
+                >
+                  {site.label}
+                  {matched ? ` (${String(matched.cookieCount)})` : ''}
+                </Button>
+              );
+            })}
+          </div>
+          <div className={styles.inlineRow}>
+            <input
+              aria-label="自定义站点网址"
+              className={`${styles.input} ${styles.inputGrow}`}
+              type="text"
+              value={customUrl}
+              onChange={(e) => setCustomUrl(e.target.value)}
+              placeholder="输入任意站点网址，如 v2ex.com / linux.do"
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Enter' && customUrl.trim()) {
+                  void browser.openBrowser(customUrl);
+                }
+              }}
+            />
+            <Button
+              variant="primary"
+              disabled={browser.busy || !customUrl.trim()}
+              onClick={() => void browser.openBrowser(customUrl)}
+            >
+              打开浏览器
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      <section className={styles.groupSection}>
+        <div className={styles.actionsBetween}>
+          <h3 className={styles.groupTitle}>
+            已保存的站点 Cookie（{String(browser.sites.length)} 个域名）
+          </h3>
+          <div className={styles.inlineRow}>
+            <Button
+              icon={RefreshCw}
               disabled={browser.busy}
               onClick={() => void browser.refreshSites()}
             >
-              <RefreshCw size={12} />
-              <span>刷新</span>
-            </button>
-            <button
-              type="button"
-              className="pill-btn"
+              刷新
+            </Button>
+            <Button
+              icon={Trash2}
+              variant="danger"
               disabled={browser.busy || browser.sites.length === 0}
               onClick={() => void browser.clearAll()}
             >
-              <Trash2 size={12} />
-              <span>清空全部</span>
-            </button>
+              清空全部
+            </Button>
           </div>
         </div>
 
-        {browser.loading ? (
-          <div style={{ fontSize: 12, color: 'var(--muted)' }}>正在读取 Cookie 列表...</div>
-        ) : browser.sites.length === 0 ? (
-          <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-            当前内置浏览器暂无已保存的站点 Cookie。
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {browser.sites.map((site) => (
-              <div
-                key={site.domain}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  border: '1px solid var(--border)',
-                  background: 'var(--surface)',
-                  fontSize: 12,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <span style={{ fontWeight: 600 }}>{site.domain}</span>
-                  <span style={{ color: 'var(--muted)' }}>{String(site.cookieCount)} 条</span>
+        <div className={styles.cardPadded}>
+          {browser.loading ? (
+            <div className={styles.loading}>正在读取 Cookie 列表...</div>
+          ) : browser.sites.length === 0 ? (
+            <div className={styles.mutedText}>当前内置浏览器暂无已保存的站点 Cookie。</div>
+          ) : (
+            <div className={styles.list}>
+              {browser.sites.map((site) => (
+                <div key={site.domain} className={styles.listItem}>
+                  <div className={styles.listMain}>
+                    <div className={styles.listTitleRow}>
+                      <span className={styles.listTitle}>{site.domain}</span>
+                      <span className={styles.badge}>{String(site.cookieCount)} 条</span>
+                    </div>
+                  </div>
+                  <div className={styles.inlineRow}>
+                    <Button
+                      disabled={browser.busy}
+                      onClick={() => void browser.openBrowser(`https://${site.domain}`)}
+                    >
+                      打开
+                    </Button>
+                    <Button
+                      disabled={browser.busy}
+                      onClick={() => void browser.clearDomain(site.domain)}
+                    >
+                      清除
+                    </Button>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button
-                    type="button"
-                    className="pill-btn"
-                    disabled={browser.busy}
-                    onClick={() => void browser.openBrowser(`https://${site.domain}`)}
-                  >
-                    打开
-                  </button>
-                  <button
-                    type="button"
-                    className="pill-btn"
-                    disabled={browser.busy}
-                    onClick={() => void browser.clearDomain(site.domain)}
-                  >
-                    清除
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
 
-      {browser.error && <div style={{ color: 'var(--danger)', fontSize: 12 }}>{browser.error}</div>}
+      {browser.error && (
+        <div className={styles.notice} data-tone="danger" role="alert">
+          {browser.error}
+        </div>
+      )}
       {browser.notice && (
-        <div style={{ color: 'var(--success)', fontSize: 12 }}>{browser.notice}</div>
+        <div className={styles.notice} data-tone="success" role="status">
+          {browser.notice}
+        </div>
       )}
     </div>
   );

@@ -1,5 +1,5 @@
-import { Film, FolderSync, Globe, Palette, Sparkles, User, Wrench, X } from 'lucide-react';
-import { useState, type JSX, type ReactNode } from 'react';
+import { ChevronLeft, Search, X } from 'lucide-react';
+import { useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import type {
   AuthLoginInput,
   AuthRegisterInput,
@@ -8,70 +8,23 @@ import type {
   SavedAuthProfileDto,
   SettingsSetMirrorConfigInput,
 } from '../../../../shared/ipc.js';
-import { Dialog, IconButton } from '../ui/index.js';
-import { AppearanceSettings, type AppearanceProps } from './AppearanceSettings.js';
 import { useVideoSettings } from '../../hooks/useVideoSettings.js';
 import { MirrorSettingsTab } from '../MirrorSettingsTab.js';
+import { Button, Dialog, IconButton } from '../ui/index.js';
 import { AccountSettingsSection } from './AccountSettingsSection.js';
 import { AiProvidersSettingsSection } from './AiProvidersSettingsSection.js';
+import { AppearanceSettings, type AppearanceProps } from './AppearanceSettings.js';
 import { BrowserSettingsSection } from './BrowserSettingsSection.js';
+import type { SettingsDirtyGuard } from './settings-draft.js';
+import { NAV_GROUPS, NAV_ITEMS, type SettingsSectionId } from './settings-nav.js';
 import { ToolchainSettingsSection } from './ToolchainSettingsSection.js';
 import { VideoSettingsSection } from './VideoSettingsSection.js';
+import styles from './SettingsPage.module.css';
 
-export type SettingsSectionId =
-  'appearance' | 'account' | 'sync' | 'browser' | 'video' | 'ai' | 'toolchain';
+export type { SettingsSectionId };
 
-interface NavItemMeta {
-  readonly id: SettingsSectionId;
-  readonly label: string;
-  readonly description: string;
-  readonly icon: JSX.Element;
-}
-
-const NAV_ITEMS: readonly NavItemMeta[] = [
-  {
-    id: 'appearance',
-    label: '外观',
-    description: '选择此设备的主题、界面密度和阅读样式。',
-    icon: <Palette size={15} />,
-  },
-  {
-    id: 'account',
-    label: '账号与云端',
-    description: '登录、多设备账号记忆与云端服务地址',
-    icon: <User size={15} />,
-  },
-  {
-    id: 'sync',
-    label: '同步与镜像',
-    description: '本地 Markdown 副本与缓存清理',
-    icon: <FolderSync size={15} />,
-  },
-  {
-    id: 'browser',
-    label: '浏览器与站点登录',
-    description: '管理登录态、人机验证凭证与访客 Cookie（图文与视频剪藏共享）',
-    icon: <Globe size={15} />,
-  },
-  {
-    id: 'video',
-    label: '视频与采集',
-    description: '设置采集预设、资源使用限制和网络代理',
-    icon: <Film size={15} />,
-  },
-  {
-    id: 'ai',
-    label: 'AI 与转写',
-    description: 'BYOK 摘要与语音转写，支持阿里云百炼和 OpenAI 兼容服务',
-    icon: <Sparkles size={15} />,
-  },
-  {
-    id: 'toolchain',
-    label: '工具链',
-    description: 'ffmpeg、ffprobe、yt-dlp 与 JS 运行时状态检测和路径覆盖',
-    icon: <Wrench size={15} />,
-  },
-];
+type PendingAction =
+  { readonly kind: 'close' } | { readonly kind: 'switch'; readonly id: SettingsSectionId };
 
 export interface SettingsPageProps extends AppearanceProps {
   readonly toast: ReactNode;
@@ -93,88 +46,244 @@ export interface SettingsPageProps extends AppearanceProps {
 }
 
 export function SettingsPage(props: SettingsPageProps): JSX.Element {
-  const { initialSection, settings, onClose } = props;
+  const { initialSection, settings, authState, onClose } = props;
   const [section, setSection] = useState<SettingsSectionId>(initialSection);
+  const [search, setSearch] = useState('');
+  const [mobileView, setMobileView] = useState<'nav' | 'detail'>('detail');
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+  const [savingGuard, setSavingGuard] = useState(false);
+  const dirtyGuardRef = useRef<SettingsDirtyGuard | null>(null);
   const videoState = useVideoSettings();
-  const activeMeta = NAV_ITEMS.find((item) => item.id === section) ?? NAV_ITEMS[0];
+
+  const activeMeta = NAV_ITEMS.find((item) => item.id === section) ?? NAV_ITEMS[0]!;
+  const isWide = section !== 'appearance';
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return NAV_ITEMS;
+    return NAV_ITEMS.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q) ||
+        item.keywords.toLowerCase().includes(q),
+    );
+  }, [search]);
+
+  function applyAction(action: PendingAction): void {
+    if (action.kind === 'close') {
+      onClose();
+      return;
+    }
+    setSection(action.id);
+    setMobileView('detail');
+  }
+
+  function requestAction(action: PendingAction): void {
+    if (action.kind === 'switch' && action.id === section) {
+      setMobileView('detail');
+      return;
+    }
+    if (dirtyGuardRef.current?.isDirty()) {
+      setPendingAction(action);
+      return;
+    }
+    applyAction(action);
+  }
+
+  async function handleSaveAndContinue(): Promise<void> {
+    if (!pendingAction || savingGuard) return;
+    setSavingGuard(true);
+    try {
+      const ok = (await dirtyGuardRef.current?.save()) ?? true;
+      if (ok) {
+        const next = pendingAction;
+        setPendingAction(null);
+        applyAction(next);
+      }
+    } finally {
+      setSavingGuard(false);
+    }
+  }
+
+  function handleDiscardAndContinue(): void {
+    if (!pendingAction) return;
+    dirtyGuardRef.current?.discard();
+    const next = pendingAction;
+    setPendingAction(null);
+    applyAction(next);
+  }
+
+  const accountItem = filteredItems.find((item) => item.group === 'footer');
 
   return (
-    <Dialog label="设置" layout="settings" onClose={onClose} toast={props.toast}>
-      <div className="settings-shell" data-section={section}>
-        <aside className="settings-nav">
-          <div className="settings-nav-header">
-            <span className="settings-nav-title">设置</span>
+    <Dialog
+      label="设置"
+      layout="settings"
+      onClose={() => requestAction({ kind: 'close' })}
+      toast={props.toast}
+    >
+      <div
+        className={styles.shell}
+        data-section={section}
+        data-wide={isWide || undefined}
+        data-mobile-view={mobileView}
+      >
+        <aside className={styles.nav} aria-label="设置导航">
+          <div className={styles.searchWrap}>
+            <Search size={13} className={styles.searchIcon} aria-hidden="true" />
+            <input
+              type="text"
+              className={styles.searchInput}
+              aria-label="搜索设置"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="搜索设置"
+            />
+          </div>
+
+          <nav className={styles.navGroups} aria-label="设置分类">
+            {NAV_GROUPS.map((group) => {
+              const items = filteredItems.filter((item) => item.group === group.key);
+              if (items.length === 0) return null;
+              return (
+                <div key={group.key} className={styles.navGroup}>
+                  <div className={styles.navGroupLabel}>{group.label}</div>
+                  {items.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-initial-focus={section === item.id || undefined}
+                      aria-current={section === item.id ? 'page' : undefined}
+                      className={styles.navItem}
+                      data-active={section === item.id || undefined}
+                      onClick={() => requestAction({ kind: 'switch', id: item.id })}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
+            {filteredItems.length === 0 && <div className={styles.navEmpty}>没有匹配的设置项</div>}
+          </nav>
+
+          <div className={styles.navFooter}>
             {settings?.instanceName && (
-              <span className="instance-badge">{settings.instanceName}</span>
+              <span className={styles.instanceBadge}>{settings.instanceName}</span>
+            )}
+            {accountItem && (
+              <button
+                type="button"
+                data-initial-focus={section === 'account' || undefined}
+                aria-current={section === 'account' ? 'page' : undefined}
+                className={styles.navItem}
+                data-active={section === 'account' || undefined}
+                onClick={() => requestAction({ kind: 'switch', id: 'account' })}
+              >
+                {accountItem.icon}
+                <span className={styles.accountMeta}>
+                  <span>{authState?.authenticated ? '账号' : accountItem.label}</span>
+                  {authState?.authenticated && authState.user?.email && (
+                    <span className={styles.accountSub}>{authState.user.email}</span>
+                  )}
+                </span>
+              </button>
             )}
           </div>
-          <nav className="settings-nav-list" aria-label="设置分类">
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.id}
-                data-initial-focus={section === item.id || undefined}
-                aria-current={section === item.id ? 'page' : undefined}
-                type="button"
-                className={`settings-nav-item ${section === item.id ? 'active' : ''}`}
-                onClick={() => setSection(item.id)}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            ))}
-          </nav>
         </aside>
 
-        <section className="settings-content">
-          <header className="settings-content-header">
-            <div>
-              <h2 className="settings-section-title">{activeMeta?.label}</h2>
-              <p className="settings-section-desc">{activeMeta?.description}</p>
+        <section className={styles.content}>
+          <header className={styles.header}>
+            <div className={styles.headerInner}>
+              <Button
+                variant="ghost"
+                icon={ChevronLeft}
+                className={styles.backBtn}
+                onClick={() => setMobileView('nav')}
+              >
+                返回分类
+              </Button>
+              <h2 className={styles.title}>{activeMeta.label}</h2>
+              <p className={styles.desc}>{activeMeta.description}</p>
             </div>
-            <IconButton onClick={onClose} label="关闭设置" icon={X} />
+            <IconButton
+              onClick={() => requestAction({ kind: 'close' })}
+              label="关闭设置"
+              icon={X}
+            />
           </header>
 
-          <div className="settings-content-body" key={section}>
-            {section === 'appearance' && (
-              <AppearanceSettings
-                appearance={props.appearance}
-                onAppearanceChange={props.onAppearanceChange}
-              />
-            )}
-            {section === 'account' && (
-              <AccountSettingsSection
-                authState={props.authState}
-                settings={props.settings}
-                authProfiles={props.authProfiles}
-                onClose={props.onClose}
-                onRegister={props.onRegister}
-                onLogin={props.onLogin}
-                onLoginWithProfile={props.onLoginWithProfile}
-                onDeleteAuthProfile={props.onDeleteAuthProfile}
-                onLogout={props.onLogout}
-                onSyncNow={props.onSyncNow}
-              />
-            )}
-
-            {section === 'sync' && (
-              <div className="settings-card">
+          <div className={styles.body} key={section}>
+            <div className={styles.bodyInner}>
+              {section === 'appearance' && (
+                <AppearanceSettings
+                  appearance={props.appearance}
+                  onAppearanceChange={props.onAppearanceChange}
+                />
+              )}
+              {section === 'account' && (
+                <AccountSettingsSection
+                  authState={props.authState}
+                  settings={props.settings}
+                  authProfiles={props.authProfiles}
+                  onClose={() => requestAction({ kind: 'close' })}
+                  onRegister={props.onRegister}
+                  onLogin={props.onLogin}
+                  onLoginWithProfile={props.onLoginWithProfile}
+                  onDeleteAuthProfile={props.onDeleteAuthProfile}
+                  onLogout={props.onLogout}
+                  onSyncNow={props.onSyncNow}
+                />
+              )}
+              {section === 'sync' && (
                 <MirrorSettingsTab
                   settings={props.settings}
+                  dirtyGuardRef={dirtyGuardRef}
                   onSetMirrorConfig={props.onSetMirrorConfig}
                   onPickMirrorDir={props.onPickMirrorDir}
                   onMirrorAll={props.onMirrorAll}
                   onCleanupOrphanBlobs={props.onCleanupOrphanBlobs}
                 />
-              </div>
-            )}
-
-            {section === 'browser' && <BrowserSettingsSection />}
-            {section === 'video' && <VideoSettingsSection state={videoState} />}
-            {section === 'ai' && <AiProvidersSettingsSection state={videoState} />}
-            {section === 'toolchain' && <ToolchainSettingsSection state={videoState} />}
+              )}
+              {section === 'browser' && <BrowserSettingsSection />}
+              {section === 'video' && (
+                <VideoSettingsSection state={videoState} dirtyGuardRef={dirtyGuardRef} />
+              )}
+              {section === 'ai' && (
+                <AiProvidersSettingsSection state={videoState} dirtyGuardRef={dirtyGuardRef} />
+              )}
+              {section === 'toolchain' && (
+                <ToolchainSettingsSection state={videoState} dirtyGuardRef={dirtyGuardRef} />
+              )}
+            </div>
           </div>
         </section>
       </div>
+
+      {pendingAction && (
+        <Dialog label="未保存的更改" onClose={() => setPendingAction(null)}>
+          <div className={styles.confirm}>
+            <h2>有未保存的更改</h2>
+            <p>离开当前设置前，请选择保存、放弃或继续编辑。</p>
+            <div className={styles.confirmActions}>
+              <Button data-initial-focus onClick={() => setPendingAction(null)}>
+                继续编辑
+              </Button>
+              <Button variant="danger" onClick={handleDiscardAndContinue}>
+                放弃更改
+              </Button>
+              <Button
+                variant="primary"
+                busy={savingGuard}
+                onClick={() => void handleSaveAndContinue()}
+              >
+                保存更改
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
     </Dialog>
   );
 }
