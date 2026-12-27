@@ -21,6 +21,7 @@ import { registerIpcHandlers } from './ipc.js';
 import { registerBrowserTabHandlers } from './ipc-browser-tabs.js';
 import { createFileLogger } from './logger.js';
 import { MdMirrorService } from './mirror/md-mirror.js';
+import { showAppWindowWhenReady } from './show-app-window.js';
 import { createSecureWebPreferences } from './security.js';
 import { attachWindowNavigationGuard } from './window-guard.js';
 import {
@@ -58,9 +59,7 @@ function createMainWindow(
     webPreferences: createSecureWebPreferences(join(__dirname, '../preload/index.cjs')),
   });
 
-  win.once('ready-to-show', () => {
-    win.show();
-  });
+  showAppWindowWhenReady(win);
 
   win.on('focus', () => {
     onFocus();

@@ -1,0 +1,36 @@
+.content,
+.content form,
+.section {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+  font-size: var(--font-label);
+  line-height: 20px;
+}
+.header,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.header {
+  justify-content: space-between;
+}
+.header h2 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  margin: 0;
+}
+.actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.hint {
+  font-size: var(--font-caption);
+  color: var(--muted);
+}
+.content p {
+  margin: 0;
+  color: var(--secondary);
+}

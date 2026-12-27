@@ -13,6 +13,7 @@ export interface DocumentCanvasProps {
   readonly doc: DesktopDocDto | null;
   readonly settings: DesktopSettingsDto | null;
   readonly wideMode: boolean;
+  readonly showMiniToc?: boolean;
   readonly editMode: boolean;
   readonly onAutoSave: (docId: string, title: string, contentMd: string) => Promise<boolean>;
   readonly onExitEdit: () => void;
@@ -31,7 +32,7 @@ const EMPTY_MEDIA: readonly MediaAsset[] = [];
 function scrollToHeading(id: string): void {
   const el = document.getElementById(id);
   if (el) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el.scrollIntoView({ block: 'start' });
   }
 }
 
@@ -84,7 +85,7 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
       if (videoEl) {
         videoEl.currentTime = seconds;
         void videoEl.play().catch(() => undefined);
-        videoEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        videoEl.scrollIntoView({ block: 'center' });
         return;
       }
       const fallbackUrl =
@@ -125,7 +126,7 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
 
   return (
     <div ref={canvasRef} className="canvas-scroll">
-      {headings.length > 0 && (
+      {props.showMiniToc !== false && headings.length > 0 && (
         <div className="mini-toc">
           <div className="mini-toc-dashes">
             {headings.map((h) => (
@@ -165,7 +166,14 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
         </div>
 
         {editMode ? null : (
-          <h1 style={{ fontSize: 28, fontWeight: 700, lineHeight: 1.28, margin: '4px 0 0' }}>
+          <h1
+            style={{
+              fontSize: 'var(--font-title)',
+              fontWeight: 600,
+              lineHeight: 1.35,
+              margin: '4px 0 0',
+            }}
+          >
             {doc.title}
           </h1>
         )}

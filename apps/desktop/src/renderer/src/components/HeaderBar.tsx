@@ -1,10 +1,9 @@
 import {
   ArrowUpCircle,
-  Check,
+  Columns2,
   Copy,
   Eye,
   Moon,
-  MoreHorizontal,
   PanelLeftOpen,
   PanelRight,
   Pencil,
@@ -15,6 +14,9 @@ import { useState, type JSX } from 'react';
 import type { ReadyUpdateView } from '../hooks/useAppUpdate.js';
 import { syncBadgeText } from './sync-status.js';
 import type { DesktopDocDto } from '../../../shared/ipc.js';
+
+import { Button, Dialog, DropdownMenu, IconButton, type MenuAction } from './ui/index.js';
+import styles from './HeaderBar.module.css';
 
 interface HeaderBarProps {
   readonly doc: DesktopDocDto | null;
@@ -55,52 +57,42 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
     onApplyUpdate,
   } = props;
 
-  const [menuOpen, setMenuOpen] = useState(false);
-
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const badge = doc ? syncBadgeText(doc) : null;
   const kindLabel = doc?.kind === 'note' ? '笔记' : doc?.kind === 'video_note' ? '视频' : '剪藏';
 
+  const copy: MenuAction[] = [];
+  if (doc) {
+    const source = doc.sourceUrl;
+    if (source)
+      copy.push({
+        label: '复制来源链接',
+        icon: Copy,
+        onSelect: () => onCopyText(source, '来源链接'),
+      });
+    copy.push({
+      label: '复制 Markdown',
+      icon: Copy,
+      onSelect: () => onCopyText(doc.contentMd, 'Markdown 正文'),
+    });
+  }
   return (
     <header className="header-bar">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+      <div className={styles.crumbs}>
         {sidebarCollapsed && (
-          <button type="button" className="icon-btn" onClick={onExpandSidebar} title="展开侧边栏">
-            <PanelLeftOpen size={16} />
-          </button>
+          <IconButton icon={PanelLeftOpen} onClick={onExpandSidebar} label="展开侧边栏" />
         )}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            fontSize: 12,
-            color: 'var(--muted)',
-            minWidth: 0,
-          }}
-        >
-          <span>资源库</span>
-          {doc && (
-            <>
-              <span>/</span>
-              <span>{kindLabel}</span>
-              <span>/</span>
-              <span
-                style={{
-                  color: 'var(--text)',
-                  fontWeight: 600,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {doc.title}
-              </span>
-            </>
-          )}
-        </div>
+        <span>资源库</span>
+        {doc && (
+          <>
+            <span>/</span>
+            <span>{kindLabel}</span>
+            <span>/</span>
+            <strong title={doc.title}>{doc.title}</strong>
+          </>
+        )}
       </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+      <div className={styles.actions}>
         {readyUpdate && onApplyUpdate && (
           <button
             type="button"
@@ -120,126 +112,77 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
 
         {badge && (
           <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '4px 10px',
-              borderRadius: 999,
-              border: '1px solid var(--border)',
-              fontSize: 12,
-              color: 'var(--muted)',
-            }}
+            className={styles.status}
+            data-normal={doc?.syncStatus === 'synced' || doc?.syncStatus === 'local'}
           >
             <span className="status-dot" style={{ background: badge.color }} />
-            <span>{badge.label}</span>
+            {badge.label}
           </span>
         )}
-
         {doc && (
-          <button type="button" className="pill-btn" onClick={onToggleEditMode}>
-            {editMode ? <Eye size={13} /> : <Pencil size={13} />}
-            <span>{editMode ? '阅读' : '编辑'}</span>
-          </button>
+          <Button icon={editMode ? Eye : Pencil} onClick={onToggleEditMode}>
+            {editMode ? '阅读' : '编辑'}
+          </Button>
         )}
-
-        <button
-          type="button"
-          className="icon-btn"
+        <IconButton
+          icon={theme === 'light' ? Moon : Sun}
           onClick={onToggleTheme}
-          title={theme === 'light' ? '切换深色主题' : '切换浅色主题'}
-        >
-          {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
-        </button>
-
+          label={theme === 'light' ? '切换深色主题' : '切换浅色主题'}
+        />
         {doc && (
-          <div style={{ position: 'relative' }}>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setMenuOpen((prev) => !prev)}
-              title="更多操作"
-            >
-              <MoreHorizontal size={16} />
-            </button>
-
-            {menuOpen && (
-              <div className="dropdown-menu">
-                {doc.sourceUrl && (
-                  <button
-                    type="button"
-                    className="menu-item"
-                    onClick={() => {
-                      onCopyText(doc.sourceUrl ?? '', '来源链接');
-                      setMenuOpen(false);
-                    }}
-                  >
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <Copy size={13} />
-                      <span>复制来源链接</span>
-                    </span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  className="menu-item"
-                  onClick={() => {
-                    onCopyText(doc.contentMd, 'Markdown 正文');
-                    setMenuOpen(false);
-                  }}
-                >
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Copy size={13} />
-                    <span>复制 Markdown</span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="menu-item"
-                  onClick={() => {
-                    onToggleWideMode();
-                    setMenuOpen(false);
-                  }}
-                >
-                  <span>宽屏阅读模式</span>
-                  {wideMode && <Check size={13} color="var(--accent)" />}
-                </button>
-
-                <div style={{ height: 1, background: 'var(--border)', margin: '4px 0' }} />
-
-                <button
-                  type="button"
-                  className="menu-item"
-                  style={{ color: 'var(--danger)' }}
-                  onClick={() => {
-                    onDeleteDoc();
-                    setMenuOpen(false);
-                  }}
-                >
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Trash2 size={13} />
-                    <span>删除条目</span>
-                  </span>
-                </button>
-              </div>
-            )}
-          </div>
+          <DropdownMenu
+            key={doc.id}
+            label="更多操作"
+            groups={[
+              copy,
+              [
+                {
+                  label: '宽屏阅读模式',
+                  icon: Columns2,
+                  checked: wideMode,
+                  onSelect: onToggleWideMode,
+                },
+              ],
+              [
+                {
+                  label: '删除条目',
+                  icon: Trash2,
+                  danger: true,
+                  onSelect: () => setDeleteTarget(doc.id),
+                },
+              ],
+            ]}
+          />
         )}
-
-        <button
-          type="button"
-          className="icon-btn"
-          style={
-            inspectorOpen ? { background: 'var(--surface-hover)', color: 'var(--text)' } : undefined
-          }
+        <IconButton
+          icon={PanelRight}
+          aria-pressed={inspectorOpen}
           onClick={onToggleInspector}
-          title="大纲与同步信息"
-        >
-          <PanelRight size={16} />
-        </button>
+          label="大纲与同步信息"
+        />
       </div>
+      {doc && deleteTarget === doc.id && (
+        <Dialog label="删除条目" onClose={() => setDeleteTarget(null)}>
+          <div className={styles.confirm}>
+            <h2>删除「{doc.title}」？</h2>
+            <p>该条目将从资料库中移除。删除后无法在此处撤销。</p>
+            <div className={styles.actions}>
+              <Button data-initial-focus onClick={() => setDeleteTarget(null)}>
+                取消
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setDeleteTarget(null);
+                  onDeleteDoc();
+                }}
+              >
+                确认删除
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
     </header>
   );
 }

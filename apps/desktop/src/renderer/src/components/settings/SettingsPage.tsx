@@ -1,5 +1,5 @@
-import { Film, FolderSync, Globe, Sparkles, User, Wrench, X } from 'lucide-react';
-import { useState, type JSX } from 'react';
+import { Film, FolderSync, Globe, Palette, Sparkles, User, Wrench, X } from 'lucide-react';
+import { useState, type JSX, type ReactNode } from 'react';
 import type {
   AuthLoginInput,
   AuthRegisterInput,
@@ -8,6 +8,8 @@ import type {
   SavedAuthProfileDto,
   SettingsSetMirrorConfigInput,
 } from '../../../../shared/ipc.js';
+import { Dialog, IconButton } from '../ui/index.js';
+import { AppearanceSettings, type AppearanceProps } from './AppearanceSettings.js';
 import { useVideoSettings } from '../../hooks/useVideoSettings.js';
 import { MirrorSettingsTab } from '../MirrorSettingsTab.js';
 import { AccountSettingsSection } from './AccountSettingsSection.js';
@@ -16,7 +18,8 @@ import { BrowserSettingsSection } from './BrowserSettingsSection.js';
 import { ToolchainSettingsSection } from './ToolchainSettingsSection.js';
 import { VideoSettingsSection } from './VideoSettingsSection.js';
 
-export type SettingsSectionId = 'account' | 'sync' | 'browser' | 'video' | 'ai' | 'toolchain';
+export type SettingsSectionId =
+  'appearance' | 'account' | 'sync' | 'browser' | 'video' | 'ai' | 'toolchain';
 
 interface NavItemMeta {
   readonly id: SettingsSectionId;
@@ -26,6 +29,12 @@ interface NavItemMeta {
 }
 
 const NAV_ITEMS: readonly NavItemMeta[] = [
+  {
+    id: 'appearance',
+    label: '外观',
+    description: '选择此设备的主题、界面密度和阅读样式。',
+    icon: <Palette size={15} />,
+  },
   {
     id: 'account',
     label: '账号与云端',
@@ -40,14 +49,14 @@ const NAV_ITEMS: readonly NavItemMeta[] = [
   },
   {
     id: 'browser',
-    label: '内置浏览器与站点 Cookie',
+    label: '浏览器与站点登录',
     description: '管理登录态、人机验证凭证与访客 Cookie（图文与视频剪藏共享）',
     icon: <Globe size={15} />,
   },
   {
     id: 'video',
     label: '视频与采集',
-    description: '三档意图预设、防爆安全阀与网络代理',
+    description: '设置采集预设、资源使用限制和网络代理',
     icon: <Film size={15} />,
   },
   {
@@ -64,7 +73,8 @@ const NAV_ITEMS: readonly NavItemMeta[] = [
   },
 ];
 
-export interface SettingsPageProps {
+export interface SettingsPageProps extends AppearanceProps {
+  readonly toast: ReactNode;
   readonly initialSection: SettingsSectionId;
   readonly authState: DesktopAuthState | null;
   readonly settings: DesktopSettingsDto | null;
@@ -89,8 +99,8 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
   const activeMeta = NAV_ITEMS.find((item) => item.id === section) ?? NAV_ITEMS[0];
 
   return (
-    <div className="settings-backdrop" onClick={onClose}>
-      <div className="settings-shell" onClick={(e) => e.stopPropagation()}>
+    <Dialog label="设置" layout="settings" onClose={onClose} toast={props.toast}>
+      <div className="settings-shell" data-section={section}>
         <aside className="settings-nav">
           <div className="settings-nav-header">
             <span className="settings-nav-title">设置</span>
@@ -98,10 +108,12 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
               <span className="instance-badge">{settings.instanceName}</span>
             )}
           </div>
-          <nav className="settings-nav-list">
+          <nav className="settings-nav-list" aria-label="设置分类">
             {NAV_ITEMS.map((item) => (
               <button
                 key={item.id}
+                data-initial-focus={section === item.id || undefined}
+                aria-current={section === item.id ? 'page' : undefined}
                 type="button"
                 className={`settings-nav-item ${section === item.id ? 'active' : ''}`}
                 onClick={() => setSection(item.id)}
@@ -119,12 +131,16 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
               <h2 className="settings-section-title">{activeMeta?.label}</h2>
               <p className="settings-section-desc">{activeMeta?.description}</p>
             </div>
-            <button type="button" className="icon-btn" onClick={onClose} title="关闭设置">
-              <X size={16} />
-            </button>
+            <IconButton onClick={onClose} label="关闭设置" icon={X} />
           </header>
 
-          <div className="settings-content-body">
+          <div className="settings-content-body" key={section}>
+            {section === 'appearance' && (
+              <AppearanceSettings
+                appearance={props.appearance}
+                onAppearanceChange={props.onAppearanceChange}
+              />
+            )}
             {section === 'account' && (
               <AccountSettingsSection
                 authState={props.authState}
@@ -159,6 +175,6 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
           </div>
         </section>
       </div>
-    </div>
+    </Dialog>
   );
 }

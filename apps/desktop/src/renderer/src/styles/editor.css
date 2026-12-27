@@ -1,0 +1,213 @@
+.editor-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 8px 12px;
+  margin-bottom: var(--space-4);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--line);
+  background: var(--subtle);
+  font-size: var(--font-caption);
+}
+
+.editor-save-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.editor-save-indicator.is-saved {
+  color: var(--success);
+}
+
+.editor-save-indicator.is-dirty {
+  color: var(--warning);
+}
+
+.editor-save-indicator.is-error {
+  color: var(--danger);
+}
+
+.editor-shortcut-hint {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.editor-source-shell {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.editor-source-textarea {
+  width: 100%;
+  border: none;
+  padding: var(--space-4);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--font-label);
+  line-height: 1.65;
+  resize: vertical;
+}
+
+.prose-editor-host .ProseMirror {
+  min-height: 280px;
+}
+
+.prose-editor-host .ProseMirror[contenteditable='true'] {
+  cursor: text;
+}
+
+.prose-editor-host .ProseMirror p.is-editor-empty:first-child::before {
+  content: '开始书写，输入 / 打开快捷菜单...';
+  color: var(--muted);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+
+.prose-media-node {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  border-radius: var(--radius-card);
+  vertical-align: middle;
+}
+
+.prose-media-node.is-editable {
+  cursor: grab;
+}
+
+.prose-media-node.is-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.prose-media-delete-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity var(--motion-hover) ease;
+  box-shadow: var(--shadow-tool);
+  cursor: pointer;
+  z-index: 5;
+}
+
+.prose-media-node:focus-within .prose-media-delete-btn,
+.prose-media-node:hover .prose-media-delete-btn,
+.prose-media-node.is-selected .prose-media-delete-btn {
+  opacity: 1;
+}
+
+.prose-media-delete-btn:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.prose-code-block {
+  margin: 14px 0;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--line);
+  background: var(--code-bg);
+  overflow: hidden;
+}
+
+.prose-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--subtle);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.prose-code-lang-select {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-icon);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  padding: 2px 6px;
+}
+
+.prose-code-lang-label {
+  font-family: var(--font-mono);
+  text-transform: lowercase;
+}
+
+.prose-code-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px 8px;
+  border-radius: var(--radius-icon);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.prose-code-copy-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.prose-code-block pre {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.prose-code-block pre.prose-code-hidden {
+  display: none;
+}
+
+.prose ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 4px;
+}
+
+.prose ul[data-type='taskList'] li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 4px 0;
+}
+
+.prose ul[data-type='taskList'] li > label {
+  margin-top: var(--space-1);
+  user-select: none;
+}
+
+.prose ul[data-type='taskList'] li > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.prose ul[data-type='taskList'] li[data-checked='true'] > div {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.prose table .selectedCell {
+  background: var(--accent-soft);
+}

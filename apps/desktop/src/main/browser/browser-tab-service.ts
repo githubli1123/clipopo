@@ -11,6 +11,7 @@ import {
 } from '../clip/clip-session.js';
 import { applyClipUserAgent } from '../clip/clip-ua.js';
 import { installCaptureNavigationGuard } from '../clip/navigation-guard.js';
+import { showAppWindowWhenReady } from '../show-app-window.js';
 import { createSecureWebPreferences } from '../security.js';
 import { BROWSER_TAB_STATE_PUSH_CHANNEL } from '../../shared/browser-tabs-ipc.js';
 import { isAllowedBrowserTabUrl, normalizeBrowserTabUrl } from './browser-url.js';
@@ -21,7 +22,7 @@ import {
   type BrowserTabsState,
 } from './browser-types.js';
 
-const CHROME_HEIGHT = 52;
+const CHROME_HEIGHT = 70;
 
 /**
  * 内置浏览器多标签管理器（参考 ekko-studio BrowserManager 的 WebContentsView
@@ -65,11 +66,10 @@ export class BrowserTabService {
       minHeight: 520,
       show: false,
       title: '内置浏览器 — Clipopo',
-      backgroundColor: '#f5f5f4',
       // chrome 页需经 contextBridge 调用受控 IPC，必须挂与应用一致的沙箱 preload
       webPreferences: createSecureWebPreferences(join(__dirname, '../preload/index.cjs')),
     });
-    win.once('ready-to-show', () => win.show());
+    showAppWindowWhenReady(win);
     void this.loadChromePage(win);
     win.on('resize', () => this.applyActiveBounds());
     win.on('close', () => {
@@ -123,7 +123,7 @@ export class BrowserTabService {
       this.openTab(url);
     }
     const win = this.hostWindow;
-    if (win && !win.isDestroyed()) {
+    if (win && !win.isDestroyed() && !win.webContents.isLoadingMainFrame()) {
       if (win.isMinimized()) {
         win.restore();
       }
@@ -338,13 +338,7 @@ export class BrowserTabService {
     if (win.contentView.children.indexOf(tab.view) < 0) {
       win.contentView.addChildView(tab.view);
     }
-    const { width, height } = win.getContentBounds();
-    tab.view.setBounds({
-      x: 0,
-      y: CHROME_HEIGHT,
-      width,
-      height: Math.max(0, height - CHROME_HEIGHT),
-    });
+    tab.view.setBounds(this.viewportBounds());
     tab.view.setVisible(true);
   }
 

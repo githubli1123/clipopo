@@ -1,4 +1,6 @@
-import { useRef, useState, type JSX } from 'react';
+import { useRef, useState, useSyncExternalStore, type JSX } from 'react';
+import { appearance } from './appearance/bootstrap.js';
+import type { Appearance } from './appearance/preferences.js';
 import { CaptureModal } from './components/CaptureModal.js';
 import { ClipTaskView } from './components/ClipTaskView.js';
 import { DocumentCanvas } from './components/DocumentCanvas.js';
@@ -43,17 +45,16 @@ export function App(): JSX.Element {
   });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [wideMode, setWideMode] = useState(false);
+  const { theme, preferences } = useSyncExternalStore(appearance.subscribe, appearance.getSnapshot);
   const [editMode, setEditMode] = useState(false);
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [captureOpen, setCaptureOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(null);
   const flushEditRef = useRef<(() => Promise<boolean>) | null>(null);
 
-  function handleToggleTheme(): void {
-    const next = theme === 'light' ? 'dark' : 'light';
-    setTheme(next);
-    document.documentElement.dataset['theme'] = next;
+  function updateAppearance(change: Partial<Appearance>): void {
+    if (!appearance.update(change)) {
+      app.showToast('外观已更新，但未能保存到本机。重启后将恢复原设置。');
+    }
   }
 
   function handleSelectDoc(id: string): void {
@@ -134,6 +135,13 @@ export function App(): JSX.Element {
       .catch(() => app.showToast(`复制${label}失败`));
   }
 
+  const toast = app.toastMessage && (
+    <div role="status" className="toast-banner" onClick={app.dismissToast}>
+      <span className="status-dot" style={{ background: 'var(--accent)' }} />
+      <span>{app.toastMessage}</span>
+    </div>
+  );
+
   const showingTaskView = Boolean(clipQueue.activeTask || videoQueue.activeJob);
 
   return (
@@ -172,14 +180,14 @@ export function App(): JSX.Element {
           doc={showingTaskView ? null : app.activeDoc}
           sidebarCollapsed={sidebarCollapsed}
           inspectorOpen={inspectorOpen}
-          wideMode={wideMode}
+          wideMode={preferences.wide}
           editMode={editMode}
           theme={theme}
           onExpandSidebar={() => setSidebarCollapsed(false)}
           onToggleInspector={() => setInspectorOpen((prev) => !prev)}
-          onToggleWideMode={() => setWideMode((prev) => !prev)}
+          onToggleWideMode={() => updateAppearance({ wide: !preferences.wide })}
           onToggleEditMode={handleToggleEditMode}
-          onToggleTheme={handleToggleTheme}
+          onToggleTheme={() => updateAppearance({ theme: theme === 'light' ? 'dark' : 'light' })}
           onDeleteDoc={() => {
             if (!app.activeDoc) return;
             void app.deleteDoc(app.activeDoc.id);
@@ -230,10 +238,11 @@ export function App(): JSX.Element {
             />
           ) : (
             <DocumentCanvas
+              showMiniToc={preferences.miniToc}
               key={app.activeDoc?.id ?? 'empty'}
               doc={app.activeDoc}
               settings={app.settings}
-              wideMode={wideMode}
+              wideMode={preferences.wide}
               editMode={editMode}
               onAutoSave={(docId, title, contentMd) =>
                 app.updateDoc({ id: docId, title, contentMd }, { silent: true })
@@ -275,6 +284,7 @@ export function App(): JSX.Element {
 
       {captureOpen && (
         <CaptureModal
+          toast={toast}
           localOnly={app.settings?.defaultSyncPolicy === 'local_only'}
           activeTaskCount={
             clipQueue.tasks.filter((t) => t.status === 'running' || t.status === 'queued').length +
@@ -285,6 +295,10 @@ export function App(): JSX.Element {
           onEnqueueVideoUrls={videoQueue.enqueueVideoUrls}
           onPickAndImportLocalVideos={videoQueue.pickAndImportLocalVideos}
           onCreateNote={async (input) => {
+            if (editMode && flushEditRef.current && !(await flushEditRef.current())) {
+              app.showToast('当前文档保存失败，请先重试保存。');
+              return false;
+            }
             const ok = await app.createNote(input);
             if (ok) {
               clipQueue.setActiveTaskId(null);
@@ -298,7 +312,10 @@ export function App(): JSX.Element {
 
       {settingsSection && (
         <SettingsPage
+          toast={toast}
           initialSection={settingsSection}
+          appearance={preferences}
+          onAppearanceChange={updateAppearance}
           authState={app.authState}
           settings={app.settings}
           authProfiles={app.authProfiles}
@@ -316,12 +333,7 @@ export function App(): JSX.Element {
         />
       )}
 
-      {app.toastMessage && (
-        <div className="toast-banner" onClick={app.dismissToast}>
-          <span className="status-dot" style={{ background: 'var(--accent)' }} />
-          <span>{app.toastMessage}</span>
-        </div>
-      )}
+      {!settingsSection && !captureOpen && toast}
     </div>
   );
 }

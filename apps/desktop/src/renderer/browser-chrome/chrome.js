@@ -1,4 +1,4 @@
-'use strict';
+import '../src/appearance/bootstrap.ts';
 /* global window, document */
 // 内置浏览器 chrome UI（无框架、无 Node、仅经 contextBridge 调用受控 IPC）
 const bridge = window.clipopoBridge;
@@ -20,11 +20,13 @@ function render() {
   for (const tab of state.tabs) {
     const el = document.createElement('div');
     el.className = 'tab' + (tab.id === state.activeTabId ? ' active' : '');
-    const title = document.createElement('span');
+    const title = document.createElement('button');
+    title.setAttribute('aria-pressed', String(tab.id === state.activeTabId));
     title.className = 't';
     title.textContent = (tab.loading ? '⏳ ' : '') + (tab.title || tab.url || '新标签页');
     title.title = tab.url;
-    const close = document.createElement('span');
+    const close = document.createElement('button');
+    close.setAttribute('aria-label', '关闭 ' + (tab.title || tab.url || '新标签页'));
     close.className = 'x';
     close.textContent = '✕';
     close.addEventListener('click', (e) => {

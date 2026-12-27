@@ -10,6 +10,14 @@
 - `apps/desktop`: Electron (`main` / `preload` / `renderer` Vite+React / `shared` IPC contracts). `renderer` cannot import `@clipopo/core`, `@clipopo/clip-engine`, `electron`, `node:*`, or `main`.
 - `apps/server`: Hono + Drizzle/PostgreSQL backend (`DATABASE_URL` required) + `CloudBlobStoragePort` (local disk or S3/R2), providing `/v1/auth`, `/v1/clean`, `/v1/clip/site-specs`, `/v1/blobs`, `/v1/sync`, and configurable CORS.
 
+## Desktop UI and UX
+
+- Read [Clipopo 桌面端全局视觉规范](docs/visual-spec.md) before changing desktop UI. Use its paired light/dark specimens for the workbench, editor, settings, popovers and built-in browser controls. Treat the specimens as design targets, not authorization to add unrelated product features.
+- Reuse semantic tokens and existing UI components. Keep shared styles in the renderer foundations and component-specific styles in CSS Modules. Avoid new hard-coded UI colors, ad hoc spacing and duplicate component states. Document new roles with both theme values and contrast checks.
+- Support light, dark and system preferences from first paint. Keep native controls, loading, empty, error and overlay states consistent. Preserve original media and external page colors. Test normal text at ≥ 4.5:1 and essential controls and focus indicators at ≥ 3:1.
+- Keep hover, selection, keyboard focus and pressed states distinct without layout shifts. Give icon-only actions accessible names, support keyboard operation and reduced motion, restore focus after dismissal, and preserve drafts, scroll position, selection and playback across appearance changes.
+- For affected UI, verify both themes, system changes, keyboard navigation, compact windows and zoom against the [acceptance checklist](docs/visual-spec.md#交付验收). Record what was exercised and any remaining visual or platform checks. Keep the verification gate below.
+
 ## Single Verification Gate
 
 - Run `pnpm check` (`format:check` + `lint` + `typecheck` + `test`) before finishing any task (`@clipopo/server` integration tests require PostgreSQL via `TEST_DATABASE_URL`, defaulting to `clipopo_test`).

@@ -22,6 +22,7 @@ import { syncBadgeText } from './sync-status.js';
 import type { DocFilterKind } from '../hooks/useClipopoApp.js';
 import { domainLabelFromUrl } from '../utils/markdown.js';
 import type { SettingsSectionId } from './settings/SettingsPage.js';
+import { Button, IconButton, SegmentedControl } from './ui/index.js';
 import { SidebarVideoJobs } from './SidebarVideoJobs.js';
 
 interface SidebarProps {
@@ -116,14 +117,11 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   } = props;
 
   const filtered = docs.filter((doc) => filterKind === 'all' || doc.kind === filterKind);
-  const visibleTasks = filterKind === 'note' ? [] : clipTasks;
-  const visibleVideoJobs = filterKind === 'note' ? [] : videoJobs;
+  const visibleTasks = filterKind === 'all' || filterKind === 'article_clip' ? clipTasks : [];
+  const visibleVideoJobs = filterKind === 'all' || filterKind === 'video_note' ? videoJobs : [];
   const activeQueueCount =
     clipTasks.filter((t) => t.status === 'running' || t.status === 'queued').length +
     videoJobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
-
-  const clipCount = docs.filter((d) => d.kind === 'article_clip').length;
-  const noteCount = docs.filter((d) => d.kind === 'note').length;
 
   return (
     <aside className="sidebar">
@@ -137,51 +135,38 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             <span className="instance-badge">{settings.instanceName}</span>
           )}
         </div>
-        <button type="button" className="icon-btn" onClick={onCollapse} title="收起侧边栏">
-          <PanelLeftClose size={16} />
-        </button>
+        <IconButton icon={PanelLeftClose} onClick={onCollapse} label="收起侧边栏" />
       </div>
 
       <div className="sidebar-controls">
-        <button type="button" className="primary-btn" onClick={onOpenCapture}>
-          <Plus size={14} />
-          <span>{activeQueueCount > 0 ? `采集 / 新建 · ${activeQueueCount}` : '采集 / 新建'}</span>
-        </button>
+        <Button icon={Plus} onClick={onOpenCapture}>
+          {activeQueueCount > 0 ? `采集 / 新建 · ${activeQueueCount}` : '采集 / 新建'}
+        </Button>
 
         <div className="search-box">
           <Search size={13} />
           <input
             type="text"
             className="search-input"
+            aria-label="全文搜索"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="全文搜索标题、正文、标签..."
           />
         </div>
 
-        <div className="segmented-tabs">
-          <button
-            type="button"
-            className={`segmented-tab ${filterKind === 'all' ? 'active' : ''}`}
-            onClick={() => onFilterChange('all')}
-          >
-            全部 {docs.length}
-          </button>
-          <button
-            type="button"
-            className={`segmented-tab ${filterKind === 'article_clip' ? 'active' : ''}`}
-            onClick={() => onFilterChange('article_clip')}
-          >
-            剪藏 {clipCount}
-          </button>
-          <button
-            type="button"
-            className={`segmented-tab ${filterKind === 'note' ? 'active' : ''}`}
-            onClick={() => onFilterChange('note')}
-          >
-            笔记 {noteCount}
-          </button>
-        </div>
+        <SegmentedControl<DocFilterKind>
+          label="文档类型"
+          stretch
+          value={filterKind}
+          onChange={onFilterChange}
+          options={[
+            ['all', '全部'],
+            ['article_clip', '剪藏'],
+            ['note', '笔记'],
+            ['video_note', '视频'],
+          ]}
+        />
       </div>
 
       <div className="doc-list">
@@ -229,6 +214,14 @@ export function Sidebar(props: SidebarProps): JSX.Element {
           onDismissJob={onDismissVideoJob}
         />
 
+        <div className="doc-count" role="status">
+          {
+            { all: '全部文档', article_clip: '网页剪藏', note: '笔记', video_note: '视频笔记' }[
+              filterKind
+            ]
+          }{' '}
+          · {filtered.length}
+        </div>
         {filtered.length === 0 && visibleTasks.length === 0 && visibleVideoJobs.length === 0 ? (
           <div
             style={{
@@ -246,6 +239,9 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             return (
               <button
                 key={doc.id}
+                aria-current={
+                  !activeTaskId && !activeVideoJobId && doc.id === activeDocId ? 'page' : undefined
+                }
                 type="button"
                 className={`doc-item ${!activeTaskId && !activeVideoJobId && doc.id === activeDocId ? 'active' : ''}`}
                 onClick={() => onSelectDoc(doc.id)}
@@ -254,7 +250,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                   <span className="domain-badge">{domain.badge}</span>
                   <span
                     style={{
-                      fontSize: 12,
+                      fontSize: 'var(--font-label)',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap',
@@ -320,15 +316,11 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             </span>
           </button>
 
-          <button
-            type="button"
-            className="dock-row"
-            style={{ width: 'auto', padding: '0 8px' }}
-            onClick={() => onOpenSettings('video')}
-            title="打开设置"
-          >
-            <Settings size={13} />
-          </button>
+          <IconButton
+            label="打开设置"
+            icon={Settings}
+            onClick={() => onOpenSettings('appearance')}
+          />
         </div>
       </div>
     </aside>

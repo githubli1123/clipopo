@@ -45,7 +45,7 @@ export function RightOutlinePanel({ doc, onClose }: RightOutlinePanelProps): JSX
                     style={{ paddingLeft: h.level === 3 ? 20 : 8 }}
                     onClick={() => {
                       const el = document.getElementById(h.id);
-                      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      if (el) el.scrollIntoView({ block: 'start' });
                     }}
                   >
                     <span
@@ -132,8 +132,8 @@ export function RightOutlinePanel({ doc, onClose }: RightOutlinePanelProps): JSX
                           trace.outcome === 'ok'
                             ? 'var(--text)'
                             : trace.outcome === 'degraded'
-                              ? '#d97706'
-                              : '#dc2626',
+                              ? 'var(--warning)'
+                              : 'var(--danger)',
                       }}
                     >
                       {trace.outcome === 'ok'

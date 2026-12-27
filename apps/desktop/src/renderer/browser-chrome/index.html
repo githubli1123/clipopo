@@ -4,28 +4,20 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
     />
+    <meta name="color-scheme" content="light dark" />
     <title>内置浏览器 — Clipopo</title>
     <style>
-      * {
-        box-sizing: border-box;
-        margin: 0;
-        padding: 0;
-      }
-      html,
       body {
-        height: 100%;
-        font-family: 'Segoe UI', system-ui, sans-serif;
-        background: #f5f5f4;
         overflow: hidden;
       }
       #chrome {
         display: flex;
         flex-direction: column;
-        height: 52px;
-        border-bottom: 1px solid #e0dedb;
-        background: #fbfaf9;
+        height: 70px;
+        border-bottom: 1px solid var(--line);
+        background: var(--window);
         user-select: none;
       }
       #tabs {
@@ -35,6 +27,7 @@
         padding: 6px 8px 0;
         height: 30px;
         overflow-x: auto;
+        scrollbar-width: none;
       }
       .tab {
         display: flex;
@@ -48,52 +41,72 @@
         border-bottom: none;
         border-radius: 6px 6px 0 0;
         font-size: 12px;
-        color: #57534e;
+        color: var(--secondary);
         cursor: pointer;
         white-space: nowrap;
       }
+      .tab button:focus-visible {
+        outline-offset: -2px;
+      }
+      .tab .t:hover {
+        background: transparent;
+      }
       .tab.active {
-        background: #fff;
-        border-color: #e0dedb;
-        color: #1c1917;
+        background: var(--canvas);
+        border-color: var(--line);
+        color: var(--text);
         font-weight: 600;
       }
       .tab .t {
+        text-align: left;
+        padding: 0;
+        background: transparent;
+        border: none;
+        font: inherit;
+        color: inherit;
+        min-width: 0;
         flex: 1;
         overflow: hidden;
         text-overflow: ellipsis;
       }
       .tab .x {
-        width: 14px;
-        height: 14px;
+        display: grid;
+        place-items: center;
+        background: transparent;
+        border: none;
+        width: 24px;
+        height: 24px;
+        flex-shrink: 0;
+        padding: 0;
         line-height: 13px;
         text-align: center;
         border-radius: 3px;
         font-size: 11px;
-        color: #a8a29e;
+        color: var(--muted);
       }
       .tab .x:hover {
-        background: #e7e5e4;
-        color: #44403c;
+        background: var(--hover);
+        color: var(--secondary);
       }
       #bar {
         display: flex;
         align-items: center;
         gap: 6px;
+        height: 40px;
         padding: 4px 10px 6px;
       }
       button {
-        border: 1px solid #e0dedb;
-        background: #fff;
+        border: 1px solid var(--line);
+        background: var(--canvas);
         border-radius: 6px;
         width: 28px;
         height: 26px;
         font-size: 13px;
-        color: #44403c;
+        color: var(--secondary);
         cursor: pointer;
       }
       button:hover {
-        background: #f0efee;
+        background: var(--hover);
       }
       button:disabled {
         opacity: 0.4;
@@ -101,17 +114,17 @@
       }
       #url {
         flex: 1;
-        height: 26px;
-        border: 1px solid #e0dedb;
-        border-radius: 13px;
+        height: 30px;
+        border: 1px solid var(--strong);
+        border-radius: var(--radius-pill);
         padding: 0 12px;
         font-size: 12px;
-        color: #1c1917;
-        background: #fff;
-        outline: none;
+        color: var(--text);
+        background: var(--canvas);
+        min-width: 0;
       }
       #url:focus {
-        border-color: #2563eb;
+        border-color: var(--focus);
       }
       #newtab {
         width: 24px;
@@ -127,10 +140,16 @@
         <button id="back" title="后退">←</button>
         <button id="fwd" title="前进">→</button>
         <button id="reload" title="刷新">⟳</button>
-        <input id="url" type="text" spellcheck="false" placeholder="输入网址，回车打开" />
+        <input
+          aria-label="网址"
+          id="url"
+          type="text"
+          spellcheck="false"
+          placeholder="输入网址，回车打开"
+        />
         <button id="newtab" title="新标签页">＋</button>
       </div>
     </div>
-    <script src="./chrome.js"></script>
+    <script type="module" src="./chrome.js"></script>
   </body>
 </html>

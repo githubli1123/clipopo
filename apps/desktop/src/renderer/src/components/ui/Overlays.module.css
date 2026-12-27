@@ -1,0 +1,137 @@
+.floating,
+.tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--edge);
+  max-width: calc(100vw - 2 * var(--space-2));
+  font: 400 var(--font-label)/20px var(--font-ui);
+  animation: appear var(--motion-popover) ease-out;
+}
+.floating {
+  padding: var(--space-3);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-menu);
+  width: min(320px, calc(100vw - 2 * var(--space-2)));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.floating[role='menu'] {
+  width: 232px;
+  padding: var(--space-icon);
+}
+.tooltip {
+  pointer-events: none;
+  padding: var(--space-icon) var(--space-field);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-tool);
+  font-size: var(--font-caption);
+  line-height: 18px;
+  max-width: min(260px, calc(100vw - 2 * var(--space-2)));
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.tooltip kbd {
+  font: inherit;
+  margin-left: var(--space-2);
+  color: var(--muted);
+}
+.menu button {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  text-align: left;
+  gap: var(--space-icon);
+  width: 100%;
+  min-height: var(--control-height);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.menu button > svg {
+  justify-self: center;
+  color: var(--secondary);
+}
+.menu button:enabled:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.menu button:enabled:active {
+  background: var(--pressed);
+}
+.menu button[data-danger='true']:enabled {
+  color: var(--danger);
+}
+.menu button[data-danger='true']:enabled:hover {
+  background: var(--danger-soft);
+}
+.menu button:disabled {
+  color: var(--disabled);
+}
+.menu button:is([data-danger='true'], :disabled) svg {
+  color: inherit;
+}
+.divider {
+  height: 1px;
+  background: var(--line);
+  margin: var(--space-1) var(--space-2);
+}
+.backdrop::backdrop {
+  background: var(--scrim);
+  animation: fade var(--motion-modal) ease-out;
+}
+.backdrop {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  color: var(--text);
+  border: 0;
+  position: fixed;
+  inset: 0;
+  background: transparent;
+  padding: var(--space-4);
+}
+.backdrop[open] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.backdrop[data-layout='settings'] {
+  padding: var(--space-5);
+}
+.card {
+  width: min(480px, 100%);
+  max-height: 100%;
+  border-radius: var(--radius-dialog);
+  border: 1px solid var(--edge);
+  background: var(--canvas);
+  box-shadow: var(--shadow-modal);
+  padding: var(--space-5);
+  overflow-y: auto;
+}
+.backdrop[open] > :first-child {
+  animation: enter var(--motion-modal) ease-out;
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}

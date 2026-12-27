@@ -82,8 +82,9 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
         aria-label="文档标题"
         style={{
           width: '100%',
-          fontSize: 28,
-          fontWeight: 700,
+          fontSize: 'var(--font-title)',
+          fontWeight: 600,
+          lineHeight: 1.35,
           border: 'none',
           borderBottom: '1px solid var(--border)',
           background: 'transparent',
@@ -158,7 +159,7 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
             padding: '10px 14px',
             borderRadius: 10,
             border: '1px solid var(--danger)',
-            background: 'rgba(220, 38, 38, 0.08)',
+            background: 'var(--danger-soft)',
             marginTop: 16,
             fontSize: 12,
           }}

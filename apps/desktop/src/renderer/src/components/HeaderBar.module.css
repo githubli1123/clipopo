@@ -1,0 +1,60 @@
+.crumbs,
+.actions,
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-icon);
+}
+.crumbs {
+  min-width: 0;
+  font-size: var(--font-label);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.crumbs strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+  color: var(--text);
+}
+.actions {
+  flex-shrink: 0;
+}
+.status {
+  font-size: var(--font-caption);
+  color: var(--muted);
+  margin-inline-end: var(--space-2);
+}
+@media (max-width: 940px) {
+  .crumbs:has(strong) span,
+  .status[data-normal='true'] {
+    display: none;
+  }
+  .actions {
+    gap: var(--space-inset);
+  }
+}
+
+.confirm {
+  display: grid;
+  gap: var(--space-3);
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.confirm h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.confirm p {
+  margin: 0;
+  color: var(--secondary);
+  font-size: var(--font-label);
+  line-height: 20px;
+}
+.confirm .actions {
+  justify-content: flex-end;
+  margin-top: var(--space-2);
+}
