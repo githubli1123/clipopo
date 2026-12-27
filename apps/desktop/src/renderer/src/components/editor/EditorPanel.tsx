@@ -51,7 +51,6 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
     slashItems,
     setDraftTitle,
     setDraftContentFromSource,
-    syncEditorFromSource,
     flushSave,
     executeSlashCommand,
   } = useMarkdownDocumentEditor({
@@ -67,7 +66,6 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
   });
 
   async function handleFinishEdit(): Promise<void> {
-    syncEditorFromSource();
     // 保存失败（状态栏已显示"保存失败"）时留在编辑态，避免卸载编辑器丢稿。
     if (!(await flushSave())) {
       return;
@@ -166,9 +164,7 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
           }}
         >
           <AlertTriangle size={15} color="var(--danger)" />
-          <span>
-            这是一份多端同步冲突保留副本（已标记为 local_only），请人工比对后决定保留或删除。
-          </span>
+          <span>这是一份多端同步冲突保留副本（仅保存在本机），请人工比对后决定保留或删除。</span>
         </div>
       )}
     </>

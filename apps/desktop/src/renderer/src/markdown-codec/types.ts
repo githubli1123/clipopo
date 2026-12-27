@@ -49,3 +49,20 @@ export function childrenOf(node: MdNode | null | undefined): readonly MdNode[] {
 export function strOf(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
+
+export function rawSlice(source: string, node: MdNode, fallback: string): string {
+  const position = node['position'] as
+    | { readonly start?: { readonly offset?: number }; readonly end?: { readonly offset?: number } }
+    | undefined;
+  const start = position?.start?.offset;
+  const end = position?.end?.offset;
+  if (
+    typeof start === 'number' &&
+    typeof end === 'number' &&
+    end >= start &&
+    end <= source.length
+  ) {
+    return source.slice(start, end);
+  }
+  return fallback;
+}

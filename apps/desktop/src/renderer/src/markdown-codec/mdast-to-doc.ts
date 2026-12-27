@@ -1,5 +1,5 @@
 import { isSafeEditorLinkUrl, normalizeMediaSrc } from '../utils/markdown.js';
-import { childrenOf, strOf, type DocMark, type DocNode, type MdNode } from './types.js';
+import { rawSlice, childrenOf, strOf, type DocMark, type DocNode, type MdNode } from './types.js';
 
 const HIGHLIGHT_RE = /==([^=\n]+)==/g;
 const SUB_OPEN_RE = /^<sub>$/i;
@@ -7,23 +7,6 @@ const SUP_OPEN_RE = /^<sup>$/i;
 const SUB_CLOSE_RE = /^<\/sub>$/i;
 const SUP_CLOSE_RE = /^<\/sup>$/i;
 const STRICT_INLINE_MATH_RE = /\$(?!\$|\s)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g;
-
-function rawSlice(source: string, node: MdNode, fallback: string): string {
-  const position = node['position'] as
-    | { readonly start?: { readonly offset?: number }; readonly end?: { readonly offset?: number } }
-    | undefined;
-  const start = position?.start?.offset;
-  const end = position?.end?.offset;
-  if (
-    typeof start === 'number' &&
-    typeof end === 'number' &&
-    end >= start &&
-    end <= source.length
-  ) {
-    return source.slice(start, end);
-  }
-  return fallback;
-}
 
 function linkMark(href: string): DocMark {
   return { type: 'link', attrs: { href } };
@@ -369,7 +352,20 @@ export function convertInline(
   return out;
 }
 
+// References need a document-wide definition table. Keep their source intact in the
+// existing raw block until the visual schema can represent the pair losslessly.
+function needsRawBlock(node: MdNode): boolean {
+  return (
+    node.type === 'definition' ||
+    node.type === 'linkReference' ||
+    node.type === 'imageReference' ||
+    childrenOf(node).some(needsRawBlock)
+  );
+}
+
 export function mdastToDocJson(root: MdNode, source: string): DocNode {
-  const blocks = childrenOf(root).flatMap((child) => convertBlock(child, source));
+  const blocks = childrenOf(root).flatMap((child) =>
+    needsRawBlock(child) ? [rawBlock(source, child, '')] : convertBlock(child, source),
+  );
   return { type: 'doc', content: blocks.length > 0 ? blocks : [{ type: 'paragraph' }] };
 }

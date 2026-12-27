@@ -45,7 +45,6 @@ export interface UseMarkdownDocumentEditorResult {
   readonly slashItems: readonly SlashCommandItem[];
   readonly setDraftTitle: (title: string) => void;
   readonly setDraftContentFromSource: (contentMd: string) => void;
-  readonly syncEditorFromSource: () => void;
   readonly getLiveMarkdown: () => string;
   readonly flushSave: () => Promise<boolean>;
   readonly executeSlashCommand: (item: SlashCommandItem) => void;
@@ -85,7 +84,8 @@ export function useMarkdownDocumentEditor(
   const dirtyRef = useRef(false);
   const editGenRef = useRef(0);
   const sourceViewRef = useRef(sourceView);
-  const sourceDirtyRef = useRef(false);
+  // Saving changes the baseline, never which view has the latest text.
+  const latestView = useRef<'source' | 'visual' | 'both'>('both');
   const saveTimerRef = useRef<number | null>(null);
   const saveChainRef = useRef<Promise<boolean>>(Promise.resolve(true));
   const onSaveRef = useRef(onSave);
@@ -103,8 +103,6 @@ export function useMarkdownDocumentEditor(
   slashStateRef.current = slashState;
   onHeadingsChangeRef.current = onHeadingsChange;
   sourceViewRef.current = sourceView;
-  draftTitleRef.current = draftTitle;
-  draftContentRef.current = draftContent;
 
   const extensions = useMemo(() => createEditorExtensions(), []);
   const initialContentRef = useRef<JSONContent | null>(null);
@@ -123,7 +121,8 @@ export function useMarkdownDocumentEditor(
     }
   }, []);
 
-  const serializeEditor = useCallback((): string => {
+  const getLiveMarkdown = useCallback((): string => {
+    if (latestView.current !== 'visual') return draftContentRef.current;
     const ed = editorRef.current;
     if (!ed || ed.isDestroyed) {
       return baselineRef.current.contentMd;
@@ -132,12 +131,11 @@ export function useMarkdownDocumentEditor(
   }, []);
 
   const runFlushOnce = useCallback(async (): Promise<boolean> => {
-    const md =
-      sourceViewRef.current && sourceDirtyRef.current ? draftContentRef.current : serializeEditor();
+    if (!dirtyRef.current) return true;
+    const md = getLiveMarkdown();
     const titleToSave = draftTitleRef.current.trim() || baselineRef.current.title || '无标题';
     if (titleToSave === baselineRef.current.title && md === baselineRef.current.contentMd) {
       dirtyRef.current = false;
-      sourceDirtyRef.current = false;
       setSaveStatus('saved');
       return true;
     }
@@ -149,18 +147,20 @@ export function useMarkdownDocumentEditor(
       baselineRef.current = { title: titleToSave, contentMd: md };
       if (editGenRef.current === genBefore) {
         dirtyRef.current = false;
-        sourceDirtyRef.current = false;
+        setSaveStatus('saved');
       }
-      setSaveStatus('saved');
-      return true;
+      return !dirtyRef.current;
     }
     setSaveStatus('error');
     return false;
-  }, [docId, serializeEditor]);
+  }, [docId, getLiveMarkdown]);
 
   const flushSave = useCallback((): Promise<boolean> => {
     clearScheduledSave();
-    const next = saveChainRef.current.then(runFlushOnce).catch(() => false);
+    const next = saveChainRef.current.then(runFlushOnce).catch(() => {
+      setSaveStatus('error');
+      return false;
+    });
     saveChainRef.current = next;
     return next;
   }, [clearScheduledSave, runFlushOnce]);
@@ -237,11 +237,10 @@ export function useMarkdownDocumentEditor(
           }),
       },
       onUpdate: ({ editor: ed }) => {
+        if (sourceViewRef.current) return;
+        latestView.current = 'visual';
         editGenRef.current += 1;
         dirtyRef.current = true;
-        if (sourceViewRef.current) {
-          return;
-        }
         setSaveStatus((prev) => (prev === 'dirty' ? prev : 'dirty'));
         setSlashState(detectSlashMenu(ed));
         scheduleAutoSave();
@@ -282,6 +281,7 @@ export function useMarkdownDocumentEditor(
 
   const setDraftTitle = useCallback(
     (title: string) => {
+      draftTitleRef.current = title;
       setDraftTitleState(title);
       editGenRef.current += 1;
       dirtyRef.current = true;
@@ -293,52 +293,35 @@ export function useMarkdownDocumentEditor(
 
   const setDraftContentFromSource = useCallback(
     (contentMd: string) => {
+      draftContentRef.current = contentMd;
       setDraftContent(contentMd);
       editGenRef.current += 1;
       dirtyRef.current = true;
-      sourceDirtyRef.current = true;
+      latestView.current = 'source';
       setSaveStatus((prev) => (prev === 'dirty' ? prev : 'dirty'));
       scheduleAutoSave();
     },
     [scheduleAutoSave],
   );
 
-  /** 源码改动过后把源码回写编辑器；未改动则保持编辑器（含 Undo 历史）不动。 */
-  const syncEditorFromSource = useCallback(() => {
-    if (!sourceDirtyRef.current) {
-      return;
-    }
-    const ed = editorRef.current;
-    if (!ed || ed.isDestroyed) {
-      return;
-    }
-    ed.commands.setContent(markdownToDocJson(draftContentRef.current) as unknown as JSONContent, {
-      emitUpdate: false,
-    });
-    sourceDirtyRef.current = false;
-  }, []);
-
-  const getLiveMarkdown = useCallback((): string => {
-    if (sourceViewRef.current) {
-      return draftContent;
-    }
-    return serializeEditor();
-  }, [draftContent, serializeEditor]);
-
-  // 源码视图切换：进入时把编辑器内容序列化进源码草稿；退出时仅在源码被
-  // 改动过后回写编辑器。编辑器全程保持挂载，仅由外层 CSS 隐藏。
   useEffect(() => {
     const was = wasSourceViewRef.current;
     wasSourceViewRef.current = sourceView;
-    if (sourceView && !was) {
-      setDraftContent(serializeEditor());
-      sourceDirtyRef.current = false;
-      return;
+    if (sourceView && !was && latestView.current === 'visual') {
+      draftContentRef.current = getLiveMarkdown();
+      setDraftContent(draftContentRef.current);
+      latestView.current = 'both';
     }
-    if (!sourceView && was) {
-      syncEditorFromSource();
+    if (!sourceView && latestView.current === 'source' && editor && !editor.isDestroyed) {
+      editor.commands.setContent(
+        markdownToDocJson(draftContentRef.current) as unknown as JSONContent,
+        {
+          emitUpdate: false,
+        },
+      );
+      latestView.current = 'both';
     }
-  }, [serializeEditor, sourceView, syncEditorFromSource]);
+  }, [editor, getLiveMarkdown, sourceView]);
 
   // 目录订阅：从编辑器文档派生 H1–H3（useEditorState 深比较，无变化不通知）。
   const headings = useEditorState({
@@ -364,7 +347,6 @@ export function useMarkdownDocumentEditor(
     slashItems,
     setDraftTitle,
     setDraftContentFromSource,
-    syncEditorFromSource,
     getLiveMarkdown,
     flushSave,
     executeSlashCommand,
