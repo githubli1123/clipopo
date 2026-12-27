@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import type { SiteSpec } from '@clipopo/shared';
 import { getDefaultSiteSpecs } from '@clipopo/site-specs';
-import { app, BrowserWindow, safeStorage } from 'electron';
+import { app, BrowserWindow, nativeTheme, safeStorage } from 'electron';
 import { initClipUserAgentFallback } from './clip/clip-ua.js';
 import { createClipDebugDumper } from './clip/clip-debug-dumper.js';
 import { ClipQueueService } from './clip/clip-queue-service.js';
@@ -51,9 +51,19 @@ function createMainWindow(
   onFocus: () => void,
   instanceName: string | null,
 ): BrowserWindow {
+  const isMac = process.platform === 'darwin';
   const win = new BrowserWindow({
     width: 1200,
     height: 780,
+    minWidth: 720,
+    minHeight: 520,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#151517' : '#f8f8f9',
+    ...(isMac
+      ? {
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 14, y: 14 },
+        }
+      : {}),
     title: instanceName ? `Clipopo [${instanceName}]` : 'Clipopo',
     show: false,
     webPreferences: createSecureWebPreferences(join(__dirname, '../preload/index.cjs')),

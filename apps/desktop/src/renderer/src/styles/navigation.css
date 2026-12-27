@@ -1,9 +1,29 @@
 .app-shell {
   display: flex;
+  flex-direction: column;
   height: 100%;
   width: 100%;
   overflow: hidden;
   background: var(--window);
+}
+
+.workspace-row {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+.sidebar-overlay-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: var(--scrim);
+  border: 0;
+  padding: 0;
+  cursor: default;
 }
 
 .sidebar {

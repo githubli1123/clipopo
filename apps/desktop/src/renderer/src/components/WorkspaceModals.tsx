@@ -1,0 +1,107 @@
+import type { JSX, ReactNode, RefObject } from 'react';
+import type { Appearance } from '../appearance/preferences.js';
+import type { useClipopoApp } from '../hooks/useClipopoApp.js';
+import type { useClipQueue } from '../hooks/useClipQueue.js';
+import type { useVideoQueue } from '../hooks/useVideoQueue.js';
+import { CaptureModal } from './CaptureModal.js';
+import { QuickSearchModal } from './QuickSearchModal.js';
+import { SettingsPage, type SettingsSectionId } from './settings/SettingsPage.js';
+
+interface WorkspaceModalsProps {
+  readonly app: ReturnType<typeof useClipopoApp>;
+  readonly clipQueue: ReturnType<typeof useClipQueue>;
+  readonly videoQueue: ReturnType<typeof useVideoQueue>;
+  readonly preferences: Appearance;
+  readonly editMode: boolean;
+  readonly flushEditRef: RefObject<(() => Promise<boolean>) | null>;
+  readonly searchOpen: boolean;
+  readonly captureOpen: boolean;
+  readonly settingsSection: SettingsSectionId | null;
+  readonly toast: ReactNode;
+  readonly onUpdateAppearance: (patch: Partial<Appearance>) => void;
+  readonly onCloseSearch: () => void;
+  readonly onCloseCapture: () => void;
+  readonly onCloseSettings: () => void;
+  readonly onSelectDoc: (id: string) => void;
+  readonly onEnterEdit: () => void;
+}
+
+export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
+  const {
+    app,
+    clipQueue,
+    videoQueue,
+    preferences,
+    editMode,
+    flushEditRef,
+    searchOpen,
+    captureOpen,
+    settingsSection,
+    toast,
+    onUpdateAppearance,
+    onCloseSearch,
+    onCloseCapture,
+    onCloseSettings,
+    onSelectDoc,
+    onEnterEdit,
+  } = props;
+
+  const activeTaskCount =
+    clipQueue.tasks.filter((t) => t.status === 'running' || t.status === 'queued').length +
+    videoQueue.jobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
+
+  return (
+    <>
+      {searchOpen && (
+        <QuickSearchModal docs={app.docs} onClose={onCloseSearch} onSelectDoc={onSelectDoc} />
+      )}
+      {captureOpen && (
+        <CaptureModal
+          toast={toast}
+          localOnly={app.settings?.defaultSyncPolicy === 'local_only'}
+          activeTaskCount={activeTaskCount}
+          onClose={onCloseCapture}
+          onEnqueueClips={clipQueue.enqueueClips}
+          onEnqueueVideoUrls={videoQueue.enqueueVideoUrls}
+          onPickAndImportLocalVideos={videoQueue.pickAndImportLocalVideos}
+          onCreateNote={async (input) => {
+            if (editMode && flushEditRef.current && !(await flushEditRef.current())) {
+              app.showToast('当前文档保存失败，请先重试保存。');
+              return false;
+            }
+            const ok = await app.createNote(input);
+            if (ok) {
+              clipQueue.setActiveTaskId(null);
+              videoQueue.setActiveJobId(null);
+              onEnterEdit();
+            }
+            return ok;
+          }}
+        />
+      )}
+      {settingsSection && (
+        <SettingsPage
+          toast={toast}
+          initialSection={settingsSection}
+          appearance={preferences}
+          onAppearanceChange={onUpdateAppearance}
+          authState={app.authState}
+          settings={app.settings}
+          authProfiles={app.authProfiles}
+          onClose={onCloseSettings}
+          onRegister={app.register}
+          onLogin={app.login}
+          onLoginWithProfile={app.loginWithProfile}
+          onDeleteAuthProfile={app.deleteAuthProfile}
+          onLogout={app.logout}
+          onSyncNow={app.syncNow}
+          onSetMirrorConfig={app.setMirrorConfig}
+          onPickMirrorDir={app.pickMirrorDir}
+          onMirrorAll={app.mirrorAll}
+          onCleanupOrphanBlobs={app.cleanupOrphanBlobs}
+        />
+      )}
+      {!settingsSection && !captureOpen && !searchOpen && toast}
+    </>
+  );
+}

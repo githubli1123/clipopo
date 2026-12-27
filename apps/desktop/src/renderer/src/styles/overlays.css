@@ -1,11 +1,23 @@
 .right-panel {
-  width: 280px;
+  width: var(--inspector-width, 280px);
   flex-shrink: 0;
   border-left: 1px solid var(--line);
   background: var(--window);
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+.right-panel[data-overlay='true'] {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  bottom: 8px;
+  z-index: 24;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-menu);
+  overflow: hidden;
 }
 
 .menu-item {

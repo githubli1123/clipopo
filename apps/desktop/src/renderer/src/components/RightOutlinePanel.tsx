@@ -7,10 +7,17 @@ import { extractHeadingsFromMarkdown } from '../markdown-codec/index.js';
 
 interface RightOutlinePanelProps {
   readonly doc: DesktopDocDto | null;
+  readonly width?: number;
+  readonly overlay?: boolean;
   readonly onClose: () => void;
 }
 
-export function RightOutlinePanel({ doc, onClose }: RightOutlinePanelProps): JSX.Element {
+export function RightOutlinePanel({
+  doc,
+  width = 280,
+  overlay = false,
+  onClose,
+}: RightOutlinePanelProps): JSX.Element {
   const headings = doc ? extractHeadingsFromMarkdown(doc.contentMd) : [];
   const isClipDoc = doc?.kind === 'article_clip' || doc?.kind === 'video_note';
   const { trace, openFolder } = useTargetDiagnosticTrace({
@@ -19,7 +26,7 @@ export function RightOutlinePanel({ doc, onClose }: RightOutlinePanelProps): JSX
   });
 
   return (
-    <aside className="right-panel">
+    <aside className="right-panel" data-overlay={overlay || undefined} style={{ width }}>
       <div className="sidebar-head">
         <span style={{ fontSize: 12, fontWeight: 700 }}>文档大纲与同步信息</span>
         <button type="button" className="icon-btn" onClick={onClose} title="关闭面板">

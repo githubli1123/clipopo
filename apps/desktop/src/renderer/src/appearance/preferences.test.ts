@@ -55,6 +55,7 @@ describe('local appearance', () => {
       lineHeight: 2,
       wide: true,
       miniToc: false,
+      hoverPreview: false,
       reduceMotion: true,
     } as const;
     expect(store.update(saved)).toBe(true);

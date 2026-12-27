@@ -127,6 +127,13 @@ export function AppearanceSettings({
               onChange={(miniToc) => update({ miniToc })}
             />
           </Row>
+          <Row name="列表悬停预览" hint="鼠标停留或聚焦侧栏文档行时显示摘要预览。">
+            <Switch
+              label="列表悬停预览"
+              checked={appearance.hoverPreview}
+              onChange={(hoverPreview) => update({ hoverPreview })}
+            />
+          </Row>
         </div>
       </section>
       <section>

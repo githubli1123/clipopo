@@ -1,33 +1,147 @@
-.crumbs,
-.actions,
-.status {
+.header {
+  height: 44px;
+  width: 100%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  background: var(--window);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.leftCluster {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-inset);
+  flex-shrink: 0;
+  padding-inline: var(--space-2);
+  padding-inline-start: var(--space-2);
+  box-sizing: border-box;
+  transition: width var(--motion-layout) ease;
+}
+
+.leftCluster[data-mac='true'] {
+  padding-inline-start: 76px;
+}
+
+.leftCluster[data-docked='true'] {
+  justify-content: space-between;
+}
+
+.navGroup {
+  display: flex;
+  align-items: center;
+  gap: var(--space-inset);
+  -webkit-app-region: no-drag;
+}
+
+.mainZone {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding-inline: var(--space-2) var(--space-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.crumbs {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--space-icon);
-}
-.crumbs {
-  min-width: 0;
   font-size: var(--font-label);
+  line-height: 20px;
   color: var(--muted);
   white-space: nowrap;
+  -webkit-app-region: no-drag;
 }
+
+.crumbKind {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.crumbSep {
+  color: var(--disabled);
+  flex-shrink: 0;
+}
+
 .crumbs strong {
   overflow: hidden;
   text-overflow: ellipsis;
   font-weight: 500;
   color: var(--text);
 }
+
 .actions {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  -webkit-app-region: no-drag;
 }
-.status {
+
+.divider {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin-inline: var(--space-1);
+  flex-shrink: 0;
+}
+
+.alertBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-pill);
   font-size: var(--font-caption);
-  color: var(--muted);
-  margin-inline-end: var(--space-2);
+  font-weight: 500;
+  color: var(--danger);
+  background: var(--danger-soft);
+  margin-inline-end: var(--space-1);
+  white-space: nowrap;
 }
+
+.alertBadge[data-tone='warning'] {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.updatePill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-icon);
+  height: 26px;
+  padding-inline: 10px;
+  border-radius: var(--radius-pill);
+  border: 0;
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font-size: var(--font-caption);
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: var(--shadow-control);
+  transition: background-color var(--motion-hover) ease;
+}
+
+.updatePill:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-fill) 90%, var(--on-accent));
+}
+
+.updatePill:disabled {
+  cursor: wait;
+  color: var(--on-accent);
+  background: var(--strong);
+}
+
 @media (max-width: 940px) {
-  .crumbs:has(strong) span,
-  .status[data-normal='true'] {
+  .crumbs:has(strong) .crumbKind,
+  .crumbs:has(strong) .crumbSep {
     display: none;
   }
   .actions {
@@ -42,18 +156,21 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+
 .confirm h2 {
   margin: 0;
   font-size: 16px;
   line-height: 24px;
   font-weight: 600;
 }
+
 .confirm p {
   margin: 0;
   color: var(--secondary);
   font-size: var(--font-label);
   line-height: 20px;
 }
+
 .confirm .actions {
   justify-content: flex-end;
   margin-top: var(--space-2);

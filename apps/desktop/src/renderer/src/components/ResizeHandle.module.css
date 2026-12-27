@@ -1,0 +1,40 @@
+.handle {
+  position: relative;
+  width: 6px;
+  margin-inline: -3px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  z-index: 12;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  touch-action: none;
+  outline: none;
+}
+
+.handle::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  transition: background-color var(--motion-hover) ease;
+}
+
+.handle:hover::before,
+.handle:focus-visible::before {
+  background: var(--edge);
+}
+
+.handle[data-dragging='true']::before {
+  background: var(--accent);
+}
+
+.handle:focus-visible {
+  outline: 2px solid var(--focus) !important;
+  outline-offset: -2px;
+}

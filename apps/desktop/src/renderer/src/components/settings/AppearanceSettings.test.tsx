@@ -46,7 +46,11 @@ it('changes each local preference without remounting the selected control and re
     const switches = Array.from(host.querySelectorAll<HTMLButtonElement>('[role=switch]'));
     for (const el of switches) act(() => el.click());
     expect(selects.map((el) => el.value)).toEqual(['20', '2']);
-    expect(switches.map((el) => el.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+    expect(switches.map((el) => el.getAttribute('aria-checked'))).toEqual([
+      'false',
+      'false',
+      'true',
+    ]);
     expect(option('界面密度', 0).checked).toBe(true);
     expect(option('阅读宽度', 1).checked).toBe(true);
     act(() =>
@@ -56,7 +60,11 @@ it('changes each local preference without remounting the selected control and re
     );
     expect(option('主题', 2).checked).toBe(true);
     expect(selects.map((el) => el.value)).toEqual(['15', '1.75']);
-    expect(switches.map((el) => el.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+    expect(switches.map((el) => el.getAttribute('aria-checked'))).toEqual([
+      'true',
+      'true',
+      'false',
+    ]);
   } finally {
     act(() => root.unmount());
     host.remove();

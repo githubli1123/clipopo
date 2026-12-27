@@ -1,31 +1,42 @@
 import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   ArrowUpCircle,
   Columns2,
   Copy,
   Eye,
   Moon,
-  PanelLeftOpen,
+  PanelLeft,
   PanelRight,
   Pencil,
+  Search,
   Sun,
   Trash2,
 } from 'lucide-react';
 import { useState, type JSX } from 'react';
 import type { ReadyUpdateView } from '../hooks/useAppUpdate.js';
-import { syncBadgeText } from './sync-status.js';
 import type { DesktopDocDto } from '../../../shared/ipc.js';
-
+import { formatShortcut, isMacPlatform } from '../utils/platform.js';
 import { Button, Dialog, DropdownMenu, IconButton, type MenuAction } from './ui/index.js';
 import styles from './HeaderBar.module.css';
 
 interface HeaderBarProps {
   readonly doc: DesktopDocDto | null;
   readonly sidebarCollapsed: boolean;
+  readonly sidebarOverlay?: boolean;
+  readonly sidebarWidth?: number;
   readonly inspectorOpen: boolean;
   readonly wideMode: boolean;
   readonly editMode: boolean;
   readonly theme: 'light' | 'dark';
+  readonly canGoBack?: boolean;
+  readonly canGoForward?: boolean;
   readonly onExpandSidebar: () => void;
+  readonly onToggleSidebar?: () => void;
+  readonly onGoBack?: () => void;
+  readonly onGoForward?: () => void;
+  readonly onOpenSearch?: () => void;
   readonly onToggleInspector: () => void;
   readonly onToggleWideMode: () => void;
   readonly onToggleEditMode: () => void;
@@ -41,11 +52,19 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
   const {
     doc,
     sidebarCollapsed,
+    sidebarOverlay = false,
+    sidebarWidth = 240,
     inspectorOpen,
     wideMode,
     editMode,
     theme,
+    canGoBack = false,
+    canGoForward = false,
     onExpandSidebar,
+    onToggleSidebar,
+    onGoBack,
+    onGoForward,
+    onOpenSearch,
     onToggleInspector,
     onToggleWideMode,
     onToggleEditMode,
@@ -58,109 +77,176 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
   } = props;
 
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
-  const badge = doc ? syncBadgeText(doc) : null;
-  const kindLabel = doc?.kind === 'note' ? '笔记' : doc?.kind === 'video_note' ? '视频' : '剪藏';
+  const isMac = isMacPlatform();
+  const isDockedOpen = !sidebarCollapsed && !sidebarOverlay;
+  const kindLabel =
+    doc?.kind === 'note' ? '笔记' : doc?.kind === 'video_note' ? '视频笔记' : '网页剪藏';
 
-  const copy: MenuAction[] = [];
+  const copyActions: MenuAction[] = [];
   if (doc) {
     const source = doc.sourceUrl;
-    if (source)
-      copy.push({
+    if (source) {
+      copyActions.push({
         label: '复制来源链接',
         icon: Copy,
         onSelect: () => onCopyText(source, '来源链接'),
       });
-    copy.push({
+    }
+    copyActions.push({
       label: '复制 Markdown',
       icon: Copy,
       onSelect: () => onCopyText(doc.contentMd, 'Markdown 正文'),
     });
   }
-  return (
-    <header className="header-bar">
-      <div className={styles.crumbs}>
-        {sidebarCollapsed && (
-          <IconButton icon={PanelLeftOpen} onClick={onExpandSidebar} label="展开侧边栏" />
-        )}
-        <span>资源库</span>
-        {doc && (
-          <>
-            <span>/</span>
-            <span>{kindLabel}</span>
-            <span>/</span>
-            <strong title={doc.title}>{doc.title}</strong>
-          </>
-        )}
-      </div>
-      <div className={styles.actions}>
-        {readyUpdate && onApplyUpdate && (
-          <button
-            type="button"
-            className="update-pill-btn"
-            disabled={applyingUpdate}
-            onClick={onApplyUpdate}
-            title={
-              readyUpdate.notes?.trim()
-                ? `更新到 v${readyUpdate.version}\n${readyUpdate.notes.trim()}`
-                : `更新到 v${readyUpdate.version}`
-            }
-          >
-            <ArrowUpCircle size={13} />
-            <span>{applyingUpdate ? '正在更新...' : `更新 v${readyUpdate.version}`}</span>
-          </button>
-        )}
 
-        {badge && (
-          <span
-            className={styles.status}
-            data-normal={doc?.syncStatus === 'synced' || doc?.syncStatus === 'local'}
-          >
-            <span className="status-dot" style={{ background: badge.color }} />
-            {badge.label}
-          </span>
-        )}
-        {doc && (
-          <Button icon={editMode ? Eye : Pencil} onClick={onToggleEditMode}>
-            {editMode ? '阅读' : '编辑'}
-          </Button>
-        )}
-        <IconButton
-          icon={theme === 'light' ? Moon : Sun}
-          onClick={onToggleTheme}
-          label={theme === 'light' ? '切换深色主题' : '切换浅色主题'}
-        />
-        {doc && (
-          <DropdownMenu
-            key={doc.id}
-            label="更多操作"
-            groups={[
-              copy,
-              [
-                {
-                  label: '宽屏阅读模式',
-                  icon: Columns2,
-                  checked: wideMode,
-                  onSelect: onToggleWideMode,
-                },
-              ],
-              [
-                {
-                  label: '删除条目',
-                  icon: Trash2,
-                  danger: true,
-                  onSelect: () => setDeleteTarget(doc.id),
-                },
-              ],
-            ]}
+  const showAbnormalBadge =
+    doc?.syncStatus === 'conflict' || doc?.syncStatus === 'pending_cloud_revoke';
+
+  return (
+    <header className={styles.header}>
+      <div
+        className={styles.leftCluster}
+        data-mac={isMac || undefined}
+        data-docked={isDockedOpen || undefined}
+        style={isDockedOpen ? { width: sidebarWidth } : undefined}
+      >
+        <div className={styles.navGroup}>
+          <IconButton
+            icon={PanelLeft}
+            aria-pressed={isDockedOpen || sidebarOverlay}
+            onClick={onToggleSidebar ?? onExpandSidebar}
+            label={sidebarCollapsed || sidebarOverlay ? '展开侧边栏' : '收起侧边栏'}
           />
+          {onGoBack && (
+            <IconButton
+              icon={ArrowLeft}
+              disabled={!canGoBack}
+              onClick={onGoBack}
+              label="后退"
+              shortcut={formatShortcut('⌘[', 'Alt+←')}
+            />
+          )}
+          {onGoForward && (
+            <IconButton
+              icon={ArrowRight}
+              disabled={!canGoForward}
+              onClick={onGoForward}
+              label="前进"
+              shortcut={formatShortcut('⌘]', 'Alt+→')}
+            />
+          )}
+        </div>
+        {onOpenSearch && (
+          <div className={styles.navGroup}>
+            <IconButton
+              icon={Search}
+              onClick={onOpenSearch}
+              label="搜索文档"
+              shortcut={formatShortcut('⌘K', 'Ctrl+K')}
+            />
+          </div>
         )}
-        <IconButton
-          icon={PanelRight}
-          aria-pressed={inspectorOpen}
-          onClick={onToggleInspector}
-          label="大纲与同步信息"
-        />
       </div>
+
+      <div className={styles.mainZone}>
+        <nav className={styles.crumbs} aria-label="当前位置">
+          {doc ? (
+            <>
+              <span className={styles.crumbKind}>{kindLabel}</span>
+              <span className={styles.crumbSep} aria-hidden="true">
+                /
+              </span>
+              <strong title={doc.title}>{doc.title}</strong>
+            </>
+          ) : (
+            <span className={styles.crumbKind}>资源库</span>
+          )}
+        </nav>
+
+        <div className={styles.actions}>
+          {readyUpdate && onApplyUpdate && (
+            <button
+              type="button"
+              className={styles.updatePill}
+              disabled={applyingUpdate}
+              onClick={onApplyUpdate}
+              title={
+                readyUpdate.notes?.trim()
+                  ? `更新到 v${readyUpdate.version}\n${readyUpdate.notes.trim()}`
+                  : `更新到 v${readyUpdate.version}`
+              }
+            >
+              <ArrowUpCircle size={13} aria-hidden="true" />
+              <span>{applyingUpdate ? '正在更新...' : `更新 v${readyUpdate.version}`}</span>
+            </button>
+          )}
+
+          {showAbnormalBadge && (
+            <span
+              className={styles.alertBadge}
+              data-tone={doc.syncStatus === 'conflict' ? 'danger' : 'warning'}
+            >
+              <AlertTriangle size={12} aria-hidden="true" />
+              {doc.syncStatus === 'conflict' ? '冲突副本' : '待移除云端'}
+            </span>
+          )}
+
+          {doc && (
+            <Button variant="ghost" icon={editMode ? Eye : Pencil} onClick={onToggleEditMode}>
+              {editMode ? '阅读' : '编辑'}
+            </Button>
+          )}
+
+          {doc && (
+            <DropdownMenu
+              key={doc.id}
+              label="更多操作"
+              groups={[
+                copyActions,
+                [
+                  {
+                    label: '宽屏阅读模式',
+                    icon: Columns2,
+                    checked: wideMode,
+                    onSelect: onToggleWideMode,
+                  },
+                  {
+                    label: theme === 'light' ? '切换深色主题' : '切换浅色主题',
+                    icon: theme === 'light' ? Moon : Sun,
+                    onSelect: onToggleTheme,
+                  },
+                ],
+                [
+                  {
+                    label: '删除条目',
+                    icon: Trash2,
+                    danger: true,
+                    onSelect: () => setDeleteTarget(doc.id),
+                  },
+                ],
+              ]}
+            />
+          )}
+
+          {!doc && (
+            <IconButton
+              icon={theme === 'light' ? Moon : Sun}
+              onClick={onToggleTheme}
+              label={theme === 'light' ? '切换深色主题' : '切换浅色主题'}
+            />
+          )}
+
+          <span className={styles.divider} aria-hidden="true" />
+
+          <IconButton
+            icon={PanelRight}
+            aria-pressed={inspectorOpen}
+            onClick={onToggleInspector}
+            label="大纲与文档信息"
+          />
+        </div>
+      </div>
+
       {doc && deleteTarget === doc.id && (
         <Dialog label="删除条目" onClose={() => setDeleteTarget(null)}>
           <div className={styles.confirm}>

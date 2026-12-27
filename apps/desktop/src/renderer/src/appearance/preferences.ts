@@ -8,6 +8,7 @@ export interface Appearance {
   readonly lineHeight: number;
   readonly wide: boolean;
   readonly miniToc: boolean;
+  readonly hoverPreview: boolean;
   readonly reduceMotion: boolean;
 }
 
@@ -18,16 +19,15 @@ export const defaultAppearance: Appearance = {
   lineHeight: 1.75,
   wide: false,
   miniToc: true,
+  hoverPreview: true,
   reduceMotion: false,
 };
 export const appearanceKey = 'clipopo.appearance.v1';
 
 function parsePreferences(value: unknown): Appearance {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return defaultAppearance;
-  const { theme, density, fontSize, lineHeight, wide, miniToc, reduceMotion } = value as Record<
-    string,
-    unknown
-  >;
+  const { theme, density, fontSize, lineHeight, wide, miniToc, hoverPreview, reduceMotion } =
+    value as Record<string, unknown>;
   return {
     theme: theme === 'light' || theme === 'dark' ? theme : defaultAppearance.theme,
     density:
@@ -36,6 +36,7 @@ function parsePreferences(value: unknown): Appearance {
     lineHeight: lineHeights.find((height) => height === lineHeight) ?? defaultAppearance.lineHeight,
     wide: wide === true,
     miniToc: miniToc !== false,
+    hoverPreview: hoverPreview !== false,
     reduceMotion: reduceMotion === true,
   };
 }

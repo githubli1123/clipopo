@@ -1,15 +1,15 @@
 import {
+  AlertCircle,
   Cloud,
-  FolderSync,
+  FileText,
+  Film,
+  Globe,
   Layers,
-  PanelLeftClose,
   Plus,
   RefreshCw,
-  Search,
   Settings,
-  UserCheck,
 } from 'lucide-react';
-import type { JSX } from 'react';
+import { useMemo, type JSX } from 'react';
 import type {
   ClipTaskDto,
   DesktopAuthState,
@@ -18,39 +18,57 @@ import type {
   SyncStatusDto,
   VideoJobDto,
 } from '../../../shared/ipc.js';
-import { syncBadgeText } from './sync-status.js';
 import type { DocFilterKind } from '../hooks/useClipopoApp.js';
+import { useEscapeKey } from '../hooks/useWorkspaceEffects.js';
+import { groupDocsByTime } from '../utils/doc-time.js';
 import { domainLabelFromUrl } from '../utils/markdown.js';
+import { formatShortcut } from '../utils/platform.js';
 import type { SettingsSectionId } from './settings/SettingsPage.js';
-import { Button, IconButton, SegmentedControl } from './ui/index.js';
+import { SidebarDocRow } from './SidebarDocRow.js';
 import { SidebarVideoJobs } from './SidebarVideoJobs.js';
+import styles from './Sidebar.module.css';
 
 interface SidebarProps {
   readonly docs: readonly DesktopDocSummaryDto[];
   readonly clipTasks: readonly ClipTaskDto[];
   readonly videoJobs: readonly VideoJobDto[];
   readonly activeDocId: string | null;
+  readonly activeDocExcerpt?: string;
   readonly activeTaskId: string | null;
   readonly activeVideoJobId: string | null;
   readonly filterKind: DocFilterKind;
-  readonly searchQuery: string;
   readonly authState: DesktopAuthState | null;
   readonly syncStatus: SyncStatusDto | null;
   readonly settings: DesktopSettingsDto | null;
   readonly syncing: boolean;
-  readonly onCollapse: () => void;
+  readonly width?: number;
+  readonly overlay?: boolean;
+  readonly hoverPreview?: boolean;
+  readonly onCloseOverlay?: () => void;
   readonly onSelectDoc: (id: string) => void;
+  readonly onDeleteDoc?: (id: string) => void;
+  readonly onCopyText?: (text: string, label: string) => void;
   readonly onSelectTask: (taskId: string) => void;
   readonly onSelectVideoJob: (jobId: string) => void;
   readonly onCancelVideoJob: (jobId: string) => void;
   readonly onRetryVideoJob: (jobId: string) => void;
   readonly onDismissVideoJob: (jobId: string) => void;
   readonly onFilterChange: (kind: DocFilterKind) => void;
-  readonly onSearchChange: (q: string) => void;
   readonly onOpenCapture: () => void;
   readonly onOpenSettings: (section: SettingsSectionId) => void;
   readonly onSyncNow: () => void;
 }
+
+const CATEGORIES: readonly {
+  readonly id: DocFilterKind;
+  readonly label: string;
+  readonly icon: typeof Layers;
+}[] = [
+  { id: 'all', label: '全部文档', icon: Layers },
+  { id: 'article_clip', label: '网页剪藏', icon: Globe },
+  { id: 'note', label: '笔记', icon: FileText },
+  { id: 'video_note', label: '视频笔记', icon: Film },
+];
 
 function taskStatusMeta(task: ClipTaskDto): {
   readonly dotColor: string;
@@ -73,254 +91,264 @@ function taskStatusMeta(task: ClipTaskDto): {
   return { dotColor: 'var(--accent)', pulsing: true, label: '采集中' };
 }
 
-function statusColor(doc: DesktopDocSummaryDto): string {
-  switch (doc.syncStatus) {
-    case 'synced':
-      return 'var(--success)';
-    case 'pending_upload':
-    case 'pending_cloud_revoke':
-      return 'var(--accent)';
-    case 'conflict':
-      return 'var(--danger)';
-    case 'local':
-    case 'deleted':
-      return 'var(--warning)';
-  }
-}
-
 export function Sidebar(props: SidebarProps): JSX.Element {
   const {
     docs,
     clipTasks,
     videoJobs,
     activeDocId,
+    activeDocExcerpt,
     activeTaskId,
     activeVideoJobId,
     filterKind,
-    searchQuery,
     authState,
     syncStatus,
     settings,
     syncing,
-    onCollapse,
+    width = 240,
+    overlay = false,
+    hoverPreview = true,
+    onCloseOverlay,
     onSelectDoc,
+    onDeleteDoc,
+    onCopyText,
     onSelectTask,
     onSelectVideoJob,
     onCancelVideoJob,
     onRetryVideoJob,
     onDismissVideoJob,
     onFilterChange,
-    onSearchChange,
     onOpenCapture,
     onOpenSettings,
     onSyncNow,
   } = props;
 
-  const filtered = docs.filter((doc) => filterKind === 'all' || doc.kind === filterKind);
+  useEscapeKey(overlay, onCloseOverlay);
+
+  const counts = useMemo(() => {
+    let articleClip = 0;
+    let note = 0;
+    let videoNote = 0;
+    let conflicts = 0;
+    for (const doc of docs) {
+      if (doc.kind === 'article_clip') articleClip += 1;
+      else if (doc.kind === 'note') note += 1;
+      else if (doc.kind === 'video_note') videoNote += 1;
+      if (doc.syncStatus === 'conflict') conflicts += 1;
+    }
+    return {
+      all: docs.length,
+      article_clip: articleClip,
+      note,
+      video_note: videoNote,
+      conflicts,
+    };
+  }, [docs]);
+
+  const filtered = useMemo(
+    () => docs.filter((doc) => filterKind === 'all' || doc.kind === filterKind),
+    [docs, filterKind],
+  );
+  const groupedDocs = useMemo(() => groupDocsByTime(filtered), [filtered]);
+
   const visibleTasks = filterKind === 'all' || filterKind === 'article_clip' ? clipTasks : [];
   const visibleVideoJobs = filterKind === 'all' || filterKind === 'video_note' ? videoJobs : [];
   const activeQueueCount =
     clipTasks.filter((t) => t.status === 'running' || t.status === 'queued').length +
     videoJobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
 
+  const isLocalOnly = !authState?.authenticated || settings?.defaultSyncPolicy === 'local_only';
+  const hasSyncError = syncStatus?.state === 'error';
+  const pendingCount = syncStatus?.pendingCount ?? 0;
+
+  let syncLabel = '仅本地';
+  let syncTone: 'muted' | 'accent' = 'muted';
+  let syncAction: () => void = () => onOpenSettings('account');
+
+  if (syncing || syncStatus?.state === 'syncing') {
+    syncLabel = '同步中';
+    syncTone = 'accent';
+    syncAction = onSyncNow;
+  } else if (!isLocalOnly) {
+    syncAction = onSyncNow;
+    if (pendingCount > 0) {
+      syncLabel = `待上传 ${pendingCount}`;
+      syncTone = 'accent';
+    } else {
+      syncLabel = '已同步';
+      syncTone = 'muted';
+    }
+  }
+
   return (
-    <aside className="sidebar">
-      <div className="sidebar-head">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <span className="brand-mark">
-            <Layers size={14} />
-          </span>
-          <span style={{ fontSize: 13, fontWeight: 700 }}>clipopo</span>
-          {settings?.instanceName && (
-            <span className="instance-badge">{settings.instanceName}</span>
-          )}
-        </div>
-        <IconButton icon={PanelLeftClose} onClick={onCollapse} label="收起侧边栏" />
-      </div>
+    <aside
+      className={styles.sidebar}
+      data-overlay={overlay || undefined}
+      style={{ width }}
+      aria-label="导航与文档列表"
+    >
+      <button type="button" className={styles.captureBtn} onClick={onOpenCapture}>
+        <span className={styles.captureLeft}>
+          <Plus size={15} strokeWidth={1.7} aria-hidden="true" />
+          <span>{activeQueueCount > 0 ? `采集 / 新建 · ${activeQueueCount}` : '采集 / 新建'}</span>
+        </span>
+        <span className={styles.shortcut}>{formatShortcut('⇧⌘N', 'Ctrl+Shift+N')}</span>
+      </button>
 
-      <div className="sidebar-controls">
-        <Button icon={Plus} onClick={onOpenCapture}>
-          {activeQueueCount > 0 ? `采集 / 新建 · ${activeQueueCount}` : '采集 / 新建'}
-        </Button>
-
-        <div className="search-box">
-          <Search size={13} />
-          <input
-            type="text"
-            className="search-input"
-            aria-label="全文搜索"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="全文搜索标题、正文、标签..."
-          />
-        </div>
-
-        <SegmentedControl<DocFilterKind>
-          label="文档类型"
-          stretch
-          value={filterKind}
-          onChange={onFilterChange}
-          options={[
-            ['all', '全部'],
-            ['article_clip', '剪藏'],
-            ['note', '笔记'],
-            ['video_note', '视频'],
-          ]}
-        />
-      </div>
-
-      <div className="doc-list">
-        {visibleTasks.map((task) => {
-          const domain = domainLabelFromUrl(task.url, 'article_clip');
-          const status = taskStatusMeta(task);
+      <nav className={styles.categories} aria-label="文档分类">
+        {CATEGORIES.map(({ id, label, icon: Icon }) => {
+          const active = filterKind === id;
           return (
             <button
-              key={`task-${task.id}`}
+              key={id}
               type="button"
-              className={`doc-item ${task.id === activeTaskId ? 'active' : ''}`}
-              onClick={() => onSelectTask(task.id)}
-              title={task.message}
+              className={styles.catRow}
+              data-active={active || undefined}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => onFilterChange(id)}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                <span className="domain-badge">{domain.badge}</span>
-                <span
-                  style={{
-                    fontSize: 12,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {task.displayTitle}
-                </span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-                <span className="task-item-tag">{status.label}</span>
-                <span
-                  className={`status-dot ${status.pulsing ? 'pulsing' : ''}`}
-                  style={{ background: status.dotColor }}
-                />
-              </div>
+              <span className={styles.catLeft}>
+                <Icon size={15} strokeWidth={1.65} className={styles.catIcon} aria-hidden="true" />
+                <span>{label}</span>
+              </span>
+              <span className={styles.catCount}>{counts[id]}</span>
             </button>
           );
         })}
+      </nav>
 
-        <SidebarVideoJobs
-          jobs={visibleVideoJobs}
-          activeJobId={activeVideoJobId}
-          onSelectJob={onSelectVideoJob}
-          onCancelJob={onCancelVideoJob}
-          onRetryJob={onRetryVideoJob}
-          onDismissJob={onDismissVideoJob}
-        />
+      <div className={styles.list}>
+        {(visibleTasks.length > 0 || visibleVideoJobs.length > 0) && (
+          <div className={styles.taskList}>
+            <div className={styles.groupHeader}>处理中</div>
+            {visibleTasks.map((task) => {
+              const domain = domainLabelFromUrl(task.url, 'article_clip');
+              const status = taskStatusMeta(task);
+              return (
+                <button
+                  key={`task-${task.id}`}
+                  type="button"
+                  className={`doc-item ${task.id === activeTaskId ? 'active' : ''}`}
+                  onClick={() => onSelectTask(task.id)}
+                  title={task.message}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                    <span className="domain-badge">{domain.badge}</span>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {task.displayTitle}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                    <span className="task-item-tag">{status.label}</span>
+                    <span
+                      className={`status-dot ${status.pulsing ? 'pulsing' : ''}`}
+                      style={{ background: status.dotColor }}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+            <SidebarVideoJobs
+              jobs={visibleVideoJobs}
+              activeJobId={activeVideoJobId}
+              onSelectJob={onSelectVideoJob}
+              onCancelJob={onCancelVideoJob}
+              onRetryJob={onRetryVideoJob}
+              onDismissJob={onDismissVideoJob}
+            />
+          </div>
+        )}
 
-        <div className="doc-count" role="status">
-          {
-            { all: '全部文档', article_clip: '网页剪藏', note: '笔记', video_note: '视频笔记' }[
-              filterKind
-            ]
-          }{' '}
-          · {filtered.length}
-        </div>
-        {filtered.length === 0 && visibleTasks.length === 0 && visibleVideoJobs.length === 0 ? (
-          <div
-            style={{
-              padding: '28px 10px',
-              textAlign: 'center',
-              fontSize: 12,
-              color: 'var(--muted)',
-            }}
-          >
-            暂无匹配条目
+        {filtered.length === 0 ? (
+          <div className={styles.empty}>
+            {docs.length === 0 ? '保存网页、导入视频，或写下第一篇笔记' : '当前分类暂无文档'}
           </div>
         ) : (
-          filtered.map((doc) => {
-            const domain = domainLabelFromUrl(doc.sourceUrl, doc.kind);
-            return (
-              <button
-                key={doc.id}
-                aria-current={
-                  !activeTaskId && !activeVideoJobId && doc.id === activeDocId ? 'page' : undefined
-                }
-                type="button"
-                className={`doc-item ${!activeTaskId && !activeVideoJobId && doc.id === activeDocId ? 'active' : ''}`}
-                onClick={() => onSelectDoc(doc.id)}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <span className="domain-badge">{domain.badge}</span>
-                  <span
-                    style={{
-                      fontSize: 'var(--font-label)',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {doc.syncStatus === 'conflict' && (
-                      <span style={{ color: 'var(--danger)', marginRight: 4 }}>[冲突副本]</span>
-                    )}
-                    {doc.title}
-                  </span>
-                </div>
-                <span
-                  className="status-dot"
-                  style={{ background: statusColor(doc) }}
-                  title={syncBadgeText(doc).label}
-                />
-              </button>
-            );
-          })
+          groupedDocs.map((group) => (
+            <section key={group.key} aria-label={group.label}>
+              <div className={styles.groupHeader}>{group.label}</div>
+              {group.items.map((doc) => {
+                const isActive = !activeTaskId && !activeVideoJobId && doc.id === activeDocId;
+                return (
+                  <SidebarDocRow
+                    key={doc.id}
+                    doc={doc}
+                    isActive={isActive}
+                    hoverPreview={hoverPreview}
+                    excerpt={isActive ? activeDocExcerpt : undefined}
+                    onSelect={onSelectDoc}
+                    onDelete={onDeleteDoc}
+                    onCopyText={onCopyText}
+                  />
+                );
+              })}
+            </section>
+          ))
         )}
       </div>
 
-      <div className="sidebar-dock">
-        <button type="button" className="dock-row" onClick={() => onOpenSettings('account')}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-            {authState?.authenticated ? <UserCheck size={14} /> : <Cloud size={14} />}
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {authState?.authenticated ? authState.user?.email : '登录云同步'}
-            </span>
-          </span>
-          <span style={{ color: 'var(--accent)' }}>
-            {authState?.authenticated ? authState.device?.name : '未登录'}
-          </span>
-        </button>
-
-        <div style={{ display: 'flex', gap: 6 }}>
+      <div className={styles.footerWrap}>
+        {(hasSyncError || counts.conflicts > 0) && (
           <button
             type="button"
-            className="dock-row"
-            style={{ flex: 1 }}
-            onClick={onSyncNow}
-            disabled={syncing}
+            className={styles.syncAlert}
+            onClick={() => (hasSyncError ? onSyncNow() : onOpenSettings('sync'))}
+            title={
+              hasSyncError
+                ? (syncStatus?.lastError ?? '同步失败，点击重试')
+                : `存在 ${counts.conflicts} 个冲突副本`
+            }
           >
-            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <RefreshCw size={13} />
-              <span>{syncing ? '同步中...' : '同步'}</span>
-            </span>
-            <span style={{ color: 'var(--muted)' }}>
-              {syncStatus ? `待传 ${syncStatus.pendingCount}` : ''}
+            <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+            <span className={styles.syncAlertText}>
+              {hasSyncError
+                ? `同步失败，点击重试${syncStatus?.lastError ? ` · ${syncStatus.lastError}` : ''}`
+                : `存在 ${counts.conflicts} 个冲突副本 · 查看详情`}
             </span>
           </button>
+        )}
 
+        <div className={styles.footer}>
           <button
             type="button"
-            className="dock-row"
-            style={{ width: 'auto' }}
-            onClick={() => onOpenSettings('sync')}
-            title="Obsidian 单向 MD 镜像设置"
-          >
-            <FolderSync size={13} />
-            <span style={{ color: settings?.mirrorEnabled ? 'var(--success)' : 'var(--muted)' }}>
-              {settings?.mirrorEnabled ? 'MD开' : 'MD关'}
-            </span>
-          </button>
-
-          <IconButton
-            label="打开设置"
-            icon={Settings}
+            className={styles.footerBtn}
             onClick={() => onOpenSettings('appearance')}
-          />
+          >
+            <Settings size={14} strokeWidth={1.65} aria-hidden="true" />
+            <span>设置</span>
+            {settings?.instanceName && (
+              <span className={styles.instanceBadge}>{settings.instanceName}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={styles.footerBtn}
+            data-tone={syncTone}
+            disabled={syncing}
+            onClick={syncAction}
+            title={
+              isLocalOnly
+                ? '仅保存在本机，点击登录云同步'
+                : pendingCount > 0
+                  ? `${pendingCount} 项待上传，点击立即同步`
+                  : '点击立即同步'
+            }
+          >
+            {syncing || syncStatus?.state === 'syncing' ? (
+              <RefreshCw size={13} strokeWidth={1.65} className={styles.spin} aria-hidden="true" />
+            ) : (
+              <Cloud size={14} strokeWidth={1.65} aria-hidden="true" />
+            )}
+            <span>{syncLabel}</span>
+          </button>
         </div>
       </div>
     </aside>

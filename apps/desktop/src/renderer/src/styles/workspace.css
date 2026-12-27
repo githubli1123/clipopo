@@ -23,11 +23,13 @@
   border: 1px solid var(--line);
   overflow: clip;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   position: relative;
 }
 
+.workspace-body[data-left-gap='true'],
 .main-col:first-child .workspace-body {
   margin-left: var(--space-2);
 }
