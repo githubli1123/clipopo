@@ -85,13 +85,11 @@ describe('CoreSyncEngine', () => {
       setCachedSiteSpecs: vi.fn(),
       getPendingUploadDocs: () => pending,
       getPendingRevokeDocs: () => [],
-      getDocument: (id) => pending.find((d) => d.id === id) ?? null,
       markDocSynced: vi.fn((id) => {
         pending = pending.filter((d) => d.id !== id);
         return true;
       }),
       markDocRevoked: vi.fn(() => true),
-      recordConflictCopy: vi.fn(),
       applyRemoteDocument: vi.fn((remote: CloudDocument) => ({
         doc: {
           ...createPendingDoc(remote.id),
@@ -179,10 +177,8 @@ describe('CoreSyncEngine', () => {
       setCachedSiteSpecs: vi.fn(),
       getPendingUploadDocs: () => [],
       getPendingRevokeDocs: () => [],
-      getDocument: () => null,
       markDocSynced: () => true,
       markDocRevoked: () => true,
-      recordConflictCopy: vi.fn(),
       applyRemoteDocument: vi.fn(),
       getSyncCursor: () => 0,
       setSyncCursor: vi.fn(),
@@ -242,13 +238,11 @@ describe('CoreSyncEngine', () => {
       setCachedSiteSpecs: vi.fn(),
       getPendingUploadDocs: () => pending,
       getPendingRevokeDocs: () => [],
-      getDocument: (id) => pending.find((d) => d.id === id) ?? null,
       markDocSynced: vi.fn((id) => {
         pending = pending.filter((d) => d.id !== id);
         return true;
       }),
       markDocRevoked: vi.fn(() => true),
-      recordConflictCopy: vi.fn(),
       applyRemoteDocument: vi.fn(),
       getSyncCursor: () => 0,
       setSyncCursor: vi.fn(),
@@ -335,13 +329,11 @@ describe('CoreSyncEngine', () => {
       setCachedSiteSpecs: vi.fn(),
       getPendingUploadDocs: () => pending,
       getPendingRevokeDocs: () => [],
-      getDocument: (id) => pending.find((d) => d.id === id) ?? null,
       markDocSynced: vi.fn((id) => {
         pending = pending.filter((d) => d.id !== id);
         return true;
       }),
       markDocRevoked: vi.fn(() => true),
-      recordConflictCopy: vi.fn(),
       applyRemoteDocument: vi.fn(),
       getSyncCursor: () => 0,
       setSyncCursor: vi.fn(),
@@ -448,13 +440,11 @@ describe('CoreSyncEngine', () => {
       setCachedSiteSpecs: vi.fn(),
       getPendingUploadDocs: () => pending,
       getPendingRevokeDocs: () => [],
-      getDocument: (id) => pending.find((d) => d.id === id) ?? null,
       markDocSynced: vi.fn((id) => {
         pending = pending.filter((d) => d.id !== id);
         return true;
       }),
       markDocRevoked: vi.fn(() => true),
-      recordConflictCopy: vi.fn(),
       applyRemoteDocument: vi.fn(),
       getSyncCursor: () => 0,
       setSyncCursor: vi.fn(),

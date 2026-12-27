@@ -3,6 +3,7 @@ import {
   SYNC_PUSH_MAX_DOCS,
   SYNC_PUSH_MAX_REVOKES,
   type AppErrorCode,
+  type CloudDocument,
   type SyncPushResponse,
 } from '@clipopo/shared';
 import type { ClockPort, LoggerPort } from './ports.js';
@@ -22,6 +23,7 @@ import {
   DEFAULT_MAX_CLOUD_BLOB_BYTES,
   type SyncBlobStorePort,
   type SyncCloudClientPort,
+  type SyncLocalDocument,
   type SyncLocalStorePort,
   type SyncMirrorPort,
   type SyncRunSummary,
@@ -45,6 +47,19 @@ export interface CoreSyncEngineDeps {
   readonly mirror?: SyncMirrorPort;
   readonly clock?: ClockPort;
   readonly maxCloudBlobBytes?: number;
+}
+
+// The document is already committed. A failed export must not roll back sync progress.
+export async function mirrorCommittedDocument(
+  mirror: SyncMirrorPort | undefined,
+  doc: SyncLocalDocument,
+  logger: LoggerPort,
+): Promise<void> {
+  try {
+    await mirror?.syncDocument(doc);
+  } catch (error) {
+    logger.warn('document saved but markdown mirror failed', { docId: doc.id, error });
+  }
 }
 
 type SyncRun = ReturnType<typeof startRun>;
@@ -276,17 +291,10 @@ export class CoreSyncEngine {
       }
     }
     for (const conflict of pushRes.value.conflicts) {
-      if (conflict.serverDoc.userId !== session.user.id) throw new SessionChanged();
-      const localDoc = this.localStore.getDocument(conflict.id);
-      if (!localDoc) {
-        continue;
+      if (conflict.id !== conflict.serverDoc.id || !pushedRevById.has(conflict.id)) {
+        throw new Error('Unexpected document in sync conflict');
       }
-      await cacheRemoteDocAssets(this.assetDeps, session, conflict.serverDoc, assertActive);
-      assertActive();
-      const recorded = this.localStore.recordConflictCopy(localDoc, conflict.serverDoc);
-      await this.mirror?.syncDocument(recorded.conflictDoc);
-      assertActive();
-      await this.mirror?.syncDocument(recorded.updatedDoc);
+      await this.applyRemote(run, conflict.serverDoc);
       assertActive();
     }
     for (const rev of pushRes.value.revoked) {
@@ -304,6 +312,23 @@ export class CoreSyncEngine {
     return pushRes.value;
   }
 
+  private async applyRemote(run: SyncRun, remote: CloudDocument): Promise<void> {
+    const { session, assertActive } = run;
+    if (remote.userId !== session.user.id) throw new SessionChanged();
+    await cacheRemoteDocAssets(this.assetDeps, session, remote, assertActive);
+    assertActive();
+    const { doc, conflictDoc, needsPush } = this.localStore.applyRemoteDocument(
+      remote,
+      session.user.id,
+    );
+    if (needsPush) this.queued = true;
+    if (conflictDoc) {
+      await mirrorCommittedDocument(this.mirror, conflictDoc, this.logger);
+      assertActive();
+    }
+    await mirrorCommittedDocument(this.mirror, doc, this.logger);
+  }
+
   private async pullRemote(run: SyncRun): Promise<{ readonly pulled: number }> {
     const { session, assertActive } = run;
     assertActive();
@@ -319,16 +344,8 @@ export class CoreSyncEngine {
       }
 
       for (const remote of pullRes.value.docs) {
-        if (remote.userId !== session.user.id) throw new SessionChanged();
-        await cacheRemoteDocAssets(this.assetDeps, session, remote, assertActive);
+        await this.applyRemote(run, remote);
         assertActive();
-        const applied = this.localStore.applyRemoteDocument(remote, session.user.id);
-        await this.mirror?.syncDocument(applied.doc);
-        assertActive();
-        if (applied.conflictDoc) {
-          await this.mirror?.syncDocument(applied.conflictDoc);
-          assertActive();
-        }
         pulled += 1;
       }
 

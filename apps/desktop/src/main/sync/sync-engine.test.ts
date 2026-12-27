@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { ok, type CloudDocument, type SyncPushRequest } from '@clipopo/shared';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocalStore } from '../db/local-store.js';
 import type { DesktopAuthSession } from '../db/types.js';
 import { MdMirrorService } from '../mirror/md-mirror.js';
@@ -271,8 +271,154 @@ function createDeviceNode(
   });
 
   store.setAuthSession(createSessionForUser(userId, 'sync@example.com', serverUrl, deviceId));
-  return { store, cas, mirror, dir, engine, client };
+  return { store, cas, mirror, dir, engine, client, logger };
 }
+
+describe('SyncEngine commit boundaries', () => {
+  let server: MockServerHandle;
+  let a: ReturnType<typeof createDeviceNode>;
+  let b: ReturnType<typeof createDeviceNode>;
+
+  beforeEach(async () => {
+    server = await startMockCloudServer();
+    a = createDeviceNode(server.baseUrl, 'sender');
+    b = createDeviceNode(server.baseUrl, 'receiver');
+  });
+
+  afterEach(async () => {
+    for (const device of [a, b]) {
+      device.engine.stop();
+      device.store.close();
+    }
+    await server.close();
+  });
+
+  it.each(['received', 'lost'])(
+    'preserves a delete during the first push (ack %s)',
+    async (ack) => {
+      const { id } = a.store.createDocument({ kind: 'note', title: 'New', contentMd: 'initial' });
+      const sent: SyncPushRequest['docs'] = [];
+      server.setBeforePushHook(({ docs }) => {
+        sent.push(...docs);
+        if (docs[0]?.baseVersion === 0) a.store.softDeleteDocument(id);
+      });
+      if (ack === 'lost') {
+        const send = a.client.pushSync.bind(a.client);
+        vi.spyOn(a.client, 'pushSync').mockImplementationOnce(async (...args) => {
+          await send(...args);
+          throw new Error('connection lost after commit');
+        });
+        expect((await a.engine.syncNow('interrupted')).status).toBe('error');
+      }
+
+      expect((await a.engine.syncNow('sync')).status).toBe('ok');
+      expect(a.store.listDocuments()).toEqual([]);
+      expect(sent).toMatchObject([
+        { id, baseVersion: 0, deleted: false },
+        { id, baseVersion: 1, deleted: true },
+      ]);
+      expect(a.store.getPendingUploadDocs()).toEqual([]);
+      await b.engine.syncNow('verify');
+      expect(b.store.getDocument(id)).toMatchObject({ syncStatus: 'deleted', baseVersion: 2 });
+      expect(b.store.listDocuments()).toEqual([]);
+    },
+  );
+
+  it('never sends a document deleted before its first upload starts', async () => {
+    const { id } = a.store.createDocument({ kind: 'note', title: 'Draft', contentMd: 'local' });
+    a.store.softDeleteDocument(id);
+    expect((await a.engine.syncNow('sync')).status).toBe('ok');
+    expect(server.getPushedDocIdsForUser('u1')).toEqual([]);
+    expect(a.store.getPendingUploadDocs()).toEqual([]);
+  });
+
+  it('preserves the last edit made while a push conflict is downloading assets', async () => {
+    const { id } = a.store.createDocument({ kind: 'note', title: 'Note', contentMd: 'base' });
+    await a.engine.syncNow('seed');
+    await b.engine.syncNow('seed');
+    const bytes = new Uint8Array([1, 2, 3]);
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    await a.cas.ingest({ kind: 'byte_stream', mimeType: 'image/png', stream: toByteStream(bytes) });
+    a.store.updateDocument(id, { contentMd: 'remote', assetHashes: [hash] });
+    await a.engine.syncNow('remote edit');
+
+    b.store.updateDocument(id, { contentMd: 'local v2' });
+    const download = b.client.downloadBlob.bind(b.client);
+    vi.spyOn(b.client, 'downloadBlob').mockImplementationOnce(async (...args) => {
+      const result = await download(...args);
+      b.store.updateDocument(id, { contentMd: 'local v3', tags: ['latest'] });
+      return result;
+    });
+    expect(await b.engine.syncNow('resolve')).toMatchObject({ status: 'ok', conflicts: 1 });
+    expect(b.store.getDocument(id)?.contentMd).toBe('remote');
+    await b.engine.syncNow('retry');
+    const copies = b.store.listDocuments().filter((doc) => doc.conflictOf === id);
+    expect(copies).toMatchObject([
+      { contentMd: 'local v3', tags: ['latest'], syncStatus: 'conflict', syncPolicy: 'local_only' },
+    ]);
+    expect(b.store.getPendingUploadDocs()).toEqual([]);
+  });
+
+  it('rolls back a partial conflict and retries exactly once despite a mirror error', async () => {
+    const { id } = a.store.createDocument({ kind: 'note', title: 'Note', contentMd: 'base' });
+    await a.engine.syncNow('seed');
+    await b.engine.syncNow('seed');
+    a.store.updateDocument(id, { contentMd: 'remote' });
+    await a.engine.syncNow('remote edit');
+    b.store.updateDocument(id, { contentMd: 'local' });
+
+    const db = b.store.getDatabase();
+    db.exec(`CREATE TEMP TRIGGER fail_remote BEFORE UPDATE ON documents
+      WHEN NEW.content_md = 'remote' BEGIN SELECT RAISE(ABORT, 'write failed'); END`);
+    expect((await b.engine.syncNow('fail')).status).toBe('error');
+    expect(b.store.getSyncCursor()).toBe(1);
+    expect(b.store.listDocuments()).toMatchObject([
+      { contentMd: 'local', syncStatus: 'pending_upload' },
+    ]);
+    db.exec('DROP TRIGGER fail_remote');
+
+    const mirror = vi.spyOn(b.mirror, 'syncDocument').mockRejectedValueOnce(new Error('offline'));
+    expect(await b.engine.syncNow('retry')).toMatchObject({ status: 'ok', conflicts: 1 });
+    expect(mirror).toHaveBeenCalledWith(expect.objectContaining({ id, contentMd: 'remote' }));
+    expect(b.store.getSyncCursor()).toBe(2);
+    expect(b.store.listDocuments().filter((doc) => doc.conflictOf === id)).toHaveLength(1);
+  });
+
+  it.each(['success', 'failure'])(
+    'stops on an account switch during pull mirroring (%s)',
+    async (outcome) => {
+      a.store.createDocument({ kind: 'note', title: 'A', contentMd: 'private' });
+      await a.engine.syncNow('seed');
+      const mirror = vi.spyOn(b.mirror, 'syncDocument').mockImplementationOnce(() => {
+        b.store.setAuthSession(
+          createSessionForUser('u2', 'b@example.com', server.baseUrl, 'other'),
+        );
+        b.store.setSyncCursor(80);
+        return outcome === 'failure' ? Promise.reject(new Error('offline')) : Promise.resolve();
+      });
+      expect((await b.engine.syncNow('pull')).status).toBe('unauthenticated');
+      expect(mirror).toHaveBeenCalledOnce();
+      expect(b.store.getSyncCursor()).toBe(80);
+      expect(b.store.listDocuments()).toEqual([]);
+    },
+  );
+
+  it('advances the cursor past all docs even if the mirror directory is unavailable', async () => {
+    const targetDir = join(b.dir, 'not-a-directory');
+    writeFileSync(targetDir, 'user file');
+    b.store.setMirrorConfig({ enabled: true, targetDir });
+    const warn = vi.spyOn(b.logger, 'warn');
+    for (const title of ['first', 'second']) {
+      a.store.createDocument({ kind: 'note', title, contentMd: title });
+    }
+    await a.engine.syncNow('seed');
+    expect(await b.engine.syncNow('pull')).toMatchObject({ status: 'ok', pulled: 2 });
+    expect(b.store.listDocuments()).toHaveLength(2);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(b.store.getSyncCursor()).toBe(2);
+    expect(await b.engine.syncNow('again')).toMatchObject({ status: 'ok', pulled: 0 });
+  });
+});
 
 describe('SyncEngine (Device A <-> Device B)', () => {
   it('does not send the new account’s pending documents after awaiting site specs', async () => {
@@ -323,29 +469,6 @@ describe('SyncEngine (Device A <-> Device B)', () => {
       expect(store.getAuthSession()).toEqual(original);
     } finally {
       store.close();
-    }
-  });
-
-  it('never advances a different workspace cursor when switching during pull mirroring', async () => {
-    const mock = await startMockCloudServer();
-    const a = createDeviceNode(mock.baseUrl, 'sender');
-    const b = createDeviceNode(mock.baseUrl, 'receiver');
-    try {
-      a.store.createDocument({ kind: 'note', title: 'A', contentMd: 'private' });
-      await a.engine.syncNow('seed');
-      const mirror = vi.spyOn(b.mirror, 'syncDocument').mockImplementationOnce(() => {
-        b.store.setAuthSession(createSessionForUser('u2', 'b@example.com', mock.baseUrl, 'other'));
-        b.store.setSyncCursor(80);
-        return Promise.resolve();
-      });
-      expect((await b.engine.syncNow('pull')).status).toBe('unauthenticated');
-      expect(mirror).toHaveBeenCalledOnce();
-      expect(b.store.getSyncCursor()).toBe(80);
-      expect(b.store.listDocuments()).toEqual([]);
-    } finally {
-      a.store.close();
-      b.store.close();
-      await mock.close();
     }
   });
 

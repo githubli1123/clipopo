@@ -117,7 +117,7 @@ export class LocalStoreSyncOps {
     }
 
     if (expectedLocalRev !== undefined && existing.localRev !== expectedLocalRev) {
-      this.db.prepare('UPDATE documents SET base_version = ? WHERE id = ?').run(version, id);
+      this.rebaseLocalChange(existing, version);
       return false;
     }
 
@@ -152,103 +152,80 @@ export class LocalStoreSyncOps {
     return true;
   }
 
-  recordConflictCopy(
-    localDoc: LocalDocument,
-    serverDoc: CloudDocument,
-  ): { readonly conflictDoc: LocalDocument; readonly updatedDoc: LocalDocument } {
+  private rebaseLocalChange(doc: LocalDocument, version: number): LocalDocument {
+    // A delete at base 0 stays local until the server confirms the original creation.
+    const syncStatus = doc.syncStatus === 'deleted' ? 'pending_upload' : doc.syncStatus;
+    this.db
+      .prepare('UPDATE documents SET base_version = ?, sync_status = ? WHERE id = ?')
+      .run(version, syncStatus, doc.id);
+    return { ...doc, baseVersion: version, syncStatus };
+  }
+
+  private requireDocument(id: string): LocalDocument {
+    const doc = this.getById(id);
+    if (!doc) throw new Error(`Missing local document ${id}`);
+    return doc;
+  }
+
+  private insertConflictCopy(id: string, ownerId: string): LocalDocument {
     const conflictId = randomUUID();
     const now = new Date().toISOString();
-    const ownerId = localDoc.ownerUserId ?? serverDoc.userId;
     this.db
       .prepare(
         `INSERT INTO documents (
           id, owner_user_id, kind, title, content_md, tags_json, source_url, author, published_at,
           clip_rule, word_count, asset_hashes_json, media_manifest_json, sync_policy, sync_status,
           base_version, local_rev, conflict_of, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local_only', 'conflict', 0, 1, ?, ?, ?, NULL)`,
+        ) SELECT ?, ?, kind, title, content_md, tags_json, source_url, author, published_at,
+          clip_rule, word_count, asset_hashes_json, media_manifest_json, 'local_only', 'conflict',
+          0, 1, id, ?, ?, NULL FROM documents WHERE id = ?`,
       )
-      .run(
-        conflictId,
-        ownerId,
-        localDoc.kind,
-        localDoc.title,
-        localDoc.contentMd,
-        JSON.stringify(localDoc.tags),
-        localDoc.sourceUrl,
-        localDoc.author,
-        localDoc.publishedAt,
-        localDoc.clipRule,
-        localDoc.wordCount,
-        JSON.stringify(localDoc.assetHashes),
-        JSON.stringify(localDoc.mediaManifest),
-        localDoc.id,
-        now,
-        now,
-      );
-
-    this.overwriteWithRemote(serverDoc, ownerId);
-    const conflictDoc = this.getById(conflictId);
-    const updatedDoc = this.getById(serverDoc.id);
-    if (!conflictDoc || !updatedDoc) {
-      throw new Error('Failed to persist conflict copy');
-    }
-    return { conflictDoc, updatedDoc };
+      .run(conflictId, ownerId, now, now, id);
+    return this.requireDocument(conflictId);
   }
 
   applyRemoteDocument(
     remote: CloudDocument,
-    ownerUserId?: string,
+    ownerId: string,
   ): {
     readonly doc: LocalDocument;
     readonly conflictDoc?: LocalDocument;
+    readonly needsPush?: boolean;
   } {
-    const resolvedOwner = ownerUserId ?? remote.userId;
     const existing = this.getById(remote.id);
     if (!existing) {
-      this.insertRemoteDocument(remote, resolvedOwner);
-      const inserted = this.getById(remote.id);
-      if (!inserted) {
-        throw new Error(`Failed to insert remote doc ${remote.id}`);
-      }
-      return { doc: inserted };
+      this.insertRemoteDocument(remote, ownerId);
+      return { doc: this.requireDocument(remote.id) };
     }
 
-    if (existing.ownerUserId !== null && existing.ownerUserId !== resolvedOwner) {
-      return { doc: existing };
-    }
-
-    if (existing.syncStatus === 'pending_upload') {
-      if (existing.baseVersion < remote.version) {
-        const result = this.recordConflictCopy(existing, remote);
-        return { doc: result.updatedDoc, conflictDoc: result.conflictDoc };
-      }
-      return { doc: existing };
+    if (existing.ownerUserId !== null && existing.ownerUserId !== ownerId) {
+      throw new Error('Remote document belongs to a different workspace');
     }
 
     if (existing.syncStatus === 'pending_cloud_revoke') {
-      if (remote.deletedAt !== null) {
-        this.markDocRevoked(existing.id);
-      }
-      const kept = this.getById(existing.id);
-      if (!kept) {
-        throw new Error(`Missing local doc ${existing.id}`);
-      }
-      return { doc: kept };
+      if (remote.deletedAt !== null) this.markDocRevoked(existing.id);
+      return { doc: this.requireDocument(existing.id) };
     }
 
     if (
+      existing.baseVersion >= remote.version ||
       existing.syncPolicy === 'local_only' ||
       (existing.syncStatus === 'local' && existing.baseVersion === 0 && remote.deletedAt !== null)
     ) {
       return { doc: existing };
     }
 
-    this.overwriteWithRemote(remote, resolvedOwner);
-    const updated = this.getById(remote.id);
-    if (!updated) {
-      throw new Error(`Failed to update remote doc ${remote.id}`);
+    // If the create acknowledgement was lost, the first pull can confirm it instead.
+    if (existing.syncStatus === 'deleted' && remote.version === 1 && remote.deletedAt === null) {
+      return { doc: this.rebaseLocalChange(existing, remote.version), needsPush: true };
     }
-    return { doc: updated };
+
+    const conflictDoc =
+      existing.syncStatus === 'pending_upload'
+        ? this.insertConflictCopy(existing.id, ownerId)
+        : undefined;
+    this.overwriteWithRemote(remote, ownerId);
+    return { doc: this.requireDocument(remote.id), conflictDoc };
   }
 
   private insertRemoteDocument(remote: CloudDocument, ownerUserId: string): void {

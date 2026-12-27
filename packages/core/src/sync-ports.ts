@@ -78,14 +78,10 @@ export interface SyncRunSummary {
   readonly error?: string;
 }
 
-export interface SyncConflictUpdate {
-  readonly conflictDoc: SyncLocalDocument;
-  readonly updatedDoc: SyncLocalDocument;
-}
-
 export interface SyncRemoteApplyResult {
   readonly doc: SyncLocalDocument;
   readonly conflictDoc?: SyncLocalDocument;
+  readonly needsPush?: boolean;
 }
 
 export interface SyncLocalStorePort {
@@ -96,10 +92,9 @@ export interface SyncLocalStorePort {
   setCachedSiteSpecs(state: SyncCachedSiteSpecs): void;
   getPendingUploadDocs(): readonly SyncLocalDocument[];
   getPendingRevokeDocs(): readonly SyncLocalDocument[];
-  getDocument(id: string): SyncLocalDocument | null;
   markDocSynced(id: string, version: number, updatedAt: string, expectedLocalRev?: number): boolean;
   markDocRevoked(id: string, expectedLocalRev?: number): boolean;
-  recordConflictCopy(localDoc: SyncLocalDocument, serverDoc: CloudDocument): SyncConflictUpdate;
+  // Read the latest local revision and persist both sides of a conflict atomically.
   applyRemoteDocument(remote: CloudDocument, ownerUserId: string): SyncRemoteApplyResult;
   getSyncCursor(): number;
   setSyncCursor(cursor: number): void;

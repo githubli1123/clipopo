@@ -20,7 +20,6 @@ import {
   isBlobReferencedByCloudSyncDocInDb,
   listCloudSyncDocsWithAssetsInDb,
   reconcileInheritSyncPoliciesInDb,
-  runAtomicDocumentUpdateInDb,
 } from './local-store-policy.js';
 import { listDocumentSummariesInDb, type DocumentSearchFilter } from './local-store-search.js';
 import { LocalStoreSyncOps, mapDocumentRow } from './local-store-sync.js';
@@ -182,19 +181,28 @@ export class LocalStore {
     return this.getDocument(id);
   }
 
+  private writeTransaction<T>(write: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = write();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   updateDocumentAtomic(
     id: string,
     updater: (latest: LocalDocument) => UpdateLocalDocumentPatch | null,
   ): LocalDocument | null {
-    return runAtomicDocumentUpdateInDb(
-      this.db,
-      () => {
-        const doc = this.getDocument(id);
-        return doc?.deletedAt ? null : doc;
-      },
-      updater,
-      (patch) => this.updateDocument(id, patch),
-    );
+    return this.writeTransaction(() => {
+      const latest = this.getDocument(id);
+      if (!latest || latest.deletedAt) return null;
+      const patch = updater(latest);
+      return patch ? this.updateDocument(id, patch) : latest;
+    });
   }
 
   setDocumentSyncPolicy(id: string, policy: SyncPolicy): LocalDocument | null {
@@ -259,20 +267,9 @@ export class LocalStore {
   markDocRevoked(id: string, expectedLocalRev?: number): boolean {
     return this.syncOps.markDocRevoked(id, expectedLocalRev);
   }
-  recordConflictCopy(
-    localDoc: LocalDocument,
-    serverDoc: CloudDocument,
-  ): { readonly conflictDoc: LocalDocument; readonly updatedDoc: LocalDocument } {
-    return this.syncOps.recordConflictCopy(localDoc, serverDoc);
-  }
-  applyRemoteDocument(
-    remote: CloudDocument,
-    ownerUserId?: string,
-  ): { readonly doc: LocalDocument; readonly conflictDoc?: LocalDocument } {
-    return this.syncOps.applyRemoteDocument(
-      remote,
-      ownerUserId ?? this.getActiveUserId() ?? remote.userId,
-    );
+  applyRemoteDocument(remote: CloudDocument, ownerUserId?: string) {
+    const owner = ownerUserId ?? this.getActiveUserId() ?? remote.userId;
+    return this.writeTransaction(() => this.syncOps.applyRemoteDocument(remote, owner));
   }
 
   recordBlob(meta: LocalBlobMeta): void {

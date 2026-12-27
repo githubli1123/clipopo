@@ -183,33 +183,6 @@ export function getReferencedBlobHashesAllAccountsInDb(db: DatabaseSync): Set<st
   return refs;
 }
 
-export function runAtomicDocumentUpdateInDb<TDoc, TPatch>(
-  db: DatabaseSync,
-  getLatest: () => TDoc | null,
-  updater: (latest: TDoc) => TPatch | null,
-  applyPatch: (patch: TPatch) => TDoc | null,
-): TDoc | null {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const latest = getLatest();
-    if (!latest) {
-      db.exec('COMMIT');
-      return null;
-    }
-    const patch = updater(latest);
-    if (!patch) {
-      db.exec('COMMIT');
-      return latest;
-    }
-    const updated = applyPatch(patch);
-    db.exec('COMMIT');
-    return updated;
-  } catch (error: unknown) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
-}
-
 export function applyDocumentUpdateInDb(
   db: DatabaseSync,
   existing: LocalDocument,
