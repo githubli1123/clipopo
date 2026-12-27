@@ -1,21 +1,31 @@
-import { FolderOpen, X } from 'lucide-react';
+import { AlertTriangle, Copy, FolderOpen, X } from 'lucide-react';
 import type { JSX } from 'react';
 import { syncBadgeText } from './sync-status.js';
-import type { DesktopDocDto } from '../../../shared/ipc.js';
+import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
 import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
 import { extractHeadingsFromMarkdown } from '../markdown-codec/index.js';
+import { formatDocFullTime } from '../utils/doc-time.js';
+import { isSafeHttpUrl } from '../utils/markdown.js';
+import { Button, IconButton } from './ui/index.js';
+import styles from './RightOutlinePanel.module.css';
 
 interface RightOutlinePanelProps {
   readonly doc: DesktopDocDto | null;
+  readonly settings?: DesktopSettingsDto | null;
+  readonly activeHeadingId?: string | null;
   readonly width?: number;
   readonly overlay?: boolean;
+  readonly onCopyText?: (text: string, label: string) => void;
   readonly onClose: () => void;
 }
 
 export function RightOutlinePanel({
   doc,
+  settings,
+  activeHeadingId,
   width = 280,
   overlay = false,
+  onCopyText,
   onClose,
 }: RightOutlinePanelProps): JSX.Element {
   const headings = doc ? extractHeadingsFromMarkdown(doc.contentMd) : [];
@@ -25,159 +35,194 @@ export function RightOutlinePanel({
     enabled: Boolean(isClipDoc),
   });
 
+  const syncLabel = doc ? syncBadgeText(doc).label : '';
+
   return (
     <aside className="right-panel" data-overlay={overlay || undefined} style={{ width }}>
-      <div className="sidebar-head">
-        <span style={{ fontSize: 12, fontWeight: 700 }}>文档大纲与同步信息</span>
-        <button type="button" className="icon-btn" onClick={onClose} title="关闭面板">
-          <X size={15} />
-        </button>
-      </div>
+      <header className={styles.header}>
+        <span className={styles.headerTitle}>大纲与文档信息</span>
+        <IconButton size="small" icon={X} label="关闭面板" onClick={onClose} />
+      </header>
 
-      <div style={{ flex: 1, overflowY: 'auto', padding: 14, fontSize: 12 }}>
+      <div className={styles.scroll}>
         {!doc ? (
-          <div style={{ color: 'var(--muted)' }}>未选择文档</div>
+          <div className={styles.empty}>未选择文档</div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-            <div>
-              <div style={{ fontWeight: 600, marginBottom: 8 }}>章节目录</div>
+          <>
+            <section className={styles.section} aria-label="章节目录">
+              <div className={styles.sectionTitle}>章节目录</div>
               {headings.length === 0 ? (
-                <div style={{ color: 'var(--muted)' }}>当前文档无章节标题</div>
+                <div className={styles.empty}>当前文档无章节标题</div>
               ) : (
-                headings.map((h) => (
-                  <button
-                    key={h.id}
-                    type="button"
-                    className="menu-item"
-                    style={{ paddingLeft: h.level === 3 ? 20 : 8 }}
-                    onClick={() => {
-                      const el = document.getElementById(h.id);
-                      if (el) el.scrollIntoView({ block: 'start' });
-                    }}
-                  >
-                    <span
-                      style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                    >
-                      {h.text}
-                    </span>
-                  </button>
-                ))
-              )}
-            </div>
-
-            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
-              <div style={{ fontWeight: 600, marginBottom: 8 }}>同步状态详情</div>
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                  padding: 10,
-                  borderRadius: 8,
-                  border: '1px solid var(--border)',
-                  background: 'var(--surface)',
-                  color: 'var(--muted)',
-                }}
-              >
-                <div>状态：{syncBadgeText(doc).label}</div>
-                <div>云端版本：v{doc.baseVersion}</div>
-                <div>字数：{doc.wordCount}</div>
-                <div>CAS 资产：{doc.assetHashes.length} 项</div>
-                {doc.assetHashes.map((h) => (
-                  <div
-                    key={h}
-                    style={{
-                      fontFamily: 'ui-monospace, monospace',
-                      fontSize: 11,
-                      color: 'var(--text)',
-                    }}
-                  >
-                    blob://{h.slice(0, 12)}...
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {trace && (
-              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    marginBottom: 8,
-                  }}
-                >
-                  <span style={{ fontWeight: 600 }}>采集过程记录</span>
-                  <button
-                    type="button"
-                    className="pill-btn"
-                    style={{ padding: '2px 8px', fontSize: 11 }}
-                    onClick={() => void openFolder()}
-                  >
-                    <FolderOpen size={11} />
-                    <span>打开现场目录</span>
-                  </button>
-                </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                    padding: 10,
-                    borderRadius: 8,
-                    border: '1px solid var(--border)',
-                    background: 'var(--surface)',
-                    color: 'var(--muted)',
-                  }}
-                >
-                  <div>
-                    结果：
-                    <strong
-                      style={{
-                        color:
-                          trace.outcome === 'ok'
-                            ? 'var(--text)'
-                            : trace.outcome === 'degraded'
-                              ? 'var(--warning)'
-                              : 'var(--danger)',
+                <div className={styles.tocList}>
+                  {headings.map((h) => (
+                    <button
+                      key={h.id}
+                      type="button"
+                      className={styles.tocItem}
+                      data-level={Math.min(h.level, 4)}
+                      data-active={activeHeadingId === h.id || undefined}
+                      aria-current={activeHeadingId === h.id ? 'location' : undefined}
+                      onClick={() => {
+                        document.getElementById(h.id)?.scrollIntoView({ block: 'start' });
                       }}
                     >
-                      {trace.outcome === 'ok'
-                        ? '正常'
-                        : trace.outcome === 'degraded'
-                          ? '降级完成'
-                          : trace.outcome}
-                    </strong>
-                    （耗时 {trace.totalDurationMs} ms）
+                      <span className={styles.tocText}>{h.text}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className={styles.section} aria-label="文档属性与存储">
+              <div className={styles.sectionTitle}>文档属性与存储</div>
+              {doc.syncStatus === 'conflict' && (
+                <div className={styles.conflictAlert} role="alert">
+                  <AlertTriangle size={14} aria-hidden="true" />
+                  <span>这是多端同步保留的冲突副本，请比对后决定保留或删除。</span>
+                </div>
+              )}
+              <div className={styles.card}>
+                {doc.sourceUrl && (
+                  <div className={styles.metaRow}>
+                    <span className={styles.metaLabel}>来源地址</span>
+                    <div className={styles.sourceRow}>
+                      {isSafeHttpUrl(doc.sourceUrl) ? (
+                        <a
+                          href={doc.sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={styles.sourceUrl}
+                        >
+                          {doc.sourceUrl}
+                        </a>
+                      ) : (
+                        <span className={styles.metaValue}>{doc.sourceUrl}</span>
+                      )}
+                      {onCopyText && (
+                        <IconButton
+                          size="small"
+                          icon={Copy}
+                          label="复制来源地址"
+                          onClick={() => onCopyText(doc.sourceUrl ?? '', '来源地址')}
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
+                {doc.clipRule && (
+                  <div className={styles.metaRow}>
+                    <span className={styles.metaLabel}>采集规则</span>
+                    <span className={styles.metaValue}>{doc.clipRule}</span>
+                  </div>
+                )}
+                {doc.author && (
+                  <div className={styles.metaRow}>
+                    <span className={styles.metaLabel}>作者</span>
+                    <span className={styles.metaValue}>{doc.author}</span>
+                  </div>
+                )}
+                <div className={styles.metaRow}>
+                  <span className={styles.metaLabel}>字数</span>
+                  <span className={styles.metaValue}>{doc.wordCount}</span>
+                </div>
+                <div className={styles.metaRow}>
+                  <span className={styles.metaLabel}>创建于</span>
+                  <span className={styles.metaValue}>{formatDocFullTime(doc.createdAt)}</span>
+                </div>
+                <div className={styles.metaRow}>
+                  <span className={styles.metaLabel}>更新于</span>
+                  <span className={styles.metaValue}>{formatDocFullTime(doc.updatedAt)}</span>
+                </div>
+                <div className={styles.metaRow}>
+                  <span className={styles.metaLabel}>同步状态</span>
+                  <span className={styles.metaValue}>{syncLabel}</span>
+                </div>
+                <div className={styles.metaRow}>
+                  <span className={styles.metaLabel}>云端版本</span>
+                  <span className={styles.metaValue}>v{doc.baseVersion}</span>
+                </div>
+                <div className={styles.metaRow}>
+                  <span className={styles.metaLabel}>MD 镜像</span>
+                  <span className={styles.metaValue}>
+                    {settings?.mirrorEnabled ? '已开启' : '未开启'}
+                  </span>
+                </div>
+
+                {doc.assetHashes.length > 0 && (
+                  <details className={styles.details}>
+                    <summary>附件清单（{doc.assetHashes.length} 份）</summary>
+                    <div className={styles.assetList}>
+                      {doc.assetHashes.map((hash) => (
+                        <span key={hash} className={styles.monoItem}>
+                          blob://{hash.slice(0, 12)}...
+                        </span>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+            </section>
+
+            {trace && (
+              <section className={styles.section} aria-label="采集记录">
+                <div className={styles.sectionHead}>
+                  <span className={styles.sectionTitle}>采集记录</span>
+                  <Button variant="ghost" icon={FolderOpen} onClick={() => void openFolder()}>
+                    打开诊断文件夹
+                  </Button>
+                </div>
+                <div className={styles.card}>
+                  <div className={styles.metaRow}>
+                    <span className={styles.metaLabel}>结果</span>
+                    <span className={styles.metaValue}>
+                      <strong
+                        className={styles.outcome}
+                        data-state={
+                          trace.outcome === 'ok'
+                            ? 'ok'
+                            : trace.outcome === 'degraded'
+                              ? 'degraded'
+                              : 'failed'
+                        }
+                      >
+                        {trace.outcome === 'ok'
+                          ? '正常'
+                          : trace.outcome === 'degraded'
+                            ? '降级完成'
+                            : trace.outcome}
+                      </strong>
+                      （{trace.totalDurationMs} ms）
+                    </span>
                   </div>
                   {trace.degradedReasons.length > 0 && (
-                    <div>降级原因：{trace.degradedReasons.join('、')}</div>
+                    <div className={styles.metaRow}>
+                      <span className={styles.metaLabel}>降级原因</span>
+                      <span className={styles.metaValue}>{trace.degradedReasons.join('、')}</span>
+                    </div>
                   )}
                   {trace.mediaFailures.length > 0 && (
-                    <div>媒体失败：{trace.mediaFailures.length} 项</div>
+                    <div className={styles.metaRow}>
+                      <span className={styles.metaLabel}>媒体失败</span>
+                      <span className={styles.metaValue}>{trace.mediaFailures.length} 项</span>
+                    </div>
                   )}
                   {trace.steps.length > 0 && (
-                    <details>
-                      <summary style={{ cursor: 'pointer', color: 'var(--text)' }}>
-                        展开步骤时间轴（{trace.steps.length} 步）
-                      </summary>
-                      <div
-                        style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}
-                      >
+                    <details className={styles.details}>
+                      <summary>步骤时间轴（{trace.steps.length} 步）</summary>
+                      <div className={styles.assetList}>
                         {trace.steps.map((s, idx) => (
-                          <div key={`${s.startedAt}-${String(idx)}`} style={{ fontSize: 11 }}>
-                            <code>{s.step}</code> ({s.durationMs}ms)
-                            {s.detail ? ` — ${s.detail}` : ''}
+                          <div key={`${s.startedAt}-${String(idx)}`} className={styles.monoItem}>
+                            {s.step} ({s.durationMs}ms){s.detail ? ` — ${s.detail}` : ''}
                           </div>
                         ))}
                       </div>
                     </details>
                   )}
                 </div>
-              </div>
+              </section>
             )}
-          </div>
+          </>
         )}
       </div>
     </aside>

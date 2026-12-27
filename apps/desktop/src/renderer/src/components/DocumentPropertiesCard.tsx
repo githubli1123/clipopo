@@ -1,25 +1,42 @@
 import type { VideoNoteStyle } from '@clipopo/shared';
-import { Clock, Link2, Shield, Sparkles, Tag } from 'lucide-react';
+import { ExternalLink, Plus, Sparkles, X } from 'lucide-react';
 import { useState, type JSX } from 'react';
-import { syncBadgeText } from './sync-status.js';
 import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
+import { formatDocRelativeTime } from '../utils/doc-time.js';
+import { domainLabelFromUrl, isSafeHttpUrl } from '../utils/markdown.js';
+import { Button } from './ui/index.js';
+import styles from './DocumentPropertiesCard.module.css';
 
 interface DocumentPropertiesCardProps {
   readonly doc: DesktopDocDto;
-  readonly settings: DesktopSettingsDto | null;
+  readonly settings?: DesktopSettingsDto | null;
   readonly onUpdateTags: (tags: string[]) => void;
   readonly onRegenerateNote?: (noteStyle: VideoNoteStyle) => void;
 }
 
+function formatMetaDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const rel = formatDocRelativeTime(iso, now);
+  if (rel === '现在' || rel.includes('分钟') || rel.includes('小时') || rel === '昨天') {
+    return `${rel}更新`;
+  }
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日更新`;
+}
+
 export function DocumentPropertiesCard({
   doc,
-  settings,
   onUpdateTags,
   onRegenerateNote,
 }: DocumentPropertiesCardProps): JSX.Element {
   const [addingTag, setAddingTag] = useState(false);
   const [newTagText, setNewTagText] = useState('');
   const [noteStyle, setNoteStyle] = useState<VideoNoteStyle>('concise');
+
+  const readingMinutes = Math.max(1, Math.round(doc.wordCount / 300));
+  const domain = domainLabelFromUrl(doc.sourceUrl, doc.kind);
+  const hasSafeSource = Boolean(doc.sourceUrl && isSafeHttpUrl(doc.sourceUrl));
 
   function handleCommitTag(): void {
     const trimmed = newTagText.trim();
@@ -31,28 +48,50 @@ export function DocumentPropertiesCard({
   }
 
   return (
-    <div className="props-card">
-      <div className="prop-row">
-        <span className="prop-label">
-          <Tag size={13} />
-          标签
+    <div className={styles.meta}>
+      <div className={styles.row}>
+        <span>{formatMetaDate(doc.updatedAt)}</span>
+        <span className={styles.dot} aria-hidden="true">
+          ·
         </span>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, flex: 1 }}>
+        <span>约 {readingMinutes} 分钟阅读</span>
+        {doc.author && (
+          <>
+            <span className={styles.dot} aria-hidden="true">
+              ·
+            </span>
+            <span>{doc.author}</span>
+          </>
+        )}
+        {hasSafeSource && doc.sourceUrl && (
+          <>
+            <span className={styles.dot} aria-hidden="true">
+              ·
+            </span>
+            <a
+              href={doc.sourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.sourceLink}
+              title={doc.sourceUrl}
+            >
+              <span>{domain.label}</span>
+              <ExternalLink size={11} aria-hidden="true" />
+            </a>
+          </>
+        )}
+
+        <div className={styles.tags} aria-label="文档标签">
           {doc.tags.map((tag) => (
-            <span key={tag} className="tag-chip">
+            <span key={tag} className={styles.tag}>
               <span>{tag}</span>
               <button
                 type="button"
+                className={styles.tagRemove}
                 onClick={() => onUpdateTags(doc.tags.filter((t) => t !== tag))}
-                style={{
-                  border: 'none',
-                  background: 'transparent',
-                  color: 'var(--muted)',
-                  padding: 0,
-                }}
-                title="移除标签"
+                aria-label={`移除标签 ${tag}`}
               >
-                ×
+                <X size={11} aria-hidden="true" />
               </button>
             </span>
           ))}
@@ -60,126 +99,48 @@ export function DocumentPropertiesCard({
             <input
               type="text"
               autoFocus
+              aria-label="新标签名称"
+              className={styles.tagInput}
               value={newTagText}
               onChange={(e) => setNewTagText(e.target.value)}
               onBlur={handleCommitTag}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   handleCommitTag();
                 } else if (e.key === 'Escape') {
+                  e.preventDefault();
                   setAddingTag(false);
                   setNewTagText('');
                 }
               }}
               placeholder="输入标签回车"
-              style={{
-                width: 110,
-                padding: '2px 6px',
-                borderRadius: 6,
-                border: '1px solid var(--accent)',
-                background: 'var(--surface)',
-                fontSize: 12,
-                outline: 'none',
-              }}
             />
           ) : (
-            <button
-              type="button"
-              onClick={() => setAddingTag(true)}
-              style={{
-                padding: '2px 8px',
-                borderRadius: 6,
-                border: '1px dashed var(--border)',
-                background: 'transparent',
-                color: 'var(--muted)',
-                fontSize: 12,
-              }}
-            >
-              + 标签
+            <button type="button" className={styles.tagAdd} onClick={() => setAddingTag(true)}>
+              <Plus size={11} aria-hidden="true" />
+              <span>标签</span>
             </button>
           )}
         </div>
       </div>
 
-      {doc.sourceUrl && (
-        <div className="prop-row">
-          <span className="prop-label">
-            <Link2 size={13} />
-            来源地址
-          </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
-            <span
-              style={{
-                color: 'var(--accent)',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {doc.sourceUrl}
-            </span>
-            {doc.clipRule && (
-              <span className="tag-chip" style={{ color: 'var(--muted)', flexShrink: 0 }}>
-                {doc.clipRule}
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      <div className="prop-row">
-        <span className="prop-label">
-          <Shield size={13} />
-          同步与存储
-        </span>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, color: 'var(--muted)' }}>
-          <span style={{ color: 'var(--text)', fontWeight: 500 }}>{syncBadgeText(doc).label}</span>
-          <span>·</span>
-          <span>本地附件 {doc.assetHashes.length} 份</span>
-          <span>·</span>
-          <span>{settings?.mirrorEnabled ? 'MD 镜像已开启' : 'MD 镜像未开启'}</span>
-        </div>
-      </div>
-
-      <div className="prop-row">
-        <span className="prop-label">
-          <Clock size={13} />
-          更新时间
-        </span>
-        <span>{new Date(doc.updatedAt).toLocaleString()}</span>
-      </div>
-
       {doc.kind === 'video_note' && onRegenerateNote && (
-        <div className="prop-row">
-          <span className="prop-label">
-            <Sparkles size={13} />
-            AI 笔记
-          </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <select
-              value={noteStyle}
-              onChange={(e) => setNoteStyle(e.target.value as VideoNoteStyle)}
-              style={{
-                padding: '3px 8px',
-                borderRadius: 6,
-                border: '1px solid var(--border)',
-                background: 'var(--bg)',
-                fontSize: 12,
-              }}
-            >
-              <option value="concise">精简总结</option>
-              <option value="detailed">详尽笔记</option>
-              <option value="timeline">时间轴拆解</option>
-            </select>
-            <button
-              type="button"
-              className="prose-media-live-btn"
-              onClick={() => onRegenerateNote(noteStyle)}
-            >
-              <span>重新生成并另存为副本</span>
-            </button>
-          </div>
+        <div className={styles.videoRow}>
+          <select
+            aria-label="AI 笔记风格"
+            className={styles.select}
+            value={noteStyle}
+            onChange={(e) => setNoteStyle(e.target.value as VideoNoteStyle)}
+          >
+            <option value="concise">精简总结</option>
+            <option value="detailed">详尽笔记</option>
+            <option value="timeline">时间轴拆解</option>
+          </select>
+          <Button icon={Sparkles} onClick={() => onRegenerateNote(noteStyle)}>
+            重新生成并另存为副本
+          </Button>
         </div>
       )}
     </div>

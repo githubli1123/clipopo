@@ -166,9 +166,9 @@
 
 .prose blockquote {
   margin: 1em 0;
-  padding: 4px 0 4px 14px;
-  border-left: 3px solid var(--line);
-  color: var(--muted);
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--edge);
+  color: var(--secondary);
 }
 
 .prose code {
@@ -315,5 +315,5 @@
 }
 
 .prose th {
-  background: var(--window);
+  background: var(--subtle);
 }

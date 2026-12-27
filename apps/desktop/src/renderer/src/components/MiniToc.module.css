@@ -1,0 +1,122 @@
+.root {
+  position: sticky;
+  top: 38%;
+  float: left;
+  margin-inline-start: -28px;
+  z-index: 10;
+  display: flex;
+  align-items: flex-start;
+}
+
+.trigger {
+  border: 0;
+  background: transparent;
+  padding: 6px 4px;
+  border-radius: var(--radius-icon);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+
+.trigger:hover .dash {
+  background: var(--muted);
+}
+
+.dash {
+  height: 2px;
+  width: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--edge);
+  transition:
+    background-color var(--motion-hover) ease,
+    width var(--motion-hover) ease;
+}
+
+.dash[data-major='true'] {
+  width: 14px;
+}
+
+.dash[data-active='true'] {
+  width: 20px;
+  background: var(--text);
+}
+
+.popover {
+  display: none;
+  width: 236px;
+  max-height: 60vh;
+  overflow-y: auto;
+  margin-inline-start: 6px;
+  padding: 8px;
+  border-radius: var(--radius-panel);
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  box-shadow: var(--shadow-menu);
+  flex-direction: column;
+  gap: 2px;
+}
+
+.root[data-open='true'] .popover {
+  display: flex;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 8px 6px;
+  font-size: var(--font-caption);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.headTitle {
+  font-weight: 600;
+}
+
+.item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-control);
+  min-height: 28px;
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  font-size: var(--font-caption);
+  line-height: 18px;
+  color: var(--secondary);
+  transition:
+    background-color var(--motion-hover) ease,
+    color var(--motion-hover) ease;
+}
+
+.item[data-level='2'] {
+  padding-inline-start: 16px;
+}
+
+.item[data-level='3'],
+.item[data-level='4'] {
+  padding-inline-start: 24px;
+}
+
+.item:hover,
+.item:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.item[data-active='true'] {
+  background: var(--selected);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.itemText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

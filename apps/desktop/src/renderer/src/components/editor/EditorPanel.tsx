@@ -1,18 +1,23 @@
 import type { MediaAsset } from '@clipopo/shared';
-import { AlertTriangle, Check, Code2, Eye, Save } from 'lucide-react';
-import { useRef, type JSX, type RefObject } from 'react';
+import { AlertTriangle, Check, Code2, Eye, RotateCcw, Save } from 'lucide-react';
+import { useRef, type JSX, type ReactNode, type RefObject } from 'react';
 import {
   useMarkdownDocumentEditor,
   type EditorSaveStatus,
 } from '../../hooks/useMarkdownDocumentEditor.js';
+import { useAutoGrowTextarea } from '../../hooks/useReadingContinuity.js';
 import type { MarkdownHeading } from '../../markdown-codec/index.js';
+import { formatShortcut } from '../../utils/platform.js';
 import type { DesktopDocDto } from '../../../../shared/ipc.js';
 import { DocumentErrorBoundary } from '../DocumentErrorBoundary.js';
+import { Button } from '../ui/index.js';
 import { MarkdownDocumentEditor } from './MarkdownDocumentEditor.js';
+import styles from './EditorPanel.module.css';
 
 export interface EditorPanelProps {
   readonly doc: DesktopDocDto;
   readonly mediaById: ReadonlyMap<string, MediaAsset>;
+  readonly metaSlot?: ReactNode;
   readonly sourceView: boolean;
   readonly onToggleSourceView: () => void;
   readonly onAutoSave: (docId: string, title: string, contentMd: string) => Promise<boolean>;
@@ -29,18 +34,19 @@ function saveStatusLabel(status: EditorSaveStatus): string {
     case 'dirty':
       return '有未保存更改';
     case 'saved':
-      return '已自动保存';
+      return '已保存到本机';
     case 'error':
       return '保存失败';
     case 'idle':
-      return '已同步本地';
+      return '已保存到本机';
   }
 }
 
-/** 编辑态面板：标题输入 + 状态栏 + 可视化编辑器（源码视图下仅 CSS 隐藏，保留 Undo 历史）。 */
 export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
-  const { doc, mediaById, sourceView, onToggleSourceView, onExitEdit, onHeadingsChange } = props;
+  const { doc, mediaById, metaSlot, sourceView, onToggleSourceView, onExitEdit, onHeadingsChange } =
+    props;
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const titleRef = useRef<HTMLTextAreaElement | null>(null);
 
   const {
     editor,
@@ -65,64 +71,74 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
     flushRef: props.flushRef,
   });
 
+  useAutoGrowTextarea(titleRef, draftTitle);
+
   async function handleFinishEdit(): Promise<void> {
-    // 保存失败（状态栏已显示"保存失败"）时留在编辑态，避免卸载编辑器丢稿。
-    if (!(await flushSave())) {
-      return;
-    }
+    if (!(await flushSave())) return;
     onExitEdit();
   }
 
   return (
     <>
-      <input
-        type="text"
+      <textarea
+        ref={titleRef}
+        rows={1}
         value={draftTitle}
         onChange={(e) => setDraftTitle(e.target.value)}
-        aria-label="文档标题"
-        style={{
-          width: '100%',
-          fontSize: 'var(--font-title)',
-          fontWeight: 600,
-          lineHeight: 1.35,
-          border: 'none',
-          borderBottom: '1px solid var(--border)',
-          background: 'transparent',
-          padding: '4px 0',
-          outline: 'none',
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            editor?.commands.focus('start');
+          }
         }}
+        aria-label="文档标题"
+        className={styles.titleInput}
       />
-      <div className="editor-status-bar">
-        <span className={`editor-save-indicator is-${saveStatus}`}>
-          {saveStatus === 'saved' && <Check size={12} />}
+
+      {metaSlot}
+
+      <div className={styles.toolbar}>
+        <span className={styles.status} data-state={saveStatus} role="status">
+          {saveStatus === 'saved' && <Check size={12} aria-hidden="true" />}
           <span>{saveStatusLabel(saveStatus)}</span>
-          <span className="editor-shortcut-hint">· 支持 `/` 菜单、粘贴图片与 Ctrl+S</span>
+          <span className={styles.shortcut}>· / 插入 · {formatShortcut('⌘S', 'Ctrl+S')} 保存</span>
         </span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button
-            type="button"
-            className="pill-btn"
+        <div className={styles.actions}>
+          <Button
+            variant="ghost"
+            icon={sourceView ? Eye : Code2}
             onClick={onToggleSourceView}
             title="在可视化编辑与纯 Markdown 源码之间切换"
           >
-            {sourceView ? <Eye size={12} /> : <Code2 size={12} />}
-            <span>{sourceView ? '可视化编辑' : '源码视图'}</span>
-          </button>
-          <button
-            type="button"
-            className="pill-btn"
+            {sourceView ? '可视化编辑' : '源码视图'}
+          </Button>
+          <Button
+            variant="secondary"
+            icon={Save}
+            busy={saveStatus === 'saving'}
             onClick={() => void flushSave()}
-            disabled={saveStatus === 'saving'}
-            title="立即保存 (Ctrl+S)"
+            title={`立即保存 (${formatShortcut('⌘S', 'Ctrl+S')})`}
           >
-            <Save size={12} />
-            <span>保存</span>
-          </button>
-          <button type="button" className="primary-btn" onClick={() => void handleFinishEdit()}>
-            <span>完成编辑</span>
-          </button>
+            保存
+          </Button>
+          <Button variant="primary" onClick={() => void handleFinishEdit()}>
+            完成编辑
+          </Button>
         </div>
       </div>
+
+      {saveStatus === 'error' && (
+        <div className={styles.errorBanner} role="alert">
+          <span className={styles.errorText}>
+            <AlertTriangle size={14} aria-hidden="true" />
+            <span>保存失败，已保留当前草稿。</span>
+          </span>
+          <Button variant="secondary" icon={RotateCcw} onClick={() => void flushSave()}>
+            重新保存
+          </Button>
+        </div>
+      )}
 
       {sourceView ? (
         <div className="editor-source-shell">
@@ -151,20 +167,8 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
       </div>
 
       {doc.syncStatus === 'conflict' && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            padding: '10px 14px',
-            borderRadius: 10,
-            border: '1px solid var(--danger)',
-            background: 'var(--danger-soft)',
-            marginTop: 16,
-            fontSize: 12,
-          }}
-        >
-          <AlertTriangle size={15} color="var(--danger)" />
+        <div className={styles.conflictBanner} role="alert">
+          <AlertTriangle size={15} aria-hidden="true" />
           <span>这是一份多端同步冲突保留副本（仅保存在本机），请人工比对后决定保留或删除。</span>
         </div>
       )}

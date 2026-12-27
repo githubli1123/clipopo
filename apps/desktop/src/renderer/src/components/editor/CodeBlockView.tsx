@@ -45,7 +45,7 @@ export function CodeBlockView(props: ReactNodeViewProps): JSX.Element {
   function handleCopy(): void {
     void navigator.clipboard?.writeText(node.textContent).then(() => {
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      window.setTimeout(() => setCopied(false), 1200);
     });
   }
 
@@ -64,6 +64,7 @@ export function CodeBlockView(props: ReactNodeViewProps): JSX.Element {
         {isEditable ? (
           <select
             className="prose-code-lang-select"
+            aria-label="代码语言"
             value={currentLang}
             onChange={(e) => updateAttributes({ language: e.target.value || null })}
           >
@@ -77,20 +78,24 @@ export function CodeBlockView(props: ReactNodeViewProps): JSX.Element {
         ) : (
           <span className="prose-code-lang-label">{currentLang || 'text'}</span>
         )}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="prose-code-actions">
           {isMermaid && !isEditable && (
             <button
               type="button"
               className="prose-code-copy-btn"
               onClick={() => setReadShowSource((prev) => !prev)}
             >
-              {readShowSource ? <Eye size={12} /> : <Code2 size={12} />}
+              {readShowSource ? (
+                <Eye size={12} aria-hidden="true" />
+              ) : (
+                <Code2 size={12} aria-hidden="true" />
+              )}
               <span>{readShowSource ? '查看图表' : '查看源码'}</span>
             </button>
           )}
           {isMermaid && isEditable && (
             <button type="button" className="prose-code-copy-btn" onClick={cycleEditMermaidMode}>
-              <Eye size={12} />
+              <Eye size={12} aria-hidden="true" />
               <span>
                 {editMermaidMode === 'split'
                   ? '分栏预览'
@@ -104,11 +109,19 @@ export function CodeBlockView(props: ReactNodeViewProps): JSX.Element {
             type="button"
             className="prose-code-copy-btn"
             onClick={handleCopy}
+            aria-label={copied ? '已复制代码' : '复制代码'}
             title="复制代码"
           >
-            {copied ? <Check size={12} /> : <Copy size={12} />}
+            {copied ? (
+              <Check size={12} aria-hidden="true" />
+            ) : (
+              <Copy size={12} aria-hidden="true" />
+            )}
             <span>{copied ? '已复制' : '复制'}</span>
           </button>
+          <span className="sr-only" role="status" aria-live="polite">
+            {copied ? '已复制代码' : ''}
+          </span>
         </div>
       </div>
       <pre className={showCode ? undefined : 'prose-code-hidden'} hidden={!showCode}>

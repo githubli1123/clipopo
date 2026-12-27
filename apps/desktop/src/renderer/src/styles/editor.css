@@ -152,10 +152,18 @@
   text-transform: lowercase;
 }
 
+.prose-code-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .prose-code-copy-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--space-1);
+  min-width: 60px;
   padding: 2px 8px;
   border-radius: var(--radius-icon);
   border: 1px solid var(--line);

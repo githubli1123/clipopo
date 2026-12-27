@@ -57,6 +57,7 @@ export function App(): JSX.Element {
   const [editMode, setEditMode] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(null);
   const flushEditRef = useRef<(() => Promise<boolean>) | null>(null);
   const showingTaskView = Boolean(clipQueue.activeTask || videoQueue.activeJob);
@@ -236,6 +237,7 @@ export function App(): JSX.Element {
       }
       onRegenerateNote={(docId, noteStyle) => void videoQueue.regenerateVideoNote(docId, noteStyle)}
       onError={app.showToast}
+      onActiveHeadingChange={setActiveHeadingId}
       flushRef={flushEditRef}
     />
   );
@@ -327,8 +329,11 @@ export function App(): JSX.Element {
         {ws.layout.inspectorVisible && !showingTaskView && (
           <RightOutlinePanel
             doc={app.activeDoc}
+            settings={app.settings}
+            activeHeadingId={activeHeadingId}
             width={ws.prefs.inspectorWidth}
             overlay={ws.layout.inspectorOverlay}
+            onCopyText={handleCopyText}
             onClose={() => ws.setInspectorOpen(false)}
           />
         )}

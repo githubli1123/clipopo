@@ -103,10 +103,21 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
           <form className="prose-bubble-link-form" onSubmit={submitLink}>
             <input
               type="text"
+              aria-label="链接地址"
               value={linkUrl}
               onChange={(e) => {
                 setLinkUrl(e.target.value);
                 if (linkError) setLinkError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setLinkEditing(false);
+                  setLinkError(null);
+                  editor.commands.focus();
+                }
               }}
               placeholder="输入 https:// 链接..."
               autoFocus
@@ -120,6 +131,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
               onClick={() => {
                 setLinkEditing(false);
                 setLinkError(null);
+                editor.commands.focus();
               }}
             >
               取消
@@ -131,101 +143,124 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
             <button
               type="button"
               className={`prose-bubble-btn ${active.bold ? 'is-active' : ''}`}
+              aria-label="加粗"
+              aria-pressed={active.bold}
               title="加粗"
               onClick={() => editor.chain().focus().toggleBold().run()}
             >
-              <Bold size={13} />
+              <Bold size={13} aria-hidden="true" />
             </button>
             <button
               type="button"
               className={`prose-bubble-btn ${active.italic ? 'is-active' : ''}`}
+              aria-label="斜体"
+              aria-pressed={active.italic}
               title="斜体"
               onClick={() => editor.chain().focus().toggleItalic().run()}
             >
-              <Italic size={13} />
+              <Italic size={13} aria-hidden="true" />
             </button>
             <button
               type="button"
               className={`prose-bubble-btn ${active.strike ? 'is-active' : ''}`}
+              aria-label="删除线"
+              aria-pressed={active.strike}
               title="删除线"
               onClick={() => editor.chain().focus().toggleStrike().run()}
             >
-              <Strikethrough size={13} />
+              <Strikethrough size={13} aria-hidden="true" />
             </button>
             <button
               type="button"
               className={`prose-bubble-btn ${active.code ? 'is-active' : ''}`}
+              aria-label="行内代码"
+              aria-pressed={active.code}
               title="行内代码"
               onClick={() => editor.chain().focus().toggleCode().run()}
             >
-              <Code size={13} />
+              <Code size={13} aria-hidden="true" />
             </button>
             <button
               type="button"
               className={`prose-bubble-btn ${active.highlight ? 'is-active' : ''}`}
+              aria-label="高亮"
+              aria-pressed={active.highlight}
               title="高亮 (==文本==)"
               onClick={() => editor.chain().focus().toggleHighlight().run()}
             >
-              <Highlighter size={13} />
+              <Highlighter size={13} aria-hidden="true" />
             </button>
             <button
               type="button"
               className={`prose-bubble-btn ${active.subscript ? 'is-active' : ''}`}
+              aria-label="下标"
+              aria-pressed={active.subscript}
               title="下标"
               onClick={() => editor.chain().focus().toggleSubscript().run()}
             >
-              <SubscriptIcon size={13} />
+              <SubscriptIcon size={13} aria-hidden="true" />
             </button>
             <button
               type="button"
               className={`prose-bubble-btn ${active.superscript ? 'is-active' : ''}`}
+              aria-label="上标"
+              aria-pressed={active.superscript}
               title="上标"
               onClick={() => editor.chain().focus().toggleSuperscript().run()}
             >
-              <SuperscriptIcon size={13} />
+              <SuperscriptIcon size={13} aria-hidden="true" />
             </button>
-            <span className="prose-bubble-sep" />
+            <span className="prose-bubble-sep" aria-hidden="true" />
             <button
               type="button"
               className={`prose-bubble-btn ${active.h2 ? 'is-active' : ''}`}
+              aria-label="标题 2"
+              aria-pressed={active.h2}
               title="标题 2"
               onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
             >
-              <Heading2 size={13} />
+              <Heading2 size={13} aria-hidden="true" />
             </button>
             <button
               type="button"
               className={`prose-bubble-btn ${active.h3 ? 'is-active' : ''}`}
+              aria-label="标题 3"
+              aria-pressed={active.h3}
               title="标题 3"
               onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
             >
-              <Heading3 size={13} />
+              <Heading3 size={13} aria-hidden="true" />
             </button>
             <button
               type="button"
               className={`prose-bubble-btn ${active.blockquote ? 'is-active' : ''}`}
+              aria-label="引用"
+              aria-pressed={active.blockquote}
               title="引用"
               onClick={() => editor.chain().focus().toggleBlockquote().run()}
             >
-              <Quote size={13} />
+              <Quote size={13} aria-hidden="true" />
             </button>
-            <span className="prose-bubble-sep" />
+            <span className="prose-bubble-sep" aria-hidden="true" />
             <button
               type="button"
               className={`prose-bubble-btn ${active.link ? 'is-active' : ''}`}
+              aria-label="设置链接"
+              aria-pressed={active.link}
               title="设置链接"
               onClick={openLinkEditor}
             >
-              <Link2 size={13} />
+              <Link2 size={13} aria-hidden="true" />
             </button>
             {active.link && (
               <button
                 type="button"
                 className="prose-bubble-btn"
+                aria-label="移除链接"
                 title="移除链接"
                 onClick={() => editor.chain().focus().unsetLink().run()}
               >
-                <Unlink size={13} />
+                <Unlink size={13} aria-hidden="true" />
               </button>
             )}
           </>

@@ -57,7 +57,14 @@ afterEach(() => {
 describe('Sidebar workspace', () => {
   it('groups docs by time, shows accurate category counts, and keeps active doc isolated when acting on another row', () => {
     const now = new Date();
-    const yesterday = new Date(now.getTime() - 26 * 3_600_000).toISOString();
+    const yesterday = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - 1,
+      12,
+      0,
+      0,
+    ).toISOString();
     const docs: DesktopDocSummaryDto[] = [
       makeDoc({ id: 'a', title: '山径地图', kind: 'note', updatedAt: now.toISOString() }),
       makeDoc({

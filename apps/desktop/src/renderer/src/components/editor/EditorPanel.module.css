@@ -1,0 +1,98 @@
+.titleInput {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--font-title);
+  line-height: 35px;
+  font-weight: 600;
+  resize: none;
+  overflow: hidden;
+}
+
+.titleInput:focus-visible {
+  outline: 2px solid var(--focus) !important;
+  outline-offset: 4px;
+  border-radius: var(--radius-icon);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 6px 10px;
+  margin-bottom: var(--space-4);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--line);
+  background: var(--subtle);
+  font-size: var(--font-caption);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.status[data-state='saved'] {
+  color: var(--success);
+}
+
+.status[data-state='dirty'] {
+  color: var(--secondary);
+}
+
+.status[data-state='error'] {
+  color: var(--danger);
+}
+
+.shortcut {
+  color: var(--muted);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.errorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 8px 12px;
+  margin-bottom: var(--space-4);
+  border-radius: var(--radius-card);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--font-caption);
+  line-height: 18px;
+}
+
+.errorText {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.conflictBanner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-card);
+  background: var(--danger-soft);
+  color: var(--danger);
+  margin-top: var(--space-4);
+  font-size: var(--font-caption);
+  line-height: 18px;
+}

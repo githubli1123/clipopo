@@ -22,5 +22,12 @@ export function MermaidPreview({ code }: MermaidPreviewProps): JSX.Element {
     );
   }
 
-  return <div className="prose-mermaid-canvas" dangerouslySetInnerHTML={{ __html: svg }} />;
+  return (
+    <div
+      className="prose-mermaid-canvas"
+      data-rendering={rendering || undefined}
+      aria-busy={rendering || undefined}
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
+  );
 }

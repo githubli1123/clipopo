@@ -2,12 +2,15 @@ import { buildPlatformTimestampUrl, type MediaAsset, type VideoNoteStyle } from 
 import { Plus } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState, type JSX, type RefObject } from 'react';
 import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
+import { useReadingContinuity, useSyncedActiveHeading } from '../hooks/useReadingContinuity.js';
 import { extractHeadingsFromMarkdown, type MarkdownHeading } from '../markdown-codec/index.js';
-import { DocumentPropertiesCard } from './DocumentPropertiesCard.js';
 import { DocumentErrorBoundary } from './DocumentErrorBoundary.js';
+import { DocumentPropertiesCard } from './DocumentPropertiesCard.js';
 import { EditorPanel } from './editor/EditorPanel.js';
+import { MiniToc } from './MiniToc.js';
 import { MarkdownReader } from './reader/MarkdownReader.js';
-import { domainLabelFromUrl } from '../utils/markdown.js';
+import { Button } from './ui/index.js';
+import styles from './DocumentCanvas.module.css';
 
 export interface DocumentCanvasProps {
   readonly doc: DesktopDocDto | null;
@@ -24,27 +27,22 @@ export interface DocumentCanvasProps {
   readonly onAttachLocalMedia?: (docId: string, mediaId: string) => void;
   readonly onRegenerateNote?: (docId: string, noteStyle: VideoNoteStyle) => void;
   readonly onError?: (message: string) => void;
+  readonly onActiveHeadingChange?: (headingId: string | null) => void;
   readonly flushRef?: RefObject<(() => Promise<boolean>) | null>;
 }
 
 const EMPTY_MEDIA: readonly MediaAsset[] = [];
 
 function scrollToHeading(id: string): void {
-  const el = document.getElementById(id);
-  if (el) {
-    el.scrollIntoView({ block: 'start' });
-  }
+  document.getElementById(id)?.scrollIntoView({ block: 'start' });
 }
 
-/**
- * 文档画布：阅读态渲染轻量 MarkdownReader（零 Tiptap 开销，不触碰 contentMd），
- * 编辑态按需挂载 Tiptap EditorPanel。读写共享媒体/公式/Mermaid 组件与 prose 样式。
- */
 export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
   const {
     doc,
     settings,
     wideMode,
+    showMiniToc = true,
     editMode,
     onAutoSave,
     onExitEdit,
@@ -55,6 +53,7 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
     onAttachLocalMedia,
     onRegenerateNote,
     onError,
+    onActiveHeadingChange,
     flushRef,
   } = props;
 
@@ -72,6 +71,16 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
     [doc, editMode],
   );
   const headings = editMode ? editHeadings : readHeadings;
+
+  const { activeHeadingId } = useReadingContinuity({
+    containerRef: canvasRef,
+    docId: doc?.id ?? null,
+    headings,
+    editMode,
+    sourceView,
+    wideMode,
+  });
+  useSyncedActiveHeading(activeHeadingId, onActiveHeadingChange);
 
   const handleEditHeadingsChange = useCallback((next: readonly MarkdownHeading[]) => {
     setEditHeadings(next);
@@ -105,93 +114,43 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
   if (!doc) {
     return (
       <div className="canvas-scroll">
-        <div
-          className="canvas-inner"
-          style={{ paddingTop: 96, textAlign: 'center', color: 'var(--muted)' }}
-        >
-          <h2 style={{ fontSize: 18, color: 'var(--text)', marginBottom: 8 }}>还没有剪藏或笔记</h2>
-          <p style={{ fontSize: 13, marginBottom: 18 }}>
-            点击左上角「采集 / 新建」，体验两阶段 DOM 清洗与跨设备 CAS 同步。
-          </p>
-          <button type="button" className="primary-btn" onClick={onOpenCapture}>
-            <Plus size={14} />
-            <span>开始第一篇采集</span>
-          </button>
+        <div className={`canvas-inner ${styles.empty}`}>
+          <h2 className={styles.emptyTitle}>还没有剪藏或笔记</h2>
+          <p className={styles.emptyDesc}>保存网页、导入视频，或写下第一篇笔记。</p>
+          <Button variant="primary" icon={Plus} onClick={onOpenCapture}>
+            开始第一篇采集
+          </Button>
         </div>
       </div>
     );
   }
 
-  const domain = domainLabelFromUrl(doc.sourceUrl, doc.kind);
+  const metaSlot = (
+    <DocumentPropertiesCard
+      doc={doc}
+      settings={settings}
+      onUpdateTags={onUpdateTags}
+      onRegenerateNote={onRegenerateNote ? (style) => onRegenerateNote(doc.id, style) : undefined}
+    />
+  );
 
   return (
     <div ref={canvasRef} className="canvas-scroll">
-      {props.showMiniToc !== false && headings.length > 0 && (
-        <div className="mini-toc">
-          <div className="mini-toc-dashes">
-            {headings.map((h) => (
-              <div key={h.id} className="mini-toc-dash" style={{ width: h.level <= 2 ? 14 : 8 }} />
-            ))}
-          </div>
-          <div className="mini-toc-popover">
-            <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', marginBottom: 6 }}>
-              文档目录
-            </div>
-            {headings.map((h) => (
-              <button
-                key={h.id}
-                type="button"
-                className="menu-item"
-                style={{ paddingLeft: h.level === 3 ? 18 : 8 }}
-                onClick={() => scrollToHeading(h.id)}
-              >
-                <span
-                  style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                >
-                  {h.text}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
+      {showMiniToc && headings.length > 0 && (
+        <MiniToc
+          headings={headings}
+          activeHeadingId={activeHeadingId}
+          onSelectHeading={scrollToHeading}
+        />
       )}
 
       <div className={`canvas-inner ${wideMode ? 'wide' : ''}`}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-          <span className="domain-badge">{domain.badge}</span>
-          <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-            {domain.label}
-            {doc.author ? ` · ${doc.author}` : ''}
-          </span>
-        </div>
-
-        {editMode ? null : (
-          <h1
-            style={{
-              fontSize: 'var(--font-title)',
-              fontWeight: 600,
-              lineHeight: 1.35,
-              margin: '4px 0 0',
-            }}
-          >
-            {doc.title}
-          </h1>
-        )}
-
-        <DocumentPropertiesCard
-          doc={doc}
-          settings={settings}
-          onUpdateTags={onUpdateTags}
-          onRegenerateNote={
-            onRegenerateNote ? (style) => onRegenerateNote(doc.id, style) : undefined
-          }
-        />
-
         {editMode ? (
           <EditorPanel
             key={doc.id}
             doc={doc}
             mediaById={mediaById}
+            metaSlot={metaSlot}
             sourceView={sourceView}
             onToggleSourceView={() => setSourceView((prev) => !prev)}
             onAutoSave={onAutoSave}
@@ -201,22 +160,26 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
             onHeadingsChange={handleEditHeadingsChange}
           />
         ) : (
-          <DocumentErrorBoundary contentMd={doc.contentMd}>
-            <MarkdownReader
-              markdown={doc.contentMd}
-              mediaById={mediaById}
-              onSeekTimestamp={handleSeekTimestamp}
-              onArchiveMedia={
-                onArchiveMedia ? (mediaId) => onArchiveMedia(doc.id, mediaId) : undefined
-              }
-              onReleaseMedia={
-                onReleaseMedia ? (mediaId) => onReleaseMedia(doc.id, mediaId) : undefined
-              }
-              onAttachLocalMedia={
-                onAttachLocalMedia ? (mediaId) => onAttachLocalMedia(doc.id, mediaId) : undefined
-              }
-            />
-          </DocumentErrorBoundary>
+          <>
+            <h1 className={styles.title}>{doc.title}</h1>
+            {metaSlot}
+            <DocumentErrorBoundary contentMd={doc.contentMd}>
+              <MarkdownReader
+                markdown={doc.contentMd}
+                mediaById={mediaById}
+                onSeekTimestamp={handleSeekTimestamp}
+                onArchiveMedia={
+                  onArchiveMedia ? (mediaId) => onArchiveMedia(doc.id, mediaId) : undefined
+                }
+                onReleaseMedia={
+                  onReleaseMedia ? (mediaId) => onReleaseMedia(doc.id, mediaId) : undefined
+                }
+                onAttachLocalMedia={
+                  onAttachLocalMedia ? (mediaId) => onAttachLocalMedia(doc.id, mediaId) : undefined
+                }
+              />
+            </DocumentErrorBoundary>
+          </>
         )}
       </div>
     </div>

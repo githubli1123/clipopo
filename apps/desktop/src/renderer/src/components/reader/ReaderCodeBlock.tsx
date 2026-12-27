@@ -25,7 +25,7 @@ export function ReaderCodeBlock(props: { language: string; code: string }): JSX.
   function handleCopy(): void {
     void navigator.clipboard?.writeText(code).then(() => {
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      window.setTimeout(() => setCopied(false), 1200);
     });
   }
 
@@ -33,14 +33,18 @@ export function ReaderCodeBlock(props: { language: string; code: string }): JSX.
     <div className="prose-code-block">
       <div className="prose-code-header" contentEditable={false}>
         <span className="prose-code-lang-label">{language || 'text'}</span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="prose-code-actions">
           {isMermaid && (
             <button
               type="button"
               className="prose-code-copy-btn"
               onClick={() => setShowSource((prev) => !prev)}
             >
-              {showSource ? <Eye size={12} /> : <Code2 size={12} />}
+              {showSource ? (
+                <Eye size={12} aria-hidden="true" />
+              ) : (
+                <Code2 size={12} aria-hidden="true" />
+              )}
               <span>{showSource ? '查看图表' : '查看源码'}</span>
             </button>
           )}
@@ -48,11 +52,19 @@ export function ReaderCodeBlock(props: { language: string; code: string }): JSX.
             type="button"
             className="prose-code-copy-btn"
             onClick={handleCopy}
+            aria-label={copied ? '已复制代码' : '复制代码'}
             title="复制代码"
           >
-            {copied ? <Check size={12} /> : <Copy size={12} />}
+            {copied ? (
+              <Check size={12} aria-hidden="true" />
+            ) : (
+              <Copy size={12} aria-hidden="true" />
+            )}
             <span>{copied ? '已复制' : '复制'}</span>
           </button>
+          <span className="sr-only" role="status" aria-live="polite">
+            {copied ? '已复制代码' : ''}
+          </span>
         </div>
       </div>
       {(!isMermaid || showSource) && (

@@ -36,7 +36,7 @@
 | Phase 1 | 设计系统、主题基础与样式模块化      | ✅ 已完成   | 明暗 37 色与对比度基线通过自动化测试                               |
 | Phase 2 | 公共组件体系与双主题组件预览页      | ✅ 已完成   | 全部基础组件可在 `#ui` 独立操作与验收                              |
 | Phase 3 | Electron 窗口、顶栏、侧边栏、工作区 | ✅ 已完成   | 整体工作台对齐 `reading-*.png` 样张                                |
-| Phase 4 | 文档阅读器、编辑器、属性与迷你目录  | ⏳ 待完成   | 读写骨架一致、切模保锚点、消除内联样式                             |
+| Phase 4 | 文档阅读器、编辑器、属性与迷你目录  | ✅ 已完成   | 读写骨架一致、切模保锚点、消除内联样式                             |
 | Phase 5 | 设置窗口与采集弹窗                  | 🟡 部分完成 | 分组卡片、搜索、草稿保护与窄屏适配完成                             |
 | Phase 6 | 视频任务、剪藏任务与异常状态视图    | ⏳ 待完成   | 全业务状态对齐反馈色对与公共组件                                   |
 | Phase 7 | 微交互、快捷键、跨平台与全局验收    | ⏳ 待完成   | 通过 [visual-spec.md#交付验收](./visual-spec.md#交付验收) 全项检查 |
@@ -74,22 +74,16 @@
   - `apps/desktop/src/renderer/src/App.tsx`、`styles/{navigation.css,workspace.css,overlays.css}`、`RightOutlinePanel.tsx`：单顶栏纵向壳层、全局快捷键（`⌘K` / `Ctrl+K`、`⇧⌘N` / `Ctrl+Shift+N`）与覆盖模式抽屉支持。
   - `apps/desktop/src/renderer/src/components/SidebarWorkspace.test.tsx` 覆盖时间分组、分类计数、行隔离与全局搜索键盘操作。
 
-### Phase 4：文档阅读器、编辑器、属性与迷你目录（⏳ 待完成）
+### Phase 4：文档阅读器、编辑器、属性与迷你目录（✅ 已完成）
 
-- **涉及文件**：
-  - `apps/desktop/src/renderer/src/components/DocumentCanvas.tsx`
-  - `apps/desktop/src/renderer/src/components/DocumentPropertiesCard.tsx`
-  - `apps/desktop/src/renderer/src/components/RightOutlinePanel.tsx`
-  - `apps/desktop/src/renderer/src/components/reader/{MarkdownReader.tsx,ReaderCodeBlock.tsx}`
-  - `apps/desktop/src/renderer/src/components/editor/{EditorPanel.tsx,EditorBubbleMenu.tsx,EditorSlashMenu.tsx,TableControlsBar.tsx,CodeBlockView.tsx,MermaidPreview.tsx,CalloutNodeView.tsx}`
-  - `apps/desktop/src/renderer/src/styles/{workspace.css,editor.css,editor-menus.css,rich-text.css}`
-- **待办清单**：
-  - 固定阅读与编辑文档骨架：标题置顶、编辑态标题原位变为可换行输入框，避免工具区挤动正文。
-  - 精简 `DocumentPropertiesCard` 为轻量元信息行（来源、时间、可选标签）；完整文档属性、镜像、版本、CAS 资产与采集诊断迁入 `RightOutlinePanel`。
-  - 切换读写、源码、主题、宽屏或面板前记录可见段落与相对顶部距离，布局完成后恢复锚点；切换文档后恢复各自阅读位置与视频播放进度（返回不自动播放）。
-  - 升级左侧迷你目录：当前章节高亮加长指示线、悬停/聚焦显示标题预览、密集目录合并热区与键盘可达。
-  - 代码块复制按钮提供 1.2 秒原位对勾反馈并播报辅助技术状态；Mermaid 按生效主题原尺寸重绘；清理编辑器与 `RightOutlinePanel` 残余内联样式。
-- **验收标准**：在长文中段切换阅读/编辑/源码/主题/宽度，标题顺序一致、不丢草稿与撤销历史、滚动锚点不跳失。
+- **已交付**：
+  - `apps/desktop/src/renderer/src/hooks/useReadingContinuity.ts`：集中管理按文档记忆滚动位置与视频播放进度（返回不自动播放）、切模/源码/宽屏/主题段落锚点恢复、当前章节高亮追踪与标题文本框自动增高。
+  - `apps/desktop/src/renderer/src/components/{DocumentPropertiesCard.tsx,DocumentPropertiesCard.module.css}`：精简为轻量单行元信息区（更新时间、阅读时长、来源域名外链、作者与可编辑标签，含输入法 `isComposing` 保护；`video_note` 保留风格切换与重新生成入口）。
+  - `apps/desktop/src/renderer/src/components/{RightOutlinePanel.tsx,RightOutlinePanel.module.css}`：全面迁至 CSS Module 与 `components/ui`，承接完整文档属性、来源复制、同步版本、镜像状态、默认折叠的附件清单与采集诊断记录，并高亮当前章节。
+  - `apps/desktop/src/renderer/src/components/{MiniToc.tsx,MiniToc.module.css}`：单一键盘停靠点触发器、当前章节加长指示线、密集目录抽样与完整可滚动大纲浮层（方向键 / Enter / Esc）。
+  - `apps/desktop/src/renderer/src/components/{DocumentCanvas.tsx,DocumentCanvas.module.css}` 与 `components/editor/{EditorPanel.tsx,EditorPanel.module.css}`：读写共享固定骨架（可换行标题 → 轻量元信息行 → 正文），保存失败持续提示保留草稿与重试，清除内联样式。
+  - `components/reader/ReaderCodeBlock.tsx`、`components/editor/{CodeBlockView.tsx,MermaidPreview.tsx,EditorBubbleMenu.tsx}` 与 `styles/{foundations.css,workspace.css,editor.css,editor-menus.css}`：代码块复制 1.2s 对勾与读屏播报、Mermaid 重绘保原图不闪空、气泡菜单补全 `aria-label` 与 `Esc` 取消、表格表头 `subtle` 与引用线收敛。
+  - `apps/desktop/src/renderer/src/components/DocumentPhase4.test.tsx` 覆盖骨架顺序、标签 IME 保护、右栏属性、迷你目录键盘交互与代码复制播报。
 
 ### Phase 5：设置窗口与采集弹窗（🟡 部分完成）
 
@@ -139,4 +133,5 @@
 | ---------- | ------------------------------------------------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-12-27 | Phase 1（设计系统与主题基础）+ Phase 2（公共组件体系与 `#ui` 预览页）     | `ea3ef47` | `pre-commit`（`eslint` + `prettier`）通过；`pnpm --filter @clipopo/desktop test` 全绿（61 文件 / 291 用例，含 `renderer-styles.test.ts`、`preferences.test.ts`、`interaction.test.tsx`、`AppearanceSettings.test.tsx`） | 本地 PostgreSQL 未启动，`@clipopo/server#test` 未跑；Electron 实机双主题启动、`#ui` 交互、Windows 缩放与读屏待 Phase 7 统一核对 |
 | 2026-12-27 | 治理与交接文档（`ui-roadmap` / `ui-anti-patterns` / `ui-implementation`） | `607fb74` | `prettier`、`pnpm format:check`、`pnpm lint`、`pnpm typecheck`、`@clipopo/desktop` 单测全绿                                                                                                                             | 文档提交，未改动业务代码                                                                                                        |
-| 2026-12-27 | Phase 3（Electron 窗口、44px 顶栏、侧边栏、全局搜索与工作区壳层）         | 待提交    | `pnpm format:check`、`pnpm lint`、`pnpm typecheck`、`pnpm --filter @clipopo/desktop test`、`pnpm --filter @clipopo/desktop build`（以本次验证输出为准）                                                                 | 待 Electron 实机核对：macOS 交通灯与拖拽区对齐、拖拽调宽手感、悬停预览定位、Windows 窗控与 125%/200% 缩放                       |
+| 2026-12-27 | Phase 3（Electron 窗口、44px 顶栏、侧边栏、全局搜索与工作区壳层）         | `95bfb40` | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`（64 文件 / 297 用例）、`build` 全绿                                                                                                     | 待 Electron 实机核对：macOS 交通灯与拖拽区对齐、拖拽调宽手感、悬停预览定位、Windows 窗控与 125%/200% 缩放                       |
+| 2026-12-27 | Phase 4（文档阅读器、编辑器、轻量元信息行、右栏属性与迷你目录）           | 待提交    | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`、`build`（以本次验证输出为准）                                                                                                          | 待 Electron 实机核对：长文切模/源码/宽屏/主题滚动锚点恢复、Mermaid 重绘稳定性、视频进度恢复（不自动播放）                       |
