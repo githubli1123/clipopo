@@ -52,3 +52,7 @@
   box-shadow: var(--shadow-menu);
   font-size: var(--font-caption);
 }
+
+.toast-dot {
+  background: var(--accent);
+}

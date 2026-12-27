@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+function collectSourceFiles(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    if (statSync(full).isDirectory()) {
+      results.push(...collectSourceFiles(full));
+    } else if (/\.(css|tsx)$/.test(entry) && !entry.endsWith('.test.tsx')) {
+      results.push(full);
+    }
+  }
+  return results;
+}
 
 const source = readFileSync(
   resolve(import.meta.dirname, '../renderer/src/styles/tokens.css'),
@@ -57,6 +70,7 @@ describe('Clipopo theme contrast', () => {
     }
     expect(pairs).toEqual(expected);
   });
+
   for (const mode of ['light', 'dark'] as const) {
     it('keeps readable controls and text in ' + mode, () => {
       function value(name: string) {
@@ -77,4 +91,18 @@ describe('Clipopo theme contrast', () => {
       }
     });
   }
+
+  it('forbids deprecated CSS aliases and backdrop-filter across renderer sources', () => {
+    const rendererRoot = resolve(import.meta.dirname, '../renderer/src');
+    const files = collectSourceFiles(rendererRoot);
+    const forbidden = /var\(--(?:bg|border|surface-hover)\)|backdrop-filter/i;
+    const violations: string[] = [];
+    for (const file of files) {
+      const content = readFileSync(file, 'utf8');
+      if (forbidden.test(content)) {
+        violations.push(file);
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });

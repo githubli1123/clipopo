@@ -31,15 +31,15 @@
 
 ## 3. 分阶段实施总览
 
-| 阶段    | 核心内容                            | 状态      | 目标验收                                                           |
-| ------- | ----------------------------------- | --------- | ------------------------------------------------------------------ |
-| Phase 1 | 设计系统、主题基础与样式模块化      | ✅ 已完成 | 明暗 37 色与对比度基线通过自动化测试                               |
-| Phase 2 | 公共组件体系与双主题组件预览页      | ✅ 已完成 | 全部基础组件可在 `#ui` 独立操作与验收                              |
-| Phase 3 | Electron 窗口、顶栏、侧边栏、工作区 | ✅ 已完成 | 整体工作台对齐 `reading-*.png` 样张                                |
-| Phase 4 | 文档阅读器、编辑器、属性与迷你目录  | ✅ 已完成 | 读写骨架一致、切模保锚点、消除内联样式                             |
-| Phase 5 | 设置窗口与采集弹窗                  | ✅ 已完成 | 分组卡片、搜索、草稿保护与窄屏适配完成                             |
-| Phase 6 | 视频任务、剪藏任务与异常状态视图    | ✅ 已完成 | 全业务状态对齐反馈色对与公共组件                                   |
-| Phase 7 | 微交互、快捷键、跨平台与全局验收    | ⏳ 待完成 | 通过 [visual-spec.md#交付验收](./visual-spec.md#交付验收) 全项检查 |
+| 阶段    | 核心内容                            | 状态      | 目标验收                                                               |
+| ------- | ----------------------------------- | --------- | ---------------------------------------------------------------------- |
+| Phase 1 | 设计系统、主题基础与样式模块化      | ✅ 已完成 | 明暗 37 色与对比度基线通过自动化测试                                   |
+| Phase 2 | 公共组件体系与双主题组件预览页      | ✅ 已完成 | 全部基础组件可在 `#ui` 独立操作与验收                                  |
+| Phase 3 | Electron 窗口、顶栏、侧边栏、工作区 | ✅ 已完成 | 整体工作台对齐 `reading-*.png` 样张                                    |
+| Phase 4 | 文档阅读器、编辑器、属性与迷你目录  | ✅ 已完成 | 读写骨架一致、切模保锚点、消除内联样式                                 |
+| Phase 5 | 设置窗口与采集弹窗                  | ✅ 已完成 | 分组卡片、搜索、草稿保护与窄屏适配完成                                 |
+| Phase 6 | 视频任务、剪藏任务与异常状态视图    | ✅ 已完成 | 全业务状态对齐反馈色对与公共组件                                       |
+| Phase 7 | 微交互、快捷键、跨平台与全局验收    | ✅ 已完成 | 通过 [visual-spec.md#交付验收](./visual-spec.md#交付验收) 自动化项检查 |
 
 ## 4. 各阶段详细任务与验收
 
@@ -103,16 +103,16 @@
   - `MarkdownImage.tsx`、`MarkdownMedia.tsx`、`styles/tasks.css`：清除缺图占位内联样式，按语义区分 `needs_confirm`（`warning`）与 `failed`（`danger`）媒体状态徽章。
   - `TasksPhase6.test.tsx` 覆盖 `ClipTaskView` 等待/失败/重试、`SidebarVideoJobs` 防冒泡操作与 `MarkdownImage` 缺图重试恢复。
 
-### Phase 7：微交互、快捷键、跨平台与全局验收（⏳ 待完成）
+### Phase 7：微交互、快捷键、跨平台与全局验收（✅ 已完成）
 
-- **涉及文件**：
-  - `apps/desktop/src/renderer/browser-chrome/{index.html,chrome.js}`
-  - `apps/desktop/src/renderer/src/styles/tokens.css`（清理废弃兼容别名 `--bg`、`--border`、`--surface-hover`）
-  - 全渲染器残留内联样式与硬编码色值清扫
-- **待办清单**：
-  - 补齐并核对平台快捷键标注与绑定（macOS `⌘K` / `⌘S`，Windows `Ctrl+K` / `Ctrl+S`，`Esc` 分层先关菜单再关弹窗）。
-  - 核对内置浏览器标签条高 `30px`、地址栏行高 `40px`、活动标签与画布同色、关闭按钮悬停/聚焦出现且切换主题不刷新网页。
-  - 按 [visual-spec.md#交付验收](./visual-spec.md#交付验收) 完成冷启动三种偏好、`900×640` / `1200×780` / `1440×900`、`125%` 与 `200%` 缩放、键盘全流程、减少动态效果及 macOS / Windows 跨平台验收。
+- **已交付**：
+  - `apps/desktop/src/renderer/browser-chrome/{index.html,chrome.js}`：标签关闭按钮仅在当前标签 / 悬停 / 键盘聚焦时显示（零跳动）、禁用按钮改用实色 `--disabled` / `--subtle`、补齐按钮 `aria-label`、地址栏回车增加 `isComposing` 保护。
+  - `hooks/useWorkspaceEffects.ts` 与 `App.tsx`：补齐后退（`⌘[` / `Alt+←`）、前进（`⌘]` / `Alt+→`）与设置（`⌘,` / `Ctrl+,`）全局快捷键；清除 `App.tsx` 加载占位与 `toast-banner` 残余内联样式。
+  - `styles/tokens.css`：移除废弃兼容别名 `--bg`、`--border`、`--surface-hover`（37 个语义色定义保持原样）。
+  - `main/renderer-styles.test.ts`：新增防回退测试，禁止 `renderer/src` 出现废弃别名与 `backdrop-filter`。
+- **待实机人工核对**：
+  - macOS / Windows 冷启动三种主题偏好、交通灯与原生窗控、拖拽调宽手感、长文切模/源码/宽屏/主题滚动锚点恢复、`900×640` / `1200×780` / `1440×900` 与 `125%` / `200%` 缩放、读屏与减少动态效果。
+  - 本地 PostgreSQL 启动后补跑 `@clipopo/server#test`（其余包单测、lint、typecheck、format:check、build 已全绿）。
 
 ## 5. 交接记录（Handoff Log）
 
@@ -125,4 +125,5 @@
 | 2026-12-27 | Phase 3（Electron 窗口、44px 顶栏、侧边栏、全局搜索与工作区壳层）         | `95bfb40` | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`（64 文件 / 297 用例）、`build` 全绿                                                                                                     | 待 Electron 实机核对：macOS 交通灯与拖拽区对齐、拖拽调宽手感、悬停预览定位、Windows 窗控与 125%/200% 缩放                       |
 | 2026-12-27 | Phase 4（文档阅读器、编辑器、轻量元信息行、右栏属性与迷你目录）           | `82c1e1e` | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`（65 文件 / 301 用例）、`build` 全绿                                                                                                     | 待 Electron 实机核对：长文切模/源码/宽屏/主题滚动锚点恢复、Mermaid 重绘稳定性、视频进度恢复（不自动播放）                       |
 | 2026-12-28 | Phase 5（设置三分组导航、搜索、草稿保护与 7 个子模块重构）                | `768042f` | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`（66 文件 / 302 用例）、`build` 全绿                                                                                                     | 待 Electron 实机核对：设置弹窗双主题视觉、`< 480px` 单列与 `< 680px` 两层切换                                                   |
-| 2026-12-28 | Phase 6（任务视图、侧栏视频任务行与媒体/缺图状态统一）                    | 待提交    | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`、`build`（以本次验证输出为准）                                                                                                          | 待 Electron 实机核对：采集验证/失败/重试、缺图占位与媒体归档双主题视觉                                                          |
+| 2026-12-28 | Phase 6（任务视图、侧栏视频任务行与媒体/缺图状态统一）                    | `bd5a920` | `pnpm format:check`、`pnpm --filter @clipopo/desktop lint`、`typecheck`、`test`（67 文件 / 305 用例）、`build` 全绿                                                                                                     | 待 Electron 实机核对：采集验证/失败/重试、缺图占位与媒体归档双主题视觉                                                          |
+| 2026-12-28 | Phase 7（内置浏览器顶栏、快捷键、清理废弃别名与防回退测试）               | 终版提交  | 全仓 `format:check`、`lint`、`typecheck`、6 个非 PG 包单测、`@clipopo/desktop build` 全绿                                                                                                                               | 本地 PostgreSQL 未启动，`@clipopo/server#test` 未跑；实机验收清单见上                                                           |

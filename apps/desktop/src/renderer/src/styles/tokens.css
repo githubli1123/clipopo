@@ -45,10 +45,6 @@
   --scrim: light-dark(rgb(0 0 0 / 26%), rgb(0 0 0 / 52%));
   --segment-active: light-dark(var(--surface), var(--pressed));
 
-  --bg: var(--canvas);
-  --border: var(--line);
-  --surface-hover: var(--hover);
-
   --font-ui:
     system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei',
     sans-serif;

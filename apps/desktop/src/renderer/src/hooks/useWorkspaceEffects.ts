@@ -1,14 +1,33 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { DesktopDocSummaryDto } from '../../../shared/ipc.js';
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return target.isContentEditable;
+}
+
 export function useWorkspaceShortcuts(options: {
   readonly captureOpen: boolean;
   readonly searchOpen: boolean;
   readonly settingsOpen: boolean;
   readonly onToggleSearch: () => void;
   readonly onOpenCapture: () => void;
+  readonly onOpenSettings?: () => void;
+  readonly onGoBack?: () => void;
+  readonly onGoForward?: () => void;
 }): void {
-  const { captureOpen, searchOpen, settingsOpen, onToggleSearch, onOpenCapture } = options;
+  const {
+    captureOpen,
+    searchOpen,
+    settingsOpen,
+    onToggleSearch,
+    onOpenCapture,
+    onOpenSettings,
+    onGoBack,
+    onGoForward,
+  } = options;
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent): void {
       if (event.isComposing || event.defaultPrevented) return;
@@ -24,11 +43,53 @@ export function useWorkspaceShortcuts(options: {
         if (settingsOpen || searchOpen) return;
         event.preventDefault();
         onOpenCapture();
+        return;
+      }
+      if (mod && !event.shiftKey && !event.altKey && key === ',') {
+        if (captureOpen || searchOpen || settingsOpen || !onOpenSettings) return;
+        event.preventDefault();
+        onOpenSettings();
+        return;
+      }
+      if (captureOpen || searchOpen || settingsOpen || isEditableTarget(event.target)) return;
+      if (
+        ((event.metaKey && !event.ctrlKey) || (event.ctrlKey && !event.metaKey)) &&
+        !event.shiftKey &&
+        !event.altKey
+      ) {
+        if (event.key === '[' && onGoBack) {
+          event.preventDefault();
+          onGoBack();
+          return;
+        }
+        if (event.key === ']' && onGoForward) {
+          event.preventDefault();
+          onGoForward();
+          return;
+        }
+      }
+      if (event.altKey && !mod && !event.shiftKey) {
+        if (event.key === 'ArrowLeft' && onGoBack) {
+          event.preventDefault();
+          onGoBack();
+        } else if (event.key === 'ArrowRight' && onGoForward) {
+          event.preventDefault();
+          onGoForward();
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [captureOpen, searchOpen, settingsOpen, onToggleSearch, onOpenCapture]);
+  }, [
+    captureOpen,
+    searchOpen,
+    settingsOpen,
+    onToggleSearch,
+    onOpenCapture,
+    onOpenSettings,
+    onGoBack,
+    onGoForward,
+  ]);
 }
 
 export function useEscapeKey(active: boolean, onEscape?: () => void): void {

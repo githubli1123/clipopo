@@ -74,15 +74,24 @@
         place-items: center;
         background: transparent;
         border: none;
-        width: 24px;
-        height: 24px;
+        width: 20px;
+        height: 20px;
         flex-shrink: 0;
         padding: 0;
         line-height: 13px;
         text-align: center;
-        border-radius: 3px;
+        border-radius: 4px;
         font-size: 11px;
         color: var(--muted);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity var(--motion-hover) ease;
+      }
+      .tab.active .x,
+      .tab:hover .x,
+      .tab:focus-within .x {
+        opacity: 1;
+        pointer-events: auto;
       }
       .tab .x:hover {
         background: var(--hover);
@@ -109,8 +118,9 @@
         background: var(--hover);
       }
       button:disabled {
-        opacity: 0.4;
-        cursor: default;
+        color: var(--disabled);
+        background: var(--subtle);
+        cursor: not-allowed;
       }
       #url {
         flex: 1;
@@ -137,9 +147,9 @@
     <div id="chrome">
       <div id="tabs"></div>
       <div id="bar">
-        <button id="back" title="后退">←</button>
-        <button id="fwd" title="前进">→</button>
-        <button id="reload" title="刷新">⟳</button>
+        <button id="back" aria-label="后退" title="后退">←</button>
+        <button id="fwd" aria-label="前进" title="前进">→</button>
+        <button id="reload" aria-label="刷新" title="刷新">⟳</button>
         <input
           aria-label="网址"
           id="url"
@@ -147,7 +157,7 @@
           spellcheck="false"
           placeholder="输入网址，回车打开"
         />
-        <button id="newtab" title="新标签页">＋</button>
+        <button id="newtab" aria-label="新标签页" title="新标签页">＋</button>
       </div>
     </div>
     <script type="module" src="./chrome.js"></script>

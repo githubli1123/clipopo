@@ -80,6 +80,7 @@ function openUrl(raw) {
 }
 
 urlEl.addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
   if (e.key === 'Enter') {
     const tab = activeTab();
     const value = urlEl.value.trim();

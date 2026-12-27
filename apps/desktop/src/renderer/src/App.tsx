@@ -68,20 +68,6 @@ export function App(): JSX.Element {
     [app.activeDoc],
   );
 
-  useWorkspaceShortcuts({
-    captureOpen,
-    searchOpen,
-    settingsOpen: Boolean(settingsSection),
-    onToggleSearch: useCallback(() => setSearchOpen((prev) => !prev), []),
-    onOpenCapture: useCallback(() => setCaptureOpen(true), []),
-  });
-
-  function updateAppearance(change: Partial<Appearance>): void {
-    if (!appearance.update(change)) {
-      app.showToast('外观已更新，但未能保存到本机。重启后将恢复原设置。');
-    }
-  }
-
   const guardEditExit = useCallback(
     (onProceed: () => void, failMessage: string): void => {
       if (editMode && flushEditRef.current) {
@@ -108,6 +94,33 @@ export function App(): JSX.Element {
     [app, clipQueue, guardEditExit, videoQueue, ws],
   );
 
+  const handleGoBack = useCallback(() => {
+    const target = history.goBack();
+    if (target) handleSelectDoc(target);
+  }, [handleSelectDoc, history]);
+
+  const handleGoForward = useCallback(() => {
+    const target = history.goForward();
+    if (target) handleSelectDoc(target);
+  }, [handleSelectDoc, history]);
+
+  useWorkspaceShortcuts({
+    captureOpen,
+    searchOpen,
+    settingsOpen: Boolean(settingsSection),
+    onToggleSearch: useCallback(() => setSearchOpen((prev) => !prev), []),
+    onOpenCapture: useCallback(() => setCaptureOpen(true), []),
+    onOpenSettings: useCallback(() => setSettingsSection('appearance'), []),
+    onGoBack: handleGoBack,
+    onGoForward: handleGoForward,
+  });
+
+  function updateAppearance(change: Partial<Appearance>): void {
+    if (!appearance.update(change)) {
+      app.showToast('外观已更新，但未能保存到本机。重启后将恢复原设置。');
+    }
+  }
+
   const handleCopyText = useCallback(
     (text: string, label: string): void => {
       void navigator.clipboard
@@ -122,7 +135,7 @@ export function App(): JSX.Element {
 
   const toast = app.toastMessage && (
     <div role="status" className="toast-banner" onClick={app.dismissToast}>
-      <span className="status-dot" style={{ background: 'var(--accent)' }} />
+      <span className="status-dot toast-dot" />
       <span>{app.toastMessage}</span>
     </div>
   );
@@ -174,17 +187,7 @@ export function App(): JSX.Element {
   );
 
   const mainContent = app.loading ? (
-    <div
-      style={{
-        flex: 1,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        color: 'var(--muted)',
-      }}
-    >
-      加载工作区...
-    </div>
+    <div className="workspace-loading">加载工作区...</div>
   ) : clipQueue.activeTask ? (
     <ClipTaskView
       task={clipQueue.activeTask}
@@ -257,14 +260,8 @@ export function App(): JSX.Element {
         canGoForward={history.canGoForward}
         onExpandSidebar={ws.expandSidebar}
         onToggleSidebar={ws.toggleSidebar}
-        onGoBack={() => {
-          const target = history.goBack();
-          if (target) handleSelectDoc(target);
-        }}
-        onGoForward={() => {
-          const target = history.goForward();
-          if (target) handleSelectDoc(target);
-        }}
+        onGoBack={handleGoBack}
+        onGoForward={handleGoForward}
         onOpenSearch={() => setSearchOpen(true)}
         onToggleInspector={ws.toggleInspector}
         onToggleWideMode={() => updateAppearance({ wide: !preferences.wide })}

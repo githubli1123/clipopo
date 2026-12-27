@@ -16,6 +16,15 @@
   overflow: hidden;
 }
 
+.workspace-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: var(--font-label);
+}
+
 .sidebar-overlay-scrim {
   position: absolute;
   inset: 0;

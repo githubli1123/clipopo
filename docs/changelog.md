@@ -15,6 +15,7 @@
 
 ### 关键变更
 
+- **桌面端视觉改造 Phase 7（微交互、快捷键、内置浏览器顶栏与防回退收口）**：内置浏览器标签关闭按钮改为悬停/聚焦/活动标签显现并补全无障碍标签与输入法保护；补齐全局后退（`⌘[`/`Alt+←`）、前进（`⌘]`/`Alt+→`）与设置（`⌘,`/`Ctrl+,`）快捷键；从 `tokens.css` 删除废弃别名 `--bg`/`--border`/`--surface-hover`，并在 `renderer-styles.test.ts` 新增防回退扫描测试（禁止废弃别名与 `backdrop-filter`）。
 - **桌面端视觉改造 Phase 6（任务视图、侧栏任务行与媒体状态）**：新增 `TaskView.module.css` 与 `SidebarVideoJobs.module.css`，统一 `ClipTaskView`、`VideoJobView` 与 `SidebarVideoJobs` 为语义反馈色对与 `components/ui` 原语；清除 `MarkdownImage` 内联样式并区分 `needs_confirm` / `failed` 媒体徽章配色。
 - **桌面端视觉改造 Phase 5（设置窗口与 7 个分区收口）**：`SettingsPage` 重构为三分组导航（偏好设置 / 采集与存储 / 系统）+ 底部账号入口、胶囊搜索框、窄屏两层切换与未保存草稿保护弹窗（保存更改 / 放弃更改 / 继续编辑）；新增 `SettingsShared.module.css`（`@container < 480px` 单列降级）并统一迁移账号、记忆账号列表、镜像与诊断、浏览器与 Cookie、视频采集、AI 与转写、工具链全部子模块至 `components/ui` 原语，清除内联样式与废弃变量。
 - **桌面端视觉改造 Phase 4（阅读器、编辑器、属性与迷你目录）**：读写共享固定骨架（可换行标题 → 轻量元信息行 → 正文），完整来源/版本/镜像/折叠附件清单与采集记录迁入 `RightOutlinePanel`；新增 `useReadingContinuity` 实现滚动位置与视频进度记忆（不自动播放）、切模/源码/宽屏/主题锚点恢复与章节高亮；重构 `MiniToc`（单一键盘停靠点、当前章节加长线、可滚动浮层）；代码块复制 1.2s 对勾与读屏播报、Mermaid 重绘保原图、编辑器工具栏保存失败持续提示与重试，以及气泡菜单无障碍补齐。
