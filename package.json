@@ -22,7 +22,10 @@
     "test": "turbo run test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test"
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+    "smoke:desktop": "node apps/desktop/scripts/smoke.mjs",
+    "tools:desktop": "node apps/desktop/scripts/tools.mjs",
+    "package:desktop": "pnpm exec turbo run build --filter=@clipopo/desktop && node apps/desktop/scripts/package.mjs"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx,mjs,cjs}": [

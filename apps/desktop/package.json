@@ -5,9 +5,9 @@
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "pnpm -w exec turbo run build --filter=\"@clipopo/desktop^...\" && node scripts/tools.mjs --dev && electron-vite dev",
     "build": "electron-vite build",
-    "preview": "electron-vite preview",
+    "preview": "node scripts/tools.mjs --dev && electron-vite preview",
     "typecheck": "tsc -b",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run"
@@ -46,6 +46,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electron/packager": "20.3.1",
     "@types/katex": "^0.16.8",
     "@types/mdast": "^4.0.4",
     "@types/node": "^24.19.5",
@@ -54,6 +55,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.6.1",
     "electron-vite": "^6.0.0",
+    "jsdom": "27.4.0",
     "typescript": "^6.0.3",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"

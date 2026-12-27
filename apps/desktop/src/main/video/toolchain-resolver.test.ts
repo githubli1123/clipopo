@@ -76,6 +76,25 @@ describe('ToolchainResolver', () => {
     });
   });
 
+  it('flags installed binaries that cannot run and preserves their path for diagnosis', async () => {
+    const path = join(rootDir, 'ffmpeg');
+    await touch(path);
+    const resolver = new ToolchainResolver({
+      userDataBinDir: '',
+      bundledBinDir: rootDir,
+      platform: 'darwin',
+      pathEnv: '',
+      runVersionProbe: () => Promise.reject(new Error('wrong architecture')),
+    });
+    expect(await resolver.probeTool('ffmpeg')).toEqual({
+      tool: 'ffmpeg',
+      ready: false,
+      source: 'bundled',
+      path,
+    });
+    expect(await resolver.isToolReady('ffmpeg')).toBe(false);
+  });
+
   it('reports missing status and NOT_FOUND error when absent', async () => {
     const resolver = new ToolchainResolver({
       userDataBinDir: join(rootDir, 'empty-user'),

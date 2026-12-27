@@ -55,10 +55,10 @@ describe('YtDlpService', () => {
 
     const toolchain: ToolchainResolverPort = {
       resolveToolPath: vi.fn((tool) => {
-        if (tool === 'yt-dlp') return Promise.resolve(ok('D:\\bin\\yt-dlp.exe'));
-        if (tool === 'ffmpeg') return Promise.resolve(ok('D:\\bin\\ffmpeg.exe'));
-        if (tool === 'js-runtime') return Promise.resolve(ok('D:\\bin\\deno.exe'));
-        return Promise.resolve(ok('D:\\bin\\ffprobe.exe'));
+        if (tool === 'yt-dlp') return Promise.resolve(ok(join('tools', 'bin', 'yt-dlp.exe')));
+        if (tool === 'ffmpeg') return Promise.resolve(ok(join('tools', 'bin', 'ffmpeg.exe')));
+        if (tool === 'js-runtime') return Promise.resolve(ok(join('tools', 'bin', 'deno.exe')));
+        return Promise.resolve(ok(join('tools', 'bin', 'ffprobe.exe')));
       }),
       isToolReady: () => Promise.resolve(true),
       probeTool: (tool) => Promise.resolve({ tool, ready: true, source: 'bundled' }),
@@ -92,9 +92,9 @@ describe('YtDlpService', () => {
     const opts = captured as unknown as ProcessRunOptions;
     expect(opts.args).toContain('--ignore-config');
     expect(opts.args).toContain('--ffmpeg-location');
-    expect(opts.args).toContain('D:\\bin');
+    expect(opts.args).toContain(join('tools', 'bin'));
     expect(opts.args).toContain('--js-runtimes');
-    expect(opts.args).toContain('deno:D:\\bin\\deno.exe');
+    expect(opts.args).toContain('deno:' + join('tools', 'bin', 'deno.exe'));
     expect(opts.args).toContain('--referer');
     expect(opts.args).toContain('https://openai.com/');
     expect(opts.args).toContain('--proxy');

@@ -1,0 +1,76 @@
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { copyFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { packager } from '@electron/packager';
+import { cache, desktop, download, host, prepareTools, verifyTools } from './tools.mjs';
+import tools from './tools.lock.json' with { type: 'json' };
+
+const require = createRequire(import.meta.url);
+const { version: electronVersion } = require('electron/package.json');
+const checksums = require('electron/checksums.json');
+const { version, main, type } = require('../package.json');
+const out = join(desktop, 'dist');
+
+async function build(target) {
+  const [platform, arch] = target.split('-');
+  const mac = platform === 'darwin';
+  if (mac && process.platform !== 'darwin') throw new Error('Build macOS packages on macOS.');
+  const dir = await prepareTools(target);
+  const zip = 'electron-v' + electronVersion + '-' + target + '.zip';
+  await download(
+    'https://github.com/electron/electron/releases/download/v' + electronVersion + '/' + zip,
+    checksums[zip],
+  );
+  const tmp = await mkdtemp(join(out, 'stage-'));
+  try {
+    const app = join(tmp, 'app');
+    const resources = join(tmp, 'bin', target);
+    await mkdir(resources, { recursive: true });
+    for (const name of Object.keys(tools[target]))
+      await copyFile(join(dir, name), join(resources, name));
+    await writeFile(join(resources, 'sources.json'), JSON.stringify(tools[target], null, 2));
+    await cp(join(desktop, 'out'), join(app, 'out'), { recursive: true });
+    await writeFile(
+      join(app, 'package.json'),
+      JSON.stringify({ name: 'clipopo', productName: 'Clipopo', main, type, version }),
+    );
+    const [bundle] = await packager({
+      dir: app,
+      name: 'Clipopo',
+      appBundleId: 'com.clipopo.desktop',
+      electronVersion,
+      electronZipDir: cache,
+      platform,
+      arch,
+      out,
+      overwrite: true,
+      asar: true,
+      prune: false,
+      extraResource: [join(tmp, 'bin')],
+    });
+    const appPath = join(bundle, 'Clipopo.app');
+    const contents = mac ? join(appPath, 'Contents', 'Resources') : join(bundle, 'resources');
+    const archive = join(out, 'Clipopo-' + target + '.zip');
+    await rm(archive, { force: true });
+    if (mac) {
+      for (const name of ['LICENSE', 'LICENSES.chromium.html']) {
+        await copyFile(join(bundle, name), join(contents, name));
+      }
+      execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], { stdio: 'inherit' });
+      execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'inherit' });
+    }
+    await verifyTools(target, join(contents, 'bin', target));
+    if (mac) {
+      execFileSync('ditto', ['-c', '-k', '--keepParent', appPath, archive]);
+    } else {
+      execFileSync('tar', ['-a', '-cf', archive, '-C', bundle, '.']);
+    }
+    console.log('Created', archive);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+}
+
+const targets = process.argv.slice(2);
+for (const target of targets.length ? targets : [host]) await build(target);

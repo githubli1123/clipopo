@@ -15,6 +15,8 @@
 
 ### 关键变更
 
+- 新增 [桌面端开发和内测打包](./desktop-packaging.md)，为 macOS arm64、macOS x64、Windows x64 准备 FFmpeg、FFprobe、yt-dlp 和 Deno，支持版本检测、内容校验、媒体探测、按需构建 ZIP 和解压启动验证。
+
 - **双档站点 UA 策略与重定向代理防误降级（`packages/shared` · `packages/site-specs` · `apps/desktop`）**：
   - `@clipopo/shared` 新增 `CaptureUaModeSchema`（`'chrome' | 'native'`）与 `SiteCaptureConfig.uaMode` 可选字段；`@clipopo/site-specs` 新增 `v2ex` 捕获规格（`uaMode: 'native'`）并支持 override 合并。
   - `apps/desktop` 新增 `clip-ua.ts`：启动时清洗 `app.userAgentFallback` 剥离 `@clipopo/desktop/...` 保留原生 Electron UA；默认 `'chrome'` 档剥离 `Electron/...` 并按 UA Reduction 收敛为 `Chrome/<MAJOR>.0.0.0`（修复知乎问答页未登录触发 `/account/unhuman`）；`'native'` 档保留原生 Electron UA 与 `Sec-CH-UA` 自洽；遇到 Cloudflare 人机校验时运行时自动将该主域升档为 `'native'` 并同步到 `ElectronCapturer`、`captureVideoViaBrowser` 与 `BrowserTabService` 多标签内置浏览器，以及修复 `electron-capturer.ts` 门禁级风控 Cookie 清理后立即重采。

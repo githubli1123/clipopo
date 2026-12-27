@@ -268,7 +268,7 @@ void app
       transcriptCache,
     } = createVideoSubsystem({
       userDataDir,
-      resourcesPath: process.resourcesPath,
+      resourcesPath: app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources'),
       toolOverrides: env.toolOverrides,
       localStore,
       secretCodec,

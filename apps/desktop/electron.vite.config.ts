@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'electron-vite';
 
 export default defineConfig({
-  main: {},
+  main: { build: { externalizeDeps: false } },
   preload: {
     build: {
       externalizeDeps: false,

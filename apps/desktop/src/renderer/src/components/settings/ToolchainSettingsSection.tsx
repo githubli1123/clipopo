@@ -82,7 +82,11 @@ export function ToolchainSettingsSection(props: {
                 >
                   <span style={{ fontWeight: 600 }}>{label}</span>
                   <span style={{ color: ready ? 'var(--success)' : 'var(--muted)' }}>
-                    {ready ? `已就绪 · ${SOURCE_LABELS[status?.source ?? 'path']}` : '未检测到'}
+                    {ready
+                      ? `已就绪 · ${SOURCE_LABELS[status?.source ?? 'path']}`
+                      : status?.path
+                        ? '已找到，版本检测失败'
+                        : '未检测到'}
                   </span>
                 </div>
                 {status?.version && (

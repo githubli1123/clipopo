@@ -96,10 +96,10 @@ async function defaultVersionProbe(
   const res = await runProcess({
     command: execPath,
     args: versionArgsForTool(tool),
-    timeoutMs: 4000,
+    timeoutMs: 30000,
     maxOutputBytes: 64 * 1024,
   });
-  if (res.exitCode !== 0 && !res.stdout) {
+  if (res.exitCode !== 0) {
     return undefined;
   }
   return extractFirstVersionLine(res.stdout || res.stderr);
@@ -175,7 +175,7 @@ export class ToolchainResolver implements ToolchainResolverPort {
   }
 
   async isToolReady(tool: ExternalToolName): Promise<boolean> {
-    return (await this.locate(tool)) !== null;
+    return (await this.probeTool(tool)).ready;
   }
 
   async probeTool(tool: ExternalToolName): Promise<ToolProbeStatus> {
@@ -186,7 +186,7 @@ export class ToolchainResolver implements ToolchainResolverPort {
     const version = await this.runVersionProbe(tool, found.path).catch(() => undefined);
     return {
       tool,
-      ready: true,
+      ready: Boolean(version?.trim()),
       source: found.source,
       path: found.path,
       ...(version ? { version } : {}),
