@@ -4,6 +4,8 @@ export const AppUpdatePhaseSchema = z.enum([
   'idle',
   'checking',
   'downloading',
+  'verifying',
+  'extracting',
   'ready',
   'installing',
   'error',
@@ -11,12 +13,20 @@ export const AppUpdatePhaseSchema = z.enum([
 
 export type AppUpdatePhase = z.infer<typeof AppUpdatePhaseSchema>;
 
+export const AppUpdateInstallStageSchema = z.enum(['preparing', 'restarting']);
+
+export type AppUpdateInstallStage = z.infer<typeof AppUpdateInstallStageSchema>;
+
 export const AppUpdateStatusDtoSchema = z.object({
   status: AppUpdatePhaseSchema,
   currentVersion: z.string().min(1),
   availableVersion: z.string().nullable(),
   notes: z.string().nullable(),
   canAutoInstall: z.boolean(),
+  progress: z.number().min(0).max(100).nullable(),
+  transferredBytes: z.number().int().nonnegative().nullable(),
+  totalBytes: z.number().int().nonnegative().nullable(),
+  installStage: AppUpdateInstallStageSchema.nullable(),
   error: z.string().nullable(),
 });
 

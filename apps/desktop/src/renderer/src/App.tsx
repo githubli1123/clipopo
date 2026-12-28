@@ -247,7 +247,7 @@ export function App(): JSX.Element {
         onOpenReparse={() => {
           if (app.activeDoc) reparse.openReparseForDoc(app.activeDoc);
         }}
-        readyUpdate={appUpdate.readyUpdate}
+        updateView={appUpdate.updateView}
         applyingUpdate={appUpdate.applyingUpdate}
         onApplyUpdate={() => void appUpdate.applyUpdate()}
       />

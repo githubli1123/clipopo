@@ -1,14 +1,6 @@
 import type { LoggerPort } from '@clipopo/core';
-import {
-  createResultEnvelopeSchema,
-  LatestReleaseResponseSchema,
-  ReleaseManifestSchema,
-  type LatestReleaseResponse,
-  type ReleaseManifest,
-  type ReleaseTarget,
-} from '@clipopo/shared';
+import type { ReleaseTarget } from '@clipopo/shared';
 import type { ApplyUpdateResult, AppUpdateStatusDto } from '../../shared/updater-ipc-schemas.js';
-import { BUILTIN_RELEASE_PUBLIC_KEYS, verifyManifestSignature } from './ed25519.js';
 import { isNewerVersion } from './semver.js';
 import {
   cleanupStaleUpdateDirs,
@@ -18,15 +10,20 @@ import {
 } from './update-downloader.js';
 import {
   isInstallTargetWritable,
+  preStageUpdateBesideInstallTarget,
   resolveInstallTarget,
   spawnSwapAndRestart,
 } from './update-installer.js';
+import {
+  createClearedProgressPatch,
+  createInitialUpdateStatus,
+  fetchVerifiedLatestRelease,
+  toPercent,
+} from './update-service-helpers.js';
 
 const STARTUP_CHECK_DELAY_MS = 8_000;
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const DEFAULT_RETRY_BACKOFF_MS: readonly number[] = [5 * 60_000, 15 * 60_000];
-
-const LatestReleaseEnvelopeSchema = createResultEnvelopeSchema(LatestReleaseResponseSchema);
 
 export interface UpdateServiceDeps {
   readonly enabled: boolean;
@@ -51,6 +48,7 @@ export interface UpdateServiceDeps {
     target: ReleaseTarget,
   ) => Promise<void>;
   readonly checkWritable?: (targetPath: string, platform: NodeJS.Platform) => Promise<boolean>;
+  readonly preStageUpdate?: typeof preStageUpdateBesideInstallTarget;
   readonly spawnSwap?: typeof spawnSwapAndRestart;
 }
 
@@ -65,14 +63,7 @@ export class UpdateService {
   private status: AppUpdateStatusDto;
 
   constructor(private readonly deps: UpdateServiceDeps) {
-    this.status = {
-      status: 'idle',
-      currentVersion: deps.currentVersion,
-      availableVersion: null,
-      notes: null,
-      canAutoInstall: false,
-      error: null,
-    };
+    this.status = createInitialUpdateStatus(deps.currentVersion);
   }
 
   getStatus(): AppUpdateStatusDto {
@@ -100,14 +91,16 @@ export class UpdateService {
       availableVersion: cached.version,
       notes: cached.notes || null,
       canAutoInstall,
+      progress: 100,
+      transferredBytes: cached.size,
+      totalBytes: cached.size,
+      installStage: null,
       error: null,
     });
   }
 
   start(): void {
-    if (!this.deps.enabled || !this.deps.target) {
-      return;
-    }
+    if (!this.deps.enabled || !this.deps.target) return;
     this.started = true;
     void this.restoreCachedReadyUpdate().catch((error: unknown) => {
       this.deps.logger.warn('failed to restore cached update', { error });
@@ -132,14 +125,10 @@ export class UpdateService {
   }
 
   private scheduleRetryIfNeeded(): void {
-    if (!this.started || this.readyUpdate !== null || this.retryTimer !== null) {
-      return;
-    }
+    if (!this.started || this.readyUpdate !== null || this.retryTimer !== null) return;
     const schedule = this.deps.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS;
     const delayMs = schedule[this.consecutiveFailures];
-    if (delayMs === undefined) {
-      return;
-    }
+    if (delayMs === undefined) return;
     this.consecutiveFailures += 1;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
@@ -168,46 +157,8 @@ export class UpdateService {
     return checker(installTarget, this.deps.platform);
   }
 
-  private async fetchVerifiedLatest(target: ReleaseTarget): Promise<{
-    readonly response: LatestReleaseResponse;
-    readonly manifest: ReleaseManifest;
-  } | null> {
-    const fetchFn = this.deps.fetchImpl ?? fetch;
-    const base = this.deps.updateServerUrl.replace(/\/+$/, '');
-    const resp = await fetchFn(`${base}/v1/releases/latest?target=${encodeURIComponent(target)}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (resp.status === 404) {
-      return null;
-    }
-    if (!resp.ok) {
-      throw new Error(`Release check failed with HTTP ${String(resp.status)}`);
-    }
-
-    const parsedEnv = LatestReleaseEnvelopeSchema.safeParse(await resp.json());
-    if (!parsedEnv.success || !parsedEnv.data.ok) {
-      throw new Error('Malformed latest release envelope');
-    }
-    const payload = parsedEnv.data.value;
-    const publicKeys = this.deps.publicKeys ?? BUILTIN_RELEASE_PUBLIC_KEYS;
-    if (!verifyManifestSignature(payload.manifestRaw, payload.signature, publicKeys)) {
-      this.deps.logger.warn('rejected release manifest with invalid Ed25519 signature');
-      return null;
-    }
-    const parsedManifest = ReleaseManifestSchema.safeParse(JSON.parse(payload.manifestRaw));
-    if (!parsedManifest.success) {
-      this.deps.logger.warn('rejected malformed release manifest');
-      return null;
-    }
-    return { response: payload, manifest: parsedManifest.data };
-  }
-
   checkAndDownload(): Promise<AppUpdateStatusDto> {
-    if (this.checkInFlight) {
-      return this.checkInFlight;
-    }
+    if (this.checkInFlight) return this.checkInFlight;
     this.checkInFlight = this.runCheckAndDownload().finally(() => {
       this.checkInFlight = null;
     });
@@ -222,52 +173,82 @@ export class UpdateService {
 
     const hadReady = this.readyUpdate !== null;
     if (!hadReady) {
-      this.setStatus({ status: 'checking', error: null });
+      this.setStatus({ status: 'checking', ...createClearedProgressPatch(), error: null });
     }
 
+    const fetchLatest = () =>
+      fetchVerifiedLatestRelease({
+        target,
+        updateServerUrl: this.deps.updateServerUrl,
+        publicKeys: this.deps.publicKeys,
+        fetchImpl: this.deps.fetchImpl,
+        logger: this.deps.logger,
+      });
+
     try {
-      const latest = await this.fetchVerifiedLatest(target);
+      const latest = await fetchLatest();
       this.consecutiveFailures = 0;
       this.clearRetryTimer();
-      if (!latest) {
+      if (!latest || !isNewerVersion(latest.manifest.version, this.deps.currentVersion)) {
         return hadReady ? this.getStatus() : this.setStatus({ status: 'idle', error: null });
       }
-      const { response, manifest } = latest;
-      if (!isNewerVersion(manifest.version, this.deps.currentVersion)) {
-        return hadReady ? this.getStatus() : this.setStatus({ status: 'idle', error: null });
-      }
-      if (this.readyUpdate?.version === manifest.version) {
-        return this.getStatus();
-      }
-      const asset = manifest.assets[target];
-      const downloadUrl = response.downloadUrls[target];
+      if (this.readyUpdate?.version === latest.manifest.version) return this.getStatus();
+      const asset = latest.manifest.assets[target];
+      const downloadUrl = latest.response.downloadUrls[target];
       if (!asset || !downloadUrl) {
         return hadReady ? this.getStatus() : this.setStatus({ status: 'idle', error: null });
       }
 
       if (!hadReady) {
-        this.setStatus({ status: 'downloading', error: null });
+        this.setStatus({
+          status: 'downloading',
+          availableVersion: latest.manifest.version,
+          notes: latest.manifest.notes || null,
+          progress: 0,
+          transferredBytes: 0,
+          totalBytes: asset.size,
+          installStage: null,
+          error: null,
+        });
       }
 
+      let lastDlPercent = -1;
       const staged = await downloadAndStageUpdate({
         updatesDir: this.deps.updatesDir,
-        version: manifest.version,
-        notes: manifest.notes,
+        version: latest.manifest.version,
+        notes: latest.manifest.notes,
         target,
         asset,
         initialUrl: downloadUrl,
         updateServerUrl: this.deps.updateServerUrl,
         allowInsecureLocalHttp: this.deps.allowInsecureLocalHttp ?? false,
         refreshUrl: async () => {
-          const refreshed = await this.fetchVerifiedLatest(target);
-          if (!refreshed || refreshed.manifest.version !== manifest.version) {
-            return null;
-          }
+          const refreshed = await fetchLatest();
+          if (!refreshed || refreshed.manifest.version !== latest.manifest.version) return null;
           return refreshed.response.downloadUrls[target] ?? null;
         },
         logger: this.deps.logger,
         fetchImpl: this.deps.fetchImpl,
         extractArchive: this.deps.extractArchive,
+        onDownloadProgress: hadReady
+          ? undefined
+          : (transferredBytes, totalBytes) => {
+              const percent = toPercent(transferredBytes, totalBytes);
+              if (percent === lastDlPercent) return;
+              lastDlPercent = percent ?? -1;
+              this.setStatus({
+                status: 'downloading',
+                progress: percent,
+                transferredBytes,
+                totalBytes,
+                installStage: null,
+                error: null,
+              });
+            },
+        onPhaseChange: hadReady
+          ? undefined
+          : (phase) =>
+              this.setStatus({ status: phase, progress: null, installStage: null, error: null }),
       });
 
       this.readyUpdate = staged;
@@ -277,24 +258,24 @@ export class UpdateService {
         availableVersion: staged.version,
         notes: staged.notes || null,
         canAutoInstall,
+        progress: 100,
+        transferredBytes: staged.size,
+        totalBytes: staged.size,
+        installStage: null,
         error: null,
       });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       this.deps.logger.warn('silent update check/download failed', { message });
-      if (hadReady) {
-        return this.getStatus();
-      }
+      if (hadReady) return this.getStatus();
       this.scheduleRetryIfNeeded();
-      return this.setStatus({ status: 'error', error: message });
+      return this.setStatus({ status: 'error', ...createClearedProgressPatch(), error: message });
     }
   }
 
   async applyUpdate(): Promise<ApplyUpdateResult> {
     const ready = this.readyUpdate;
-    if (!ready) {
-      throw new Error('No verified update is ready to install');
-    }
+    if (!ready) throw new Error('No verified update is ready to install');
 
     const installTarget = resolveInstallTarget(this.deps.execPath, this.deps.platform);
     const canInstall =
@@ -312,7 +293,61 @@ export class UpdateService {
       };
     }
 
-    this.setStatus({ status: 'installing', error: null });
+    this.setStatus({
+      status: 'installing',
+      installStage: 'preparing',
+      progress: this.deps.platform === 'win32' ? 0 : null,
+      transferredBytes: 0,
+      totalBytes: ready.size,
+      error: null,
+    });
+
+    const preStager = this.deps.preStageUpdate ?? preStageUpdateBesideInstallTarget;
+    let lastPrepPercent = -1;
+    let preStagedDir: string;
+    try {
+      preStagedDir = await preStager({
+        pid: this.deps.pid,
+        platform: this.deps.platform,
+        installTarget,
+        unpackedDir: ready.unpackedDir,
+        onProgress: (copiedBytes, totalBytes) => {
+          const percent = toPercent(copiedBytes, totalBytes);
+          if (percent === lastPrepPercent) return;
+          lastPrepPercent = percent ?? -1;
+          this.setStatus({
+            status: 'installing',
+            installStage: 'preparing',
+            progress: percent,
+            transferredBytes: copiedBytes,
+            totalBytes,
+            error: null,
+          });
+        },
+      });
+    } catch (error: unknown) {
+      this.setStatus({
+        status: 'ready',
+        availableVersion: ready.version,
+        notes: ready.notes || null,
+        progress: 100,
+        transferredBytes: ready.size,
+        totalBytes: ready.size,
+        installStage: null,
+        error: null,
+      });
+      throw error;
+    }
+
+    this.setStatus({
+      status: 'installing',
+      installStage: 'restarting',
+      progress: 100,
+      transferredBytes: ready.size,
+      totalBytes: ready.size,
+      error: null,
+    });
+
     const spawner = this.deps.spawnSwap ?? spawnSwapAndRestart;
     await spawner({
       pid: this.deps.pid,
@@ -321,6 +356,7 @@ export class UpdateService {
       unpackedDir: ready.unpackedDir,
       stageDir: ready.stageDir,
       updatesDir: this.deps.updatesDir,
+      preStagedDir,
     });
     setTimeout(() => {
       this.deps.quitApp();

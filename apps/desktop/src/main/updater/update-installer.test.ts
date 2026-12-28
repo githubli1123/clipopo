@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import {
   buildWin32SwapScript,
   buildWin32VbsLauncher,
   isInstallTargetWritable,
+  preStageUpdateBesideInstallTarget,
   resolveInstallTarget,
 } from './update-installer.js';
 
@@ -64,8 +65,9 @@ describe('update-installer', () => {
     const ps1 = buildWin32SwapScript();
     expect(ps1).toContain('ConvertFrom-Json');
     expect(ps1).toContain('Get-Process -Id $oldPid');
+    expect(ps1).toContain('using pre-staged directory');
     expect(ps1).toContain('robocopy $newDir $stagedNew /E');
-    expect(ps1).toContain('robocopy $newDir $trimmedInstall /MIR');
+    expect(ps1).toContain('robocopy $sourceForMir $trimmedInstall /MIR');
     expect(ps1).toContain('Start-Process -FilePath $exePath');
 
     const vbs = buildWin32VbsLauncher();
@@ -74,11 +76,36 @@ describe('update-installer', () => {
     expect(vbs).toContain('shell.Run cmd, 0, False');
   });
 
-  it('generates same-volume macOS swap script using ditto and logging', () => {
+  it('generates same-volume macOS swap script using ditto, pre-staging, and logging', () => {
     const sh = buildDarwinSwapScript();
     expect(sh).toContain('exec >>"$LOG_FILE" 2>&1');
+    expect(sh).toContain('PRE_STAGED_APP="${6:-}"');
     expect(sh).toContain('ditto "$NEW_APP" "$STAGED_APP"');
     expect(sh).toContain('mv "$INSTALL_APP" "$BACKUP_APP"');
     expect(sh).toContain('mv "$STAGED_APP" "$INSTALL_APP"');
+  });
+
+  it('pre-stages Windows update files beside install target and reports copy progress', async () => {
+    const root = await makeTempDir();
+    const unpackedDir = join(root, 'unpacked');
+    const installDir = join(root, 'Clipopo-win32-x64');
+    await mkdir(join(unpackedDir, 'resources'), { recursive: true });
+    await writeFile(join(unpackedDir, 'Clipopo.exe'), Buffer.alloc(128, 'x'));
+    await writeFile(join(unpackedDir, 'resources', 'app.asar'), Buffer.alloc(256, 'y'));
+
+    const progress: number[] = [];
+    const stagedDir = await preStageUpdateBesideInstallTarget({
+      pid: 4321,
+      platform: 'win32',
+      installTarget: installDir,
+      unpackedDir,
+      onProgress: (copied) => progress.push(copied),
+    });
+
+    expect(stagedDir).toBe(`${installDir}.new.4321`);
+    expect((await readFile(join(stagedDir, 'Clipopo.exe'))).byteLength).toBe(128);
+    expect((await readFile(join(stagedDir, 'resources', 'app.asar'))).byteLength).toBe(256);
+    expect(progress[0]).toBe(0);
+    expect(progress.at(-1)).toBe(384);
   });
 });

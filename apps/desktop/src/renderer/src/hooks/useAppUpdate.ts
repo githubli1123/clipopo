@@ -1,17 +1,32 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AppUpdateStatusDto } from '../../../shared/ipc.js';
+import type { AppUpdateInstallStage, AppUpdateStatusDto } from '../../../shared/ipc.js';
 
-export interface ReadyUpdateView {
+export type HeaderUpdatePhase = 'downloading' | 'verifying' | 'extracting' | 'ready' | 'installing';
+
+export interface HeaderUpdateView {
+  readonly phase: HeaderUpdatePhase;
   readonly version: string;
   readonly notes: string | null;
+  readonly progress: number | null;
+  readonly transferredBytes: number | null;
+  readonly totalBytes: number | null;
+  readonly installStage: AppUpdateInstallStage | null;
   readonly canAutoInstall: boolean;
 }
 
 export interface UseAppUpdateResult {
-  readonly readyUpdate: ReadyUpdateView | null;
+  readonly updateView: HeaderUpdateView | null;
   readonly applyingUpdate: boolean;
   readonly applyUpdate: () => Promise<void>;
 }
+
+const VISIBLE_PHASES = new Set<string>([
+  'downloading',
+  'verifying',
+  'extracting',
+  'ready',
+  'installing',
+]);
 
 export function useAppUpdate(showToast: (message: string) => void): UseAppUpdateResult {
   const [status, setStatus] = useState<AppUpdateStatusDto | null>(null);
@@ -38,6 +53,8 @@ export function useAppUpdate(showToast: (message: string) => void): UseAppUpdate
         setStatus(next);
         if (next.status === 'installing') {
           setApplyingUpdate(true);
+        } else if (next.status === 'ready' || next.status === 'idle' || next.status === 'error') {
+          setApplyingUpdate(false);
         }
       }
     });
@@ -71,19 +88,22 @@ export function useAppUpdate(showToast: (message: string) => void): UseAppUpdate
     }
   }, [showToast]);
 
-  const readyUpdate: ReadyUpdateView | null =
-    status &&
-    (status.status === 'ready' || status.status === 'installing') &&
-    status.availableVersion
+  const updateView: HeaderUpdateView | null =
+    status && VISIBLE_PHASES.has(status.status) && status.availableVersion
       ? {
+          phase: status.status as HeaderUpdatePhase,
           version: status.availableVersion,
           notes: status.notes,
+          progress: status.progress,
+          transferredBytes: status.transferredBytes,
+          totalBytes: status.totalBytes,
+          installStage: status.installStage,
           canAutoInstall: status.canAutoInstall,
         }
       : null;
 
   return {
-    readyUpdate,
+    updateView,
     applyingUpdate,
     applyUpdate,
   };

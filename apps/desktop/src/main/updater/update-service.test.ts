@@ -76,8 +76,15 @@ describe('UpdateService', () => {
       )
       .mockResolvedValueOnce(new Response(archive, { status: 200 }));
 
+    const preStageUpdate = vi.fn((input: { onProgress?: (c: number, t: number) => void }) => {
+      input.onProgress?.(50, 100);
+      input.onProgress?.(100, 100);
+      return Promise.resolve('/Applications/Clipopo.app.new.12345');
+    });
     const spawnSwap = vi.fn().mockResolvedValue(undefined);
     const quitApp = vi.fn();
+    const statuses: string[] = [];
+    const installStages: (string | null)[] = [];
     const service = new UpdateService({
       enabled: true,
       currentVersion: '0.1.0',
@@ -96,19 +103,77 @@ describe('UpdateService', () => {
         await writeFile(entry, 'bin');
       },
       checkWritable: () => Promise.resolve(true),
+      preStageUpdate,
       spawnSwap,
       openFolder: vi.fn(),
       quitApp,
+      onStatusChange: (next) => {
+        statuses.push(next.status);
+        if (next.status === 'installing') installStages.push(next.installStage);
+      },
     });
 
     const status = await service.checkAndDownload();
     expect(status.status).toBe('ready');
     expect(status.availableVersion).toBe('0.1.1');
     expect(status.canAutoInstall).toBe(true);
+    expect(status.progress).toBe(100);
+    expect(statuses).toContain('downloading');
+    expect(statuses).toContain('verifying');
+    expect(statuses).toContain('extracting');
 
     const applied = await service.applyUpdate();
     expect(applied.action).toBe('restarting');
-    expect(spawnSwap).toHaveBeenCalledTimes(1);
+    expect(preStageUpdate).toHaveBeenCalledTimes(1);
+    expect(installStages).toContain('preparing');
+    expect(installStages.at(-1)).toBe('restarting');
+    expect(spawnSwap).toHaveBeenCalledWith(
+      expect.objectContaining({ preStagedDir: '/Applications/Clipopo.app.new.12345' }),
+    );
+  });
+
+  it('restores ready status if pre-staging fails during applyUpdate', async () => {
+    const updatesDir = await makeTempDir();
+    const pair = generateKeyPairSync('ed25519');
+    const pubBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    const archive = Buffer.from('prestage-fail-zip');
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(buildSignedEnvelope('0.1.5', archive, pair.privateKey)), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(archive, { status: 200 }));
+
+    const service = new UpdateService({
+      enabled: true,
+      currentVersion: '0.1.0',
+      target: 'darwin-arm64',
+      updateServerUrl: 'https://clipopo.gulpwarm.cn',
+      updatesDir,
+      execPath: '/Applications/Clipopo.app/Contents/MacOS/Clipopo',
+      platform: 'darwin',
+      pid: 12345,
+      logger: noopLogger,
+      publicKeys: [pubBase64],
+      fetchImpl: fetchMock,
+      extractArchive: async (_zip, unpackedDir) => {
+        const entry = join(unpackedDir, 'Clipopo.app', 'Contents', 'MacOS', 'Clipopo');
+        await mkdir(dirname(entry), { recursive: true });
+        await writeFile(entry, 'bin');
+      },
+      checkWritable: () => Promise.resolve(true),
+      preStageUpdate: () => Promise.reject(new Error('disk full')),
+      openFolder: vi.fn(),
+      quitApp: vi.fn(),
+    });
+
+    await service.checkAndDownload();
+    await expect(service.applyUpdate()).rejects.toThrow('disk full');
+    expect(service.getStatus().status).toBe('ready');
+    expect(service.getStatus().installStage).toBeNull();
   });
 
   it('ignores manifests signed with an untrusted key', async () => {

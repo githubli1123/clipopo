@@ -1,0 +1,50 @@
+.progressPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding-inline: 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--subtle);
+  color: var(--secondary);
+  font-size: var(--font-caption);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.updatePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding-inline: 10px;
+  border-radius: var(--radius-pill);
+  border: 0;
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font-size: var(--font-caption);
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: var(--shadow-control);
+  transition: background-color var(--motion-hover) ease;
+}
+
+.updatePill:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-fill) 90%, var(--on-accent));
+}
+
+.updatePill:disabled {
+  cursor: wait;
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.compact {
+  padding-inline: 6px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}

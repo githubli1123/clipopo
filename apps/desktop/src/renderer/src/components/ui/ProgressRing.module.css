@@ -1,0 +1,50 @@
+.ring {
+  flex-shrink: 0;
+  transform: rotate(-90deg);
+  display: block;
+}
+
+.track {
+  stroke: var(--line);
+}
+
+.indicator {
+  stroke: var(--accent-fill);
+  transition: stroke-dashoffset var(--motion-toggle) ease;
+}
+
+.ring[data-tone='on-accent'] .track {
+  stroke: color-mix(in srgb, var(--on-accent) 30%, transparent);
+}
+
+.ring[data-tone='on-accent'] .indicator {
+  stroke: var(--on-accent);
+}
+
+.indeterminate {
+  animation: clipopo-ring-spin 0.9s linear infinite;
+}
+
+@keyframes clipopo-ring-spin {
+  to {
+    transform: rotate(270deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .indeterminate {
+    animation: none;
+  }
+
+  .indicator {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion='true'] .indeterminate {
+  animation: none;
+}
+
+:root[data-reduce-motion='true'] .indicator {
+  transition: none;
+}

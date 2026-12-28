@@ -146,6 +146,8 @@ describe('update-downloader', () => {
         return Promise.resolve(new Response(remainingChunk, { status: 206 }));
       });
 
+    const progressEvents: number[] = [];
+    const phases: string[] = [];
     const record = await downloadAndStageUpdate({
       updatesDir,
       version: '0.1.3',
@@ -159,6 +161,8 @@ describe('update-downloader', () => {
       logger: noopLogger,
       fetchImpl: fetchMock,
       retryDelayMs: 0,
+      onDownloadProgress: (transferred) => progressEvents.push(transferred),
+      onPhaseChange: (phase) => phases.push(phase),
       extractArchive: async (_zipPath, unpackedDir) => {
         const entry = join(unpackedDir, 'Clipopo.exe');
         await mkdir(dirname(entry), { recursive: true });
@@ -168,5 +172,8 @@ describe('update-downloader', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(record.version).toBe('0.1.3');
+    expect(progressEvents[0]).toBe(0);
+    expect(progressEvents.at(-1)).toBe(payload.byteLength);
+    expect(phases).toEqual(['verifying', 'extracting']);
   });
 });

@@ -43,6 +43,7 @@
 | `ContextMenu`                    | `label`、`groups`、`onOpenChange`、单个可转发 ref 的子节点                               | Radix Context Menu，与更多菜单共享分组和动作                                                           | 文档行右键菜单                                  |
 | `Popover`                        | `label`、`trigger`、`children(close)`                                                    | HTML Popover API，边界翻转，失焦、外部点击、滚动或 Esc 关闭                                            | 非模态信息面板                                  |
 | `Tooltip`                        | `label`、`shortcut`                                                                      | 停留 `500ms` 或键盘 `:focus-visible` 时展示；拖动/滚动/按下/`Esc` 立即收起                             | 纯图标按钮功能名与快捷键提示                    |
+| `ProgressRing`                   | `value`（`0..100 \| null`）、`size`、`strokeWidth`、`tone`: `'accent' \| 'on-accent'`    | 纯 SVG 圆环进度，支持确定百分比与不定态轻旋转，响应减少动态效果                                        | 顶栏更新下载、校验/解压与安装准备进度           |
 
 图标从 `@phosphor-icons/react` 导入带 `Icon` 后缀的组件，文档类型共用 `components/document-kind.ts`。菜单和折叠分组复用 Radix 原语，间距和分组参考 shadcn/ui，用项目的 CSS Modules 与主题变量实现。全局搜索保留 `QuickSearchModal` 的本地与全文检索。设置分页共用 `SettingsPage` 外壳，不按分类切换尺寸。
 

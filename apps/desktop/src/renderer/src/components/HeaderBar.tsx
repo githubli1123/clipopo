@@ -1,5 +1,4 @@
 import {
-  ArrowCircleUpIcon,
   ArrowCounterClockwiseIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -15,10 +14,11 @@ import {
   WarningIcon,
 } from '@phosphor-icons/react';
 import { useState, type JSX, type Ref } from 'react';
-import type { ReadyUpdateView } from '../hooks/useAppUpdate.js';
+import type { HeaderUpdateView } from '../hooks/useAppUpdate.js';
 import type { DesktopDocDto } from '../../../shared/ipc.js';
 import { formatShortcut, isMacPlatform } from '../utils/platform.js';
 import { canReparseDoc } from '../utils/reparse.js';
+import { HeaderUpdateControl } from './HeaderUpdateControl.js';
 import { Button, Dialog, DropdownMenu, IconButton, type MenuAction } from './ui/index.js';
 import styles from './HeaderBar.module.css';
 
@@ -48,7 +48,7 @@ interface HeaderBarProps {
   readonly onCopyText: (text: string, label: string) => void;
   readonly isReparsing?: boolean;
   readonly onOpenReparse?: () => void;
-  readonly readyUpdate?: ReadyUpdateView | null;
+  readonly updateView?: HeaderUpdateView | null;
   readonly applyingUpdate?: boolean;
   readonly onApplyUpdate?: () => void;
 }
@@ -79,7 +79,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
     onCopyText,
     isReparsing = false,
     onOpenReparse,
-    readyUpdate,
+    updateView,
     applyingUpdate,
     onApplyUpdate,
   } = props;
@@ -198,23 +198,13 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
         </nav>
 
         <div className={styles.actions}>
-          {readyUpdate && onApplyUpdate && (
-            <button
-              type="button"
-              className={styles.updatePill}
-              disabled={applyingUpdate}
-              onClick={onApplyUpdate}
-              title={
-                readyUpdate.notes?.trim()
-                  ? `更新到 v${readyUpdate.version}\n${readyUpdate.notes.trim()}`
-                  : `更新到 v${readyUpdate.version}`
-              }
-            >
-              <ArrowCircleUpIcon size={14} aria-hidden="true" />
-              <span className={compact ? 'sr-only' : undefined}>
-                {applyingUpdate ? '正在更新...' : `更新 v${readyUpdate.version}`}
-              </span>
-            </button>
+          {updateView && onApplyUpdate && (
+            <HeaderUpdateControl
+              view={updateView}
+              compact={compact}
+              applyingUpdate={applyingUpdate}
+              onApplyUpdate={onApplyUpdate}
+            />
           )}
 
           {showAbnormalBadge && (

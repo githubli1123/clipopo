@@ -1,124 +1,42 @@
-import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createWriteStream, existsSync } from 'node:fs';
+import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import type { LoggerPort } from '@clipopo/core';
 import type { ReleaseAsset, ReleaseTarget } from '@clipopo/shared';
-import { getWindowsSystemRoot } from '../env.js';
+import {
+  cleanupStaleUpdateDirs,
+  defaultExtractArchive,
+  getExpectedAppEntry,
+  isAllowedDownloadUrl,
+  readCachedReadyUpdate,
+  verifyFileSizeAndSha256,
+  type ReadyUpdateRecord,
+} from './update-archive-utils.js';
 
-const execFileAsync = promisify(execFile);
+export {
+  cleanupStaleUpdateDirs,
+  defaultExtractArchive,
+  getExpectedAppEntry,
+  isAllowedDownloadUrl,
+  readCachedReadyUpdate,
+  verifyFileSizeAndSha256,
+  type ReadyUpdateRecord,
+};
+
 const DEFAULT_MAX_ATTEMPTS = 4;
 const DEFAULT_RETRY_DELAY_MS = 1_500;
 
-export interface ReadyUpdateRecord {
-  readonly version: string;
-  readonly notes: string;
-  readonly target: ReleaseTarget;
-  readonly sha256: string;
-  readonly size: number;
-  readonly stageDir: string;
-  readonly unpackedDir: string;
-}
-
-export function isAllowedDownloadUrl(
-  rawUrl: string,
-  updateServerUrl: string,
-  allowInsecureLocalHttp: boolean,
-): boolean {
-  let target: URL;
-  let server: URL;
-  try {
-    target = new URL(rawUrl);
-    server = new URL(updateServerUrl);
-  } catch {
-    return false;
-  }
-
-  const host = target.hostname.toLowerCase();
-  const serverHost = server.hostname.toLowerCase();
-  const isLocal = host === '127.0.0.1' || host === 'localhost';
-  const hostAllowed = host === serverHost || host.endsWith('.myqcloud.com');
-  if (!hostAllowed) {
-    return false;
-  }
-  if (target.protocol === 'https:') {
-    return true;
-  }
-  return allowInsecureLocalHttp && target.protocol === 'http:' && isLocal && host === serverHost;
-}
-
-export function getExpectedAppEntry(unpackedDir: string, target: ReleaseTarget): string {
-  return target.startsWith('darwin-')
-    ? join(unpackedDir, 'Clipopo.app', 'Contents', 'MacOS', 'Clipopo')
-    : join(unpackedDir, 'Clipopo.exe');
-}
-
-export async function verifyFileSizeAndSha256(
-  filePath: string,
-  expectedSize: number,
-  expectedSha256: string,
-): Promise<boolean> {
-  const info = await stat(filePath).catch(() => null);
-  if (!info || !info.isFile() || info.size !== expectedSize) {
-    return false;
-  }
-  const hasher = createHash('sha256');
-  const stream = createReadStream(filePath);
-  for await (const chunk of stream) {
-    hasher.update(chunk as Uint8Array);
-  }
-  return hasher.digest('hex').toLowerCase() === expectedSha256.toLowerCase();
-}
-
-function escapePowerShellSingleQuoted(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
-}
-
-export async function defaultExtractArchive(
-  zipPath: string,
-  unpackedDir: string,
-  target: ReleaseTarget,
-): Promise<void> {
-  await rm(unpackedDir, { recursive: true, force: true });
-  await mkdir(unpackedDir, { recursive: true });
-  if (target.startsWith('darwin-')) {
-    await execFileAsync('ditto', ['-x', '-k', zipPath, unpackedDir]);
-    return;
-  }
-
-  const systemTar = join(getWindowsSystemRoot(), 'System32', 'tar.exe');
-  const tarBin = existsSync(systemTar) ? systemTar : 'tar';
-  try {
-    await execFileAsync(tarBin, ['-xf', zipPath, '-C', unpackedDir], { windowsHide: true });
-  } catch {
-    await rm(unpackedDir, { recursive: true, force: true });
-    await mkdir(unpackedDir, { recursive: true });
-    const command =
-      `Expand-Archive -LiteralPath ${escapePowerShellSingleQuoted(zipPath)} ` +
-      `-DestinationPath ${escapePowerShellSingleQuoted(unpackedDir)} -Force`;
-    await execFileAsync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-WindowStyle',
-        'Hidden',
-        '-Command',
-        command,
-      ],
-      { windowsHide: true },
-    );
-  }
+interface StreamProgressOptions {
+  readonly initialBytes: number;
+  readonly totalBytes: number;
+  readonly onProgress?: (transferredBytes: number, totalBytes: number) => void;
 }
 
 async function streamResponseToFile(
   response: Response,
   destPath: string,
   append: boolean,
+  progress?: StreamProgressOptions,
 ): Promise<void> {
   if (!response.body) {
     throw new Error('Download response missing body stream');
@@ -126,19 +44,37 @@ async function streamResponseToFile(
   const writer = createWriteStream(destPath, { flags: append ? 'a' : 'w' });
   const reader = (response.body as ReadableStream<Uint8Array>).getReader();
   let writerErrored = false;
+  let transferred = progress ? progress.initialBytes : 0;
+  let lastEmitMs = 0;
+  let lastPercent = -1;
+  const emitProgress = (force = false): void => {
+    if (!progress?.onProgress || progress.totalBytes <= 0) return;
+    const now = Date.now();
+    const clamped = Math.min(transferred, progress.totalBytes);
+    const percent = Math.floor((clamped / progress.totalBytes) * 100);
+    if (!force && percent === lastPercent && now - lastEmitMs < 100) return;
+    lastEmitMs = now;
+    lastPercent = percent;
+    progress.onProgress(clamped, progress.totalBytes);
+  };
   writer.once('error', () => {
     writerErrored = true;
   });
   try {
+    emitProgress(true);
     for (;;) {
       const step = await reader.read();
       if (step.done) break;
       const chunk = step.value;
-      if (chunk.byteLength > 0 && !writer.write(chunk)) {
-        await new Promise<void>((resolveDrain, rejectDrain) => {
-          writer.once('drain', () => resolveDrain());
-          writer.once('error', (err) => rejectDrain(err));
-        });
+      if (chunk.byteLength > 0) {
+        transferred += chunk.byteLength;
+        emitProgress(false);
+        if (!writer.write(chunk)) {
+          await new Promise<void>((resolveDrain, rejectDrain) => {
+            writer.once('drain', () => resolveDrain());
+            writer.once('error', (err) => rejectDrain(err));
+          });
+        }
       }
     }
     await new Promise<void>((resolveFinish, rejectFinish) => {
@@ -146,6 +82,7 @@ async function streamResponseToFile(
       writer.once('error', (err) => rejectFinish(err));
       writer.end();
     });
+    emitProgress(true);
   } catch (error: unknown) {
     if (!writerErrored && !writer.destroyed) {
       await new Promise<void>((resolveFlush) => {
@@ -174,6 +111,8 @@ export interface DownloadAndStageDeps {
   readonly fetchImpl?: typeof fetch;
   readonly maxAttempts?: number;
   readonly retryDelayMs?: number;
+  readonly onDownloadProgress?: (transferredBytes: number, totalBytes: number) => void;
+  readonly onPhaseChange?: (phase: 'verifying' | 'extracting') => void;
   readonly extractArchive?: (
     zipPath: string,
     unpackedDir: string,
@@ -206,8 +145,10 @@ async function downloadWithResume(deps: DownloadAndStageDeps, partPath: string):
       offset = 0;
     }
     if (offset === deps.asset.size) {
+      deps.onDownloadProgress?.(deps.asset.size, deps.asset.size);
       return;
     }
+    deps.onDownloadProgress?.(offset, deps.asset.size);
 
     try {
       const headers: Record<string, string> =
@@ -240,7 +181,11 @@ async function downloadWithResume(deps: DownloadAndStageDeps, partPath: string):
       if (offset > 0 && !append) {
         await rm(partPath, { force: true });
       }
-      await streamResponseToFile(response, partPath, append);
+      await streamResponseToFile(response, partPath, append, {
+        initialBytes: append ? offset : 0,
+        totalBytes: deps.asset.size,
+        onProgress: deps.onDownloadProgress,
+      });
 
       const postStat = await stat(partPath).catch(() => null);
       if (postStat && postStat.size < deps.asset.size && attempt < maxAttempts) {
@@ -275,51 +220,6 @@ async function downloadWithResume(deps: DownloadAndStageDeps, partPath: string):
   throw lastError instanceof Error ? lastError : new Error('Update download failed');
 }
 
-export async function readCachedReadyUpdate(
-  updatesDir: string,
-  expectedTarget: ReleaseTarget,
-): Promise<ReadyUpdateRecord | null> {
-  const entries = await readdir(updatesDir, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const readyPath = join(updatesDir, entry.name, 'ready.json');
-    if (!existsSync(readyPath)) continue;
-    try {
-      const parsed = JSON.parse(await readFile(readyPath, 'utf8')) as Partial<ReadyUpdateRecord>;
-      if (
-        typeof parsed.version !== 'string' ||
-        typeof parsed.notes !== 'string' ||
-        parsed.target !== expectedTarget ||
-        typeof parsed.sha256 !== 'string' ||
-        typeof parsed.size !== 'number' ||
-        typeof parsed.stageDir !== 'string' ||
-        typeof parsed.unpackedDir !== 'string'
-      ) {
-        continue;
-      }
-      const entryPath = getExpectedAppEntry(parsed.unpackedDir, expectedTarget);
-      if (existsSync(entryPath)) {
-        return parsed as ReadyUpdateRecord;
-      }
-    } catch {
-      // Ignore corrupt ready marker
-    }
-  }
-  return null;
-}
-
-export async function cleanupStaleUpdateDirs(
-  updatesDir: string,
-  keepVersion: string | null,
-): Promise<void> {
-  const entries = await readdir(updatesDir, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    if (keepVersion !== null && entry.name === keepVersion) continue;
-    await rm(join(updatesDir, entry.name), { recursive: true, force: true }).catch(() => undefined);
-  }
-}
-
 export async function downloadAndStageUpdate(
   deps: DownloadAndStageDeps,
 ): Promise<ReadyUpdateRecord> {
@@ -334,6 +234,7 @@ export async function downloadAndStageUpdate(
   const alreadyValid = await verifyFileSizeAndSha256(zipPath, deps.asset.size, deps.asset.sha256);
   if (!alreadyValid) {
     await downloadWithResume(deps, partPath);
+    deps.onPhaseChange?.('verifying');
     const valid = await verifyFileSizeAndSha256(partPath, deps.asset.size, deps.asset.sha256);
     if (!valid) {
       await rm(partPath, { force: true }).catch(() => undefined);
@@ -342,6 +243,7 @@ export async function downloadAndStageUpdate(
     await rename(partPath, zipPath);
   }
 
+  deps.onPhaseChange?.('extracting');
   const extractor = deps.extractArchive ?? defaultExtractArchive;
   await extractor(zipPath, unpackedDir, deps.target);
 

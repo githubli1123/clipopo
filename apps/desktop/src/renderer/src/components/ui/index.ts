@@ -4,3 +4,4 @@ export { ContextMenu, DropdownMenu, type MenuAction } from './DropdownMenu.js';
 export { Popover } from './Popover.js';
 export { Tooltip } from './Tooltip.js';
 export { Accordion, AccordionSection } from './Accordion.js';
+export { ProgressRing, type ProgressRingProps } from './ProgressRing.js';

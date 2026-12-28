@@ -112,33 +112,6 @@
   background: var(--warning-soft);
 }
 
-.updatePill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-icon);
-  height: 26px;
-  padding-inline: 10px;
-  border-radius: var(--radius-pill);
-  border: 0;
-  background: var(--accent-fill);
-  color: var(--on-accent);
-  font-size: var(--font-caption);
-  font-weight: 600;
-  white-space: nowrap;
-  box-shadow: var(--shadow-control);
-  transition: background-color var(--motion-hover) ease;
-}
-
-.updatePill:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent-fill) 90%, var(--on-accent));
-}
-
-.updatePill:disabled {
-  cursor: wait;
-  color: var(--on-accent);
-  background: var(--strong);
-}
-
 @media (max-width: 940px) {
   .crumbs:has(strong) .crumbKind,
   .crumbs:has(strong) .crumbSep {
@@ -158,7 +131,7 @@
   display: none;
 }
 
-.header[data-compact] :is(.alertBadge, .updatePill) {
+.header[data-compact] .alertBadge {
   padding-inline: var(--space-icon);
 }
 
