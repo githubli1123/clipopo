@@ -15,6 +15,8 @@
 
 ### 关键变更
 
+- **修复 `/v1/releases/latest` 免登录接口被 `clip` 路由通配鉴权误拦截**：移除 `apps/server/src/routes/clip.ts` 中的 `router.use('*', deps.authMiddleware)`，改为仅挂载在 `/clean` 与 `/clip/site-specs` 两个路由上（保留 `/clean` 的鉴权先于请求体限制顺序），并在 `apps/server/src/routes/releases.test.ts` 新增走完整 `createServerApp` 的免登录回归测试（同时确认 `/v1/clean` 与 `/v1/clip/site-specs` 未带 Token 仍返回 `401`）。
+
 - **桌面端发布上传脚本（腾讯云官方 `coscli`）与 `v0.1.1` 升版**：新增 `apps/desktop/scripts/release-upload.mjs`（根目录脚本 `pnpm release:manifest` 与 `pnpm release:upload`），支持一键下载官方 `coscli` 至 `~/.clipopo/bin/coscli`、调用 `release-manifest.mjs --generate` 签名、使用 `ed25519.ts` 内置公钥与 SHA-256/字节大小做上传前校验，支持 `~/.cos.yaml` 或环境变量临时 `.cos.yaml` 鉴权（默认启用 `disableencryption`/`disableautofetchbuckettype` 并传 `--bucket-type COS` 兼容最小权限 CAM 子账号）及 `--dry-run` 演练，并按「先 zip 包、后 `latest.json.sig`、最后 `latest.json`（`Cache-Control:no-cache`）」顺序上传；`apps/desktop` 升版至 `0.1.1` 并更新 [desktop-packaging.md](./desktop-packaging.md)。
 
 - **纯通用 SPA 流量/DOM 静默采集闭环、预算化自适应懒滚动与阶段进度对齐（`packages/site-specs` · `packages/capture-engine` · `apps/desktop`）**：

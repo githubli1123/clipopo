@@ -12,16 +12,19 @@ export function createClipRoutes(deps: {
 }): Hono<{ Variables: ServerAppVariables }> {
   const router = new Hono<{ Variables: ServerAppVariables }>();
 
-  router.use('*', deps.authMiddleware);
+  router.post(
+    '/clean',
+    deps.authMiddleware,
+    createBodyLimitMiddleware(BODY_LIMITS.clean),
+    async (c) => {
+      requireAuthUser(c);
+      const input = await parseJsonBody(c, CleanRequestSchema);
+      const result = await clipDocument(input, deps.siteSpecRegistry.getSpecs());
+      return okEnvelope(c, result, 200);
+    },
+  );
 
-  router.post('/clean', createBodyLimitMiddleware(BODY_LIMITS.clean), async (c) => {
-    requireAuthUser(c);
-    const input = await parseJsonBody(c, CleanRequestSchema);
-    const result = await clipDocument(input, deps.siteSpecRegistry.getSpecs());
-    return okEnvelope(c, result, 200);
-  });
-
-  router.get('/clip/site-specs', (c) => {
+  router.get('/clip/site-specs', deps.authMiddleware, (c) => {
     requireAuthUser(c);
     const specs = deps.siteSpecRegistry.getSpecs();
     const payload: SiteSpecsResponse = {
