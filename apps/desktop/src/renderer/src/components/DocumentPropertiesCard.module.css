@@ -104,8 +104,13 @@
   height: 22px;
   padding-inline: 7px;
   border-radius: var(--radius-icon);
-  border: 1px solid var(--strong);
+  border: 1px solid var(--field-border);
   background: var(--surface);
   color: var(--text);
   font-size: var(--font-caption);
+}
+
+.tagInput:focus-visible {
+  border-color: var(--strong);
+  box-shadow: none;
 }

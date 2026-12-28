@@ -1,5 +1,5 @@
 import type { ClipTraceRecord, VideoNoteStyle } from '@clipopo/shared';
-import { AlertTriangle, Globe, RotateCcw, X } from 'lucide-react';
+import { ArrowCounterClockwiseIcon, GlobeIcon, WarningIcon, XIcon } from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
 import type {
   ArticleReparseMode,
@@ -131,7 +131,7 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
       <div className={styles.content}>
         <div className={styles.header}>
           <h2>{isArticle ? '重新解析网页剪藏' : '重新解析视频笔记'}</h2>
-          <IconButton size="small" icon={X} label="关闭窗口" onClick={onClose} />
+          <IconButton size="small" icon={XIcon} label="关闭窗口" onClick={onClose} />
         </div>
 
         <div className={styles.docSummary}>
@@ -200,7 +200,7 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
 
             {!hasVideoSource && (
               <div className={styles.notice} role="alert">
-                <AlertTriangle size={14} className={styles.noticeIcon} aria-hidden="true" />
+                <WarningIcon size={14} className={styles.noticeIcon} aria-hidden="true" />
                 <span>
                   该视频笔记既没有来源链接，也未关联本地原片。请先在文档内点击「关联本地视频」后再重新解析。
                 </span>
@@ -229,7 +229,7 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
 
         {showOverwriteWarning && (
           <div className={styles.notice} role="alert">
-            <AlertTriangle size={14} className={styles.noticeIcon} aria-hidden="true" />
+            <WarningIcon size={14} className={styles.noticeIcon} aria-hidden="true" />
             <span>
               检测到该文档在采集后有过本地修改，选择覆盖更新会替换当前正文（标签将保留）。
             </span>
@@ -238,7 +238,11 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
 
         <div className={styles.footer}>
           {hasSafeSource && doc.sourceUrl && onOpenBrowser && (
-            <Button variant="ghost" icon={Globe} onClick={() => onOpenBrowser(doc.sourceUrl ?? '')}>
+            <Button
+              variant="ghost"
+              icon={GlobeIcon}
+              onClick={() => onOpenBrowser(doc.sourceUrl ?? '')}
+            >
               内置浏览器打开来源页
             </Button>
           )}
@@ -247,7 +251,7 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
             <Button
               data-initial-focus
               variant="primary"
-              icon={RotateCcw}
+              icon={ArrowCounterClockwiseIcon}
               busy={submitting}
               disabled={!canSubmit}
               onClick={() => void handleSubmit()}

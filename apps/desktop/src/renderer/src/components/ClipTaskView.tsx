@@ -1,15 +1,16 @@
 import {
-  AlertTriangle,
-  Clock,
-  Copy,
-  FileText,
-  FolderOpen,
-  Globe,
-  Loader2,
-  RotateCcw,
-  Trash2,
-  XCircle,
-} from 'lucide-react';
+  ArrowCounterClockwiseIcon,
+  ArticleIcon,
+  ClockIcon,
+  CopyIcon,
+  FileTextIcon,
+  FolderOpenIcon,
+  GlobeIcon,
+  SpinnerGapIcon,
+  TrashIcon,
+  WarningIcon,
+  XCircleIcon,
+} from '@phosphor-icons/react';
 import type { JSX } from 'react';
 import type { ClipTaskDto, ClipTaskStage } from '../../../shared/ipc.js';
 import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
@@ -75,15 +76,15 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
         <div className={styles.card}>
           <div className={styles.head}>
             <div className={styles.sourceMeta}>
-              <span className={styles.kindBadge}>{domain.badge}</span>
+              <ArticleIcon size={16} aria-hidden="true" />
               <span>{task.siteLabel ?? domain.label}</span>
             </div>
             <span className={styles.statusPill} data-tone={tone}>
               {task.status === 'running' && task.stage !== 'waiting_user' && (
-                <Loader2 size={12} className={styles.spin} aria-hidden="true" />
+                <SpinnerGapIcon size={14} className={styles.spin} aria-hidden="true" />
               )}
-              {task.status === 'queued' && <Clock size={12} aria-hidden="true" />}
-              {task.status === 'failed' && <AlertTriangle size={12} aria-hidden="true" />}
+              {task.status === 'queued' && <ClockIcon size={14} aria-hidden="true" />}
+              {task.status === 'failed' && <WarningIcon size={14} aria-hidden="true" />}
               <span>{statusBadgeLabel(task)}</span>
             </span>
           </div>
@@ -96,7 +97,7 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
             </span>
             <IconButton
               size="small"
-              icon={Copy}
+              icon={CopyIcon}
               label="复制来源链接"
               onClick={() => onCopyUrl(task.url)}
             />
@@ -158,12 +159,12 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
             {((task.docId && onOpenDoc) || (canOpenBrowser && onOpenBrowser)) && (
               <div className={styles.actionGroup}>
                 {task.docId && onOpenDoc && (
-                  <Button icon={FileText} onClick={() => onOpenDoc(task.docId!)}>
+                  <Button icon={FileTextIcon} onClick={() => onOpenDoc(task.docId!)}>
                     返回原文档
                   </Button>
                 )}
                 {canOpenBrowser && onOpenBrowser && (
-                  <Button icon={Globe} onClick={() => onOpenBrowser(task.url)}>
+                  <Button icon={GlobeIcon} onClick={() => onOpenBrowser(task.url)}>
                     内置浏览器登录/验证
                   </Button>
                 )}
@@ -172,18 +173,22 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
             <div className={styles.actionGroup}>
               {task.status === 'failed' ? (
                 <>
-                  <Button icon={FolderOpen} onClick={() => void openFolder()}>
+                  <Button icon={FolderOpenIcon} onClick={() => void openFolder()}>
                     打开现场记录
                   </Button>
-                  <Button icon={Trash2} onClick={() => onDismiss(task.id)}>
+                  <Button icon={TrashIcon} onClick={() => onDismiss(task.id)}>
                     移除任务
                   </Button>
-                  <Button variant="primary" icon={RotateCcw} onClick={() => onRetry(task.id)}>
+                  <Button
+                    variant="primary"
+                    icon={ArrowCounterClockwiseIcon}
+                    onClick={() => onRetry(task.id)}
+                  >
                     重新采集
                   </Button>
                 </>
               ) : (
-                <Button icon={XCircle} onClick={() => onCancel(task.id)}>
+                <Button icon={XCircleIcon} onClick={() => onCancel(task.id)}>
                   取消采集
                 </Button>
               )}

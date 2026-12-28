@@ -46,7 +46,7 @@
 }
 .toolbar h2 {
   font-weight: 600;
-  font-size: 16px;
+  font-size: var(--font-dialog);
   margin: 0;
 }
 .actions,

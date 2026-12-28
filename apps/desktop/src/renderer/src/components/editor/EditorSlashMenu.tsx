@@ -1,21 +1,21 @@
 import type { Editor } from '@tiptap/react';
 import {
-  CheckSquare,
-  Code2,
-  GitBranch,
-  Heading1,
-  Heading2,
-  Heading3,
-  ImagePlus,
-  Info,
-  List,
-  ListOrdered,
-  Minus,
-  Quote,
-  Sigma,
-  SquareSigma,
-  Table2,
-} from 'lucide-react';
+  CheckSquareIcon,
+  CodeIcon,
+  GitBranchIcon,
+  ImageIcon,
+  InfoIcon,
+  ListIcon,
+  ListNumbersIcon,
+  MathOperationsIcon,
+  MinusIcon,
+  QuotesIcon,
+  SigmaIcon,
+  TableIcon,
+  TextHOneIcon,
+  TextHThreeIcon,
+  TextHTwoIcon,
+} from '@phosphor-icons/react';
 import type { JSX } from 'react';
 
 export interface SlashMenuRange {
@@ -51,7 +51,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: '一级标题',
     hint: '# H1',
     keywords: ['h1', 'heading1', 'bt', 'biaoti', '标题'],
-    icon: <Heading1 size={14} />,
+    icon: <TextHOneIcon size={14} />,
     run: ({ editor, range }) => {
       editor.chain().focus().deleteRange(range).setHeading({ level: 1 }).run();
     },
@@ -61,7 +61,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: '二级标题',
     hint: '## H2',
     keywords: ['h2', 'heading2', 'bt', 'biaoti', '标题'],
-    icon: <Heading2 size={14} />,
+    icon: <TextHTwoIcon size={14} />,
     run: ({ editor, range }) => {
       editor.chain().focus().deleteRange(range).setHeading({ level: 2 }).run();
     },
@@ -71,7 +71,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: '三级标题',
     hint: '### H3',
     keywords: ['h3', 'heading3', 'bt', 'biaoti', '标题'],
-    icon: <Heading3 size={14} />,
+    icon: <TextHThreeIcon size={14} />,
     run: ({ editor, range }) => {
       editor.chain().focus().deleteRange(range).setHeading({ level: 3 }).run();
     },
@@ -81,7 +81,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: '无序列表',
     hint: '- List',
     keywords: ['ul', 'bullet', 'list', 'liebiao', '列表'],
-    icon: <List size={14} />,
+    icon: <ListIcon size={14} />,
     run: ({ editor, range }) => {
       editor.chain().focus().deleteRange(range).toggleBulletList().run();
     },
@@ -91,7 +91,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: '有序列表',
     hint: '1. List',
     keywords: ['ol', 'ordered', 'number', 'list', '列表'],
-    icon: <ListOrdered size={14} />,
+    icon: <ListNumbersIcon size={14} />,
     run: ({ editor, range }) => {
       editor.chain().focus().deleteRange(range).toggleOrderedList().run();
     },
@@ -101,7 +101,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: '任务列表',
     hint: '- [ ] Todo',
     keywords: ['todo', 'task', 'check', 'renwu', '任务'],
-    icon: <CheckSquare size={14} />,
+    icon: <CheckSquareIcon size={14} />,
     run: ({ editor, range }) => {
       editor.chain().focus().deleteRange(range).toggleTaskList().run();
     },
@@ -111,7 +111,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: '引用块',
     hint: '> Quote',
     keywords: ['quote', 'blockquote', 'yinyong', '引用'],
-    icon: <Quote size={14} />,
+    icon: <QuotesIcon size={14} />,
     run: ({ editor, range }) => {
       editor.chain().focus().deleteRange(range).toggleBlockquote().run();
     },
@@ -121,7 +121,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: '代码块',
     hint: '```Code',
     keywords: ['code', 'codeblock', 'daima', '代码'],
-    icon: <Code2 size={14} />,
+    icon: <CodeIcon size={14} />,
     run: ({ editor, range }) => {
       editor.chain().focus().deleteRange(range).toggleCodeBlock().run();
     },
@@ -131,7 +131,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: 'Mermaid 图表',
     hint: '```mermaid',
     keywords: ['mermaid', 'diagram', 'flowchart', 'sequence', 'tu', '图表', '流程图'],
-    icon: <GitBranch size={14} />,
+    icon: <GitBranchIcon size={14} />,
     run: ({ editor, range }) => {
       editor
         .chain()
@@ -150,7 +150,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: '行内公式',
     hint: '$...$',
     keywords: ['math', 'katex', 'latex', 'inline', 'gongshi', '公式'],
-    icon: <Sigma size={14} />,
+    icon: <SigmaIcon size={14} />,
     run: ({ editor, range }) => {
       editor
         .chain()
@@ -168,7 +168,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: '块级公式',
     hint: '$$...$$',
     keywords: ['math', 'katex', 'latex', 'block', 'gongshi', '公式'],
-    icon: <SquareSigma size={14} />,
+    icon: <MathOperationsIcon size={14} />,
     run: ({ editor, range }) => {
       editor
         .chain()
@@ -186,7 +186,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: 'Callout 提示块',
     hint: '> [!NOTE]',
     keywords: ['callout', 'note', 'warning', 'tip', 'tishi', '提示'],
-    icon: <Info size={14} />,
+    icon: <InfoIcon size={14} />,
     run: ({ editor, range }) => {
       editor
         .chain()
@@ -205,7 +205,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: '表格 (3×3)',
     hint: 'Table',
     keywords: ['table', 'grid', 'biaoge', '表格'],
-    icon: <Table2 size={14} />,
+    icon: <TableIcon size={14} />,
     run: ({ editor, range }) => {
       editor
         .chain()
@@ -220,7 +220,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: '分割线',
     hint: '---',
     keywords: ['hr', 'divider', 'line', 'fenge', '分割线'],
-    icon: <Minus size={14} />,
+    icon: <MinusIcon size={14} />,
     run: ({ editor, range }) => {
       editor.chain().focus().deleteRange(range).setHorizontalRule().run();
     },
@@ -230,7 +230,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     label: '插入本地图片',
     hint: 'CAS Blob',
     keywords: ['img', 'image', 'photo', 'tupian', '图片'],
-    icon: <ImagePlus size={14} />,
+    icon: <ImageIcon size={14} />,
     run: ({ editor, range, onPickImages }) => {
       editor.chain().focus().deleteRange(range).run();
       onPickImages();
@@ -257,6 +257,10 @@ interface EditorSlashMenuProps {
   readonly onSelect: (item: SlashCommandItem) => void;
 }
 
+function keepOptionVisible(element: HTMLButtonElement | null) {
+  element?.scrollIntoView?.({ block: 'nearest' });
+}
+
 export function EditorSlashMenu({
   state,
   items,
@@ -277,6 +281,10 @@ export function EditorSlashMenu({
         <button
           key={item.id}
           type="button"
+          role="option"
+          tabIndex={-1}
+          aria-selected={idx === state.selectedIndex}
+          ref={idx === state.selectedIndex ? keepOptionVisible : undefined}
           className={`prose-slash-item ${idx === state.selectedIndex ? 'is-selected' : ''}`}
           onMouseDown={(e) => {
             e.preventDefault();

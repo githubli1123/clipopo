@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DesktopDocSummaryDto } from '../../../shared/ipc.js';
+import { formatDocFullTime } from '../utils/doc-time.js';
 import { QuickSearchModal } from './QuickSearchModal.js';
 import { SidebarDocRow } from './SidebarDocRow.js';
 import { Sidebar } from './Sidebar.js';
@@ -143,7 +144,7 @@ describe('Sidebar workspace', () => {
     expect(host.textContent).not.toContain('Alpha');
   });
 
-  it('fetches the hovered row only after dwell, dismisses on Escape, and invalidates by revision', async () => {
+  it('shows metadata after dwell, dismisses on Escape and never requests article bodies', async () => {
     vi.useFakeTimers();
     const getDoc = vi.fn((id: string) =>
       Promise.resolve({
@@ -187,10 +188,10 @@ describe('Sidebar workspace', () => {
       window.dispatchEvent(new Event('scroll'));
       vi.advanceTimersByTime(100);
     });
-    expect(getDoc).not.toHaveBeenCalled();
+    expect(host.querySelector('div[role=tooltip]')).toBeNull();
     await hover();
-    expect(host.querySelector('div[role="tooltip"]')?.textContent).toContain('未打开的笔记摘要');
-    expect(getDoc).toHaveBeenCalledExactlyOnceWith('other');
+    expect(host.querySelector('div[role="tooltip"]')?.textContent).toContain('120 字');
+    expect(getDoc).not.toHaveBeenCalled();
     // No space to the left or right. Place the preview above, without covering the row.
     const preview = host.querySelector<HTMLElement>('div[role="tooltip"]')!;
     expect(preview.style.left).toBe('8px');
@@ -200,12 +201,15 @@ describe('Sidebar workspace', () => {
     });
     expect(host.querySelector('div[role="tooltip"]')).toBeNull();
     await hover();
-    expect(getDoc).toHaveBeenCalledOnce();
+    expect(host.querySelector('div[role=tooltip]')?.textContent).toContain('其他笔记');
     render('2026-12-21T01:00:00Z');
     await act(async () => {
       await Promise.resolve();
     });
-    expect(getDoc).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('div[role=tooltip]')?.textContent).toContain(
+      formatDocFullTime('2026-12-21T01:00:00Z'),
+    );
+    expect(getDoc).not.toHaveBeenCalled();
     expect(onSelect).not.toHaveBeenCalled();
   });
 
@@ -281,7 +285,19 @@ describe('Sidebar workspace', () => {
     );
     expect(menuTriggerB).not.toBeNull();
     act(() => menuTriggerB?.click());
-    const dangerItem = host.querySelector<HTMLButtonElement>('button[data-danger="true"]');
+    expect(menuTriggerB?.closest('[data-menu-open]')).not.toBeNull();
+    expect(document.querySelector('[role=menu]')?.getAttribute('data-side')).toBe('right');
+    act(() => {
+      menuTriggerB?.dispatchEvent(
+        new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body }),
+      );
+      document
+        .querySelector('[role=menu]')
+        ?.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    });
+    expect(menuTriggerB?.closest('[data-menu-open]')).not.toBeNull();
+    expect(host.querySelector('div[role=tooltip]')).toBeNull();
+    const dangerItem = document.querySelector<HTMLButtonElement>('button[data-danger="true"]');
     act(() => dangerItem?.click());
     expect(onSelectDoc).not.toHaveBeenCalled();
 

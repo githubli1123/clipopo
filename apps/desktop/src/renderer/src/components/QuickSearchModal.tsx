@@ -1,9 +1,9 @@
-import { FileText, Film, Globe, Search, X } from 'lucide-react';
-import { useId, useMemo, useState, type JSX, type KeyboardEvent } from 'react';
+import { MagnifyingGlassIcon, XIcon } from '@phosphor-icons/react';
+import { useRef, useId, useMemo, useState, type JSX, type KeyboardEvent } from 'react';
 import type { DesktopDocSummaryDto } from '../../../shared/ipc.js';
 import { useQuickSearch } from '../hooks/useWorkspaceEffects.js';
 import { formatDocRelativeTime } from '../utils/doc-time.js';
-import { domainLabelFromUrl } from '../utils/markdown.js';
+import { documentKinds, sourceHost } from './document-kind.js';
 import { Button, Dialog, IconButton } from './ui/index.js';
 import styles from './QuickSearchModal.module.css';
 
@@ -13,18 +13,6 @@ interface QuickSearchModalProps {
   readonly onSelectDoc: (id: string) => void;
 }
 
-function docKindIcon(kind: DesktopDocSummaryDto['kind']) {
-  if (kind === 'article_clip') return Globe;
-  if (kind === 'video_note') return Film;
-  return FileText;
-}
-
-function docKindText(kind: DesktopDocSummaryDto['kind']): string {
-  if (kind === 'article_clip') return '网页剪藏';
-  if (kind === 'video_note') return '视频笔记';
-  return '笔记';
-}
-
 export function QuickSearchModal({
   docs,
   onClose,
@@ -32,6 +20,11 @@ export function QuickSearchModal({
 }: QuickSearchModalProps): JSX.Element {
   const [query, setQuery] = useState('');
   const listId = useId();
+  const searchRef = useRef<HTMLInputElement>(null);
+  function clearQuery() {
+    setQuery('');
+    searchRef.current?.focus();
+  }
   const { results, loading, activeIndex, setActiveIndex, listRef } = useQuickSearch(docs, query);
 
   const safeActiveIndex = useMemo(() => {
@@ -66,9 +59,10 @@ export function QuickSearchModal({
     <Dialog label="搜索文档" layout="settings" onClose={onClose}>
       <div className={styles.shell}>
         <div className={styles.inputRow}>
-          <Search size={16} className={styles.searchIcon} aria-hidden="true" />
+          <MagnifyingGlassIcon size={16} className={styles.searchIcon} aria-hidden="true" />
           <input
             type="text"
+            ref={searchRef}
             data-initial-focus
             className={styles.input}
             aria-label="搜索文档"
@@ -82,9 +76,7 @@ export function QuickSearchModal({
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleKeyDown}
           />
-          {query && (
-            <IconButton size="small" icon={X} label="清除搜索" onClick={() => setQuery('')} />
-          )}
+          {query && <IconButton size="small" icon={XIcon} label="清除搜索" onClick={clearQuery} />}
         </div>
 
         <div
@@ -105,15 +97,15 @@ export function QuickSearchModal({
                     : '保存网页、导入视频，或写下第一篇笔记'}
               </span>
               {!loading && query.trim() && (
-                <Button variant="secondary" onClick={() => setQuery('')}>
+                <Button variant="secondary" onClick={clearQuery}>
                   清除搜索
                 </Button>
               )}
             </div>
           ) : (
             results.map((doc, index) => {
-              const Icon = docKindIcon(doc.kind);
-              const domain = domainLabelFromUrl(doc.sourceUrl, doc.kind);
+              const { icon: Icon, label } = documentKinds[doc.kind];
+              const source = sourceHost(doc.sourceUrl);
               const active = index === safeActiveIndex;
               return (
                 <button
@@ -121,23 +113,19 @@ export function QuickSearchModal({
                   id={listId + '-' + index}
                   type="button"
                   role="option"
+                  tabIndex={-1}
                   aria-selected={active}
                   data-active={active || undefined}
                   className={styles.row}
-                  onMouseEnter={() => setActiveIndex(index)}
+                  onPointerMove={() => setActiveIndex(index)}
                   onClick={() => handleSelect(doc.id)}
                 >
-                  <Icon
-                    size={15}
-                    strokeWidth={1.65}
-                    className={styles.rowIcon}
-                    aria-hidden="true"
-                  />
+                  <Icon size={16} className={styles.rowIcon} aria-hidden="true" />
                   <span className={styles.rowBody}>
                     <span className={styles.rowTitle}>{doc.title}</span>
                     <span className={styles.rowMeta}>
-                      {docKindText(doc.kind)}
-                      {domain.label && doc.kind !== 'note' ? ` · ${domain.label}` : ''}
+                      {label}
+                      {source ? ` · ${source}` : ''}
                       {doc.tags.length > 0 ? ` · ${doc.tags.slice(0, 3).join(', ')}` : ''}
                     </span>
                   </span>

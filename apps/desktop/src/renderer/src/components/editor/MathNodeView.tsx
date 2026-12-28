@@ -1,6 +1,6 @@
 import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react';
 import katex from 'katex';
-import { Check, Trash2 } from 'lucide-react';
+import { CheckIcon, TrashIcon } from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
 
 export function renderKatexHtml(latex: string, displayMode: boolean): string {
@@ -69,7 +69,7 @@ export function MathNodeView(props: ReactNodeViewProps): JSX.Element {
                   onClick={() => deleteNode()}
                   title="删除公式"
                 >
-                  <Trash2 size={12} />
+                  <TrashIcon size={14} />
                 </button>
                 <button
                   type="button"
@@ -77,7 +77,7 @@ export function MathNodeView(props: ReactNodeViewProps): JSX.Element {
                   onClick={commitEdit}
                   title="保存 (Ctrl+Enter)"
                 >
-                  <Check size={12} />
+                  <CheckIcon size={14} />
                 </button>
               </div>
             </div>
@@ -151,7 +151,7 @@ export function MathNodeView(props: ReactNodeViewProps): JSX.Element {
             onClick={commitEdit}
             title="确认 (Enter)"
           >
-            <Check size={11} />
+            <CheckIcon size={11} />
           </button>
           <button
             type="button"
@@ -159,7 +159,7 @@ export function MathNodeView(props: ReactNodeViewProps): JSX.Element {
             onClick={() => deleteNode()}
             title="删除公式"
           >
-            <Trash2 size={11} />
+            <TrashIcon size={11} />
           </button>
         </span>
       ) : (

@@ -124,7 +124,7 @@ export function useHoverPreviewState(enabled: boolean, blocked: boolean) {
 
   const showNow = useCallback(() => {
     clearTimers();
-    if (enabled && !blocked) setPreviewOpen(true);
+    if (enabled && !blocked && !document.querySelector('[role="menu"]')) setPreviewOpen(true);
   }, [enabled, blocked, clearTimers]);
 
   const scheduleShow = useCallback(() => {
@@ -225,16 +225,4 @@ export function useQuickSearch(
   }, [activeIndex]);
 
   return { results, loading, activeIndex, setActiveIndex, listRef };
-}
-
-export function excerptFromMarkdown(contentMd: string): string | undefined {
-  const cleaned = contentMd
-    .replace(/^---[\s\S]*?---\s*/m, '')
-    .replace(/!\[[^\]]*]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^#{1,6}\s+.*$/gm, '')
-    .replace(/[`*_>#~]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return cleaned ? cleaned.slice(0, 180) : undefined;
 }

@@ -1,4 +1,4 @@
-import { Trash2 } from 'lucide-react';
+import { TrashIcon } from '@phosphor-icons/react';
 import type { JSX } from 'react';
 import type { SavedAuthProfileDto } from '../../../shared/ipc.js';
 import styles from './settings/SettingsShared.module.css';
@@ -97,7 +97,7 @@ export function SavedAuthProfilesList(props: SavedAuthProfilesListProps): JSX.El
                 </Button>
                 <IconButton
                   size="small"
-                  icon={Trash2}
+                  icon={TrashIcon}
                   label="删除此条记忆"
                   disabled={busyProfileId !== null}
                   onClick={() => onDeleteProfile(profile.id)}

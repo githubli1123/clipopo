@@ -1,16 +1,16 @@
 import {
-  AlertTriangle,
-  Clock,
-  Copy,
-  FileText,
-  Film,
-  FolderOpen,
-  Globe,
-  Loader2,
-  RotateCcw,
-  Trash2,
-  XCircle,
-} from 'lucide-react';
+  ArrowCounterClockwiseIcon,
+  ClockIcon,
+  CopyIcon,
+  FileTextIcon,
+  FolderOpenIcon,
+  GlobeIcon,
+  SpinnerGapIcon,
+  TrashIcon,
+  VideoIcon,
+  WarningIcon,
+  XCircleIcon,
+} from '@phosphor-icons/react';
 import type { JSX } from 'react';
 import type { VideoJobDto, VideoJobStage } from '../../../shared/ipc.js';
 import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
@@ -111,17 +111,15 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
         <div className={styles.card}>
           <div className={styles.head}>
             <div className={styles.sourceMeta}>
-              <span className={styles.kindBadge}>
-                <Film size={12} aria-hidden="true" />
-              </span>
+              <VideoIcon size={16} aria-hidden="true" />
               <span>{sourceKindLabel(job)}</span>
             </div>
             <span className={styles.statusPill} data-tone={tone}>
               {job.status === 'running' && (
-                <Loader2 size={12} className={styles.spin} aria-hidden="true" />
+                <SpinnerGapIcon size={14} className={styles.spin} aria-hidden="true" />
               )}
-              {job.status === 'queued' && <Clock size={12} aria-hidden="true" />}
-              {job.status === 'failed' && <AlertTriangle size={12} aria-hidden="true" />}
+              {job.status === 'queued' && <ClockIcon size={14} aria-hidden="true" />}
+              {job.status === 'failed' && <WarningIcon size={14} aria-hidden="true" />}
               <span>{statusBadgeLabel(job)}</span>
             </span>
           </div>
@@ -134,7 +132,7 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
             </span>
             <IconButton
               size="small"
-              icon={Copy}
+              icon={CopyIcon}
               label="复制来源信息"
               onClick={() => onCopySource(job.sourceLabel)}
             />
@@ -172,8 +170,8 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
           </div>
 
           {job.steps.length > 0 && (
-            <div className={styles.traceCard}>
-              <div className={styles.traceTitle}>执行轨迹</div>
+            <details className={styles.traceCard}>
+              <summary className={styles.traceSummary}>执行轨迹</summary>
               {job.steps.map((entry, idx) => (
                 <div key={`${entry.ts}-${String(idx)}`} className={styles.traceRow}>
                   <span className={styles.traceTime}>{entry.ts.slice(11, 19)}</span>
@@ -181,19 +179,19 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
                   <span className={styles.traceDetail}>{entry.detail}</span>
                 </div>
               ))}
-            </div>
+            </details>
           )}
 
           <div className={docId && onOpenDoc ? styles.actionsSplit : styles.actions}>
             {(docId && onOpenDoc) || (canOpenBrowser && onOpenBrowser) ? (
               <div className={styles.actionGroup}>
                 {docId && onOpenDoc && (
-                  <Button icon={FileText} onClick={() => onOpenDoc(docId)}>
+                  <Button icon={FileTextIcon} onClick={() => onOpenDoc(docId)}>
                     返回原文档
                   </Button>
                 )}
                 {canOpenBrowser && onOpenBrowser && (
-                  <Button icon={Globe} onClick={() => onOpenBrowser(job.sourceLabel)}>
+                  <Button icon={GlobeIcon} onClick={() => onOpenBrowser(job.sourceLabel)}>
                     内置浏览器登录/验证
                   </Button>
                 )}
@@ -203,18 +201,22 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
             <div className={styles.actionGroup}>
               {job.status === 'failed' ? (
                 <>
-                  <Button icon={FolderOpen} onClick={() => void openFolder()}>
+                  <Button icon={FolderOpenIcon} onClick={() => void openFolder()}>
                     打开现场记录
                   </Button>
-                  <Button icon={Trash2} onClick={() => onDismiss(job.id)}>
+                  <Button icon={TrashIcon} onClick={() => onDismiss(job.id)}>
                     移除任务
                   </Button>
-                  <Button variant="primary" icon={RotateCcw} onClick={() => onRetry(job.id)}>
+                  <Button
+                    variant="primary"
+                    icon={ArrowCounterClockwiseIcon}
+                    onClick={() => onRetry(job.id)}
+                  >
                     重新运行
                   </Button>
                 </>
               ) : (
-                <Button icon={XCircle} onClick={() => onCancel(job.id)}>
+                <Button icon={XCircleIcon} onClick={() => onCancel(job.id)}>
                   取消任务
                 </Button>
               )}

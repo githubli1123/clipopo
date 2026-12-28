@@ -51,6 +51,11 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-caption: 12px;
   --font-label: 13px;
+  --font-dialog: 15px;
+  --scroll-thumb: 6px;
+  --scroll-gutter: 10px;
+  --field-border: color-mix(in srgb, var(--edge) 80%, var(--strong));
+  --field-halo: color-mix(in srgb, var(--strong) 15%, transparent);
   --font-heading: 20px;
   --font-title: 26px;
   --font-body: 15px;
@@ -100,5 +105,6 @@
   --space-icon: 6px;
   --space-field: 10px;
   --control-height: 32px;
+  --field-height: 34px;
   --icon-target: 30px;
 }

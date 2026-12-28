@@ -18,9 +18,22 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-.floating[role='menu'] {
-  width: 232px;
-  padding: var(--space-icon);
+.menu {
+  z-index: 100;
+  max-height: var(--radix-popper-available-height);
+  overflow: auto;
+  overscroll-behavior: contain;
+  width: max-content;
+  min-width: min(168px, 90vw);
+  max-width: min(280px, 90vw);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-menu);
+  padding: var(--space-1);
+  color: var(--text);
+  font: 400 var(--font-label)/20px var(--font-ui);
+  animation: appear var(--motion-popover) ease-out;
 }
 .tooltip {
   pointer-events: none;
@@ -39,16 +52,17 @@
   color: var(--muted);
 }
 .menu button {
+  outline: none;
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
   align-items: center;
   text-align: left;
   gap: var(--space-icon);
   width: 100%;
-  min-height: var(--control-height);
+  min-height: var(--icon-target);
   padding: var(--space-1) var(--space-2);
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-icon);
   background: transparent;
   overflow-wrap: anywhere;
   color: var(--text);
@@ -57,7 +71,11 @@
   justify-self: center;
   color: var(--secondary);
 }
-.menu button:enabled:is(:hover, :focus-visible) {
+.menu button:focus-visible {
+  outline: 1px solid var(--secondary);
+  outline-offset: -1px;
+}
+.menu button:enabled:is(:hover, [data-highlighted]) {
   background: var(--hover);
 }
 .menu button:enabled:active {

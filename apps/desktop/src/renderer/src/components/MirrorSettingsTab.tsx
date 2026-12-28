@@ -1,4 +1,4 @@
-import { FolderOpen, Trash2 } from 'lucide-react';
+import { FolderOpenIcon, TrashIcon } from '@phosphor-icons/react';
 import { useCallback, useMemo, useState, type JSX, type RefObject } from 'react';
 import type { DesktopSettingsDto, SettingsSetMirrorConfigInput } from '../../../shared/ipc.js';
 import { useDiagnosticsSettings } from '../hooks/useDiagnostics.js';
@@ -101,7 +101,7 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
                 placeholder="选择保存 Markdown 和附件的文件夹"
               />
               <Button
-                icon={FolderOpen}
+                icon={FolderOpenIcon}
                 disabled={saving}
                 onClick={() => {
                   void onPickMirrorDir().then((picked) => {
@@ -176,14 +176,14 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
               </span>
               <div className={styles.inlineRow}>
                 <Button
-                  icon={FolderOpen}
+                  icon={FolderOpenIcon}
                   disabled={diagnostics.busy}
                   onClick={() => void diagnostics.openRootDir()}
                 >
                   打开诊断文件夹
                 </Button>
                 <Button
-                  icon={Trash2}
+                  icon={TrashIcon}
                   disabled={diagnostics.busy}
                   onClick={() => void diagnostics.clearAll()}
                 >

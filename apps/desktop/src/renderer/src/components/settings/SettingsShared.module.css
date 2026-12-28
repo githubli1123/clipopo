@@ -150,13 +150,13 @@
 .select {
   width: 100%;
   min-width: 0;
-  height: var(--control-height);
+  height: var(--field-height);
   padding: 0 var(--space-field);
   border-radius: var(--radius-control);
-  border: 1px solid var(--strong);
+  border: 1px solid var(--field-border);
   background: var(--surface);
   color: var(--text);
-  font-size: var(--font-caption);
+  font-size: var(--font-label);
 }
 
 .input:disabled,
@@ -197,7 +197,7 @@
 .presetGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: var(--space-3);
 }
 
 .presetCard {
@@ -220,7 +220,8 @@
 }
 
 .presetCard[data-active='true'] {
-  border: 1.5px solid var(--accent);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 0.5px var(--accent);
   background: var(--accent-soft);
 }
 
@@ -232,12 +233,21 @@
 }
 
 .presetTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   font-size: var(--font-label);
   line-height: 20px;
   font-weight: 600;
 }
 
+.presetTitle svg {
+  flex: none;
+  color: var(--accent);
+}
+
 .presetDesc {
+  text-wrap: pretty;
   font-size: var(--font-caption);
   line-height: 18px;
   color: var(--muted);
@@ -291,16 +301,13 @@
   background: var(--warning-soft);
 }
 
-.list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
+.list,
 .listScroll {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+}
+
+.listScroll {
   max-height: 180px;
   overflow-y: auto;
 }
@@ -310,11 +317,13 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: 8px 12px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--line);
-  background: var(--canvas);
-  font-size: var(--font-caption);
+  padding: var(--space-field) 0;
+  font-size: var(--font-label);
+  line-height: 20px;
+}
+
+.listItem + .listItem {
+  border-top: 1px solid var(--line);
 }
 
 .listMain {
@@ -341,7 +350,7 @@
 }
 
 .listSub {
-  font-size: 11px;
+  font-size: var(--font-caption);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;

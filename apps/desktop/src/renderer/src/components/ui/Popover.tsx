@@ -19,16 +19,15 @@ interface PopoverProps {
   label: string;
   trigger: (props: TriggerProps) => JSX.Element;
   children: (close: () => void) => ReactNode;
-  role?: 'menu' | 'dialog';
 }
 
-export function Popover({ label, trigger, children, role = 'dialog' }: PopoverProps): JSX.Element {
+export function Popover({ label, trigger, children }: PopoverProps): JSX.Element {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState<'first' | 'last' | null>(null);
+  const [open, setOpen] = useState(false);
   const close = () => {
-    setOpen(null);
+    setOpen(false);
     button.current?.focus({ preventScroll: true });
   };
   useLayoutEffect(() => {
@@ -37,15 +36,15 @@ export function Popover({ label, trigger, children, role = 'dialog' }: PopoverPr
     if (!open || !el || !target) return;
     el.showPopover?.();
     positionPanel(target, el, 'end');
-    const choices = el.querySelectorAll<HTMLElement>(
+    const choice = el.querySelector<HTMLElement>(
       'button:enabled, input:enabled, textarea:enabled, select:enabled, a[href], [tabindex="0"]',
     );
-    (choices[open === 'last' ? choices.length - 1 : 0] ?? el).focus({ preventScroll: true });
+    (choice ?? el).focus({ preventScroll: true });
     const events = new AbortController();
     const { signal } = events;
     function outside(e: Event) {
       if (e.target instanceof Node && !el?.contains(e.target) && !target?.contains(e.target)) {
-        setOpen(null);
+        setOpen(false);
       }
     }
     document.addEventListener('pointerdown', outside, { signal, capture: true });
@@ -58,7 +57,7 @@ export function Popover({ label, trigger, children, role = 'dialog' }: PopoverPr
       },
       { signal, capture: true },
     );
-    window.addEventListener('blur', () => setOpen(null), { signal });
+    window.addEventListener('blur', () => setOpen(false), { signal });
     return () => {
       events.abort();
       el.hidePopover?.();
@@ -69,17 +68,14 @@ export function Popover({ label, trigger, children, role = 'dialog' }: PopoverPr
     <>
       {trigger({
         ref: button,
-        'aria-haspopup': role,
+        'aria-haspopup': 'dialog',
         'aria-expanded': !!open,
         'aria-controls': open ? id : undefined,
-        onClick: () => (open ? close() : setOpen('first')),
+        onClick: () => (open ? close() : setOpen(true)),
         onKeyDown: (event) => {
           if (event.key === 'Escape' && open) {
             event.preventDefault();
             close();
-          } else if (role === 'menu' && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-            event.preventDefault();
-            setOpen(event.key === 'ArrowUp' ? 'last' : 'first');
           }
         },
       })}
@@ -90,7 +86,7 @@ export function Popover({ label, trigger, children, role = 'dialog' }: PopoverPr
           popover="manual"
           className={styles.floating}
           tabIndex={-1}
-          role={role}
+          role="dialog"
           aria-label={label}
           onKeyDown={(e) => {
             if (e.defaultPrevented || e.nativeEvent.isComposing) return;
@@ -98,7 +94,7 @@ export function Popover({ label, trigger, children, role = 'dialog' }: PopoverPr
               e.preventDefault();
               e.stopPropagation();
               close();
-            } else if (role === 'menu' && e.key === 'Tab') close();
+            }
           }}
         >
           {children(close)}

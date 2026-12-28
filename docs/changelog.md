@@ -15,6 +15,11 @@
 
 ### 关键变更
 
+- **桌面端双主题、侧栏与浮层交互**
+  - 渲染层图标迁移到 Phosphor React。左右栏开关以图形填充表示展开，焦点与方案选择分开。简化文档属性、任务详情与编辑工具行，统一滚动条、表单、菜单和设置分页尺寸。
+  - 侧栏更多操作和右键菜单复用 Radix。更多菜单优先向右展开，移出按钮仍可操作，删除保留确认。文档与任务共用悬停及键盘预览，直接显示列表元信息和任务阶段，取消预览正文请求。
+  - 搜索结果保持两行间距，保留全文检索和键盘选择。编辑器斜杠菜单在窗口底部向上展开，方向键选择的项目保持可见。补充菜单定位、焦点、任务状态和来源链接回归测试，更新视觉规范与交接指导。
+
 - **桌面端内置默认百炼 BYOK 配置与 DashScope HTTP 403 预检修复（`apps/desktop`）**：
   - 新增 `bailian-defaults.ts`，为百炼工作空间的语音转写（`/api/v1` + `paraformer-v2`）与大语言模型（`/compatible-mode/v1` + `kimi-k3.1-pro`）提供开箱即用的内置默认 BYOK 配置，严格按默认端点隔离（改用其他服务地址时不泄露内置密钥），支持用户自定义密钥覆盖、显式清除与一键「恢复默认」，并自动自愈本机旧库中误混填的百炼 LLM/ASR 密钥与旧版未配密钥记录。
   - 修复 `DashScopeAsrAdapter.testConnection` 仅探测 `/uploads?action=getPolicy` 导致的模型权限 403 假阳性：补充零费用 `/services/audio/asr/transcription` 权限预检，`mapHttpError` 对 `API-Key restrictions` 给出明确中文提示，并将静音音频的 `SUCCESS_WITH_NO_VALID_FRAGMENT` 转为可读提示。

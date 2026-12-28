@@ -1,5 +1,5 @@
 import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react';
-import { X } from 'lucide-react';
+import { XIcon } from '@phosphor-icons/react';
 import type { JSX } from 'react';
 import { MarkdownMedia } from '../MarkdownMedia.js';
 import { useEditorMediaMap } from './editor-media-context.js';
@@ -57,7 +57,7 @@ export function ClipopoMediaNodeView(props: ReactNodeViewProps): JSX.Element {
             deleteNode();
           }}
         >
-          <X size={12} />
+          <XIcon size={14} />
         </button>
       )}
     </NodeViewWrapper>

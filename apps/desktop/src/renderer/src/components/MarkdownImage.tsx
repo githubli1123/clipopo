@@ -1,4 +1,4 @@
-import { ImageOff } from 'lucide-react';
+import { ImageBrokenIcon } from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
 import {
   buildImageRequestSrc,
@@ -31,7 +31,7 @@ export function MarkdownImage({ src, alt }: MarkdownImageProps): JSX.Element | n
     return (
       <span className="prose-img-fallback" role="img" aria-label={alt || '图片加载失败'}>
         <span className="prose-img-fallback-main">
-          <ImageOff size={16} className="prose-img-fallback-icon" aria-hidden="true" />
+          <ImageBrokenIcon size={16} className="prose-img-fallback-icon" aria-hidden="true" />
           <span className="prose-img-fallback-text">{label}</span>
         </span>
         <button

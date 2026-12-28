@@ -1,13 +1,13 @@
 import type { ClipTraceRecord } from '@clipopo/shared';
 import {
-  AlertTriangle,
-  ExternalLink,
-  Globe,
-  ImageDown,
-  Loader2,
-  RotateCcw,
-  XCircle,
-} from 'lucide-react';
+  ArrowCounterClockwiseIcon,
+  ArrowSquareOutIcon,
+  DownloadSimpleIcon,
+  GlobeIcon,
+  SpinnerGapIcon,
+  WarningIcon,
+  XCircleIcon,
+} from '@phosphor-icons/react';
 import type { JSX } from 'react';
 import type { ArticleReparseMode, DesktopDocDto, VideoReparseMode } from '../../../shared/ipc.js';
 import { isSafeHttpUrl } from '../utils/markdown.js';
@@ -50,7 +50,11 @@ export function DocumentReparseBanner(props: DocumentReparseBannerProps): JSX.El
     return (
       <div className={styles.banner} data-tone="running" role="status">
         <div className={styles.main}>
-          <Loader2 size={14} className={`${styles.icon} ${styles.spin}`} aria-hidden="true" />
+          <SpinnerGapIcon
+            size={14}
+            className={`${styles.icon} ${styles.spin}`}
+            aria-hidden="true"
+          />
           <span className={styles.text}>
             {activeReparse.label}：{activeReparse.message}
           </span>
@@ -59,14 +63,18 @@ export function DocumentReparseBanner(props: DocumentReparseBannerProps): JSX.El
           {onInspectReparse && (
             <Button
               variant="ghost"
-              icon={ExternalLink}
+              icon={ArrowSquareOutIcon}
               onClick={() => onInspectReparse(activeReparse)}
             >
               查看进度
             </Button>
           )}
           {onCancelReparse && (
-            <Button variant="ghost" icon={XCircle} onClick={() => onCancelReparse(activeReparse)}>
+            <Button
+              variant="ghost"
+              icon={XCircleIcon}
+              onClick={() => onCancelReparse(activeReparse)}
+            >
               取消
             </Button>
           )}
@@ -89,22 +97,22 @@ export function DocumentReparseBanner(props: DocumentReparseBannerProps): JSX.El
   return (
     <div className={styles.banner} data-tone="warning" role="status">
       <div className={styles.main}>
-        <AlertTriangle size={14} className={styles.icon} aria-hidden="true" />
+        <WarningIcon size={14} className={styles.icon} aria-hidden="true" />
         <span className={styles.text}>{degraded.message}</span>
       </div>
       <div className={styles.actions}>
         {degraded.kind === 'missing_media' && onQuickRepairMedia && (
-          <Button icon={ImageDown} onClick={() => onQuickRepairMedia(doc.id)}>
+          <Button icon={DownloadSimpleIcon} onClick={() => onQuickRepairMedia(doc.id)}>
             补抓缺失图片
           </Button>
         )}
         {safeSourceUrl && onOpenBrowser && (
-          <Button variant="ghost" icon={Globe} onClick={() => onOpenBrowser(safeSourceUrl)}>
+          <Button variant="ghost" icon={GlobeIcon} onClick={() => onOpenBrowser(safeSourceUrl)}>
             内置浏览器打开
           </Button>
         )}
         <Button
-          icon={RotateCcw}
+          icon={ArrowCounterClockwiseIcon}
           onClick={() =>
             onOpenReparse(doc, {
               articleMode: degraded.suggestedArticleMode,

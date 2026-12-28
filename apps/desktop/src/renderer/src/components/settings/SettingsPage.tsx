@@ -1,4 +1,4 @@
-import { ChevronLeft, Search, X } from 'lucide-react';
+import { CaretLeftIcon, MagnifyingGlassIcon, XIcon } from '@phosphor-icons/react';
 import { useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import type {
   AuthLoginInput,
@@ -56,7 +56,6 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
   const videoState = useVideoSettings();
 
   const activeMeta = NAV_ITEMS.find((item) => item.id === section) ?? NAV_ITEMS[0]!;
-  const isWide = section !== 'appearance';
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -119,15 +118,10 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
       onClose={() => requestAction({ kind: 'close' })}
       toast={props.toast}
     >
-      <div
-        className={styles.shell}
-        data-section={section}
-        data-wide={isWide || undefined}
-        data-mobile-view={mobileView}
-      >
+      <div className={styles.shell} data-mobile-view={mobileView}>
         <aside className={styles.nav} aria-label="设置导航">
           <div className={styles.searchWrap}>
-            <Search size={13} className={styles.searchIcon} aria-hidden="true" />
+            <MagnifyingGlassIcon size={14} className={styles.searchIcon} aria-hidden="true" />
             <input
               type="text"
               className={styles.searchInput}
@@ -195,7 +189,7 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
             <div className={styles.headerInner}>
               <Button
                 variant="ghost"
-                icon={ChevronLeft}
+                icon={CaretLeftIcon}
                 className={styles.backBtn}
                 onClick={() => setMobileView('nav')}
               >
@@ -206,8 +200,9 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
             </div>
             <IconButton
               onClick={() => requestAction({ kind: 'close' })}
+              className={styles.close}
               label="关闭设置"
-              icon={X}
+              icon={XIcon}
             />
           </header>
 

@@ -1,4 +1,4 @@
-import { CircleCheck } from 'lucide-react';
+import { CheckCircleIcon } from '@phosphor-icons/react';
 import { useId, type JSX, type ReactNode } from 'react';
 import {
   defaultAppearance,
@@ -63,7 +63,7 @@ export function AppearanceSettings({
                 <span />
               </span>
               <span>{label}</span>
-              {appearance.theme === mode && <CircleCheck size={15} aria-hidden="true" />}
+              {appearance.theme === mode && <CheckCircleIcon size={16} aria-hidden="true" />}
             </label>
           ))}
         </div>
@@ -127,7 +127,7 @@ export function AppearanceSettings({
               onChange={(miniToc) => update({ miniToc })}
             />
           </Row>
-          <Row name="列表悬停预览" hint="鼠标停留或聚焦侧栏文档行时显示摘要预览。">
+          <Row name="列表悬停预览" hint="停留或聚焦列表项时显示文档信息和任务进度。">
             <Switch
               label="列表悬停预览"
               checked={appearance.hoverPreview}

@@ -1,0 +1,42 @@
+.preview {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(260px, calc(100vw - 2 * var(--space-2)));
+  max-height: calc(100vh - 2 * var(--space-2));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3);
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--line);
+  background: var(--raised);
+  box-shadow: var(--shadow-menu);
+  font: 400 var(--font-caption)/18px var(--font-ui);
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+  animation: appear var(--motion-popover) ease-out;
+}
+.title {
+  font-size: var(--font-label);
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--text);
+  margin-bottom: var(--space-2);
+}
+.line {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  gap: var(--space-icon);
+}
+.line + .line {
+  margin-top: var(--space-icon);
+}
+.line svg {
+  margin-top: var(--space-inset);
+  color: var(--muted);
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}

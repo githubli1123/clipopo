@@ -1,20 +1,19 @@
 import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUpCircle,
-  Columns2,
-  Copy,
-  Eye,
-  Moon,
-  PanelLeft,
-  PanelRight,
-  Pencil,
-  RotateCcw,
-  Search,
-  Sun,
-  Trash2,
-} from 'lucide-react';
+  ArrowCircleUpIcon,
+  ArrowCounterClockwiseIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ColumnsIcon,
+  CopyIcon,
+  EyeIcon,
+  MagnifyingGlassIcon,
+  MoonIcon,
+  PencilSimpleIcon,
+  SidebarSimpleIcon,
+  SunIcon,
+  TrashIcon,
+  WarningIcon,
+} from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
 import type { ReadyUpdateView } from '../hooks/useAppUpdate.js';
 import type { DesktopDocDto } from '../../../shared/ipc.js';
@@ -96,19 +95,19 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
     if (source) {
       copyActions.push({
         label: '复制来源链接',
-        icon: Copy,
+        icon: CopyIcon,
         onSelect: () => onCopyText(source, '来源链接'),
       });
     }
     copyActions.push({
       label: '复制 Markdown',
-      icon: Copy,
+      icon: CopyIcon,
       onSelect: () => onCopyText(doc.contentMd, 'Markdown 正文'),
     });
     if (onOpenReparse && canReparseDoc(doc)) {
       copyActions.push({
         label: isReparsing ? '正在重新解析...' : '重新解析...',
-        icon: RotateCcw,
+        icon: ArrowCounterClockwiseIcon,
         disabled: isReparsing,
         onSelect: onOpenReparse,
       });
@@ -123,16 +122,16 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
   if (foldNavigation && onGoForward) {
     overflow.push({
       label: '前进',
-      icon: ArrowRight,
+      icon: ArrowRightIcon,
       disabled: !canGoForward,
       onSelect: onGoForward,
     });
   }
   if (foldNavigation && onOpenSearch) {
-    overflow.push({ label: '搜索文档', icon: Search, onSelect: onOpenSearch });
+    overflow.push({ label: '搜索文档', icon: MagnifyingGlassIcon, onSelect: onOpenSearch });
   }
   const editLabel = editMode ? '阅读' : '编辑';
-  const EditIcon = editMode ? Eye : Pencil;
+  const EditIcon = editMode ? EyeIcon : PencilSimpleIcon;
   const statusLabel = doc?.syncStatus === 'conflict' ? '冲突副本' : '待移除云端';
 
   return (
@@ -145,14 +144,15 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
       >
         <div className={styles.navGroup}>
           <IconButton
-            icon={PanelLeft}
+            panel="left"
+            icon={SidebarSimpleIcon}
             aria-pressed={isDockedOpen || sidebarOverlay}
             onClick={onToggleSidebar ?? onExpandSidebar}
-            label={sidebarCollapsed || sidebarOverlay ? '展开侧边栏' : '收起侧边栏'}
+            label={isDockedOpen || sidebarOverlay ? '收起侧边栏' : '展开侧边栏'}
           />
           {onGoBack && (
             <IconButton
-              icon={ArrowLeft}
+              icon={ArrowLeftIcon}
               disabled={!canGoBack}
               onClick={onGoBack}
               label="后退"
@@ -161,7 +161,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
           )}
           {!foldNavigation && onGoForward && (
             <IconButton
-              icon={ArrowRight}
+              icon={ArrowRightIcon}
               disabled={!canGoForward}
               onClick={onGoForward}
               label="前进"
@@ -172,7 +172,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
         {!foldNavigation && onOpenSearch && (
           <div className={styles.navGroup}>
             <IconButton
-              icon={Search}
+              icon={MagnifyingGlassIcon}
               onClick={onOpenSearch}
               label="搜索文档"
               shortcut={formatShortcut('⌘K', 'Ctrl+K')}
@@ -209,7 +209,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
                   : `更新到 v${readyUpdate.version}`
               }
             >
-              <ArrowUpCircle size={13} aria-hidden="true" />
+              <ArrowCircleUpIcon size={14} aria-hidden="true" />
               <span className={compact ? 'sr-only' : undefined}>
                 {applyingUpdate ? '正在更新...' : `更新 v${readyUpdate.version}`}
               </span>
@@ -222,7 +222,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
               title={compact ? statusLabel : undefined}
               data-tone={doc.syncStatus === 'conflict' ? 'danger' : 'warning'}
             >
-              <AlertTriangle size={12} aria-hidden="true" />
+              <WarningIcon size={14} aria-hidden="true" />
               <span className={compact ? 'sr-only' : undefined}>{statusLabel}</span>
             </span>
           )}
@@ -246,20 +246,20 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
                 [
                   {
                     label: '宽屏阅读模式',
-                    icon: Columns2,
+                    icon: ColumnsIcon,
                     checked: wideMode,
                     onSelect: onToggleWideMode,
                   },
                   {
                     label: theme === 'light' ? '切换深色主题' : '切换浅色主题',
-                    icon: theme === 'light' ? Moon : Sun,
+                    icon: theme === 'light' ? MoonIcon : SunIcon,
                     onSelect: onToggleTheme,
                   },
                 ],
                 [
                   {
                     label: '删除条目',
-                    icon: Trash2,
+                    icon: TrashIcon,
                     danger: true,
                     onSelect: () => setDeleteTarget(doc.id),
                   },
@@ -270,7 +270,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
 
           {!doc && (
             <IconButton
-              icon={theme === 'light' ? Moon : Sun}
+              icon={theme === 'light' ? MoonIcon : SunIcon}
               onClick={onToggleTheme}
               label={theme === 'light' ? '切换深色主题' : '切换浅色主题'}
             />
@@ -279,7 +279,8 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
           <span className={styles.divider} aria-hidden="true" />
 
           <IconButton
-            icon={PanelRight}
+            panel="right"
+            icon={SidebarSimpleIcon}
             aria-pressed={inspectorOpen}
             onClick={onToggleInspector}
             label="大纲与文档信息"

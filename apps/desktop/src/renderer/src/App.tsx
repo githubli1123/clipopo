@@ -23,7 +23,7 @@ import { useDocHistory } from './hooks/useDocHistory.js';
 import { useGlobalErrorReporter } from './hooks/useGlobalErrorReporter.js';
 import { useReparseActions } from './hooks/useReparseActions.js';
 import { useVideoQueue } from './hooks/useVideoQueue.js';
-import { excerptFromMarkdown, useWorkspaceShortcuts } from './hooks/useWorkspaceEffects.js';
+import { useWorkspaceShortcuts } from './hooks/useWorkspaceEffects.js';
 import { useWorkspaceLayout } from './hooks/useWorkspaceLayout.js';
 
 export function App(): JSX.Element {
@@ -62,11 +62,6 @@ export function App(): JSX.Element {
   const showingTaskView = Boolean(clipQueue.activeTask || videoQueue.activeJob);
   const docIds = useMemo(() => app.docs.map((d) => d.id), [app.docs]);
   const history = useDocHistory(showingTaskView ? null : (app.activeDoc?.id ?? null), docIds);
-  const activeDocExcerpt = useMemo(
-    () => (app.activeDoc ? excerptFromMarkdown(app.activeDoc.contentMd) : undefined),
-    [app.activeDoc],
-  );
-
   const guardEditExit = useCallback(
     (onProceed: () => void, failMessage: string): void => {
       if (editMode && flushEditRef.current) {
@@ -183,7 +178,6 @@ export function App(): JSX.Element {
       clipTasks={clipQueue.tasks}
       videoJobs={videoQueue.jobs}
       activeDocId={app.activeDoc?.id ?? null}
-      activeDocExcerpt={activeDocExcerpt}
       activeTaskId={clipQueue.activeTaskId}
       activeVideoJobId={videoQueue.activeJobId}
       filterKind={app.filterKind}
@@ -200,6 +194,9 @@ export function App(): JSX.Element {
       onCopyText={handleCopyText}
       onReparseDoc={reparse.openReparseById}
       onSelectTask={handleSelectClipTask}
+      onCancelTask={(id) => void clipQueue.cancelClipTask(id)}
+      onRetryTask={(id) => void clipQueue.retryClipTask(id)}
+      onDismissTask={(id) => void clipQueue.dismissClipTask(id)}
       onSelectVideoJob={handleSelectVideoJob}
       onCancelVideoJob={(id) => void videoQueue.cancelVideoJob(id)}
       onRetryVideoJob={(id) => void videoQueue.retryVideoJob(id)}

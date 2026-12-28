@@ -1,4 +1,4 @@
-import { CircleAlert, LoaderCircle, type LucideIcon } from 'lucide-react';
+import { SpinnerGapIcon, WarningCircleIcon, type Icon as UIIcon } from '@phosphor-icons/react';
 import { useId, type ComponentProps, type JSX, type ReactNode } from 'react';
 import { Tooltip } from './Tooltip.js';
 import styles from './Controls.module.css';
@@ -6,7 +6,7 @@ import styles from './Controls.module.css';
 interface ButtonProps extends ComponentProps<'button'> {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   busy?: boolean;
-  icon?: LucideIcon;
+  icon?: UIIcon;
 }
 
 export function Button({
@@ -31,22 +31,24 @@ export function Button({
         {Icon && <Icon size={16} aria-hidden="true" />}
         {children}
       </span>
-      {busy && <LoaderCircle size={16} className={styles.loader} aria-hidden="true" />}
+      {busy && <SpinnerGapIcon size={16} className={styles.loader} aria-hidden="true" />}
     </button>
   );
 }
 
 interface IconButtonProps extends Omit<ComponentProps<'button'>, 'children' | 'title'> {
   label: string;
-  icon: LucideIcon;
+  icon: UIIcon;
   size?: 'small' | 'normal' | 'large';
   shortcut?: string;
+  panel?: 'left' | 'right';
 }
 
 export function IconButton({
   label,
   icon: Icon,
   shortcut,
+  panel,
   className = '',
   size = 'normal',
   ...props
@@ -57,9 +59,15 @@ export function IconButton({
       {...props}
       className={`${styles.icon} ${className}`}
       data-size={size}
+      data-panel={panel}
       aria-label={label}
     >
-      <Icon size={size === 'small' ? 14 : size === 'large' ? 18 : 16} aria-hidden="true" />
+      <Icon
+        mirrored={panel === 'right'}
+        weight={panel && props['aria-pressed'] === true ? 'fill' : 'regular'}
+        size={size === 'small' ? 14 : size === 'large' ? 18 : 16}
+        aria-hidden="true"
+      />
       {!props.disabled && !props['aria-expanded'] && <Tooltip label={label} shortcut={shortcut} />}
     </button>
   );
@@ -95,7 +103,7 @@ function Field({
       })}
       {error ? (
         <div className={styles.error} id={description} role="alert">
-          <CircleAlert size={14} aria-hidden="true" />
+          <WarningCircleIcon size={14} aria-hidden="true" />
           {error}
         </div>
       ) : hint ? (

@@ -1,4 +1,15 @@
-import { BookOpen, Copy, FileText, Info, Link, List, PenLine, Settings, X } from 'lucide-react';
+import {
+  BookOpenIcon,
+  CopyIcon,
+  FileTextIcon,
+  GearIcon,
+  InfoIcon,
+  LinkIcon,
+  ListIcon,
+  NotePencilIcon,
+  SidebarSimpleIcon,
+  XIcon,
+} from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
 import {
   Button,
@@ -32,19 +43,20 @@ function Specimen({ scheme }: { scheme: 'light' | 'dark' }): JSX.Element {
     setEditing(true);
   }
   return (
-    <section className={styles.sample} style={{ colorScheme: scheme }}>
+    <section data-overlay-root className={styles.sample} style={{ colorScheme: scheme }}>
       <div className={styles.toolbar}>
         <h2>{scheme === 'light' ? '浅色' : '深色'}</h2>
         <div className={styles.actions}>
           <IconButton
-            icon={List}
+            icon={SidebarSimpleIcon}
+            panel="right"
             label="显示目录"
             aria-pressed={outline}
             onClick={() => setOutline(!outline)}
           />
           <Popover
             label="文档信息"
-            trigger={(props) => <IconButton {...props} icon={Info} label="文档信息" />}
+            trigger={(props) => <IconButton {...props} icon={InfoIcon} label="文档信息" />}
           >
             {(close) => (
               <div className={styles.stack}>
@@ -58,13 +70,13 @@ function Specimen({ scheme }: { scheme: 'light' | 'dark' }): JSX.Element {
             label="更多操作"
             groups={[
               [
-                { label: '重命名', icon: PenLine, onSelect: edit },
-                { label: '复制来源链接', icon: Copy, disabled: true, onSelect: () => {} },
+                { label: '重命名', icon: NotePencilIcon, onSelect: edit },
+                { label: '复制来源链接', icon: CopyIcon, disabled: true, onSelect: () => {} },
               ],
               [
                 {
                   label: '显示目录',
-                  icon: List,
+                  icon: ListIcon,
                   checked: outline,
                   onSelect: () => setOutline(!outline),
                 },
@@ -75,12 +87,12 @@ function Specimen({ scheme }: { scheme: 'light' | 'dark' }): JSX.Element {
       </div>
       <div className={styles.paper}>
         <div className={styles.document}>
-          <FileText size={18} strokeWidth={1.65} />
+          <FileTextIcon size={18} />
           <div>
             <strong>{title}</strong>
             <span role="status">{status}</span>
           </div>
-          <Button icon={PenLine} onClick={edit}>
+          <Button icon={NotePencilIcon} onClick={edit}>
             编辑
           </Button>
         </div>
@@ -112,13 +124,13 @@ function Specimen({ scheme }: { scheme: 'light' | 'dark' }): JSX.Element {
           <TextArea label="摘要" rows={3} defaultValue="收集那些值得回头再读的文章。" />
         </div>
         <div className={styles.footer}>
-          <IconButton label="设置不可用" disabled icon={Settings} />
-          <Button busy icon={Link}>
+          <IconButton label="设置不可用" disabled icon={GearIcon} />
+          <Button busy icon={LinkIcon}>
             保存中
           </Button>
           <Button
             variant="primary"
-            icon={BookOpen}
+            icon={BookOpenIcon}
             onClick={() => setStatus('已在本页预览，下次打开会恢复示例。')}
           >
             预览
@@ -138,7 +150,7 @@ function Specimen({ scheme }: { scheme: 'light' | 'dark' }): JSX.Element {
           >
             <div className={styles.toolbar}>
               <h2>重命名笔记</h2>
-              <IconButton label="关闭" icon={X} onClick={() => setEditing(false)} />
+              <IconButton label="关闭" icon={XIcon} onClick={() => setEditing(false)} />
             </div>
             <Input
               label="笔记标题"

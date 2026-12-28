@@ -57,14 +57,53 @@ button:disabled {
   border: 0;
 }
 
-/* A keyboard ring must also survive legacy inline outline resets. */
-:focus-visible {
-  outline: 2px solid var(--focus) !important;
+/* Keyboard focus is distinct from the blue used for a persistent choice. */
+:where(:focus-visible) {
+  outline: 2px solid var(--secondary);
   outline-offset: 2px;
 }
 
-:where(input, textarea, [contenteditable='true']):focus-visible {
-  outline-offset: -2px;
+:where(input, textarea, select):focus-visible {
+  outline: none;
+  border-color: var(--strong);
+  box-shadow:
+    0 0 0 1px var(--strong),
+    0 0 0 3px var(--field-halo);
+}
+
+@media (forced-colors: active) {
+  :root :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+@media (forced-colors: none) {
+  ::-webkit-scrollbar {
+    width: var(--scroll-gutter);
+    height: var(--scroll-gutter);
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-button {
+    display: none;
+  }
+  ::-webkit-scrollbar-thumb {
+    border: calc((var(--scroll-gutter) - var(--scroll-thumb)) / 2) solid transparent;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--muted) 22%, transparent) padding-box;
+  }
+  :is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--muted) 42%, transparent);
+  }
+  :hover::-webkit-scrollbar-thumb:hover {
+    background-color: var(--strong);
+  }
+  :hover::-webkit-scrollbar-thumb:active {
+    background-color: var(--secondary);
+  }
 }
 
 :root[data-reduce-motion='true'] *,

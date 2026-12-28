@@ -1,15 +1,11 @@
 .wrap {
-  padding-top: 48px;
+  padding-top: var(--space-6);
 }
 
 .card {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: var(--space-6);
-  border-radius: var(--radius-panel);
-  border: 1px solid var(--line);
-  background: var(--window);
+  gap: var(--space-4);
 }
 
 .head {
@@ -26,20 +22,6 @@
   min-width: 0;
   font-size: var(--font-caption);
   color: var(--muted);
-}
-
-.kindBadge {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-icon);
-  background: var(--subtle);
-  color: var(--secondary);
-  font-size: 11px;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
 }
 
 .statusPill {
@@ -73,8 +55,8 @@
 
 .title {
   margin: 2px 0 0;
-  font-size: 22px;
-  line-height: 30px;
+  font-size: var(--font-heading);
+  line-height: 28px;
   font-weight: 600;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -110,10 +92,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 10px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--line);
-  background: var(--surface);
+  padding-block: var(--space-2);
+  border-top: 2px solid var(--line);
   font-size: var(--font-caption);
   color: var(--muted);
 }
@@ -127,6 +107,7 @@
 }
 
 .step[data-state='done'] {
+  border-color: var(--success);
   color: var(--text);
 }
 
@@ -135,7 +116,7 @@
 }
 
 .step[data-state='active'] {
-  border-color: var(--accent);
+  border-color: var(--text);
   color: var(--accent);
   font-weight: 500;
 }
@@ -158,15 +139,17 @@
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
-  padding: 10px 12px;
-  border-radius: var(--radius-control);
-  background: var(--subtle);
-  color: var(--text);
-  font-size: var(--font-caption);
+  padding-block: var(--space-2);
+  color: var(--secondary);
+  font-size: var(--font-label);
   line-height: 19px;
   overflow-wrap: anywhere;
 }
 
+.messageBox:is([data-tone='waiting'], [data-tone='failed']) {
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-control);
+}
 .messageBox[data-tone='waiting'] {
   background: var(--warning-soft);
   color: var(--warning);
@@ -178,19 +161,12 @@
 }
 
 .traceCard {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  padding-block: var(--space-3);
   display: flex;
   flex-direction: column;
   gap: 6px;
   font-size: var(--font-caption);
-}
-
-.traceTitle {
-  font-weight: 600;
-  color: var(--muted);
 }
 
 .traceSummary {

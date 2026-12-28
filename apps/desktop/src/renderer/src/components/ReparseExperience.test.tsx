@@ -315,7 +315,7 @@ describe('Document re-parse experience', () => {
     );
     const moreBtn = host.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]');
     act(() => moreBtn?.click());
-    const headerReparse = Array.from(host.querySelectorAll('[role="menuitem"]')).find((el) =>
+    const headerReparse = Array.from(document.querySelectorAll('[role="menuitem"]')).find((el) =>
       el.textContent?.includes('重新解析...'),
     ) as HTMLButtonElement | undefined;
     expect(headerReparse).toBeDefined();
@@ -337,7 +337,7 @@ describe('Document re-parse experience', () => {
       `button[aria-label="「${clipDoc.title}」更多操作"]`,
     );
     act(() => rowMenuBtn?.click());
-    const rowReparse = Array.from(host.querySelectorAll('[role="menuitem"]')).find((el) =>
+    const rowReparse = Array.from(document.querySelectorAll('[role="menuitem"]')).find((el) =>
       el.textContent?.includes('重新解析...'),
     ) as HTMLButtonElement | undefined;
     expect(rowReparse).toBeDefined();

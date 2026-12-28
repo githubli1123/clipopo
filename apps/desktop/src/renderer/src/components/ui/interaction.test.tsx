@@ -2,7 +2,7 @@
 import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { Copy, Info, List, PenLine } from 'lucide-react';
+import { CopyIcon, InfoIcon, ListIcon, NotePencilIcon } from '@phosphor-icons/react';
 import { Button, Dialog, DropdownMenu, IconButton, Input } from './index.js';
 import { positionPanel } from './floating.js';
 import ComponentGallery from '../../dev/ComponentGallery.js';
@@ -39,7 +39,7 @@ afterEach(() => {
 
 function find<T extends HTMLElement = HTMLButtonElement>(
   selector: string,
-  base: Element = host,
+  base: Element = document.body,
 ): T {
   const target = base.querySelector<T>(selector);
   if (!target) throw new Error('Missing ' + selector);
@@ -61,7 +61,14 @@ function fill(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
   });
 }
 
-it('opens the menu at either end, skips disabled items and restores focus before dispatching actions', () => {
+// Radix defers roving focus, restoration and outside pointer registration.
+async function flushMenu() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+it('opens the menu at either end, skips disabled items and restores focus before dispatching actions', async () => {
   const last = vi.fn();
   act(() =>
     root.render(
@@ -70,10 +77,10 @@ it('opens the menu at either end, skips disabled items and restores focus before
           label="更多操作"
           groups={[
             [
-              { label: '编辑', icon: PenLine, onSelect: vi.fn() },
-              { label: '复制', icon: Copy, onSelect: vi.fn(), disabled: true },
+              { label: '编辑', icon: NotePencilIcon, onSelect: vi.fn() },
+              { label: '复制', icon: CopyIcon, onSelect: vi.fn(), disabled: true },
             ],
-            [{ label: '目录', icon: List, checked: true, onSelect: last }],
+            [{ label: '目录', icon: ListIcon, checked: true, onSelect: last }],
           ]}
         />
       </StrictMode>,
@@ -81,27 +88,35 @@ it('opens the menu at either end, skips disabled items and restores focus before
   );
   const trigger = find('[aria-haspopup=menu]');
   press('ArrowUp', trigger);
+  await flushMenu();
   expect(document.activeElement).toBe(find('[role=menuitemcheckbox][aria-checked=true]'));
   expect(trigger.getAttribute('aria-expanded')).toBe('true');
   press('ArrowDown');
+  await flushMenu();
   expect(document.activeElement?.textContent).toBe('编辑');
   press('ArrowDown');
+  await flushMenu();
   expect(document.activeElement?.textContent).toBe('目录');
   press('Home');
+  await flushMenu();
   expect(document.activeElement?.textContent).toBe('编辑');
   press('End');
+  await flushMenu();
   act(() => find('[role=menuitemcheckbox]').click());
+  await flushMenu();
   expect(last).toHaveBeenCalledOnce();
   expect(document.activeElement).toBe(trigger);
-  expect(host.querySelector('[role=menu]')).toBeNull();
+  expect(document.querySelector('[role=menu]')).toBeNull();
   press('ArrowDown', trigger);
+  await flushMenu();
   expect(document.activeElement?.textContent).toBe('编辑');
   expect(press('Escape').defaultPrevented).toBe(true);
+  await flushMenu();
   expect(document.activeElement).toBe(trigger);
   expect(trigger.getAttribute('aria-expanded')).toBe('false');
 });
 
-it('dismisses only the top overlay, preserves external focus, and delegates modal cancellation', () => {
+it('dismisses only the top overlay, preserves external focus, and delegates modal cancellation', async () => {
   const cancel = vi.fn();
   act(() =>
     root.render(
@@ -109,7 +124,7 @@ it('dismisses only the top overlay, preserves external focus, and delegates moda
         <Input data-initial-focus label="名称" error="不能为空" />
         <DropdownMenu
           label="操作"
-          groups={[[{ label: '编辑', icon: PenLine, onSelect: vi.fn() }]]}
+          groups={[[{ label: '编辑', icon: NotePencilIcon, onSelect: vi.fn() }]]}
         />
       </Dialog>,
     ),
@@ -119,18 +134,23 @@ it('dismisses only the top overlay, preserves external focus, and delegates moda
   expect(input.getAttribute('aria-describedby')).toBe(find('[role=alert]').id);
   const trigger = find('[aria-haspopup=menu]');
   act(() => trigger.click());
+  await flushMenu();
+  expect(find('dialog').contains(find('[role=menu]'))).toBe(true);
   press('Escape');
+  await flushMenu();
   expect(cancel).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(trigger);
   act(() => trigger.click());
+  await flushMenu();
   act(() => input.focus());
   expect(document.activeElement).toBe(input);
-  expect(host.querySelector('[role=menu]')).toBeNull();
+  expect(document.querySelector('[role=menu]')).toBeNull();
   act(() => trigger.click());
+  await flushMenu();
   act(() => {
     input.dispatchEvent(new Event('pointerdown', { bubbles: true }));
   });
-  expect(host.querySelector('[role=menu]')).toBeNull();
+  expect(document.querySelector('[role=menu]')).toBeNull();
   act(() => {
     find('dialog').dispatchEvent(new Event('cancel', { cancelable: true }));
   });
@@ -142,7 +162,7 @@ it('shows a single tooltip after 500ms and dismisses on Escape, scroll or unmoun
   act(() =>
     root.render(
       <StrictMode>
-        <IconButton label="信息" icon={Info} />
+        <IconButton label="信息" icon={InfoIcon} />
       </StrictMode>,
     ),
   );

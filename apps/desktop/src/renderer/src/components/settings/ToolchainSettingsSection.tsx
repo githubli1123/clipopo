@@ -1,5 +1,5 @@
 import type { ExternalToolName, ToolchainSource, ToolProbeStatus } from '@clipopo/shared';
-import { RefreshCw } from 'lucide-react';
+import { ArrowsClockwiseIcon } from '@phosphor-icons/react';
 import { useCallback, useMemo, useState, type JSX, type RefObject } from 'react';
 import type { VideoToolOverrides } from '../../../../shared/ipc.js';
 import { useRegisterSettingsGuard } from '../../hooks/useRegisterSettingsGuard.js';
@@ -65,7 +65,7 @@ export function ToolchainSettingsSection(props: {
         <div className={styles.actionsBetween}>
           <h3 className={styles.groupTitle}>本地依赖与路径覆盖</h3>
           <Button
-            icon={RefreshCw}
+            icon={ArrowsClockwiseIcon}
             busy={state.probing}
             disabled={state.probing}
             onClick={() => void state.reprobeToolchain()}

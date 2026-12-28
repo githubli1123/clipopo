@@ -1,5 +1,5 @@
 import hljs from 'highlight.js/lib/common';
-import { Check, Code2, Copy, Eye } from 'lucide-react';
+import { CheckIcon, CodeIcon, CopyIcon, EyeIcon } from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
 import { MermaidPreview } from '../editor/MermaidPreview.js';
 
@@ -41,9 +41,9 @@ export function ReaderCodeBlock(props: { language: string; code: string }): JSX.
               onClick={() => setShowSource((prev) => !prev)}
             >
               {showSource ? (
-                <Eye size={12} aria-hidden="true" />
+                <EyeIcon size={14} aria-hidden="true" />
               ) : (
-                <Code2 size={12} aria-hidden="true" />
+                <CodeIcon size={14} aria-hidden="true" />
               )}
               <span>{showSource ? '查看图表' : '查看源码'}</span>
             </button>
@@ -56,9 +56,9 @@ export function ReaderCodeBlock(props: { language: string; code: string }): JSX.
             title="复制代码"
           >
             {copied ? (
-              <Check size={12} aria-hidden="true" />
+              <CheckIcon size={14} aria-hidden="true" />
             ) : (
-              <Copy size={12} aria-hidden="true" />
+              <CopyIcon size={14} aria-hidden="true" />
             )}
             <span>{copied ? '已复制' : '复制'}</span>
           </button>

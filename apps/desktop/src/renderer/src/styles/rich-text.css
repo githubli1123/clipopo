@@ -12,7 +12,7 @@
 }
 
 .prose-math-inline.is-editable .prose-math-render:hover,
-.prose-math-inline.is-selected {
+.ProseMirror:focus .prose-math-inline.is-selected {
   background: var(--accent-soft);
 }
 
@@ -22,7 +22,7 @@
   gap: var(--space-1);
   padding: 2px 6px;
   border-radius: 7px;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--strong);
   background: var(--surface);
 }
 
@@ -48,8 +48,8 @@
   cursor: pointer;
 }
 
-.prose-math-block.is-selected {
-  border-color: var(--accent);
+.ProseMirror:focus .prose-math-block.is-selected {
+  border-color: var(--strong);
 }
 
 .prose-math-block .prose-math-render {

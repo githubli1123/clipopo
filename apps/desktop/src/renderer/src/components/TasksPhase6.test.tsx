@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClipTaskDto, VideoJobDto } from '../../../shared/ipc.js';
 import { ClipTaskView } from './ClipTaskView.js';
 import { MarkdownImage } from './MarkdownImage.js';
-import { SidebarVideoJobs } from './SidebarVideoJobs.js';
+import { SidebarTaskRow } from './SidebarTaskRow.js';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -88,7 +88,54 @@ describe('Phase 6 task & media feedback states', () => {
     expect(onRetry).toHaveBeenCalledWith('t1');
   });
 
-  it('prevents row action clicks in SidebarVideoJobs from triggering selection', () => {
+  it('keeps queue and live progress in the preview while the title stays fixed', () => {
+    vi.useFakeTimers();
+    const task: ClipTaskDto = {
+      id: 'q1',
+      url: 'https://www.example.com/post',
+      displayTitle: '网页示例',
+      status: 'queued',
+      stage: 'queued',
+      queuePosition: 2,
+      siteLabel: 'Example',
+      message: '等待执行',
+      error: null,
+      syncPolicy: 'inherit',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      updatedAt: '2026-12-28T00:00:00.000Z',
+    };
+    const render = (item: ClipTaskDto) =>
+      act(() =>
+        root.render(<SidebarTaskRow task={item} active={false} hoverPreview onSelect={vi.fn()} />),
+      );
+    try {
+      render(task);
+      const main = host.querySelector('button')!;
+      expect(main.textContent).toBe('网页示例');
+      expect(main.getAttribute('aria-label')).toContain('正在排队 · 第 2 项');
+      act(() => {
+        main.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+        vi.advanceTimersByTime(400);
+      });
+      const preview = host.querySelector('[role=tooltip]');
+      expect(preview?.textContent).toContain('网页剪藏 · example.com');
+      expect(preview?.textContent).toContain('正在排队 · 第 2 项');
+      render({
+        ...task,
+        status: 'running',
+        stage: 'loading',
+        message: '正在打开页面并等待正文就绪',
+      });
+      expect(main.textContent).toBe('网页示例');
+      expect(preview?.textContent).toContain('正在采集 · 正在打开页面并等待正文就绪');
+      expect(preview?.textContent).not.toContain('排队');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('prevents row action clicks in SidebarTaskRow from triggering selection', () => {
+    vi.useFakeTimers();
     const onSelectJob = vi.fn();
     const onRetryJob = vi.fn();
     const onDismissJob = vi.fn();
@@ -110,19 +157,33 @@ describe('Phase 6 task & media feedback states', () => {
 
     act(() =>
       root.render(
-        <SidebarVideoJobs
-          jobs={[job]}
-          activeJobId={null}
-          onSelectJob={onSelectJob}
-          onCancelJob={vi.fn()}
-          onRetryJob={onRetryJob}
-          onDismissJob={onDismissJob}
+        <SidebarTaskRow
+          task={job}
+          active={false}
+          hoverPreview
+          onSelect={onSelectJob}
+          onCancel={vi.fn()}
+          onRetry={onRetryJob}
+          onDismiss={onDismissJob}
         />,
       ),
     );
 
-    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="重试"]')?.click());
-    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="移除"]')?.click());
+    expect(host.querySelector('button[title]')).toBeNull();
+    expect(host.textContent).not.toContain('403 Forbidden');
+    const main = host.querySelector<HTMLButtonElement>('button[aria-label="视频任务，采集失败"]');
+    act(() => {
+      main?.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+      vi.advanceTimersByTime(400);
+    });
+    vi.useRealTimers();
+    expect(host.querySelector('div[role=tooltip]')?.textContent).toContain('403 Forbidden');
+    act(() =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="重试「视频任务」"]')?.click(),
+    );
+    act(() =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="移除「视频任务」"]')?.click(),
+    );
     expect(onRetryJob).toHaveBeenCalledWith('j1');
     expect(onDismissJob).toHaveBeenCalledWith('j1');
     expect(onSelectJob).not.toHaveBeenCalled();

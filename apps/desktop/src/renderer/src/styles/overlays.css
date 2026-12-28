@@ -1,7 +1,6 @@
 .right-panel {
   width: var(--inspector-width, 280px);
   flex-shrink: 0;
-  border-left: 1px solid var(--line);
   background: var(--window);
   display: flex;
   flex-direction: column;
@@ -18,23 +17,6 @@
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-menu);
   overflow: hidden;
-}
-
-.menu-item {
-  width: 100%;
-  border: none;
-  background: transparent;
-  padding: 7px 10px;
-  border-radius: 7px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: var(--font-caption);
-  text-align: left;
-}
-
-.menu-item:hover {
-  background: var(--hover);
 }
 
 .toast-banner {

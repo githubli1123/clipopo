@@ -3,6 +3,7 @@ import {
   type VideoPreset,
   type VideoQualityCap,
 } from '@clipopo/shared';
+import { CheckCircleIcon } from '@phosphor-icons/react';
 import { useCallback, useMemo, useState, type JSX, type RefObject } from 'react';
 import { useRegisterSettingsGuard } from '../../hooks/useRegisterSettingsGuard.js';
 import type { VideoSettingsState } from '../../hooks/useVideoSettings.js';
@@ -144,7 +145,10 @@ export function VideoSettingsSection(props: {
               }}
             >
               <div className={styles.presetHead}>
-                <span className={styles.presetTitle}>{card.title}</span>
+                <span className={styles.presetTitle}>
+                  {card.title}
+                  {preset === card.id && <CheckCircleIcon size={14} aria-hidden="true" />}
+                </span>
                 <span className={styles.badge}>{card.badge}</span>
               </div>
               <span className={styles.presetDesc}>{card.desc}</span>
@@ -154,7 +158,7 @@ export function VideoSettingsSection(props: {
       </section>
 
       <section className={styles.groupSection}>
-        <h3 className={styles.groupTitle}>防爆安全阀</h3>
+        <h3 className={styles.groupTitle}>采集限制</h3>
         <div className={styles.cardPadded}>
           <div className={styles.fieldGrid}>
             <label className={styles.field}>

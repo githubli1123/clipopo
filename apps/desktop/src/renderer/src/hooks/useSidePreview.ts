@@ -30,7 +30,7 @@ export function useSidePreview(
       panel.style.top = Math.round(Math.max(edge, top)) + 'px';
     };
     place();
-    // An excerpt may arrive after the panel opens near the bottom of the window.
+    // Task status can change while the preview is open.
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
     observer?.observe(panel);
     const events = new AbortController();

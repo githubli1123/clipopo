@@ -1,10 +1,17 @@
-import { AlertTriangle, Copy, FolderOpen, RotateCcw, X } from 'lucide-react';
+import {
+  ArrowCounterClockwiseIcon,
+  CopyIcon,
+  FolderOpenIcon,
+  WarningIcon,
+  XIcon,
+} from '@phosphor-icons/react';
 import type { JSX } from 'react';
 import { syncBadgeText } from './sync-status.js';
 import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
 import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
 import { extractHeadingsFromMarkdown } from '../markdown-codec/index.js';
 import { formatDocFullTime } from '../utils/doc-time.js';
+import { sourceHost } from './document-kind.js';
 import { isSafeHttpUrl } from '../utils/markdown.js';
 import { canReparseDoc } from '../utils/reparse.js';
 import { Button, IconButton } from './ui/index.js';
@@ -48,7 +55,7 @@ export function RightOutlinePanel({
     <aside className="right-panel" data-overlay={overlay || undefined} style={{ width }}>
       <header className={styles.header}>
         <span className={styles.headerTitle}>大纲与文档信息</span>
-        <IconButton size="small" icon={X} label="关闭面板" onClick={onClose} />
+        <IconButton size="small" icon={XIcon} label="关闭面板" onClick={onClose} />
       </header>
 
       <div className={styles.scroll}>
@@ -87,7 +94,7 @@ export function RightOutlinePanel({
                 {canReparse && !trace && onOpenReparse && (
                   <Button
                     variant="ghost"
-                    icon={RotateCcw}
+                    icon={ArrowCounterClockwiseIcon}
                     disabled={isReparsing}
                     onClick={onOpenReparse}
                   >
@@ -97,11 +104,11 @@ export function RightOutlinePanel({
               </div>
               {doc.syncStatus === 'conflict' && (
                 <div className={styles.conflictAlert} role="alert">
-                  <AlertTriangle size={14} aria-hidden="true" />
+                  <WarningIcon size={14} aria-hidden="true" />
                   <span>这是多端同步保留的冲突副本，请比对后决定保留或删除。</span>
                 </div>
               )}
-              <div className={styles.card}>
+              <div className={styles.properties}>
                 {doc.sourceUrl && (
                   <div className={styles.metaRow}>
                     <span className={styles.metaLabel}>来源地址</span>
@@ -112,8 +119,9 @@ export function RightOutlinePanel({
                           target="_blank"
                           rel="noopener noreferrer"
                           className={styles.sourceUrl}
+                          title={doc.sourceUrl}
                         >
-                          {doc.sourceUrl}
+                          {sourceHost(doc.sourceUrl) || doc.sourceUrl}
                         </a>
                       ) : (
                         <span className={styles.metaValue}>{doc.sourceUrl}</span>
@@ -121,18 +129,12 @@ export function RightOutlinePanel({
                       {onCopyText && (
                         <IconButton
                           size="small"
-                          icon={Copy}
+                          icon={CopyIcon}
                           label="复制来源地址"
                           onClick={() => onCopyText(doc.sourceUrl ?? '', '来源地址')}
                         />
                       )}
                     </div>
-                  </div>
-                )}
-                {doc.clipRule && (
-                  <div className={styles.metaRow}>
-                    <span className={styles.metaLabel}>采集规则</span>
-                    <span className={styles.metaValue}>{doc.clipRule}</span>
                   </div>
                 )}
                 {doc.author && (
@@ -157,17 +159,27 @@ export function RightOutlinePanel({
                   <span className={styles.metaLabel}>同步状态</span>
                   <span className={styles.metaValue}>{syncLabel}</span>
                 </div>
-                <div className={styles.metaRow}>
-                  <span className={styles.metaLabel}>云端版本</span>
-                  <span className={styles.metaValue}>v{doc.baseVersion}</span>
-                </div>
-                <div className={styles.metaRow}>
-                  <span className={styles.metaLabel}>MD 镜像</span>
-                  <span className={styles.metaValue}>
-                    {settings?.mirrorEnabled ? '已开启' : '未开启'}
-                  </span>
-                </div>
-
+                <details className={styles.details}>
+                  <summary>存储与采集详情</summary>
+                  <div className={styles.properties}>
+                    {doc.clipRule && (
+                      <div className={styles.metaRow}>
+                        <span className={styles.metaLabel}>采集规则</span>
+                        <span className={styles.metaValue}>{doc.clipRule}</span>
+                      </div>
+                    )}
+                    <div className={styles.metaRow}>
+                      <span className={styles.metaLabel}>云端版本</span>
+                      <span className={styles.metaValue}>v{doc.baseVersion}</span>
+                    </div>
+                    <div className={styles.metaRow}>
+                      <span className={styles.metaLabel}>MD 镜像</span>
+                      <span className={styles.metaValue}>
+                        {settings?.mirrorEnabled ? '已开启' : '未开启'}
+                      </span>
+                    </div>
+                  </div>
+                </details>
                 {doc.assetHashes.length > 0 && (
                   <details className={styles.details}>
                     <summary>附件清单（{doc.assetHashes.length} 份）</summary>
@@ -191,19 +203,19 @@ export function RightOutlinePanel({
                     {canReparse && onOpenReparse && (
                       <Button
                         variant="ghost"
-                        icon={RotateCcw}
+                        icon={ArrowCounterClockwiseIcon}
                         disabled={isReparsing}
                         onClick={onOpenReparse}
                       >
                         {isReparsing ? '解析中...' : '重新解析...'}
                       </Button>
                     )}
-                    <Button variant="ghost" icon={FolderOpen} onClick={() => void openFolder()}>
+                    <Button variant="ghost" icon={FolderOpenIcon} onClick={() => void openFolder()}>
                       打开诊断文件夹
                     </Button>
                   </div>
                 </div>
-                <div className={styles.card}>
+                <div className={styles.properties}>
                   <div className={styles.metaRow}>
                     <span className={styles.metaLabel}>结果</span>
                     <span className={styles.metaValue}>

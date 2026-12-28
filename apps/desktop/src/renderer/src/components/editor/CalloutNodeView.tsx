@@ -1,15 +1,15 @@
 import { NodeViewContent, NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react';
 import {
-  AlertTriangle,
-  Bookmark,
-  CheckCircle2,
-  Flame,
-  HelpCircle,
-  Info,
-  Lightbulb,
-  Quote,
-  Sparkles,
-} from 'lucide-react';
+  BookmarkIcon,
+  CheckCircleIcon,
+  FireIcon,
+  InfoIcon,
+  LightbulbIcon,
+  QuestionIcon,
+  QuotesIcon,
+  SparkleIcon,
+  WarningIcon,
+} from '@phosphor-icons/react';
 import type { JSX } from 'react';
 import {
   CALLOUT_META,
@@ -21,26 +21,26 @@ import {
 export function renderCalloutIcon(type: CalloutType): JSX.Element {
   switch (type) {
     case 'tip':
-      return <Lightbulb size={15} />;
+      return <LightbulbIcon size={16} />;
     case 'success':
-      return <CheckCircle2 size={15} />;
+      return <CheckCircleIcon size={16} />;
     case 'important':
-      return <Sparkles size={15} />;
+      return <SparkleIcon size={16} />;
     case 'warning':
     case 'caution':
-      return <AlertTriangle size={15} />;
+      return <WarningIcon size={16} />;
     case 'danger':
-      return <Flame size={15} />;
+      return <FireIcon size={16} />;
     case 'question':
-      return <HelpCircle size={15} />;
+      return <QuestionIcon size={16} />;
     case 'quote':
-      return <Quote size={15} />;
+      return <QuotesIcon size={16} />;
     case 'example':
     case 'abstract':
-      return <Bookmark size={15} />;
+      return <BookmarkIcon size={16} />;
     case 'note':
     case 'info':
-      return <Info size={15} />;
+      return <InfoIcon size={16} />;
   }
 }
 

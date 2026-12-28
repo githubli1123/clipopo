@@ -36,14 +36,17 @@ export function detectSlashMenu(editor: Editor): SlashMenuState {
     return INITIAL_SLASH_STATE;
   }
   const coords = editor.view.coordsAtPos($from.pos);
-  const maxLeft =
-    typeof window !== 'undefined' ? Math.max(16, window.innerWidth - 248) : coords.left;
+  const maxLeft = Math.max(16, window.innerWidth - 248);
+  const height = Math.min(300, items.length * 32 + 8, window.innerHeight - 32);
+  const below = coords.bottom + 6;
+  const top =
+    below + height <= window.innerHeight - 16 ? below : Math.max(16, coords.top - height - 6);
   return {
     open: true,
     query,
     selectedIndex: 0,
-    top: coords.bottom + 6,
-    left: Math.min(coords.left, maxLeft),
+    top,
+    left: Math.max(16, Math.min(coords.left, maxLeft)),
     range: { from: $from.pos - query.length - 1, to: $from.pos },
   };
 }
@@ -63,7 +66,7 @@ export function handleSlashMenuKeyDown(params: {
   readonly onExecute: (item: SlashCommandItem) => void;
 }): boolean {
   const { event, slashState, items, setSlashState, onExecute } = params;
-  if (!slashState.open || items.length === 0) {
+  if (event.isComposing || !slashState.open || items.length === 0) {
     return false;
   }
   if (event.key === 'ArrowDown') {

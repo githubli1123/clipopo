@@ -1,14 +1,11 @@
 import {
-  AlertCircle,
-  Cloud,
-  FileText,
-  Film,
-  Globe,
-  Layers,
-  Plus,
-  RefreshCw,
-  Settings,
-} from 'lucide-react';
+  ArrowsClockwiseIcon,
+  CloudIcon,
+  GearIcon,
+  PlusIcon,
+  TrayIcon,
+  WarningCircleIcon,
+} from '@phosphor-icons/react';
 import { useMemo, type JSX } from 'react';
 import type {
   ClipTaskDto,
@@ -21,11 +18,11 @@ import type {
 import type { DocFilterKind } from '../hooks/useClipopoApp.js';
 import { useEscapeKey } from '../hooks/useWorkspaceEffects.js';
 import { groupDocsByTime } from '../utils/doc-time.js';
-import { domainLabelFromUrl } from '../utils/markdown.js';
+import { documentKinds } from './document-kind.js';
 import { formatShortcut } from '../utils/platform.js';
 import type { SettingsSectionId } from './settings/SettingsPage.js';
 import { SidebarDocRow } from './SidebarDocRow.js';
-import { SidebarVideoJobs } from './SidebarVideoJobs.js';
+import { SidebarTaskRow } from './SidebarTaskRow.js';
 import styles from './Sidebar.module.css';
 
 interface SidebarProps {
@@ -33,7 +30,9 @@ interface SidebarProps {
   readonly clipTasks: readonly ClipTaskDto[];
   readonly videoJobs: readonly VideoJobDto[];
   readonly activeDocId: string | null;
-  readonly activeDocExcerpt?: string;
+  readonly onCancelTask?: (id: string) => void;
+  readonly onRetryTask?: (id: string) => void;
+  readonly onDismissTask?: (id: string) => void;
   readonly activeTaskId: string | null;
   readonly activeVideoJobId: string | null;
   readonly filterKind: DocFilterKind;
@@ -63,34 +62,13 @@ interface SidebarProps {
 const CATEGORIES: readonly {
   readonly id: DocFilterKind;
   readonly label: string;
-  readonly icon: typeof Layers;
+  readonly icon: typeof TrayIcon;
 }[] = [
-  { id: 'all', label: '全部文档', icon: Layers },
-  { id: 'article_clip', label: '网页剪藏', icon: Globe },
-  { id: 'note', label: '笔记', icon: FileText },
-  { id: 'video_note', label: '视频笔记', icon: Film },
+  { id: 'all', label: '全部文档', icon: TrayIcon },
+  { id: 'article_clip', ...documentKinds.article_clip },
+  { id: 'note', ...documentKinds.note },
+  { id: 'video_note', ...documentKinds.video_note },
 ];
-
-function taskStatusMeta(task: ClipTaskDto): {
-  readonly dotColor: string;
-  readonly pulsing: boolean;
-  readonly label: string;
-} {
-  if (task.status === 'failed') {
-    return { dotColor: 'var(--danger)', pulsing: false, label: '失败' };
-  }
-  if (task.status === 'queued') {
-    return {
-      dotColor: 'var(--muted)',
-      pulsing: false,
-      label: task.queuePosition > 0 ? `排队 #${String(task.queuePosition)}` : '排队',
-    };
-  }
-  if (task.stage === 'waiting_user') {
-    return { dotColor: 'var(--warning)', pulsing: true, label: '需验证' };
-  }
-  return { dotColor: 'var(--accent)', pulsing: true, label: '采集中' };
-}
 
 export function Sidebar(props: SidebarProps): JSX.Element {
   const {
@@ -98,7 +76,6 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     clipTasks,
     videoJobs,
     activeDocId,
-    activeDocExcerpt,
     activeTaskId,
     activeVideoJobId,
     filterKind,
@@ -192,7 +169,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     >
       <button type="button" className={styles.captureBtn} onClick={onOpenCapture}>
         <span className={styles.captureLeft}>
-          <Plus size={15} strokeWidth={1.7} aria-hidden="true" />
+          <PlusIcon size={16} aria-hidden="true" />
           <span>{activeQueueCount > 0 ? `采集 / 新建 · ${activeQueueCount}` : '采集 / 新建'}</span>
         </span>
         <span className={styles.shortcut}>{formatShortcut('⇧⌘N', 'Ctrl+Shift+N')}</span>
@@ -211,7 +188,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
               onClick={() => onFilterChange(id)}
             >
               <span className={styles.catLeft}>
-                <Icon size={15} strokeWidth={1.65} className={styles.catIcon} aria-hidden="true" />
+                <Icon size={16} className={styles.catIcon} aria-hidden="true" />
                 <span>{label}</span>
               </span>
               <span className={styles.catCount}>{counts[id]}</span>
@@ -224,48 +201,30 @@ export function Sidebar(props: SidebarProps): JSX.Element {
         {(visibleTasks.length > 0 || visibleVideoJobs.length > 0) && (
           <div className={styles.taskList}>
             <div className={styles.groupHeader}>处理中</div>
-            {visibleTasks.map((task) => {
-              const domain = domainLabelFromUrl(task.url, 'article_clip');
-              const status = taskStatusMeta(task);
-              return (
-                <button
-                  key={`task-${task.id}`}
-                  type="button"
-                  className={`doc-item ${task.id === activeTaskId ? 'active' : ''}`}
-                  onClick={() => onSelectTask(task.id)}
-                  title={task.message}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <span className="domain-badge">{domain.badge}</span>
-                    <span
-                      style={{
-                        fontSize: 12,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {task.displayTitle}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-                    <span className="task-item-tag">{status.label}</span>
-                    <span
-                      className={`status-dot ${status.pulsing ? 'pulsing' : ''}`}
-                      style={{ background: status.dotColor }}
-                    />
-                  </div>
-                </button>
-              );
-            })}
-            <SidebarVideoJobs
-              jobs={visibleVideoJobs}
-              activeJobId={activeVideoJobId}
-              onSelectJob={onSelectVideoJob}
-              onCancelJob={onCancelVideoJob}
-              onRetryJob={onRetryVideoJob}
-              onDismissJob={onDismissVideoJob}
-            />
+            {visibleTasks.map((task) => (
+              <SidebarTaskRow
+                key={'clip-' + task.id}
+                task={task}
+                active={activeTaskId === task.id}
+                hoverPreview={hoverPreview}
+                onSelect={onSelectTask}
+                onCancel={props.onCancelTask}
+                onRetry={props.onRetryTask}
+                onDismiss={props.onDismissTask}
+              />
+            ))}
+            {visibleVideoJobs.map((job) => (
+              <SidebarTaskRow
+                key={'video-' + job.id}
+                task={job}
+                active={activeVideoJobId === job.id}
+                hoverPreview={hoverPreview}
+                onSelect={onSelectVideoJob}
+                onCancel={onCancelVideoJob}
+                onRetry={onRetryVideoJob}
+                onDismiss={onDismissVideoJob}
+              />
+            ))}
           </div>
         )}
 
@@ -285,7 +244,6 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                     doc={doc}
                     isActive={isActive}
                     hoverPreview={hoverPreview}
-                    excerpt={isActive ? activeDocExcerpt : undefined}
                     onSelect={onSelectDoc}
                     onDelete={onDeleteDoc}
                     onCopyText={onCopyText}
@@ -310,7 +268,11 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                 : `存在 ${counts.conflicts} 个冲突副本`
             }
           >
-            <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+            <WarningCircleIcon
+              size={14}
+              style={{ flexShrink: 0, marginTop: 1 }}
+              aria-hidden="true"
+            />
             <span className={styles.syncAlertText}>
               {hasSyncError
                 ? `同步失败，点击重试${syncStatus?.lastError ? ` · ${syncStatus.lastError}` : ''}`
@@ -325,7 +287,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             className={styles.footerBtn}
             onClick={() => onOpenSettings('appearance')}
           >
-            <Settings size={14} strokeWidth={1.65} aria-hidden="true" />
+            <GearIcon size={14} aria-hidden="true" />
             <span>设置</span>
             {settings?.instanceName && (
               <span className={styles.instanceBadge}>{settings.instanceName}</span>
@@ -348,14 +310,9 @@ export function Sidebar(props: SidebarProps): JSX.Element {
               }
             >
               {busySync ? (
-                <RefreshCw
-                  size={13}
-                  strokeWidth={1.65}
-                  className={styles.spin}
-                  aria-hidden="true"
-                />
+                <ArrowsClockwiseIcon size={14} className={styles.spin} aria-hidden="true" />
               ) : (
-                <Cloud size={14} strokeWidth={1.65} aria-hidden="true" />
+                <CloudIcon size={14} aria-hidden="true" />
               )}
               <span>{syncLabel}</span>
             </button>

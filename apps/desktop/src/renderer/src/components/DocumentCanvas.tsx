@@ -1,5 +1,5 @@
 import { buildPlatformTimestampUrl, type MediaAsset } from '@clipopo/shared';
-import { Plus } from 'lucide-react';
+import { PlusIcon } from '@phosphor-icons/react';
 import { useCallback, useMemo, useRef, useState, type JSX, type RefObject } from 'react';
 import type {
   ArticleReparseMode,
@@ -148,7 +148,7 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
         <div className={`canvas-inner ${styles.empty}`}>
           <h2 className={styles.emptyTitle}>还没有剪藏或笔记</h2>
           <p className={styles.emptyDesc}>保存网页、导入视频，或写下第一篇笔记。</p>
-          <Button variant="primary" icon={Plus} onClick={onOpenCapture}>
+          <Button variant="primary" icon={PlusIcon} onClick={onOpenCapture}>
             开始第一篇采集
           </Button>
         </div>

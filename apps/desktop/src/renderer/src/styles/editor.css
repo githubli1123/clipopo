@@ -1,41 +1,3 @@
-.editor-status-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: 8px 12px;
-  margin-bottom: var(--space-4);
-  border-radius: var(--radius-card);
-  border: 1px solid var(--line);
-  background: var(--subtle);
-  font-size: var(--font-caption);
-}
-
-.editor-save-indicator {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-}
-
-.editor-save-indicator.is-saved {
-  color: var(--success);
-}
-
-.editor-save-indicator.is-dirty {
-  color: var(--warning);
-}
-
-.editor-save-indicator.is-error {
-  color: var(--danger);
-}
-
-.editor-shortcut-hint {
-  color: var(--muted);
-  font-size: 11px;
-}
-
 .editor-source-shell {
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
@@ -62,6 +24,12 @@
 .prose-editor-host .ProseMirror[contenteditable='true'] {
   cursor: text;
 }
+.prose-editor-host .ProseMirror[contenteditable='true']:focus-visible {
+  outline: none;
+  box-shadow:
+    -4px 0 var(--canvas),
+    -5px 0 var(--strong);
+}
 
 .prose-editor-host .ProseMirror p.is-editor-empty:first-child::before {
   content: '开始书写，输入 / 打开快捷菜单...';
@@ -83,8 +51,8 @@
   cursor: grab;
 }
 
-.prose-media-node.is-selected {
-  outline: 2px solid var(--accent);
+.ProseMirror:focus .prose-media-node.is-selected {
+  outline: 1px solid var(--strong);
   outline-offset: 2px;
 }
 
@@ -102,6 +70,7 @@
   align-items: center;
   justify-content: center;
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--motion-hover) ease;
   box-shadow: var(--shadow-tool);
   cursor: pointer;
@@ -110,8 +79,9 @@
 
 .prose-media-node:focus-within .prose-media-delete-btn,
 .prose-media-node:hover .prose-media-delete-btn,
-.prose-media-node.is-selected .prose-media-delete-btn {
+.ProseMirror:focus .prose-media-node.is-selected .prose-media-delete-btn {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .prose-media-delete-btn:hover {
@@ -174,8 +144,8 @@
 }
 
 .prose-code-copy-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  background: var(--hover);
+  color: var(--text);
 }
 
 .prose-code-block pre {

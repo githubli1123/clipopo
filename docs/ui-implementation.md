@@ -14,35 +14,38 @@
 
 所有路径均相对于仓库根目录：
 
-| 职责               | 实际路径                                                                                                                | 说明                                                                                                                                    |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| 设计变量与双主题   | `apps/desktop/src/renderer/src/styles/tokens.css`                                                                       | 37 个语义色（`light-dark()`）、阴影、字体、间距、圆角、行高密度与动效；`--bg`/`--border`/`--surface-hover` 为旧代码兼容别名，新代码禁用 |
-| 全局基础样式       | `apps/desktop/src/renderer/src/styles/foundations.css`                                                                  | 盒模型、背景/文字/字体、`::selection`、`:focus-visible` 焦点环、`prefers-reduced-motion` 与 `data-reduce-motion`                        |
-| 领域样式分片       | `apps/desktop/src/renderer/src/styles/{navigation,workspace,overlays,tasks,editor,editor-menus,rich-text,settings}.css` | 由 `apps/desktop/src/renderer/src/styles.css` 统一 `@import`；后续逐步将组件私有样式迁至 `*.module.css`                                 |
-| 外观偏好与首帧注入 | `apps/desktop/src/renderer/src/appearance/{preferences.ts,bootstrap.ts,preferences.test.ts}`                            | 本机存储键 `clipopo.appearance.v1`，在 React 挂载前应用主题/密度/字号/行高/减少动态效果，并监听系统外观与跨窗口变化                     |
-| 启动防闪白         | `apps/desktop/src/main/show-app-window.ts`                                                                              | 等待窗口 `ready-to-show` 与 `dom-ready` 后再 `window.show()`                                                                            |
-| 内置浏览器工具栏   | `apps/desktop/src/renderer/browser-chrome/{index.html,chrome.js}`                                                       | 独立 renderer 入口，主题随主窗口同步，网页内容保持自身配色                                                                              |
-| 对比度自动化回归   | `apps/desktop/src/main/renderer-styles.test.ts`                                                                         | 严格比对 `tokens.css` 与 `docs/visual-spec.md` 的 37 个色值，并校验 WCAG 文本 ≥ 4.5:1、控件/焦点 ≥ 3:1                                  |
-| 双主题组件预览页   | `apps/desktop/src/renderer/src/dev/{ComponentGallery.tsx,ComponentGallery.module.css}`                                  | 仅开发态可用：运行 `pnpm dev:desktop`，在渲染页 URL 末尾加 `#ui` 查看；生产构建不包含                                                   |
+| 职责               | 实际路径                                                                                                       | 说明                                                                                                                                    |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 设计变量与双主题   | `apps/desktop/src/renderer/src/styles/tokens.css`                                                              | 37 个语义色（`light-dark()`）、阴影、字体、间距、圆角、行高密度与动效；`--bg`/`--border`/`--surface-hover` 为旧代码兼容别名，新代码禁用 |
+| 全局基础样式       | `apps/desktop/src/renderer/src/styles/foundations.css`                                                         | 盒模型、背景/文字/字体、`::selection`、`:focus-visible` 焦点环、`prefers-reduced-motion` 与 `data-reduce-motion`                        |
+| 领域样式分片       | `apps/desktop/src/renderer/src/styles/{navigation,workspace,overlays,tasks,editor,editor-menus,rich-text}.css` | 由 `apps/desktop/src/renderer/src/styles.css` 统一 `@import`；后续逐步将组件私有样式迁至 `*.module.css`                                 |
+| 外观偏好与首帧注入 | `apps/desktop/src/renderer/src/appearance/{preferences.ts,bootstrap.ts,preferences.test.ts}`                   | 本机存储键 `clipopo.appearance.v1`，在 React 挂载前应用主题/密度/字号/行高/减少动态效果，并监听系统外观与跨窗口变化                     |
+| 启动防闪白         | `apps/desktop/src/main/show-app-window.ts`                                                                     | 等待窗口 `ready-to-show` 与 `dom-ready` 后再 `window.show()`                                                                            |
+| 内置浏览器工具栏   | `apps/desktop/src/renderer/browser-chrome/{index.html,chrome.js}`                                              | 独立 renderer 入口，主题随主窗口同步，网页内容保持自身配色                                                                              |
+| 对比度自动化回归   | `apps/desktop/src/main/renderer-styles.test.ts`                                                                | 严格比对 `tokens.css` 与 `docs/visual-spec.md` 的 37 个色值，并校验 WCAG 文本 ≥ 4.5:1、控件/焦点 ≥ 3:1                                  |
+| 双主题组件预览页   | `apps/desktop/src/renderer/src/dev/{ComponentGallery.tsx,ComponentGallery.module.css}`                         | 仅开发态可用：运行 `pnpm dev:desktop`，在渲染页 URL 末尾加 `#ui` 查看；生产构建不包含                                                   |
 
 ## 3. 可复用公共组件清单
 
 统一从 `apps/desktop/src/renderer/src/components/ui/index.ts` 导入（样式位于同目录 `Controls.module.css` 与 `Overlays.module.css`，定位逻辑位于 `floating.ts`，交互测试位于 `interaction.test.tsx`）。
 
-| 组件 / 类型        | 关键 Props                                                                               | 交互与无障碍特性                                                                                            | 适用场景                                        |
-| ------------------ | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `Button`           | `variant`: `'primary' \| 'secondary' \| 'ghost' \| 'danger'`、`icon`、`busy`、`disabled` | `busy` 保留宽度并显示加载图标、禁用重复提交；默认 `type="button"`                                           | 主确认（`solid`）、次要操作、幽灵按钮、危险操作 |
-| `IconButton`       | `label`（必填）、`icon`、`size`: `'small' \| 'normal' \| 'large'`、`shortcut`            | 自动设置 `aria-label`；非禁用且未展开菜单时内置 `Tooltip`                                                   | 工具栏、弹窗关闭、行内快捷操作等纯图标按钮      |
-| `Input`            | `label`（必填）、`hint`、`error`、其余原生 `<input>` props                               | 自动生成 `id` / `aria-invalid` / `aria-describedby`；错误带图标与 `role="alert"`                            | 单行表单输入                                    |
-| `TextArea`         | `label`（必填）、`hint`、`error`、其余原生 `<textarea>` props                            | 同 `Input`，最小高适合多行编辑                                                                              | 批量链接输入、摘要与备注                        |
-| `SegmentedControl` | `label`、`options`（`[key, title][]`）、`value`、`onChange`、`disabled`、`stretch`       | 原生 `radio` + `role="radiogroup"`，天然支持方向键切换；浅色选段用 `surface`，深色用 `pressed`              | 2–4 个互斥短选项（密度、阅读宽度、分类筛选等）  |
-| `Switch`           | `label`、`checked`、`onChange`、`disabled`                                               | `role="switch"` + `aria-checked`，开启用 `accent-fill` / `on-accent`，关闭用 `strong` / `surface`           | 二元即时开关                                    |
-| `Dialog`           | `label`、`onClose`、`toast`、`layout`: `'default' \| 'settings'`                         | 基于原生 `<dialog>` + `showModal()`；支持 `[data-initial-focus]`、遮罩点击、`Esc` 拦截与关闭后焦点归还      | 采集弹窗、删除确认弹窗、设置主窗口              |
-| `DropdownMenu`     | `label`、`groups`（`MenuAction[][]`）、`icon`                                            | 内置 `IconButton` + `Popover`；支持 `ArrowUp/Down`、`Home`/`End` 跳过禁用项、`menuitemcheckbox`、危险项置底 | 「更多操作」与分组命令菜单                      |
-| `Popover`          | `label`、`trigger`、`children(close)`、`role`: `'menu' \| 'dialog'`                      | HTML Popover API (`popover="manual"`) + 边界翻转定位、外部点击/失焦/滚动关闭、`Esc` 关闭并归还焦点          | 轻量浮层、非模态信息面板、下拉菜单底座          |
-| `Tooltip`          | `label`、`shortcut`                                                                      | 停留 `500ms` 或键盘 `:focus-visible` 时展示；拖动/滚动/按下/`Esc` 立即收起                                  | 纯图标按钮功能名与快捷键提示                    |
+| 组件 / 类型        | 关键 Props                                                                               | 交互与无障碍特性                                                                                       | 适用场景                                        |
+| ------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| `Button`           | `variant`: `'primary' \| 'secondary' \| 'ghost' \| 'danger'`、`icon`、`busy`、`disabled` | `busy` 保留宽度并显示加载图标、禁用重复提交；默认 `type="button"`                                      | 主确认（`solid`）、次要操作、幽灵按钮、危险操作 |
+| `IconButton`       | `label`（必填）、`icon`、`size`: `'small' \| 'normal' \| 'large'`、`shortcut`、`panel`   | 自动设置 `aria-label`；非禁用且未展开菜单时内置 `Tooltip`                                              | 工具栏、弹窗关闭、行内快捷操作等纯图标按钮      |
+| `Input`            | `label`（必填）、`hint`、`error`、其余原生 `<input>` props                               | 自动生成 `id` / `aria-invalid` / `aria-describedby`；错误带图标与 `role="alert"`                       | 单行表单输入                                    |
+| `TextArea`         | `label`（必填）、`hint`、`error`、其余原生 `<textarea>` props                            | 同 `Input`，最小高适合多行编辑                                                                         | 批量链接输入、摘要与备注                        |
+| `SegmentedControl` | `label`、`options`（`[key, title][]`）、`value`、`onChange`、`disabled`、`stretch`       | 原生 `radio` + `role="radiogroup"`，天然支持方向键切换；浅色选段用 `surface`，深色用 `pressed`         | 2–4 个互斥短选项（密度、阅读宽度、分类筛选等）  |
+| `Switch`           | `label`、`checked`、`onChange`、`disabled`                                               | `role="switch"` + `aria-checked`，开启用 `accent-fill` / `on-accent`，关闭用 `strong` / `surface`      | 二元即时开关                                    |
+| `Dialog`           | `label`、`onClose`、`toast`、`layout`: `'default' \| 'settings'`                         | 基于原生 `<dialog>` + `showModal()`；支持 `[data-initial-focus]`、遮罩点击、`Esc` 拦截与关闭后焦点归还 | 采集弹窗、删除确认弹窗、设置主窗口              |
+| `DropdownMenu`     | `label`、`groups`、`icon`、`side`、`onOpenChange`                                        | Radix Dropdown Menu，方向键跳过禁用项，Esc 恢复焦点。弹窗内挂到当前 dialog                             | 顶栏向下，文档行传 `side="right"`               |
+| `ContextMenu`      | `label`、`groups`、`onOpenChange`、单个可转发 ref 的子节点                               | Radix Context Menu，与更多菜单共享分组和动作                                                           | 文档行右键菜单                                  |
+| `Popover`          | `label`、`trigger`、`children(close)`                                                    | HTML Popover API，边界翻转，失焦、外部点击、滚动或 Esc 关闭                                            | 非模态信息面板                                  |
+| `Tooltip`          | `label`、`shortcut`                                                                      | 停留 `500ms` 或键盘 `:focus-visible` 时展示；拖动/滚动/按下/`Esc` 立即收起                             | 纯图标按钮功能名与快捷键提示                    |
 
-> **当前依赖说明**：上述组件目前为零新增依赖的原生无障碍实现（未安装 Radix UI）。如果后续阶段遇到原生 Popover / `<dialog>` 难以稳妥覆盖的复合交互（例如多级子菜单或完整命令面板），再按需评估局部引入 Radix UI 无样式原语。
+图标从 `@phosphor-icons/react` 导入带 `Icon` 后缀的组件，文档类型共用 `components/document-kind.ts`。菜单复用 Radix 原语，间距和分组参考 shadcn/ui，用项目的 CSS Modules 与主题变量实现。全局搜索保留 `QuickSearchModal` 的本地与全文检索。设置分页共用 `SettingsPage` 外壳，不按分类切换尺寸。
+
+文档与任务行均使用 `useSidebarPreview`，提供图标、读屏标签和值。菜单打开时传入阻止预览的状态，行尾按钮始终保留在键盘顺序中。验证时从按钮跨过空隙移入菜单，按 Esc 后检查焦点和当前文档。
 
 ## 4. 开发与改造页面的标准流程
 

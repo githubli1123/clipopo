@@ -1,5 +1,12 @@
 import type { MediaAsset } from '@clipopo/shared';
-import { AlertTriangle, Check, Code2, Eye, RotateCcw, Save } from 'lucide-react';
+import {
+  ArrowCounterClockwiseIcon,
+  CheckIcon,
+  CodeIcon,
+  EyeIcon,
+  FloppyDiskIcon,
+  WarningIcon,
+} from '@phosphor-icons/react';
 import { useRef, type JSX, type ReactNode, type RefObject } from 'react';
 import {
   useMarkdownDocumentEditor,
@@ -100,14 +107,14 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
 
       <div className={styles.toolbar}>
         <span className={styles.status} data-state={saveStatus} role="status">
-          {saveStatus === 'saved' && <Check size={12} aria-hidden="true" />}
+          {saveStatus === 'saved' && <CheckIcon size={14} aria-hidden="true" />}
           <span>{saveStatusLabel(saveStatus)}</span>
           <span className={styles.shortcut}>· / 插入 · {formatShortcut('⌘S', 'Ctrl+S')} 保存</span>
         </span>
         <div className={styles.actions}>
           <Button
             variant="ghost"
-            icon={sourceView ? Eye : Code2}
+            icon={sourceView ? EyeIcon : CodeIcon}
             onClick={onToggleSourceView}
             title="在可视化编辑与纯 Markdown 源码之间切换"
           >
@@ -115,7 +122,7 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
           </Button>
           <Button
             variant="secondary"
-            icon={Save}
+            icon={FloppyDiskIcon}
             busy={saveStatus === 'saving'}
             onClick={() => void flushSave()}
             title={`立即保存 (${formatShortcut('⌘S', 'Ctrl+S')})`}
@@ -131,10 +138,14 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
       {saveStatus === 'error' && (
         <div className={styles.errorBanner} role="alert">
           <span className={styles.errorText}>
-            <AlertTriangle size={14} aria-hidden="true" />
+            <WarningIcon size={14} aria-hidden="true" />
             <span>保存失败，已保留当前草稿。</span>
           </span>
-          <Button variant="secondary" icon={RotateCcw} onClick={() => void flushSave()}>
+          <Button
+            variant="secondary"
+            icon={ArrowCounterClockwiseIcon}
+            onClick={() => void flushSave()}
+          >
             重新保存
           </Button>
         </div>
@@ -168,7 +179,7 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
 
       {doc.syncStatus === 'conflict' && (
         <div className={styles.conflictBanner} role="alert">
-          <AlertTriangle size={15} aria-hidden="true" />
+          <WarningIcon size={16} aria-hidden="true" />
           <span>这是一份多端同步冲突保留副本（仅保存在本机），请人工比对后决定保留或删除。</span>
         </div>
       )}

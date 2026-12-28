@@ -1,4 +1,4 @@
-import { ExternalLink, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowSquareOutIcon, ArrowsClockwiseIcon, TrashIcon } from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
 import { useBrowserSession } from '../../hooks/useBrowserSession.js';
 import { Button } from '../ui/index.js';
@@ -33,7 +33,7 @@ export function BrowserSettingsSection(): JSX.Element {
               return (
                 <Button
                   key={site.domain}
-                  icon={ExternalLink}
+                  icon={ArrowSquareOutIcon}
                   disabled={browser.busy}
                   onClick={() => void browser.openBrowser(site.url)}
                 >
@@ -76,14 +76,14 @@ export function BrowserSettingsSection(): JSX.Element {
           </h3>
           <div className={styles.inlineRow}>
             <Button
-              icon={RefreshCw}
+              icon={ArrowsClockwiseIcon}
               disabled={browser.busy}
               onClick={() => void browser.refreshSites()}
             >
               刷新
             </Button>
             <Button
-              icon={Trash2}
+              icon={TrashIcon}
               variant="danger"
               disabled={browser.busy || browser.sites.length === 0}
               onClick={() => void browser.clearAll()}

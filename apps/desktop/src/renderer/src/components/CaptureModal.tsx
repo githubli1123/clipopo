@@ -1,5 +1,5 @@
 import { classifyClipUrl, type SyncPolicy } from '@clipopo/shared';
-import { Film, X } from 'lucide-react';
+import { VideoIcon, XIcon } from '@phosphor-icons/react';
 import { useState, type FormEvent, type JSX, type ReactNode } from 'react';
 import { extractHttpUrlsFromBatchInput, type DocsCreateNoteInput } from '../../../shared/ipc.js';
 import { Button, Dialog, IconButton, Input, SegmentedControl, TextArea } from './ui/index.js';
@@ -118,7 +118,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
       <div className={styles.content}>
         <header className={styles.header}>
           <h2>采集与新建</h2>
-          <IconButton icon={X} label="关闭采集" onClick={onClose} disabled={submitting} />
+          <IconButton icon={XIcon} label="关闭采集" onClick={onClose} disabled={submitting} />
         </header>
         <SegmentedControl
           label="采集方式"
@@ -169,7 +169,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
               {cancel}
               <Button
                 variant="primary"
-                icon={Film}
+                icon={VideoIcon}
                 busy={submitting}
                 onClick={() => void submit(() => onPickAndImportLocalVideos('inherit'))}
               >

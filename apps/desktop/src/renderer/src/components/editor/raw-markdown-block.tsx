@@ -1,5 +1,5 @@
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
-import { FileCode2 } from 'lucide-react';
+import { FileCodeIcon } from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
 import { Node, mergeAttributes } from '@tiptap/react';
 
@@ -60,7 +60,7 @@ function RawMarkdownBlockView(props: NodeViewProps): JSX.Element {
       data-drag-handle={isEditable ? '' : undefined}
     >
       <div className="prose-raw-markdown-header" contentEditable={false}>
-        <FileCode2 size={13} />
+        <FileCodeIcon size={14} />
         <span>原文透传块（Frontmatter / HTML / 脚注，原样保留）</span>
         {isEditable && (
           <button

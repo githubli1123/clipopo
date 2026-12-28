@@ -1,19 +1,19 @@
 import { useEditorState, type Editor } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import {
-  Bold,
-  Code,
-  Heading2,
-  Heading3,
-  Highlighter,
-  Italic,
-  Link2,
-  Quote,
-  Strikethrough,
-  Subscript as SubscriptIcon,
-  Superscript as SuperscriptIcon,
-  Unlink,
-} from 'lucide-react';
+  CodeIcon,
+  HighlighterIcon,
+  LinkSimpleBreakIcon,
+  LinkSimpleIcon,
+  QuotesIcon,
+  TextBIcon,
+  TextHThreeIcon,
+  TextHTwoIcon,
+  TextItalicIcon,
+  TextStrikethroughIcon,
+  TextSubscriptIcon,
+  TextSuperscriptIcon,
+} from '@phosphor-icons/react';
 import { useMemo, useState, type ComponentProps, type FormEvent, type JSX } from 'react';
 import { isSafeEditorLinkUrl } from '../../utils/markdown.js';
 
@@ -148,7 +148,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
               title="加粗"
               onClick={() => editor.chain().focus().toggleBold().run()}
             >
-              <Bold size={13} aria-hidden="true" />
+              <TextBIcon size={14} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -158,7 +158,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
               title="斜体"
               onClick={() => editor.chain().focus().toggleItalic().run()}
             >
-              <Italic size={13} aria-hidden="true" />
+              <TextItalicIcon size={14} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -168,7 +168,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
               title="删除线"
               onClick={() => editor.chain().focus().toggleStrike().run()}
             >
-              <Strikethrough size={13} aria-hidden="true" />
+              <TextStrikethroughIcon size={14} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -178,7 +178,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
               title="行内代码"
               onClick={() => editor.chain().focus().toggleCode().run()}
             >
-              <Code size={13} aria-hidden="true" />
+              <CodeIcon size={14} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -188,7 +188,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
               title="高亮 (==文本==)"
               onClick={() => editor.chain().focus().toggleHighlight().run()}
             >
-              <Highlighter size={13} aria-hidden="true" />
+              <HighlighterIcon size={14} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -198,7 +198,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
               title="下标"
               onClick={() => editor.chain().focus().toggleSubscript().run()}
             >
-              <SubscriptIcon size={13} aria-hidden="true" />
+              <TextSubscriptIcon size={14} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -208,7 +208,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
               title="上标"
               onClick={() => editor.chain().focus().toggleSuperscript().run()}
             >
-              <SuperscriptIcon size={13} aria-hidden="true" />
+              <TextSuperscriptIcon size={14} aria-hidden="true" />
             </button>
             <span className="prose-bubble-sep" aria-hidden="true" />
             <button
@@ -219,7 +219,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
               title="标题 2"
               onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
             >
-              <Heading2 size={13} aria-hidden="true" />
+              <TextHTwoIcon size={14} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -229,7 +229,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
               title="标题 3"
               onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
             >
-              <Heading3 size={13} aria-hidden="true" />
+              <TextHThreeIcon size={14} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -239,7 +239,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
               title="引用"
               onClick={() => editor.chain().focus().toggleBlockquote().run()}
             >
-              <Quote size={13} aria-hidden="true" />
+              <QuotesIcon size={14} aria-hidden="true" />
             </button>
             <span className="prose-bubble-sep" aria-hidden="true" />
             <button
@@ -250,7 +250,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
               title="设置链接"
               onClick={openLinkEditor}
             >
-              <Link2 size={13} aria-hidden="true" />
+              <LinkSimpleIcon size={14} aria-hidden="true" />
             </button>
             {active.link && (
               <button
@@ -260,7 +260,7 @@ export function EditorBubbleMenu({ editor }: EditorBubbleMenuProps): JSX.Element
                 title="移除链接"
                 onClick={() => editor.chain().focus().unsetLink().run()}
               >
-                <Unlink size={13} aria-hidden="true" />
+                <LinkSimpleBreakIcon size={14} aria-hidden="true" />
               </button>
             )}
           </>

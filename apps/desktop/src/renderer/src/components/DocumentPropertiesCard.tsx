@@ -1,4 +1,4 @@
-import { ExternalLink, Plus, X } from 'lucide-react';
+import { ArrowSquareOutIcon, PlusIcon, XIcon } from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
 import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
 import { formatDocRelativeTime } from '../utils/doc-time.js';
@@ -71,7 +71,7 @@ export function DocumentPropertiesCard({
               title={doc.sourceUrl}
             >
               <span>{domain.label}</span>
-              <ExternalLink size={11} aria-hidden="true" />
+              <ArrowSquareOutIcon size={11} aria-hidden="true" />
             </a>
           </>
         )}
@@ -86,7 +86,7 @@ export function DocumentPropertiesCard({
                 onClick={() => onUpdateTags(doc.tags.filter((t) => t !== tag))}
                 aria-label={`移除标签 ${tag}`}
               >
-                <X size={11} aria-hidden="true" />
+                <XIcon size={11} aria-hidden="true" />
               </button>
             </span>
           ))}
@@ -114,7 +114,7 @@ export function DocumentPropertiesCard({
             />
           ) : (
             <button type="button" className={styles.tagAdd} onClick={() => setAddingTag(true)}>
-              <Plus size={11} aria-hidden="true" />
+              <PlusIcon size={11} aria-hidden="true" />
               <span>标签</span>
             </button>
           )}

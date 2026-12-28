@@ -230,7 +230,9 @@ describe('Phase 4 reading & editing experience', () => {
         />,
       ),
     );
-    expect(host.textContent).toContain('https://example.com/map-design');
+    const source = host.querySelector('a[href="https://example.com/map-design"]');
+    expect(source?.textContent?.trim()).toBe('example.com');
+    expect(source?.getAttribute('title')).toBe('https://example.com/map-design');
     expect(host.textContent).toContain('v3');
     expect(host.textContent).toContain('已开启');
     expect(host.textContent).toContain('附件清单（1 份）');

@@ -11,6 +11,8 @@ const docs = ['地图', '图例'].map((title, i) => ({
   id: String(i),
   title,
   kind: 'note',
+  sourceUrl: null,
+  wordCount: 40,
   contentMd: title,
   tags: [],
   updatedAt: '2026-12-27T10:00:00Z',
@@ -69,7 +71,7 @@ afterEach(() => {
 });
 
 function button(label: string) {
-  const match = Array.from(host.querySelectorAll('button')).find(
+  const match = Array.from(document.querySelectorAll('button')).find(
     (el) => el.getAttribute('aria-label') === label || el.textContent === label,
   );
   if (!match) throw new Error('Missing button ' + label);

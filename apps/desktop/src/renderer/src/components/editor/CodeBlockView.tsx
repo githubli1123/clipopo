@@ -4,7 +4,7 @@ import {
   useEditorState,
   type ReactNodeViewProps,
 } from '@tiptap/react';
-import { Check, Code2, Copy, Eye } from 'lucide-react';
+import { CheckIcon, CodeIcon, CopyIcon, EyeIcon } from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
 import { MermaidPreview } from './MermaidPreview.js';
 
@@ -86,16 +86,16 @@ export function CodeBlockView(props: ReactNodeViewProps): JSX.Element {
               onClick={() => setReadShowSource((prev) => !prev)}
             >
               {readShowSource ? (
-                <Eye size={12} aria-hidden="true" />
+                <EyeIcon size={14} aria-hidden="true" />
               ) : (
-                <Code2 size={12} aria-hidden="true" />
+                <CodeIcon size={14} aria-hidden="true" />
               )}
               <span>{readShowSource ? '查看图表' : '查看源码'}</span>
             </button>
           )}
           {isMermaid && isEditable && (
             <button type="button" className="prose-code-copy-btn" onClick={cycleEditMermaidMode}>
-              <Eye size={12} aria-hidden="true" />
+              <EyeIcon size={14} aria-hidden="true" />
               <span>
                 {editMermaidMode === 'split'
                   ? '分栏预览'
@@ -113,9 +113,9 @@ export function CodeBlockView(props: ReactNodeViewProps): JSX.Element {
             title="复制代码"
           >
             {copied ? (
-              <Check size={12} aria-hidden="true" />
+              <CheckIcon size={14} aria-hidden="true" />
             ) : (
-              <Copy size={12} aria-hidden="true" />
+              <CopyIcon size={14} aria-hidden="true" />
             )}
             <span>{copied ? '已复制' : '复制'}</span>
           </button>

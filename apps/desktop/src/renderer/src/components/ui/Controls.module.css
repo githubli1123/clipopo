@@ -32,13 +32,15 @@
 }
 .button svg,
 .icon svg {
-  stroke-width: 1.65;
   flex-shrink: 0;
 }
 .icon {
   width: var(--icon-target);
   height: var(--icon-target);
   border-radius: var(--radius-icon);
+}
+.icon[data-panel][aria-pressed='true'] {
+  color: var(--text);
 }
 .icon[data-size='small'] {
   width: 26px;
@@ -57,14 +59,14 @@
   background: var(--hover);
   color: var(--text);
 }
-.icon[aria-pressed='true'],
+.icon[aria-pressed='true']:not([data-panel]),
 .icon[aria-expanded='true'] {
   background: var(--selected);
   color: var(--text);
 }
 :is(.button, .icon):enabled:active,
 .icon[aria-expanded='true']:hover,
-.icon[aria-pressed='true']:hover {
+.icon[aria-pressed='true']:not([data-panel]):hover {
   background: var(--pressed);
   transition-duration: var(--motion-press);
 }
@@ -118,15 +120,15 @@
 .input {
   width: 100%;
   min-width: 0;
-  height: var(--control-height);
+  height: var(--field-height);
   padding: 0 var(--space-field);
-  border: 1px solid var(--strong);
+  border: 1px solid var(--field-border);
   background: var(--surface);
   color: var(--text);
   border-radius: var(--radius-control);
 }
-.input:focus-visible {
-  outline-offset: 2px;
+.input[aria-invalid='true'] {
+  border-color: var(--danger);
 }
 textarea.input {
   height: auto;
@@ -204,7 +206,7 @@ textarea.input {
   margin: 0;
 }
 .segments label:has(:focus-visible) {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--secondary);
   outline-offset: 2px;
   z-index: 1;
 }

@@ -1,5 +1,11 @@
 import type { MediaAsset } from '@clipopo/shared';
-import { ExternalLink, Film, Play, Square, Volume2 } from 'lucide-react';
+import {
+  ArrowSquareOutIcon,
+  PlayIcon,
+  SpeakerHighIcon,
+  SquareIcon,
+  VideoIcon,
+} from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
 import {
   buildImageRequestSrc,
@@ -138,7 +144,7 @@ export function MarkdownMedia({
                   setPlayingMotionSrc(motionSrc);
                 }}
               >
-                {isPlayingMotion ? <Square size={11} /> : <Play size={11} />}
+                {isPlayingMotion ? <SquareIcon size={11} /> : <PlayIcon size={11} />}
                 <span>{isPlayingMotion ? '停止实况' : motionFailed ? '重试实况' : '播放实况'}</span>
               </button>
             )}
@@ -176,7 +182,7 @@ export function MarkdownMedia({
           poster={posterSrc || undefined}
         />
         <span className="prose-media-meta">
-          <Film size={14} />
+          <VideoIcon size={14} />
           <span className="prose-media-title">{label}</span>
           {onReleaseMedia && safeExternalUrl && (
             <button
@@ -197,7 +203,7 @@ export function MarkdownMedia({
       <span className="prose-media-card">
         <audio className="prose-media-audio" controls preload="metadata" src={localMediaSrc} />
         <span className="prose-media-meta">
-          <Volume2 size={14} />
+          <SpeakerHighIcon size={14} />
           <span>{label}</span>
         </span>
       </span>
@@ -263,7 +269,7 @@ export function MarkdownMedia({
             className="prose-media-link"
           >
             <span>打开原链接</span>
-            <ExternalLink size={12} />
+            <ArrowSquareOutIcon size={14} />
           </a>
         )}
       </span>
