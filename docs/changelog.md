@@ -15,6 +15,12 @@
 
 ### 关键变更
 
+- **纯通用 SPA 流量/DOM 静默采集闭环、预算化自适应懒滚动与阶段进度对齐（`packages/site-specs` · `packages/capture-engine` · `apps/desktop`）**：
+  - **修复 SPA 首屏 1ms 假阳性抢跑空壳**：重构 `packages/capture-engine/src/probe.ts`（拆出 `dismiss-modals.ts`）以真实可见正文/可见媒体/骨架屏启发式替代裸 `doc.body.textContent` 80 字门槛（不再被 `<script>`/`<style>`/`<noscript>`/`<svg>` 骗过门禁），并将通用登录路径（含 `/i/flow/login`、`/auth/login`、`/account/login`）接入通用门禁检测。
+  - **新增纯 DOM 静默传感器与预算化三阶段闭环**：在 `packages/capture-engine` 新增 `dom-quiescence.ts`（`MutationObserver` + `longtask` 传感器、可见内容与骨架屏指标、1 次轻扰动）并升级 `lazy-scroll.ts`（支持内部 `overflow-y: auto/scroll` 滚动容器自动识别与虚拟列表顶部锚点卸载检测）；在 `apps/desktop/src/main/clip` 拆出 `clip-web-request.ts` 会话多路生命周期分发器，新增 `network-activity-tracker.ts`（按 `webContentsId` 追踪 `mainFrame`/`subFrame`/`script`/`stylesheet`/`xhr` 在途请求，自动豁免 WebSocket、SSE `text/event-stream`、音视频/图片/字体、埋点与 `204` POST 及 `>4s` 挂起长轮询），并在 `spa-readiness.ts` 与 `traffic-aware-scroll.ts` 落地两段式快站保护（SSR/显式规格 `180ms` 微确认免 500ms 慢站税）、`450ms` 双信号静默窗、`20s` 全局硬预算、全步骤退出原因元数据落盘及采集层/快照层双空壳熔断（不再把 521 字节空壳发给云端换回误导的 `NO_RULE`）。
+  - **修正任务失败阶段红框错位**：`ClipService` 在调用 `cleanArticleWithPolicy` 期间保持 `extracting`（提取正文）阶段，仅在清洗成功后切入 `archiving`（归档媒体），使正文提取失败时任务视图准确标红「提取正文」。
+  - **补齐测试与 8 类原型金标基准集**：新增 `dom-quiescence.test.ts`（含 `node:vm` 序列化脚本隔离测试）、`network-activity-tracker.test.ts`、`spa-readiness.test.ts`（覆盖 SSR 快站、显式规格、X 式 CSR 空壳、骨架屏、WS 推流、SSE/埋点噪音、内嵌虚拟列表、死链空壳 8 类原型）以及 `clip.test.ts` 与 `clip-service.test.ts` 回归用例。
+
 - **桌面端双主题、侧栏与浮层交互**
   - 渲染层图标迁移到 Phosphor React。左右栏开关以图形填充表示展开，焦点与方案选择分开。简化文档属性、任务详情与编辑工具行，统一滚动条、表单、菜单和设置分页尺寸。
   - 侧栏更多操作和右键菜单复用 Radix。更多菜单优先向右展开，移出按钮仍可操作，删除保留确认。文档与任务共用悬停及键盘预览，直接显示列表元信息和任务阶段，取消预览正文请求。

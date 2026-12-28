@@ -1,7 +1,14 @@
 import {
   buildDismissModalScript,
+  buildDomActivityScript,
+  buildLightNudgeScript,
   buildProbeScript,
+  buildTrafficScrollResetScript,
+  buildTrafficScrollStepScript,
+  type DomActivitySnapshot,
   type PageProbeResult,
+  type TrafficScrollStepConfig,
+  type TrafficScrollStepResult,
 } from '@clipopo/capture-engine';
 import type { LoggerPort } from '@clipopo/core';
 import { throwAppError, type SiteSpec } from '@clipopo/shared';
@@ -14,6 +21,12 @@ import {
 import type { BrowserWindow } from 'electron';
 import type { ClipProgressEvent } from '../../shared/ipc.js';
 import { isSafeExternalUrl } from './capturer-security.js';
+import { registerClipNetworkLifecycleObserver } from './clip-session.js';
+import {
+  createNetworkActivityTracker,
+  type NetworkActivityTracker,
+} from './network-activity-tracker.js';
+import { settleViewportZero, type SpaCaptureDriver } from './spa-readiness.js';
 
 export interface GateWaitOptions {
   readonly signal?: AbortSignal;
@@ -23,6 +36,7 @@ export interface GateWaitOptions {
    * 缺省时退回"显示采集窗口"的旧行为，保证未接线路径可用。
    */
   readonly onChallenge?: () => Promise<void>;
+  readonly isChallengeRetryRequested?: () => boolean;
 }
 
 export function sleep(ms: number): Promise<void> {
@@ -44,13 +58,13 @@ export async function waitForInitialDocument(
     if (win.isDestroyed()) return false;
     try {
       const ready = (await win.webContents.executeJavaScript(
-        "Boolean(document.body && (document.body.children.length > 0 || document.body.innerText.trim().length > 0)) && (document.readyState === 'complete' || document.readyState === 'interactive')",
+        "Boolean(document.documentElement && document.body) && (document.readyState === 'complete' || document.readyState === 'interactive')",
       )) as unknown;
       if (ready === true) return true;
     } catch {
       // Navigation or redirect still settling
     }
-    await sleep(350);
+    await sleep(250);
   }
   return false;
 }
@@ -105,17 +119,10 @@ function pickIntendedTarget(
   return currentTarget;
 }
 
-/** 门禁/快照硬闸等待人工过验证时的轮询与超时参数。 */
 const CHALLENGE_WAIT_TIMEOUT_MS = DEFAULT_GATE_TIMINGS.humanGateTimeoutMs;
 const CHALLENGE_WAIT_POLL_MS = DEFAULT_GATE_TIMINGS.humanGatePollMs;
 const RELOAD_EVERY_N_POLLS = 3;
 
-/**
- * 剪藏遇到人机校验时的等待循环（弹窗动作由调用方注入的 onChallenge 完成）：
- * 隐藏采集窗按固定节奏重载目标页并探测——用户在内置浏览器弹出的标签里点完
- * 验证后，cf_clearance 写入共享的 persist:webclip 分区，采集窗重载即放行；
- * 正文就绪即返回；超时/用户取消才抛可重试错误。
- */
 export async function waitForChallengeHumanPass(params: {
   readonly win: BrowserWindow;
   readonly targetUrl: string;
@@ -144,22 +151,15 @@ export async function waitForChallengeHumanPass(params: {
     }
     pollCount += 1;
 
-    // 采集隐藏窗定期重载目标页并探测：共享分区的通行证生效即视为通过
     if (pollCount % RELOAD_EVERY_N_POLLS === 1) {
       await win.webContents.loadURL(targetUrl).catch(() => undefined);
     }
     const probe = await runProbe(win, spec, false);
-    if (probe?.contentReady && probe.gate === null) {
-      return;
-    }
-    if (probe && !probe.gate && probe.hasBodyContent) {
-      return;
-    }
+    if (probe?.contentReady && probe.gate === null) return;
+    if (probe && !probe.gate && probe.hasBodyContent) return;
     if (probe?.gate?.kind === 'soft_modal') {
-      // 等待期出现软弹窗（如站点公告）先关闭再继续探测，避免死等
       await win.webContents.executeJavaScript(buildDismissModalScript(spec)).catch(() => 0);
     }
-
     if (Date.now() - started > CHALLENGE_WAIT_TIMEOUT_MS) {
       throwAppError('FORBIDDEN', '等待安全验证超时，剪藏已中止', { retryable: true });
     }
@@ -180,19 +180,11 @@ async function waitForHumanGatePass(params: {
   const actionLabel = gateKind === 'challenge' ? '安全验证' : '登录';
 
   if (gateKind === 'challenge') {
-    // 人机校验：由采集管线注入的 onChallenge 统一处理（打开内置浏览器验证标签
-    // 并等待通过，含风控 Cookie 清理与计数）；未注入时退回旧行为。
     if (options?.onChallenge) {
       await options.onChallenge();
       return targetUrl;
     }
-    await waitForChallengeHumanPass({
-      win,
-      targetUrl,
-      siteSpecs,
-      options,
-      logger,
-    });
+    await waitForChallengeHumanPass({ win, targetUrl, siteSpecs, options, logger });
     return targetUrl;
   }
 
@@ -244,6 +236,79 @@ async function waitForHumanGatePass(params: {
   throwAppError('FORBIDDEN', '等待登录或安全验证超时，剪藏已中止', { retryable: true });
 }
 
+export function createElectronSpaDriver(params: {
+  readonly win: BrowserWindow;
+  readonly siteSpecs: readonly SiteSpec[];
+  readonly networkTracker: NetworkActivityTracker;
+  readonly options?: GateWaitOptions;
+  readonly logger: LoggerPort;
+}): SpaCaptureDriver {
+  const { win, siteSpecs, networkTracker, options, logger } = params;
+  const domActivityScript = buildDomActivityScript();
+  const lightNudgeScript = buildLightNudgeScript();
+
+  return {
+    runProbe: (spec, allowTransientWait) => runProbe(win, spec, allowTransientWait),
+    async runDomSensor(): Promise<DomActivitySnapshot | null> {
+      if (win.isDestroyed()) return null;
+      try {
+        const res = (await win.webContents.executeJavaScript(domActivityScript)) as unknown;
+        return res && typeof res === 'object' ? (res as DomActivitySnapshot) : null;
+      } catch {
+        return null;
+      }
+    },
+    async runLightNudge(): Promise<void> {
+      if (win.isDestroyed()) return;
+      await win.webContents.executeJavaScript(lightNudgeScript).catch(() => false);
+    },
+    async dismissSoftModals(spec: SiteSpec): Promise<number> {
+      if (win.isDestroyed()) return 0;
+      const res = (await win.webContents
+        .executeJavaScript(buildDismissModalScript(spec))
+        .catch(() => 0)) as unknown;
+      return typeof res === 'number' ? res : 0;
+    },
+    async runScrollStep(config: TrafficScrollStepConfig): Promise<TrafficScrollStepResult | null> {
+      if (win.isDestroyed()) return null;
+      try {
+        const res = (await win.webContents.executeJavaScript(
+          buildTrafficScrollStepScript(config),
+        )) as unknown;
+        return res && typeof res === 'object' ? (res as TrafficScrollStepResult) : null;
+      } catch {
+        return null;
+      }
+    },
+    async runScrollReset(cleanupSensor: boolean): Promise<void> {
+      if (win.isDestroyed()) return;
+      await win.webContents
+        .executeJavaScript(buildTrafficScrollResetScript(cleanupSensor))
+        .catch(() => false);
+    },
+    getCurrentUrl: () => (win.isDestroyed() ? '' : win.webContents.getURL() || ''),
+    isDestroyed: () => win.isDestroyed(),
+    getNetworkSnapshot: () => networkTracker.getSnapshot(),
+    nowMs: () => Date.now(),
+    sleep,
+    async onHumanGate({ spec, gateKind, intendedTargetUrl }) {
+      const targetUrl = await waitForHumanGatePass({
+        win,
+        initialSpec: spec,
+        siteSpecs,
+        gateKind,
+        intendedTargetUrl,
+        options,
+        logger,
+      });
+      return {
+        targetUrl,
+        retryRequested: options?.isChallengeRetryRequested?.() ?? false,
+      };
+    },
+  };
+}
+
 export async function settleAndBypassGates(
   win: BrowserWindow,
   pageUrl: string,
@@ -251,57 +316,24 @@ export async function settleAndBypassGates(
   logger: LoggerPort,
   siteSpecs: readonly SiteSpec[] = getDefaultSiteSpecs(),
 ): Promise<SiteSpec> {
-  const settleStarted = Date.now();
-  let intendedTargetUrl = pageUrl;
-  let spec = matchSiteSpecForCapture(pageUrl, siteSpecs);
-
-  for (let i = 0; i < DEFAULT_GATE_TIMINGS.settleMaxAttempts; i++) {
-    assertNotAborted(options?.signal);
-    if (win.isDestroyed()) {
-      throwAppError('FORBIDDEN', '采集窗口已关闭，剪藏已中止', { retryable: true });
-    }
-
-    const currentUrl = win.webContents.getURL() || pageUrl;
-    spec = matchSiteSpecForCapture(currentUrl, siteSpecs);
-    const transientGraceMs =
-      spec.capture?.transientGraceMs ?? DEFAULT_GATE_TIMINGS.defaultTransientGraceMs;
-    const allowTransientWait = Date.now() - settleStarted < transientGraceMs;
-    const probe = await runProbe(win, spec, allowTransientWait);
-    intendedTargetUrl = pickIntendedTarget(intendedTargetUrl, probe, spec);
-
-    if (probe?.contentReady) {
-      if (probe.gate?.kind === 'soft_modal') {
-        await win.webContents.executeJavaScript(buildDismissModalScript(spec)).catch(() => 0);
-        await sleep(250);
-      }
-      return spec;
-    }
-
-    if (probe?.gate?.kind === 'challenge' || probe?.gate?.kind === 'login_wall') {
-      intendedTargetUrl = await waitForHumanGatePass({
-        win,
-        initialSpec: spec,
-        siteSpecs,
-        gateKind: probe.gate.kind,
-        intendedTargetUrl,
-        options,
-        logger,
-      });
-      return matchSiteSpecForCapture(win.webContents.getURL() || intendedTargetUrl, siteSpecs);
-    }
-
-    await sleep(DEFAULT_GATE_TIMINGS.settlePollMs);
-  }
-
-  const finalProbe = await runProbe(win, spec, false);
-  if (
-    finalProbe &&
-    !finalProbe.contentReady &&
-    (finalProbe.gate?.kind === 'login_wall' || finalProbe.gate?.kind === 'challenge')
-  ) {
-    throwAppError('FORBIDDEN', '页面仍处于登录或安全验证拦截状态，已中止剪藏', {
-      retryable: true,
+  const networkTracker = createNetworkActivityTracker();
+  const unsub = !win.isDestroyed()
+    ? registerClipNetworkLifecycleObserver(
+        win.webContents.session,
+        win.webContents.id,
+        networkTracker,
+      )
+    : () => undefined;
+  try {
+    const driver = createElectronSpaDriver({ win, siteSpecs, networkTracker, options, logger });
+    const res = await settleViewportZero({
+      driver,
+      pageUrl,
+      siteSpecs,
+      signal: options?.signal,
     });
+    return res.spec;
+  } finally {
+    unsub();
   }
-  return spec;
 }

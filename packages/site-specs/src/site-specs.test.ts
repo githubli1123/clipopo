@@ -161,8 +161,16 @@ describe('@clipopo/site-specs', () => {
 
     expect(isLoginLandingPath('/login')).toBe(true);
     expect(isLoginLandingPath('/signin/oauth')).toBe(true);
+    expect(isLoginLandingPath('/i/flow/login')).toBe(true);
+    expect(isLoginLandingPath('/auth/login/callback')).toBe(true);
+    expect(isLoginLandingPath('/account/login')).toBe(true);
     expect(isLoginLandingPath('/custom-auth/step1', ['/custom-auth'])).toBe(true);
     expect(isLoginLandingPath('/explore/123')).toBe(false);
+    expect(
+      DEFAULT_GATE_TIMINGS.hydrationDeadlineMs +
+        DEFAULT_GATE_TIMINGS.scrollBudgetMs +
+        DEFAULT_GATE_TIMINGS.postScrollMaxWaitMs,
+    ).toBeLessThanOrEqual(DEFAULT_GATE_TIMINGS.totalCaptureDeadlineMs);
 
     const invalidJson = parseSiteSpecOverridesJson('{bad json');
     expect(invalidJson.overrides).toHaveLength(0);

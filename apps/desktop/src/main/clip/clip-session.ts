@@ -12,12 +12,36 @@ import {
   resolveClipUserAgent,
 } from './clip-ua.js';
 import { guessMimeFromPath } from '../storage/mime.js';
-import { isAllowedClipSubresourceUrl, isSafeExternalUrl } from './capturer-security.js';
+import { isSafeExternalUrl } from './capturer-security.js';
+import {
+  ensureClipBeforeRequestHook,
+  registerClipBeforeRequestObserver,
+  registerClipNetworkLifecycleObserver,
+  registerClipResponseHeaderObserver,
+  type BeforeRequestObserver,
+  type ClipNetworkLifecycleObserver,
+  type ClipNetworkRequestEndEvent,
+  type ClipNetworkRequestStartEvent,
+  type ClipNetworkResponseHeadersEvent,
+  type ResponseHeaderObserver,
+} from './clip-web-request.js';
 import {
   buildImageFetchAttempts,
   CLIPOPO_REFERER_HEADER,
   rewriteClipRefererHeaders,
 } from './image-fetch-policy.js';
+
+export {
+  registerClipBeforeRequestObserver,
+  registerClipNetworkLifecycleObserver,
+  registerClipResponseHeaderObserver,
+  type BeforeRequestObserver,
+  type ClipNetworkLifecycleObserver,
+  type ClipNetworkRequestEndEvent,
+  type ClipNetworkRequestStartEvent,
+  type ClipNetworkResponseHeadersEvent,
+  type ResponseHeaderObserver,
+};
 
 export const CLIP_PARTITION = 'persist:webclip';
 export const DEFAULT_MAX_IMAGE_BYTES = MAX_CLOUD_BLOB_BYTES;
@@ -69,116 +93,6 @@ export function registerClipDownloadPolicy(policy: ClipDownloadPolicy): () => vo
     const index = downloadPolicies.indexOf(policy);
     if (index >= 0) {
       downloadPolicies.splice(index, 1);
-    }
-  };
-}
-
-type BeforeRequestObserver = (url: string, resourceType: string) => void;
-const beforeRequestObservers = new WeakMap<Session, Map<number, Set<BeforeRequestObserver>>>();
-
-type ResponseHeaderObserver = (url: string, contentType: string, statusCode: number) => void;
-const responseHeaderObservers = new WeakMap<Session, Map<number, Set<ResponseHeaderObserver>>>();
-
-function extractContentTypeHeader(headers: Record<string, string[]> | undefined): string {
-  if (!headers) return '';
-  for (const [key, values] of Object.entries(headers)) {
-    if (key.toLowerCase() === 'content-type' && values.length > 0) {
-      return values[0] ?? '';
-    }
-  }
-  return '';
-}
-
-function ensureBeforeRequestHook(
-  ses: Session,
-  logger?: LoggerPort,
-): Map<number, Set<BeforeRequestObserver>> {
-  let byWc = beforeRequestObservers.get(ses);
-  if (!byWc) {
-    byWc = new Map<number, Set<BeforeRequestObserver>>();
-    beforeRequestObservers.set(ses, byWc);
-    ses.webRequest.onBeforeRequest({ urls: ['*://*/*', 'file://*/*'] }, (details, callback) => {
-      if (!isAllowedClipSubresourceUrl(details.url)) {
-        logger?.debug('blocked unsafe clip subresource request', {
-          url: details.url,
-          resourceType: details.resourceType,
-        });
-        callback({ cancel: true });
-        return;
-      }
-      const observers = byWc?.get(details.webContentsId ?? -1);
-      if (observers && observers.size > 0) {
-        for (const fn of observers) {
-          try {
-            fn(details.url, details.resourceType);
-          } catch {
-            // Observer failures must never stall network requests
-          }
-        }
-      }
-      callback({});
-    });
-  }
-  return byWc;
-}
-
-export function registerClipBeforeRequestObserver(
-  ses: Session,
-  webContentsId: number,
-  observer: BeforeRequestObserver,
-): () => void {
-  const byWc = ensureBeforeRequestHook(ses);
-  let list = byWc.get(webContentsId);
-  if (!list) {
-    list = new Set<BeforeRequestObserver>();
-    byWc.set(webContentsId, list);
-  }
-  list.add(observer);
-  return () => {
-    const current = byWc.get(webContentsId);
-    if (!current) return;
-    current.delete(observer);
-    if (current.size === 0) {
-      byWc.delete(webContentsId);
-    }
-  };
-}
-
-export function registerClipResponseHeaderObserver(
-  ses: Session,
-  webContentsId: number,
-  observer: ResponseHeaderObserver,
-): () => void {
-  let byWc = responseHeaderObservers.get(ses);
-  if (!byWc) {
-    byWc = new Map<number, Set<ResponseHeaderObserver>>();
-    responseHeaderObservers.set(ses, byWc);
-    ses.webRequest.onResponseStarted({ urls: ['*://*/*'] }, (details) => {
-      const observers = byWc?.get(details.webContentsId ?? -1);
-      if (!observers || observers.size === 0) return;
-      const contentType = extractContentTypeHeader(details.responseHeaders);
-      for (const fn of observers) {
-        try {
-          fn(details.url, contentType, details.statusCode);
-        } catch {
-          // Observer failures must never stall network responses
-        }
-      }
-    });
-  }
-
-  let list = byWc.get(webContentsId);
-  if (!list) {
-    list = new Set<ResponseHeaderObserver>();
-    byWc.set(webContentsId, list);
-  }
-  list.add(observer);
-  return () => {
-    const current = byWc.get(webContentsId);
-    if (!current) return;
-    current.delete(observer);
-    if (current.size === 0) {
-      byWc.delete(webContentsId);
     }
   };
 }
@@ -254,7 +168,7 @@ export function ensureClipSession(logger: LoggerPort): {
       callback(false);
     });
     clipSes.setPermissionCheckHandler(() => false);
-    ensureBeforeRequestHook(clipSes, logger);
+    ensureClipBeforeRequestHook(clipSes, logger);
   }
 
   return { session: clipSes };

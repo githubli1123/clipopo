@@ -1,17 +1,10 @@
 import {
   DESKTOP_CAPTURE_OPTIONS,
-  buildDismissModalScript,
-  buildLazyScrollScript,
   buildSnapshotScript,
-  buildStateExtractorScript,
   detectChallengeSignature,
-  scrollOptionsForPreset,
-  type ExtractedPageState,
 } from '@clipopo/capture-engine';
 import type { LoggerPort } from '@clipopo/core';
 import {
-  CaptureMediaHintSchema,
-  CaptureMetaHintsSchema,
   sanitizeDiagnosticUrl,
   throwAppError,
   type CaptureMediaHint,
@@ -21,26 +14,34 @@ import {
   type SiteSpec,
 } from '@clipopo/shared';
 import { getDefaultSiteSpecs } from '@clipopo/site-specs';
-import { BrowserWindow } from 'electron';
 import { captureScaledJpeg, rescueFailureScene } from '../diagnostics/capture-scene-rescue.js';
 import type { FailureSceneSnapshot } from '../diagnostics/trace-types.js';
 import { getBrowserTabService } from '../browser/browser-window-host.js';
-import { assertNotAborted, settleAndBypassGates, type GateWaitOptions } from './capture-gates.js';
+import {
+  assertNotAborted,
+  createElectronSpaDriver,
+  type GateWaitOptions,
+} from './capture-gates.js';
+import {
+  attachCleanVideoSniffer,
+  attachSniffedVideoHint,
+  createHiddenClipWindow,
+  formatScrollSummaryDetail,
+  formatViewportSettleDetail,
+  mergeCapturedHints,
+  runSiteStateExtractor,
+} from './capture-snapshot-helpers.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import { recoverFromCapturedChallenge } from './challenge-recovery.js';
 import { applyClipUserAgent } from './clip-ua.js';
-import { installCaptureNavigationGuard } from './navigation-guard.js';
+import { createNetworkActivityTracker } from './network-activity-tracker.js';
 import { loadWithProxyFallback } from './proxy-load.js';
+import { isCapturedSnapshotEmptyShell, settleViewportZero } from './spa-readiness.js';
+import { runBudgetedTrafficScroll, settlePostScrollTop } from './traffic-aware-scroll.js';
 import {
-  isCleanMediaCandidateUrl,
-  pickBestCleanMedia,
-  type CleanMediaCandidate,
-} from '../video/clean-media-sniffer.js';
-import {
-  CLIP_PARTITION,
   createClipImageFetcher,
   ensureClipSession,
-  registerClipBeforeRequestObserver,
+  registerClipNetworkLifecycleObserver,
   type FetchedImageBytes,
   type ImageFetcher,
   type MediaFetchOptions,
@@ -68,55 +69,6 @@ export interface PageCapturer {
   capture(url: string, options?: PageCaptureRunOptions): Promise<CapturedPage>;
 }
 
-function mergeHints(
-  domSnap: { html: string; metaHints?: unknown; mediaHints?: unknown },
-  stateSnap: ExtractedPageState | null,
-  finalUrl: string,
-): CapturedPage {
-  const domMetaParsed = CaptureMetaHintsSchema.safeParse(domSnap.metaHints);
-  const stateMetaParsed = CaptureMetaHintsSchema.safeParse(stateSnap?.metaHints);
-  const domMeta = domMetaParsed.success ? domMetaParsed.data : {};
-  const stateMeta = stateMetaParsed.success ? stateMetaParsed.data : {};
-
-  const mergedMeta: CaptureMetaHints = {
-    title: stateMeta.title || domMeta.title,
-    canonicalUrl: domMeta.canonicalUrl || stateMeta.canonicalUrl,
-    language: domMeta.language || stateMeta.language,
-    author: stateMeta.author || domMeta.author,
-    published: stateMeta.published || domMeta.published,
-    description: stateMeta.description || domMeta.description,
-  };
-
-  const mediaHints: CaptureMediaHint[] = [];
-  const seen = new Set<string>();
-  const liveUrls = new Set<string>();
-
-  const pushUnique = (raw: unknown): void => {
-    const parsed = CaptureMediaHintSchema.safeParse(raw);
-    if (!parsed.success) return;
-    const h = parsed.data;
-    if (h.kind === 'live_photo') liveUrls.add(h.url);
-    if (h.kind === 'image' && liveUrls.has(h.url)) return;
-    const key = `${h.kind}:${h.url}`;
-    if (seen.has(key) || mediaHints.length >= DESKTOP_CAPTURE_OPTIONS.maxMediaHints) return;
-    seen.add(key);
-    mediaHints.push(h);
-  };
-
-  for (const h of stateSnap?.mediaHints ?? []) pushUnique(h);
-  if (Array.isArray(domSnap.mediaHints)) {
-    for (const h of domSnap.mediaHints) pushUnique(h);
-  }
-
-  return {
-    html: domSnap.html,
-    finalUrl,
-    captureProfile: 'desktop',
-    metaHints: mergedMeta,
-    mediaHints: mediaHints.length > 0 ? mediaHints : undefined,
-  };
-}
-
 export function createElectronCapturer(
   logger: LoggerPort,
   capturerOptions?: { readonly getSiteSpecs?: () => readonly SiteSpec[] },
@@ -135,35 +87,14 @@ export function createElectronCapturer(
       assertNotAborted(options?.signal);
 
       const { session: clipSes } = ensureClipSession(logger);
-      const win = new BrowserWindow({
-        width: 1280,
-        height: 900,
-        show: false,
-        webPreferences: {
-          contextIsolation: true,
-          nodeIntegration: false,
-          sandbox: true,
-          webSecurity: true,
-          allowRunningInsecureContent: false,
-          partition: CLIP_PARTITION,
-          backgroundThrottling: false,
-        },
-      });
-      // UA 由 CLIP_PARTITION 会话统一提供（见 ensureClipSession），
-      // 不逐窗口覆写，保证同一分区所有请求 UA 一致。
-      installCaptureNavigationGuard(win.webContents, logger);
+      const win = createHiddenClipWindow(logger);
 
-      const sniffedVideos: CleanMediaCandidate[] = [];
-      const seenSniffed = new Set<string>();
-      const unsubSniff = registerClipBeforeRequestObserver(
+      const videoSniffer = attachCleanVideoSniffer(clipSes, win.webContents.id);
+      const networkTracker = createNetworkActivityTracker();
+      const unsubNet = registerClipNetworkLifecycleObserver(
         clipSes,
         win.webContents.id,
-        (reqUrl) => {
-          const candidate = isCleanMediaCandidateUrl(reqUrl);
-          if (!candidate || candidate.kind === 'audio' || seenSniffed.has(candidate.url)) return;
-          seenSniffed.add(candidate.url);
-          sniffedVideos.push(candidate);
-        },
+        networkTracker,
       );
 
       const onAbort = (): void => {
@@ -232,9 +163,18 @@ export function createElectronCapturer(
         const gateOptions: GateWaitOptions = {
           ...options,
           onChallenge: runChallengeRecovery,
+          isChallengeRetryRequested: () => challengeRetryRequested,
         };
+        const spaDriver = createElectronSpaDriver({
+          win,
+          siteSpecs: activeSpecs,
+          networkTracker,
+          options: gateOptions,
+          logger,
+        });
         for (;;) {
           challengeRetryRequested = false;
+          networkTracker.resetEpoch();
           assertNotAborted(options?.signal);
           options?.onProgress?.({ stage: 'loading', message: '正在打开页面并等待正文就绪...' });
           applyClipUserAgent(win.webContents, pageUrl, activeSpecs);
@@ -249,9 +189,36 @@ export function createElectronCapturer(
           emitStep('loading', 'proxy_load', loadStart, 'ok', `proxy=${proxyMode}`);
 
           const gateStart = Date.now();
-          const spec = await settleAndBypassGates(win, pageUrl, gateOptions, logger, activeSpecs);
-          emitStep('loading', 'gate_settle', gateStart, 'ok', `spec=${spec.id}`);
-          if (challengeRetryRequested) {
+          const stage1 = await settleViewportZero({
+            driver: spaDriver,
+            pageUrl,
+            siteSpecs: activeSpecs,
+            signal: options?.signal,
+          });
+          const spec = stage1.spec;
+          const gateDetail = formatViewportSettleDetail({
+            specId: spec.id,
+            exitReason: stage1.exitReason,
+            activeInflight: stage1.activeInflight,
+            visibleTextLength: stage1.visibleTextLength,
+            hasVisibleMedia: stage1.hasVisibleMedia,
+          });
+          if (!stage1.ok) {
+            emitStep('loading', 'gate_settle', gateStart, 'error', gateDetail);
+            throwAppError(
+              'INTERNAL_ERROR',
+              '页面在等待时间内未渲染出可见内容（可能受网络波动或站点访问限制影响），请重试或使用内置浏览器打开检查',
+              { retryable: true },
+            );
+          }
+          emitStep(
+            'loading',
+            'gate_settle',
+            gateStart,
+            stage1.lowConfidence ? 'warn' : 'ok',
+            gateDetail,
+          );
+          if (challengeRetryRequested || stage1.exitReason === 'human_gate_retry') {
             challengeRetryRequested = false;
             continue;
           }
@@ -259,17 +226,9 @@ export function createElectronCapturer(
           assertNotAborted(options?.signal);
           options?.onProgress?.({ stage: 'extracting', message: '正在提取图文与媒体资源...' });
 
-          let stateSnap: ExtractedPageState | null = null;
+          const stateStart = Date.now();
+          const stateSnap = await runSiteStateExtractor(win, spec);
           if (spec.capture?.stateExtractorId) {
-            const stateStart = Date.now();
-            const rawState = (await win.webContents
-              .executeJavaScript(
-                buildStateExtractorScript(spec, DESKTOP_CAPTURE_OPTIONS.maxMediaHints),
-              )
-              .catch(() => null)) as unknown;
-            if (rawState && typeof rawState === 'object') {
-              stateSnap = rawState as ExtractedPageState;
-            }
             emitStep(
               'extracting',
               'state_extract',
@@ -281,12 +240,34 @@ export function createElectronCapturer(
 
           const scrollStart = Date.now();
           const scrollPreset = spec.capture?.scrollPreset ?? 'default';
-          const scrollOpts = scrollOptionsForPreset(scrollPreset);
-          await win.webContents
-            .executeJavaScript(buildLazyScrollScript({ ...DESKTOP_CAPTURE_OPTIONS, ...scrollOpts }))
-            .catch(() => false);
-          await win.webContents.executeJavaScript(buildDismissModalScript(spec)).catch(() => 0);
-          emitStep('extracting', 'lazy_scroll', scrollStart, 'ok', `preset=${scrollPreset}`);
+          const scrollSummary = await runBudgetedTrafficScroll({
+            driver: spaDriver,
+            scrollPreset,
+            hardDeadlineMs: stage1.hardDeadlineMs,
+            signal: options?.signal,
+          });
+          emitStep(
+            'extracting',
+            'lazy_scroll',
+            scrollStart,
+            scrollSummary.exitReason === 'error' ? 'warn' : 'ok',
+            formatScrollSummaryDetail(scrollPreset, scrollSummary),
+          );
+
+          const postStart = Date.now();
+          const postSummary = await settlePostScrollTop({
+            driver: spaDriver,
+            spec,
+            hardDeadlineMs: stage1.hardDeadlineMs,
+            signal: options?.signal,
+          });
+          emitStep(
+            'extracting',
+            'post_scroll_settle',
+            postStart,
+            postSummary.exitReason === 'deadline' ? 'warn' : 'ok',
+            `exit=${postSummary.exitReason}, domQuietMs=${String(postSummary.domQuietForMs)}`,
+          );
 
           const snapStart = Date.now();
           const collected = (await win.webContents.executeJavaScript(snapshotScript)) as unknown;
@@ -302,24 +283,16 @@ export function createElectronCapturer(
           if (options?.captureScreenshot && !win.isDestroyed()) {
             screenshotJpeg = await captureScaledJpeg(win);
           }
-          const merged = mergeHints(
+          const merged = mergeCapturedHints(
             collected as { html: string; metaHints?: unknown; mediaHints?: unknown },
             stateSnap,
             finalUrl,
           );
-          const existingHints = merged.mediaHints ? [...merged.mediaHints] : [];
-          const hasVideoOrEmbed = existingHints.some(
-            (h) => h.kind === 'video' || h.kind === 'embed',
+          const result: CapturedPage = attachSniffedVideoHint(
+            merged,
+            videoSniffer.pickBestVideoUrl(),
+            screenshotJpeg,
           );
-          const sniffedBest = pickBestCleanMedia(sniffedVideos).video;
-          if (!hasVideoOrEmbed && sniffedBest) {
-            existingHints.push({ kind: 'video', url: sniffedBest.url, role: 'content' });
-          }
-          const withSniffed: CapturedPage =
-            existingHints.length > 0 ? { ...merged, mediaHints: existingHints } : merged;
-          const result: CapturedPage = screenshotJpeg
-            ? { ...withSniffed, screenshotJpeg }
-            : withSniffed;
 
           // 快照层硬闸：CF 的新版混淆拦截页可能在门禁通过后的懒滚动提取期间
           // 被 JS 检测二次弹出，必须在快照后复核，绝不把拦截页当正文返回。
@@ -331,6 +304,20 @@ export function createElectronCapturer(
           if (challengeSignature) {
             await runChallengeRecovery();
             continue;
+          }
+          if (isCapturedSnapshotEmptyShell(result.html, result.mediaHints?.length ?? 0)) {
+            emitStep(
+              'extracting',
+              'dom_snapshot',
+              snapStart,
+              'error',
+              `exit=empty_snapshot, htmlBytes=${String(Buffer.byteLength(result.html, 'utf8'))}`,
+            );
+            throwAppError(
+              'INTERNAL_ERROR',
+              '采集到的页面快照为空壳（未包含可见正文或媒体），请重试或使用内置浏览器打开检查',
+              { retryable: true },
+            );
           }
           emitStep(
             'extracting',
@@ -357,7 +344,8 @@ export function createElectronCapturer(
         if (!win.isDestroyed()) {
           win.webContents.removeListener('did-redirect-navigation', onRedirect);
         }
-        unsubSniff();
+        videoSniffer.dispose();
+        unsubNet();
         options?.signal?.removeEventListener('abort', onAbort);
         if (!win.isDestroyed()) win.destroy();
       }

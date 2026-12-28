@@ -215,11 +215,8 @@ export class ClipService {
       });
       signal.throwIfAborted();
 
-      currentStage = 'archiving';
-      emitProgress?.({
-        stage: 'archiving',
-        message: '正在清洗正文并归档离线媒体...',
-      });
+      currentStage = 'extracting';
+      emitProgress?.({ stage: 'extracting', message: '正在清洗与提取正文结构...' });
 
       capturedAt = new Date().toISOString();
       const cleanReq: CleanRequest = {
@@ -259,6 +256,9 @@ export class ClipService {
         await persistTrace({});
         return err(createAppError('INVALID_INPUT', cleanResult.message, { retryable: false }));
       }
+
+      currentStage = 'archiving';
+      emitProgress?.({ stage: 'archiving', message: '正在归档离线图片与媒体资源...' });
 
       const archiveStart = Date.now();
       const { replacements, assetHashes, mediaManifest } = await archiveMediaAssets(

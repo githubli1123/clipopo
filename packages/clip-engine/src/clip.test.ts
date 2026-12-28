@@ -197,4 +197,41 @@ describe('@clipopo/clip-engine', () => {
     );
     expect(emptyMatch.status).toBe('no_rule');
   });
+
+  it('extracts hydrated x.com tweet DOM generically via Defuddle built-in TwitterExtractor', async () => {
+    const html = `<!doctype html>
+      <html lang="zh-cn">
+        <head><title>Vincent on X</title></head>
+        <body>
+          <main>
+            <div data-testid="cellInnerDiv">
+              <article data-testid="tweet">
+                <div data-testid="User-Name">
+                  <a href="/Vincent_AINotes"><span>Vincent AI Notes</span></a>
+                  <a href="/Vincent_AINotes"><span>@Vincent_AINotes</span></a>
+                </div>
+                <a href="/Vincent_AINotes/status/2127281337157767573"><time datetime="2026-12-28T07:00:00.000Z">Dec 28</time></a>
+                <div data-testid="tweetText"><span>A hydrated SPA tweet captured after GraphQL settled.</span></div>
+                <div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/demo.jpg?format=jpg&amp;name=small" alt="Diagram" /></div>
+              </article>
+            </div>
+          </main>
+        </body>
+      </html>`;
+
+    const result = await clipDocument(
+      {
+        url: 'https://x.com/Vincent_AINotes/status/2127281337157767573',
+        html,
+      },
+      getDefaultSiteSpecs(),
+    );
+
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') return;
+    expect(result.markdown).toContain('A hydrated SPA tweet captured after GraphQL settled.');
+    expect(result.media.some((m) => m.sourceUrl.includes('pbs.twimg.com/media/demo.jpg'))).toBe(
+      true,
+    );
+  });
 });

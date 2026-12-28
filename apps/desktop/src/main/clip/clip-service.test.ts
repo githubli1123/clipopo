@@ -411,7 +411,7 @@ describe('ClipService', () => {
       const [calledUrl, calledOpts] = captureMock.mock.calls[0] ?? [];
       expect(calledUrl).toBe('https://xhslink.com/o/6q8Lri9pGMr');
       expect(calledOpts?.signal).toBeInstanceOf(AbortSignal);
-      expect(progressEvents.map((e) => e.stage)).toEqual(['loading', 'archiving']);
+      expect(progressEvents.map((e) => e.stage)).toEqual(['loading', 'extracting', 'archiving']);
       expect(res.value.mediaManifest).toHaveLength(1);
       const liveAsset = res.value.mediaManifest[0];
       expect(liveAsset?.kind).toBe('live_photo');
@@ -545,6 +545,72 @@ describe('ClipService', () => {
       expect(deco?.blobHash).toBeTruthy();
       expect(full?.status).toBe('remote_only');
       expect(full?.blobHash).toBeNull();
+    } finally {
+      localStore.close();
+    }
+  });
+
+  it('keeps progress stage in extracting during clean and only enters archiving after clean succeeds', async () => {
+    const stagesOnFail: string[] = [];
+    const stagesOnOk: string[] = [];
+    const clean = vi
+      .fn()
+      .mockResolvedValueOnce(
+        ok({
+          status: 'no_rule' as const,
+          domain: 'example.com',
+          message: 'Rule defuddle produced empty content',
+        }),
+      )
+      .mockResolvedValueOnce(
+        ok({
+          status: 'ok' as const,
+          markdown: 'Cleaned body ![pic](https://img.example.com/pic.png)',
+          doc: { title: 'Stage Test' },
+          media: [
+            {
+              id: 'm1',
+              kind: 'image' as const,
+              sourceUrl: 'https://img.example.com/pic.png',
+              status: 'pending' as const,
+            },
+          ],
+          rule: 'defuddle',
+          wordCount: 12,
+        }),
+      );
+
+    const { localStore, service } = setupHarness({ clean } as unknown as CloudApiClient);
+    try {
+      localStore.setAuthSession({
+        serverUrl: 'http://127.0.0.1:8787',
+        accessToken: 'tok',
+        user: { id: 'u1', email: 'a@b.com', createdAt: '2026-12-09T00:00:00.000Z' },
+        device: {
+          id: 'd1',
+          userId: 'u1',
+          name: 'PC',
+          platform: 'desktop_win',
+          lastSeenAt: '2026-12-09T00:00:00.000Z',
+          createdAt: '2026-12-09T00:00:00.000Z',
+        },
+      });
+
+      const failed = await service.clipUrl(
+        { url: 'https://example.com/empty', syncPolicy: 'cloud_sync' },
+        { onProgress: (ev) => stagesOnFail.push(ev.stage) },
+      );
+      expect(failed.ok).toBe(false);
+      expect(stagesOnFail).toContain('extracting');
+      expect(stagesOnFail).not.toContain('archiving');
+
+      const succeeded = await service.clipUrl(
+        { url: 'https://example.com/ok', syncPolicy: 'cloud_sync' },
+        { onProgress: (ev) => stagesOnOk.push(ev.stage) },
+      );
+      expect(succeeded.ok).toBe(true);
+      expect(stagesOnOk.indexOf('extracting')).toBeGreaterThanOrEqual(0);
+      expect(stagesOnOk.indexOf('archiving')).toBeGreaterThan(stagesOnOk.indexOf('extracting'));
     } finally {
       localStore.close();
     }
