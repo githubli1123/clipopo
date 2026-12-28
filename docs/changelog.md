@@ -15,6 +15,9 @@
 
 ### 关键变更
 
+- **桌面端内测版 v0.1.5** 将应用版本从 0.1.4 升至 0.1.5，面向 Apple 芯片 Mac、Intel Mac 和 Windows x64 分发，包含顶栏下载/校验/解压圆环进度、应用内同盘预暂存安装准备进度与瞬切重启。
+  - 三个平台的 ZIP、Ed25519 签名与清单已上传至腾讯云 COS（`webclip-1381111088` / `ap-shanghai`），回拉校验 `latest.json` 与 `latest.json.sig` 与本地逐字节一致；Apple 芯片 Mac 原生完成工具与编码探测，Intel Mac 和 Windows x64 为交叉构建及校验。
+
 - **桌面端自动更新进度环与应用内同盘预暂存准备进度**：
   - 扩展桌面端 `AppUpdateStatusDto`（`apps/desktop/src/shared/updater-ipc-schemas.ts`），新增 `verifying`/`extracting` 阶段与 `progress`/`transferredBytes`/`totalBytes`/`installStage` 字段（不动 `packages/shared`）。
   - 新增纯 SVG 复用原语 `ProgressRing`（响应 `prefers-reduced-motion` / `data-reduce-motion` 与深浅语义变量）与 `HeaderUpdateControl`：顶栏右侧在下载/校验/解压阶段展示中性轻量圆环进度（悬停与读屏提供完整百分比与 MB 信息），就绪后切换为蓝色「更新 vX.Y.Z」按钮；点击更新后在应用内先执行同盘预暂存拷贝（`preStageUpdateBesideInstallTarget`）并原位显示 `准备安装 · X%` → `正在重启...`，拷贝失败自动回退 `ready` 态，完成后由后台脚本执行毫秒级同盘改名与重启（保留跨盘/句柄占用 `robocopy /MIR` 兜底）。
