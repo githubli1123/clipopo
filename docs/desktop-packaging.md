@@ -45,3 +45,27 @@ pnpm package:desktop darwin-arm64 darwin-x64 win32-x64
 交叉构建会校验包内工具的 SHA-256。原生构建还会执行四个版本命令和媒体编码探测。手动运行 GitHub Actions 中的 [Desktop test packages](../.github/workflows/desktop-packages.yml) 可以在三个对应架构的运行器上分别构建并运行桌面端测试，解压后启动应用并检查文档列表、账号列表和设置能否正常加载。该工作流仅按需运行，不发布 Release。
 
 在测试机首次打开时，使用空白配置检查四项工具是否显示内置且就绪。断网后导入路径包含空格和中文的短视频，确认生成本地笔记并能看到预览。新建 Markdown 笔记，在源码视图改动后等自动保存，再切回可视化，退出并重开检查正文。登录自建服务和在线站点剪藏需要另行联网验证。
+
+## 签名与上传到腾讯云 COS
+
+自动更新采用「离线 Ed25519 签名 + 私有腾讯云 COS」（见 [ADR-0009](./adr/0009-desktop-self-update-ed25519-cos.md)）。上传脚本使用腾讯云官方 `coscli`（先上传全部 `Clipopo-*.zip`，最后上传 `latest.json.sig` 与 `latest.json`，并附加 `Cache-Control:no-cache`）。
+
+```sh
+# 1. 首次安装官方 coscli 到 ~/.clipopo/bin/coscli
+pnpm release:upload --install-coscli
+
+# 2. 配置可写 COS 凭证（任选其一，切勿提交到仓库）
+# 方式 A：生成 ~/.cos.yaml
+~/.clipopo/bin/coscli config init
+# 方式 B：通过环境变量临时传入（支持可选 COS_UPLOAD_SESSION_TOKEN）
+# export COS_UPLOAD_SECRET_ID=...
+# export COS_UPLOAD_SECRET_KEY=...
+
+# 3. 签名并本地演练校验（不实际上传）
+pnpm release:upload --sign --notes "版本说明" --dry-run
+
+# 4. 正式上传（也可先单独跑 pnpm release:manifest --generate）
+pnpm release:upload --sign --notes "版本说明"
+```
+
+上传前脚本会自动用 [ed25519.ts](../apps/desktop/src/main/updater/ed25519.ts) 中内置的公钥验证 `latest.json.sig`，并核对每个 `Clipopo-<target>.zip` 的文件大小与 SHA-256。常用可选参数：`--dir`、`--bucket`（默认 `webclip-1381111088`）、`--region`（默认 `ap-shanghai`）、`--prefix`（默认 `releases/`）、`--config`、`--coscli`、`--version`、`--key`。

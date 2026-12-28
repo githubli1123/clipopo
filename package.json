@@ -25,7 +25,9 @@
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
     "smoke:desktop": "node apps/desktop/scripts/smoke.mjs",
     "tools:desktop": "node apps/desktop/scripts/tools.mjs",
-    "package:desktop": "pnpm exec turbo run build --filter=@clipopo/desktop && node apps/desktop/scripts/package.mjs"
+    "package:desktop": "pnpm exec turbo run build --filter=@clipopo/desktop && node apps/desktop/scripts/package.mjs",
+    "release:manifest": "node apps/desktop/scripts/release-manifest.mjs",
+    "release:upload": "node apps/desktop/scripts/release-upload.mjs"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx,mjs,cjs}": [

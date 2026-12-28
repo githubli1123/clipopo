@@ -15,6 +15,8 @@
 
 ### 关键变更
 
+- **桌面端发布上传脚本（腾讯云官方 `coscli`）与 `v0.1.1` 升版**：新增 `apps/desktop/scripts/release-upload.mjs`（根目录脚本 `pnpm release:manifest` 与 `pnpm release:upload`），支持一键下载官方 `coscli` 至 `~/.clipopo/bin/coscli`、调用 `release-manifest.mjs --generate` 签名、使用 `ed25519.ts` 内置公钥与 SHA-256/字节大小做上传前校验，支持 `~/.cos.yaml` 或环境变量临时 `.cos.yaml` 鉴权（默认启用 `disableencryption`/`disableautofetchbuckettype` 并传 `--bucket-type COS` 兼容最小权限 CAM 子账号）及 `--dry-run` 演练，并按「先 zip 包、后 `latest.json.sig`、最后 `latest.json`（`Cache-Control:no-cache`）」顺序上传；`apps/desktop` 升版至 `0.1.1` 并更新 [desktop-packaging.md](./desktop-packaging.md)。
+
 - **纯通用 SPA 流量/DOM 静默采集闭环、预算化自适应懒滚动与阶段进度对齐（`packages/site-specs` · `packages/capture-engine` · `apps/desktop`）**：
   - **修复 SPA 首屏 1ms 假阳性抢跑空壳**：重构 `packages/capture-engine/src/probe.ts`（拆出 `dismiss-modals.ts`）以真实可见正文/可见媒体/骨架屏启发式替代裸 `doc.body.textContent` 80 字门槛（不再被 `<script>`/`<style>`/`<noscript>`/`<svg>` 骗过门禁），并将通用登录路径（含 `/i/flow/login`、`/auth/login`、`/account/login`）接入通用门禁检测。
   - **新增纯 DOM 静默传感器与预算化三阶段闭环**：在 `packages/capture-engine` 新增 `dom-quiescence.ts`（`MutationObserver` + `longtask` 传感器、可见内容与骨架屏指标、1 次轻扰动）并升级 `lazy-scroll.ts`（支持内部 `overflow-y: auto/scroll` 滚动容器自动识别与虚拟列表顶部锚点卸载检测）；在 `apps/desktop/src/main/clip` 拆出 `clip-web-request.ts` 会话多路生命周期分发器，新增 `network-activity-tracker.ts`（按 `webContentsId` 追踪 `mainFrame`/`subFrame`/`script`/`stylesheet`/`xhr` 在途请求，自动豁免 WebSocket、SSE `text/event-stream`、音视频/图片/字体、埋点与 `204` POST 及 `>4s` 挂起长轮询），并在 `spa-readiness.ts` 与 `traffic-aware-scroll.ts` 落地两段式快站保护（SSR/显式规格 `180ms` 微确认免 500ms 慢站税）、`450ms` 双信号静默窗、`20s` 全局硬预算、全步骤退出原因元数据落盘及采集层/快照层双空壳熔断（不再把 521 字节空壳发给云端换回误导的 `NO_RULE`）。
