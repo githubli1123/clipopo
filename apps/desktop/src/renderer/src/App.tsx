@@ -82,8 +82,11 @@ export function App(): JSX.Element {
   );
 
   const handleSelectDoc = useCallback(
-    (id: string): void => {
+    (target: string | (() => string | null)): void => {
       guardEditExit(() => {
+        // History moves only once the editor has accepted the navigation.
+        const id = typeof target === 'string' ? target : target();
+        if (!id) return;
         clipQueue.setActiveTaskId(null);
         videoQueue.setActiveJobId(null);
         app.setActiveId(id);
@@ -95,13 +98,11 @@ export function App(): JSX.Element {
   );
 
   const handleGoBack = useCallback(() => {
-    const target = history.goBack();
-    if (target) handleSelectDoc(target);
+    if (history.canGoBack) handleSelectDoc(history.goBack);
   }, [handleSelectDoc, history]);
 
   const handleGoForward = useCallback(() => {
-    const target = history.goForward();
-    if (target) handleSelectDoc(target);
+    if (history.canGoForward) handleSelectDoc(history.goForward);
   }, [handleSelectDoc, history]);
 
   useWorkspaceShortcuts({
@@ -248,6 +249,7 @@ export function App(): JSX.Element {
   return (
     <div className="app-shell">
       <HeaderBar
+        compact={ws.compactHeader}
         doc={showingTaskView ? null : app.activeDoc}
         sidebarCollapsed={!ws.layout.sidebarVisible}
         sidebarOverlay={ws.layout.sidebarOverlay}

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DesktopDocSummaryDto } from '../../../shared/ipc.js';
 import { QuickSearchModal } from './QuickSearchModal.js';
+import { SidebarDocRow } from './SidebarDocRow.js';
 import { Sidebar } from './Sidebar.js';
 
 let host: HTMLDivElement;
@@ -50,11 +51,164 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
-  vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe('Sidebar workspace', () => {
+  it('keeps an error visible with a single retry action even without pending uploads', () => {
+    const retry = vi.fn();
+    const render = (state: 'idle' | 'syncing' | 'error') =>
+      act(() =>
+        root.render(
+          <Sidebar
+            docs={[]}
+            clipTasks={[]}
+            videoJobs={[]}
+            activeDocId={null}
+            activeTaskId={null}
+            activeVideoJobId={null}
+            filterKind="all"
+            settings={null}
+            syncing={false}
+            authState={{
+              authenticated: true,
+              serverUrl: 'https://example.com',
+              user: null,
+              device: null,
+            }}
+            syncStatus={{
+              state,
+              pendingCount: 0,
+              lastSyncedAt: '2026-12-20T01:00:00Z',
+              lastError: state === 'error' ? '网络异常' : null,
+            }}
+            onSyncNow={retry}
+            onSelectDoc={vi.fn()}
+            onSelectTask={vi.fn()}
+            onSelectVideoJob={vi.fn()}
+            onCancelVideoJob={vi.fn()}
+            onRetryVideoJob={vi.fn()}
+            onDismissVideoJob={vi.fn()}
+            onFilterChange={vi.fn()}
+            onOpenCapture={vi.fn()}
+            onOpenSettings={vi.fn()}
+          />,
+        ),
+      );
+    render('error');
+    expect(host.textContent).toContain('同步失败');
+    expect(host.textContent).not.toContain('已同步');
+    act(() => host.querySelector<HTMLButtonElement>('[title="网络异常"]')?.click());
+    expect(retry).toHaveBeenCalledOnce();
+    render('syncing');
+    expect(host.textContent).toContain('同步中');
+    expect(host.textContent).not.toContain('同步失败');
+    render('idle');
+    expect(host.textContent).toContain('已同步');
+  });
+
+  it('filters immediately while full text search is pending, including for Enter', () => {
+    vi.useFakeTimers();
+    const docs = [makeDoc({ id: 'a', title: 'Alpha' }), makeDoc({ id: 'b', title: 'Beta' })];
+    const listDocs = vi.fn();
+    vi.stubGlobal('clipopoBridge', { listDocs });
+    const onSelectDoc = vi.fn();
+    act(() =>
+      root.render(<QuickSearchModal docs={docs} onSelectDoc={onSelectDoc} onClose={vi.fn()} />),
+    );
+    const input = host.querySelector('input')!;
+    function typeAndEnter(value: string) {
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+          input,
+          value,
+        );
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      act(() => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+    }
+    typeAndEnter('正文中才有的内容');
+    expect(onSelectDoc).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain('没有找到相关内容');
+    typeAndEnter('Beta');
+    expect(listDocs).not.toHaveBeenCalled();
+    expect(onSelectDoc).toHaveBeenCalledExactlyOnceWith('b');
+    expect(
+      document.getElementById(input.getAttribute('aria-activedescendant')!)?.textContent,
+    ).toContain('Beta');
+    expect(host.textContent).not.toContain('Alpha');
+  });
+
+  it('fetches the hovered row only after dwell, dismisses on Escape, and invalidates by revision', async () => {
+    vi.useFakeTimers();
+    const getDoc = vi.fn((id: string) =>
+      Promise.resolve({
+        ok: true,
+        value: { id, contentMd: '## 标题\n\n未打开的笔记摘要' },
+      }),
+    );
+    vi.stubGlobal('clipopoBridge', { getDoc });
+    const onSelect = vi.fn();
+    const render = (updatedAt: string) =>
+      act(() =>
+        root.render(
+          <SidebarDocRow
+            doc={makeDoc({ id: 'other', title: '其他笔记', updatedAt })}
+            hoverPreview
+            isActive={false}
+            onSelect={onSelect}
+          />,
+        ),
+      );
+    render('2026-12-20T01:00:00Z');
+    const row = host.querySelector('button')!;
+    vi.stubGlobal('innerWidth', 450);
+    vi.stubGlobal('innerHeight', 320);
+    vi.spyOn(row.parentElement!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(8, 268, 224, 32),
+    );
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(320);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(100);
+    const hover = async () => {
+      act(() => {
+        row.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+    };
+    act(() => {
+      row.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+      vi.advanceTimersByTime(399);
+      window.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(100);
+    });
+    expect(getDoc).not.toHaveBeenCalled();
+    await hover();
+    expect(host.querySelector('div[role="tooltip"]')?.textContent).toContain('未打开的笔记摘要');
+    expect(getDoc).toHaveBeenCalledExactlyOnceWith('other');
+    // No space to the left or right. Place the preview above, without covering the row.
+    const preview = host.querySelector<HTMLElement>('div[role="tooltip"]')!;
+    expect(preview.style.left).toBe('8px');
+    expect(preview.style.top).toBe('162px');
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(host.querySelector('div[role="tooltip"]')).toBeNull();
+    await hover();
+    expect(getDoc).toHaveBeenCalledOnce();
+    render('2026-12-21T01:00:00Z');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(getDoc).toHaveBeenCalledTimes(2);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it('groups docs by time, shows accurate category counts, and keeps active doc isolated when acting on another row', () => {
     const now = new Date();
     const yesterday = new Date(

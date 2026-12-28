@@ -109,8 +109,10 @@ export function useHoverPreviewState(enabled: boolean, blocked: boolean) {
   const showTimerRef = useRef<number | undefined>(undefined);
   const hideTimerRef = useRef<number | undefined>(undefined);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const pendingRef = useRef<AbortController | null>(null);
 
   const clearTimers = useCallback(() => {
+    pendingRef.current?.abort();
     window.clearTimeout(showTimerRef.current);
     window.clearTimeout(hideTimerRef.current);
   }, []);
@@ -120,30 +122,39 @@ export function useHoverPreviewState(enabled: boolean, blocked: boolean) {
     setPreviewOpen(false);
   }, [clearTimers]);
 
+  const showNow = useCallback(() => {
+    clearTimers();
+    if (enabled && !blocked) setPreviewOpen(true);
+  }, [enabled, blocked, clearTimers]);
+
   const scheduleShow = useCallback(() => {
-    if (!enabled || blocked) return;
-    window.clearTimeout(hideTimerRef.current);
-    window.clearTimeout(showTimerRef.current);
-    showTimerRef.current = window.setTimeout(() => {
-      setPreviewOpen(true);
-    }, 400);
-  }, [enabled, blocked]);
+    clearTimers();
+    if (!enabled || blocked || previewOpen) return;
+    pendingRef.current = new AbortController();
+    const { signal } = pendingRef.current;
+    window.addEventListener('scroll', clearTimers, { signal, capture: true });
+    window.addEventListener('pointerdown', clearTimers, { signal, capture: true });
+    window.addEventListener('keydown', clearTimers, { signal, capture: true });
+    showTimerRef.current = window.setTimeout(showNow, 400);
+  }, [enabled, blocked, previewOpen, clearTimers, showNow]);
 
   const scheduleHide = useCallback(() => {
-    window.clearTimeout(showTimerRef.current);
-    window.clearTimeout(hideTimerRef.current);
+    clearTimers();
     hideTimerRef.current = window.setTimeout(() => {
       setPreviewOpen(false);
     }, 150);
-  }, []);
+  }, [clearTimers]);
 
   const keepOpen = useCallback(() => {
     window.clearTimeout(hideTimerRef.current);
   }, []);
 
-  useEffect(() => () => clearTimers(), [clearTimers]);
+  useEffect(() => {
+    if (!enabled || blocked) hideNow();
+    return clearTimers;
+  }, [enabled, blocked, clearTimers, hideNow]);
 
-  return { previewOpen, hideNow, scheduleShow, scheduleHide, keepOpen };
+  return { previewOpen, hideNow, showNow, scheduleShow, scheduleHide, keepOpen };
 }
 
 function filterDocsLocally(
@@ -177,16 +188,11 @@ export function useQuickSearch(
 
   useEffect(() => {
     const trimmed = query.trim();
-    if (!trimmed) {
-      setResults(docs);
-      setActiveIndex(0);
-      setLoading(false);
-      return undefined;
-    }
     const bridge = window.clipopoBridge;
-    if (!bridge) {
-      setResults(filterDocsLocally(docs, trimmed));
-      setActiveIndex(0);
+    // Enter and pointer selection must never act on a previous query during the debounce.
+    setResults(filterDocsLocally(docs, trimmed));
+    setActiveIndex(0);
+    if (!trimmed || !bridge) {
       setLoading(false);
       return undefined;
     }
@@ -197,15 +203,12 @@ export function useQuickSearch(
         .listDocs({ query: trimmed })
         .then((res) => {
           if (cancelled) return;
-          setResults(res.ok ? res.value : filterDocsLocally(docs, trimmed));
-          setActiveIndex(0);
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setResults(filterDocsLocally(docs, trimmed));
+          if (res.ok) {
+            setResults(res.value);
             setActiveIndex(0);
           }
         })
+        .catch(() => undefined)
         .finally(() => {
           if (!cancelled) setLoading(false);
         });

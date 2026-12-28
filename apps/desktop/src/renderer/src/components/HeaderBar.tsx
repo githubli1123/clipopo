@@ -22,6 +22,7 @@ import { Button, Dialog, DropdownMenu, IconButton, type MenuAction } from './ui/
 import styles from './HeaderBar.module.css';
 
 interface HeaderBarProps {
+  readonly compact?: boolean;
   readonly doc: DesktopDocDto | null;
   readonly sidebarCollapsed: boolean;
   readonly sidebarOverlay?: boolean;
@@ -50,6 +51,7 @@ interface HeaderBarProps {
 
 export function HeaderBar(props: HeaderBarProps): JSX.Element {
   const {
+    compact = false,
     doc,
     sidebarCollapsed,
     sidebarOverlay = false,
@@ -102,8 +104,25 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
   const showAbnormalBadge =
     doc?.syncStatus === 'conflict' || doc?.syncStatus === 'pending_cloud_revoke';
 
+  const overflow: MenuAction[] = [];
+  const foldNavigation = compact && !!doc;
+  if (foldNavigation && onGoForward) {
+    overflow.push({
+      label: '前进',
+      icon: ArrowRight,
+      disabled: !canGoForward,
+      onSelect: onGoForward,
+    });
+  }
+  if (foldNavigation && onOpenSearch) {
+    overflow.push({ label: '搜索文档', icon: Search, onSelect: onOpenSearch });
+  }
+  const editLabel = editMode ? '阅读' : '编辑';
+  const EditIcon = editMode ? Eye : Pencil;
+  const statusLabel = doc?.syncStatus === 'conflict' ? '冲突副本' : '待移除云端';
+
   return (
-    <header className={styles.header}>
+    <header className={styles.header} data-compact={compact || undefined}>
       <div
         className={styles.leftCluster}
         data-mac={isMac || undefined}
@@ -126,7 +145,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
               shortcut={formatShortcut('⌘[', 'Alt+←')}
             />
           )}
-          {onGoForward && (
+          {!foldNavigation && onGoForward && (
             <IconButton
               icon={ArrowRight}
               disabled={!canGoForward}
@@ -136,7 +155,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
             />
           )}
         </div>
-        {onOpenSearch && (
+        {!foldNavigation && onOpenSearch && (
           <div className={styles.navGroup}>
             <IconButton
               icon={Search}
@@ -177,31 +196,38 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
               }
             >
               <ArrowUpCircle size={13} aria-hidden="true" />
-              <span>{applyingUpdate ? '正在更新...' : `更新 v${readyUpdate.version}`}</span>
+              <span className={compact ? 'sr-only' : undefined}>
+                {applyingUpdate ? '正在更新...' : `更新 v${readyUpdate.version}`}
+              </span>
             </button>
           )}
 
           {showAbnormalBadge && (
             <span
               className={styles.alertBadge}
+              title={compact ? statusLabel : undefined}
               data-tone={doc.syncStatus === 'conflict' ? 'danger' : 'warning'}
             >
               <AlertTriangle size={12} aria-hidden="true" />
-              {doc.syncStatus === 'conflict' ? '冲突副本' : '待移除云端'}
+              <span className={compact ? 'sr-only' : undefined}>{statusLabel}</span>
             </span>
           )}
 
-          {doc && (
-            <Button variant="ghost" icon={editMode ? Eye : Pencil} onClick={onToggleEditMode}>
-              {editMode ? '阅读' : '编辑'}
-            </Button>
-          )}
+          {doc &&
+            (compact ? (
+              <IconButton label={editLabel} icon={EditIcon} onClick={onToggleEditMode} />
+            ) : (
+              <Button variant="ghost" icon={EditIcon} onClick={onToggleEditMode}>
+                {editLabel}
+              </Button>
+            ))}
 
           {doc && (
             <DropdownMenu
               key={doc.id}
               label="更多操作"
               groups={[
+                overflow,
                 copyActions,
                 [
                   {

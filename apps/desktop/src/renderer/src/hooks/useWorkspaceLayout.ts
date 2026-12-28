@@ -10,6 +10,7 @@ import {
 } from '../appearance/workspace-layout.js';
 
 export interface WorkspaceLayoutController {
+  readonly compactHeader: boolean;
   readonly prefs: WorkspaceLayoutPrefs;
   readonly layout: ResponsiveLayoutState;
   readonly setSidebarWidth: (width: number) => void;
@@ -121,6 +122,7 @@ export function useWorkspaceLayout(): WorkspaceLayoutController {
   );
 
   return {
+    compactHeader: windowWidth < 640,
     prefs,
     layout,
     setSidebarWidth,

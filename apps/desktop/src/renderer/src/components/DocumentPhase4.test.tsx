@@ -52,6 +52,77 @@ afterEach(() => {
 });
 
 describe('Phase 4 reading & editing experience', () => {
+  function showDoc(id: string) {
+    act(() =>
+      root.render(
+        <DocumentCanvas
+          key={id}
+          doc={makeDoc({ id })}
+          settings={null}
+          wideMode={false}
+          editMode={false}
+          onAutoSave={vi.fn(() => Promise.resolve(true))}
+          onExitEdit={vi.fn()}
+          onUpdateTags={vi.fn()}
+          onOpenCapture={vi.fn()}
+        />,
+      ),
+    );
+    return host.querySelector<HTMLElement>('.canvas-scroll')!;
+  }
+
+  it('restores each document before paint after a keyed remount', () => {
+    const first = showDoc('read-a');
+    first.scrollTop = 680;
+    act(() => {
+      first.dispatchEvent(new Event('scroll'));
+    });
+    const second = showDoc('read-b');
+    expect(second.scrollTop).toBe(0);
+    second.scrollTop = 220;
+    act(() => {
+      second.dispatchEvent(new Event('scroll'));
+    });
+    expect(showDoc('read-a').scrollTop).toBe(680);
+    expect(showDoc('read-b').scrollTop).toBe(220);
+  });
+
+  it('opens a chapter preview after dwell, follows keyboard focus and restores the trigger', () => {
+    vi.useFakeTimers();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return new DOMRect(0, this.id === 'heading-1' ? 400 : 0, 400, 24);
+    });
+    showDoc('toc-a');
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="文档目录"]')!;
+    const panel = () => host.querySelector('[role="navigation"][popover]');
+    act(() => {
+      trigger.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+      vi.advanceTimersByTime(399);
+    });
+    expect(panel()).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(panel()?.textContent).toContain('正文段落。');
+    const press = (key: string) =>
+      act(() => {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+        );
+      });
+    act(() => trigger.focus());
+    press('ArrowDown');
+    press('ArrowDown');
+    expect(document.activeElement?.textContent).toBe('子章节');
+    expect(panel()?.textContent).toContain('更多内容。');
+    expect(panel()?.textContent).toContain('2 / 2');
+    press('Escape');
+    expect(panel()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it('places the title before the lightweight metadata row in both read and edit modes', () => {
     const doc = makeDoc();
     act(() =>

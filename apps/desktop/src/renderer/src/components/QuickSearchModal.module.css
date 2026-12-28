@@ -35,7 +35,7 @@
 }
 
 .input:focus-visible {
-  outline: none !important;
+  border-radius: var(--radius-inline);
 }
 
 .list {
@@ -53,7 +53,7 @@
   background: transparent;
   text-align: left;
   min-height: 40px;
-  padding: 6px 10px;
+  padding: var(--space-icon) var(--space-field);
   border-radius: var(--radius-control);
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr) auto;

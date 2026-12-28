@@ -1,6 +1,8 @@
 import { Copy, ExternalLink, FileText, Film, Globe, Trash2 } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type JSX, type MouseEvent } from 'react';
+import { useId, useRef, useState, type JSX, type MouseEvent } from 'react';
 import type { DesktopDocSummaryDto } from '../../../shared/ipc.js';
+import { useDocPreview } from '../hooks/useDocPreview.js';
+import { useSidePreview } from '../hooks/useSidePreview.js';
 import { useHoverPreviewState } from '../hooks/useWorkspaceEffects.js';
 import { formatDocFullTime, formatDocRelativeTime } from '../utils/doc-time.js';
 import { domainLabelFromUrl } from '../utils/markdown.js';
@@ -39,41 +41,10 @@ export function SidebarDocRow(props: SidebarDocRowProps): JSX.Element {
   const preview = useHoverPreviewState(hoverPreview, Boolean(contextMenu) || confirmDelete);
   const { previewOpen, hideNow: hidePreviewNow } = preview;
 
-  useLayoutEffect(() => {
-    const el = previewRef.current;
-    const anchor = rowRef.current;
-    if (!previewOpen || !el || !anchor) return;
-    el.showPopover?.();
-    const edge = 8;
-    const gap = 6;
-    const rect = anchor.getBoundingClientRect();
-    const width = el.offsetWidth || 320;
-    const height = el.offsetHeight || 120;
-    const leftRight = rect.right + gap;
-    const left =
-      leftRight + width + edge <= window.innerWidth
-        ? leftRight
-        : Math.max(edge, rect.left - width - gap);
-    const top = Math.max(edge, Math.min(rect.top, window.innerHeight - height - edge));
-    el.style.left = `${Math.round(left)}px`;
-    el.style.top = `${Math.round(top)}px`;
-
-    const events = new AbortController();
-    const { signal } = events;
-    window.addEventListener('scroll', hidePreviewNow, { signal, capture: true });
-    window.addEventListener('resize', hidePreviewNow, { signal });
-    window.addEventListener(
-      'keydown',
-      (event) => {
-        if (event.key === 'Escape') hidePreviewNow();
-      },
-      { signal, capture: true },
-    );
-    return () => {
-      events.abort();
-      el.hidePopover?.();
-    };
-  }, [previewOpen, hidePreviewNow]);
+  const previewId = useId();
+  const showPreview = previewOpen && hoverPreview && !contextMenu && !confirmDelete;
+  const summary = useDocPreview(doc, showPreview, isActive, excerpt);
+  useSidePreview(showPreview, rowRef, previewRef, hidePreviewNow);
 
   const Icon = docIcon(doc.kind);
   const domain = domainLabelFromUrl(doc.sourceUrl, doc.kind);
@@ -123,7 +94,9 @@ export function SidebarDocRow(props: SidebarDocRowProps): JSX.Element {
         className={styles.row}
         data-active={isActive || undefined}
         data-menu-open={Boolean(contextMenu) || undefined}
-        onPointerEnter={preview.scheduleShow}
+        onPointerEnter={(e) => {
+          if (!e.buttons && e.pointerType !== 'touch') preview.scheduleShow();
+        }}
         onPointerLeave={preview.scheduleHide}
         onPointerDown={hidePreviewNow}
         onContextMenu={handleContextMenu}
@@ -132,14 +105,15 @@ export function SidebarDocRow(props: SidebarDocRowProps): JSX.Element {
           type="button"
           className={styles.rowMain}
           aria-current={isActive ? 'page' : undefined}
-          title={doc.title}
+          title={hoverPreview ? undefined : doc.title}
+          aria-describedby={showPreview ? previewId : undefined}
           onClick={() => {
             hidePreviewNow();
             onSelect(doc.id);
           }}
           onFocus={(event) => {
             if (event.currentTarget.matches(':focus-visible')) {
-              preview.scheduleShow();
+              preview.showNow();
             }
           }}
           onBlur={preview.scheduleHide}
@@ -153,7 +127,11 @@ export function SidebarDocRow(props: SidebarDocRowProps): JSX.Element {
 
         <div className={styles.trailing}>
           <span className={styles.time}>{relativeTime}</span>
-          <div className={styles.rowActions} onClick={(e) => e.stopPropagation()}>
+          <div
+            className={styles.rowActions}
+            onPointerEnter={hidePreviewNow}
+            onClick={(e) => e.stopPropagation()}
+          >
             {onDelete && (
               <IconButton
                 size="small"
@@ -171,9 +149,10 @@ export function SidebarDocRow(props: SidebarDocRowProps): JSX.Element {
         </div>
       </div>
 
-      {previewOpen && hoverPreview && !contextMenu && !confirmDelete && (
+      {showPreview && (
         <div
           ref={previewRef}
+          id={previewId}
           popover="manual"
           className={styles.preview}
           role="tooltip"
@@ -188,7 +167,7 @@ export function SidebarDocRow(props: SidebarDocRowProps): JSX.Element {
             <span>{doc.wordCount} 字</span>
             <span>{formatDocFullTime(doc.updatedAt)}</span>
           </div>
-          {excerpt && <p className={styles.previewExcerpt}>{excerpt}</p>}
+          {summary && <p className={styles.previewExcerpt}>{summary}</p>}
           {doc.tags.length > 0 && (
             <div className={styles.previewTags}>
               {doc.tags.slice(0, 4).map((tag) => (

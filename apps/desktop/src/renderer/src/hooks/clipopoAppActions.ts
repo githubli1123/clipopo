@@ -65,7 +65,7 @@ export interface ClipopoAppState {
   deleteAuthProfile: (profileId: string) => Promise<void>;
   logout: () => Promise<void>;
   syncNow: () => Promise<void>;
-  setMirrorConfig: (input: SettingsSetMirrorConfigInput) => Promise<void>;
+  setMirrorConfig: (input: SettingsSetMirrorConfigInput) => Promise<boolean>;
   pickMirrorDir: () => Promise<string | null>;
   mirrorAll: () => Promise<void>;
   cleanupOrphanBlobs: () => Promise<void>;
@@ -195,7 +195,7 @@ export async function executeSetMirrorConfig(deps: {
   readonly input: SettingsSetMirrorConfigInput;
   readonly setSettings: (settings: DesktopSettingsDto) => void;
   readonly showToast: (message: string) => void;
-}): Promise<void> {
+}): Promise<boolean> {
   const res = await deps.bridge.setMirrorConfig(deps.input);
   if (res.ok) {
     deps.setSettings(res.value);
@@ -203,6 +203,7 @@ export async function executeSetMirrorConfig(deps: {
   } else {
     deps.showToast(res.error.message);
   }
+  return res.ok;
 }
 
 export async function executePickMirrorDir(bridge: ClipopoDesktopBridge): Promise<string | null> {

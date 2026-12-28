@@ -1,5 +1,15 @@
-import { useRef, useState, type JSX, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type JSX,
+  type KeyboardEvent,
+} from 'react';
 import type { MarkdownHeading } from '../markdown-codec/index.js';
+import { useHoverPreviewState } from '../hooks/useWorkspaceEffects.js';
+import { useSidePreview } from '../hooks/useSidePreview.js';
 import styles from './MiniToc.module.css';
 
 interface MiniTocProps {
@@ -21,17 +31,63 @@ function sampleHeadings(headings: readonly MarkdownHeading[]): readonly Markdown
   return picked;
 }
 
+function chapterExcerpt(id: string): string {
+  let next = document.getElementById(id)?.nextElementSibling;
+  while (next && !next.matches('h1, h2, h3, h4, h5, h6')) {
+    if (next.matches('p, ul, ol, blockquote')) {
+      const text = next.textContent?.replace(/\s+/g, ' ').trim();
+      if (text) return text.slice(0, 180);
+    }
+    next = next.nextElementSibling;
+  }
+  return '';
+}
+
 export function MiniToc({ headings, activeHeadingId, onSelectHeading }: MiniTocProps): JSX.Element {
-  const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-
-  if (headings.length === 0) return <></>;
-
+  const listId = useId();
+  const preview = useHoverPreviewState(headings.length > 0, false);
+  const { previewOpen: open, hideNow, showNow } = preview;
+  const [peekIndex, setPeekIndex] = useState<number | null>(null);
+  const [excerpt, setExcerpt] = useState('');
+  const requestFocus = useRef(false);
   const activeIndex = Math.max(
     0,
     headings.findIndex((h) => h.id === activeHeadingId),
   );
+  const index = peekIndex !== null && headings[peekIndex] ? peekIndex : activeIndex;
+  const current = headings[index];
+
+  const dismiss = useCallback(() => {
+    requestFocus.current = false;
+    if (popoverRef.current?.contains(document.activeElement)) {
+      triggerRef.current?.focus({ preventScroll: true });
+    }
+    hideNow();
+  }, [hideNow]);
+
+  useSidePreview(open, triggerRef, popoverRef, dismiss);
+  useLayoutEffect(() => {
+    if (!open) {
+      setPeekIndex(null);
+      return;
+    }
+    if (requestFocus.current) {
+      requestFocus.current = false;
+      focusItem(activeIndex);
+    } else {
+      popoverRef.current
+        ?.querySelector('[aria-current="location"]')
+        ?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [open, activeIndex]);
+
+  useLayoutEffect(() => {
+    if (open && current) setExcerpt(chapterExcerpt(current.id));
+  }, [current, open]);
+
+  if (!current) return <></>;
   const dashes = sampleHeadings(headings);
   const activeDashId = dashes.reduce<string | null>((closest, item) => {
     const targetIdx = headings.findIndex((h) => h.id === item.id);
@@ -51,11 +107,14 @@ export function MiniToc({ headings, activeHeadingId, onSelectHeading }: MiniTocP
     if (event.nativeEvent.isComposing) return;
     if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      setOpen(true);
-      window.setTimeout(() => focusItem(activeIndex), 0);
+      if (open) focusItem(activeIndex);
+      else {
+        requestFocus.current = true;
+        showNow();
+      }
     } else if (event.key === 'Escape' && open) {
       event.preventDefault();
-      setOpen(false);
+      dismiss();
     }
   }
 
@@ -79,20 +138,22 @@ export function MiniToc({ headings, activeHeadingId, onSelectHeading }: MiniTocP
       focusItem(buttons.length - 1);
     } else if (event.key === 'Escape') {
       event.preventDefault();
-      setOpen(false);
-      triggerRef.current?.focus({ preventScroll: true });
+      dismiss();
     }
   }
 
   return (
     <div
       className={styles.root}
-      data-open={open || undefined}
-      onPointerEnter={() => setOpen(true)}
-      onPointerLeave={() => setOpen(false)}
+      onPointerEnter={(event) => {
+        if (!event.buttons && event.pointerType !== 'touch') preview.scheduleShow();
+      }}
+      onPointerLeave={() => {
+        if (!popoverRef.current?.contains(document.activeElement)) preview.scheduleHide();
+      }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
-          setOpen(false);
+          dismiss();
         }
       }}
     >
@@ -102,7 +163,8 @@ export function MiniToc({ headings, activeHeadingId, onSelectHeading }: MiniTocP
         className={styles.trigger}
         aria-label="文档目录"
         aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
+        aria-controls={open ? listId : undefined}
+        onClick={() => (open ? dismiss() : showNow())}
         onKeyDown={handleTriggerKeyDown}
       >
         {dashes.map((h) => (
@@ -116,40 +178,49 @@ export function MiniToc({ headings, activeHeadingId, onSelectHeading }: MiniTocP
         ))}
       </button>
 
-      <div
-        ref={popoverRef}
-        className={styles.popover}
-        role="navigation"
-        aria-label="文档目录"
-        onKeyDown={handleListKeyDown}
-      >
-        <div className={styles.head}>
-          <span className={styles.headTitle}>文档目录</span>
-          <span>
-            {activeIndex + 1} / {headings.length}
-          </span>
+      {open && (
+        <div
+          id={listId}
+          popover="manual"
+          ref={popoverRef}
+          className={styles.popover}
+          role="navigation"
+          aria-label="文档目录"
+          onKeyDown={handleListKeyDown}
+        >
+          <div className={styles.head}>
+            <span className={styles.headTitle}>{current.text}</span>
+            <span>
+              {index + 1} / {headings.length}
+            </span>
+          </div>
+          <div className={styles.excerpt}>{excerpt}</div>
+          <div className={styles.list}>
+            {headings.map((h, itemIndex) => {
+              const isActive = h.id === activeHeadingId;
+              return (
+                <button
+                  key={h.id}
+                  type="button"
+                  data-toc-item
+                  data-level={Math.min(h.level, 4)}
+                  data-active={isActive || undefined}
+                  aria-current={isActive ? 'location' : undefined}
+                  className={styles.item}
+                  onFocus={() => setPeekIndex(itemIndex)}
+                  onPointerEnter={() => setPeekIndex(itemIndex)}
+                  onClick={() => {
+                    dismiss();
+                    onSelectHeading(h.id);
+                  }}
+                >
+                  <span className={styles.itemText}>{h.text}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-        {headings.map((h) => {
-          const isActive = h.id === activeHeadingId;
-          return (
-            <button
-              key={h.id}
-              type="button"
-              data-toc-item
-              data-level={Math.min(h.level, 4)}
-              data-active={isActive || undefined}
-              aria-current={isActive ? 'location' : undefined}
-              className={styles.item}
-              onClick={() => {
-                onSelectHeading(h.id);
-                setOpen(false);
-              }}
-            >
-              <span className={styles.itemText}>{h.text}</span>
-            </button>
-          );
-        })}
-      </div>
+      )}
     </div>
   );
 }

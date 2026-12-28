@@ -53,44 +53,6 @@
   max-width: var(--reading-wide);
 }
 
-.mini-toc {
-  position: sticky;
-  top: 40%;
-  float: left;
-  margin-left: -24px;
-  z-index: 10;
-  display: flex;
-  align-items: flex-start;
-}
-
-.mini-toc-dashes {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 6px 4px;
-}
-
-.mini-toc-dash {
-  height: 2px;
-  border-radius: var(--radius-pill);
-  background: var(--line);
-}
-
-.mini-toc-popover {
-  display: none;
-  width: 220px;
-  margin-left: 8px;
-  padding: 10px;
-  border-radius: var(--radius-card);
-  background: var(--raised);
-  border: 1px solid var(--edge);
-  box-shadow: var(--shadow-menu);
-}
-
-.mini-toc:hover .mini-toc-popover {
-  display: block;
-}
-
 .props-card {
   margin: 16px 0 24px;
   border: 1px solid var(--line);

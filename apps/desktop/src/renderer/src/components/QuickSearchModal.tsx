@@ -1,5 +1,5 @@
 import { FileText, Film, Globe, Search, X } from 'lucide-react';
-import { useMemo, useState, type JSX, type KeyboardEvent } from 'react';
+import { useId, useMemo, useState, type JSX, type KeyboardEvent } from 'react';
 import type { DesktopDocSummaryDto } from '../../../shared/ipc.js';
 import { useQuickSearch } from '../hooks/useWorkspaceEffects.js';
 import { formatDocRelativeTime } from '../utils/doc-time.js';
@@ -31,6 +31,7 @@ export function QuickSearchModal({
   onSelectDoc,
 }: QuickSearchModalProps): JSX.Element {
   const [query, setQuery] = useState('');
+  const listId = useId();
   const { results, loading, activeIndex, setActiveIndex, listRef } = useQuickSearch(docs, query);
 
   const safeActiveIndex = useMemo(() => {
@@ -71,6 +72,11 @@ export function QuickSearchModal({
             data-initial-focus
             className={styles.input}
             aria-label="搜索文档"
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={listId}
+            aria-activedescendant={safeActiveIndex < 0 ? undefined : listId + '-' + safeActiveIndex}
             value={query}
             placeholder="搜索标题、正文或标签..."
             onChange={(event) => setQuery(event.target.value)}
@@ -81,13 +87,24 @@ export function QuickSearchModal({
           )}
         </div>
 
-        <div className={styles.list} ref={listRef} role="listbox" aria-label="搜索结果">
+        <div
+          className={styles.list}
+          ref={listRef}
+          id={listId}
+          role="listbox"
+          aria-label="搜索结果"
+          aria-busy={loading}
+        >
           {results.length === 0 ? (
             <div className={styles.empty}>
               <span>
-                {query.trim() ? '没有找到相关内容' : '保存网页、导入视频，或写下第一篇笔记'}
+                {loading
+                  ? '正在搜索正文…'
+                  : query.trim()
+                    ? '没有找到相关内容'
+                    : '保存网页、导入视频，或写下第一篇笔记'}
               </span>
-              {query.trim() && (
+              {!loading && query.trim() && (
                 <Button variant="secondary" onClick={() => setQuery('')}>
                   清除搜索
                 </Button>
@@ -101,6 +118,7 @@ export function QuickSearchModal({
               return (
                 <button
                   key={doc.id}
+                  id={listId + '-' + index}
                   type="button"
                   role="option"
                   aria-selected={active}

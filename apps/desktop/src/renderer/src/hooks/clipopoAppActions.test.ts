@@ -6,6 +6,7 @@ import {
   executeDeleteAuthProfile,
   executeLogout,
   executeSetDefaultSyncPolicy,
+  executeSetMirrorConfig,
   formatSyncSummaryToast,
   preserveIfUnchanged,
   runGuarded,
@@ -20,6 +21,23 @@ function errEnv(message: string): ResultEnvelope<never> {
 }
 
 describe('clipopoAppActions', () => {
+  it('reports mirror configuration failures to the navigation guard', async () => {
+    const bridge = {
+      setMirrorConfig: vi.fn(() => Promise.resolve(errEnv('目录不可写'))),
+    } as unknown as ClipopoDesktopBridge;
+    const setSettings = vi.fn();
+    const showToast = vi.fn();
+    const saved = await executeSetMirrorConfig({
+      bridge,
+      setSettings,
+      showToast,
+      input: { enabled: true, targetDir: '/notes' },
+    });
+    expect(saved).toBe(false);
+    expect(setSettings).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith('目录不可写');
+  });
+
   it('executeSetDefaultSyncPolicy refreshes docs and sync counts after updating default policy', async () => {
     const nextSettings: DesktopSettingsDto = {
       defaultSyncPolicy: 'local_only',

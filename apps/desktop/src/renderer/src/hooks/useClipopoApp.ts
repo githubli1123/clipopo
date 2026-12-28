@@ -257,7 +257,7 @@ export function useClipopoApp(): ClipopoAppState {
             showToast,
           }),
         showToast,
-        undefined,
+        false,
       ),
     [showToast],
   );

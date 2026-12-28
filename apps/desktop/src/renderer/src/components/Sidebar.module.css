@@ -182,7 +182,8 @@
 }
 
 .syncAlert:hover {
-  filter: brightness(0.97);
+  text-decoration: underline;
+  text-underline-offset: var(--space-inset);
 }
 
 .syncAlertText {
@@ -202,9 +203,10 @@
 
 .footerBtn {
   min-height: 28px;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-icon);
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-control);
@@ -215,6 +217,10 @@
   transition:
     background-color var(--motion-hover) ease,
     color var(--motion-hover) ease;
+}
+
+.footerBtn + .footerBtn {
+  flex-shrink: 0;
 }
 
 .footerBtn:hover:not(:disabled) {
@@ -241,8 +247,10 @@
 }
 
 .instanceBadge {
-  display: inline-flex;
-  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 16px;
   padding: 0 5px;
   height: 16px;
   border-radius: var(--radius-pill);

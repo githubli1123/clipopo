@@ -39,7 +39,7 @@ function setValue(el: HTMLInputElement, value: string): void {
 
 describe('Phase 5 SettingsPage', () => {
   it('renders grouped navigation, filters settings by search, and protects unsaved mirror changes', async () => {
-    const onSetMirrorConfig = vi.fn(() => Promise.resolve());
+    const onSetMirrorConfig = vi.fn(() => Promise.resolve(true)).mockResolvedValueOnce(false);
     const onClose = vi.fn();
 
     act(() =>
@@ -124,7 +124,7 @@ describe('Phase 5 SettingsPage', () => {
     act(() => discardBtn?.click());
     expect(host.querySelector('h2')?.textContent).toBe('外观');
 
-    // 3. Edit again and Save & continue persists then navigates.
+    // A failed save keeps the draft editable. Retrying succeeds before navigation.
     act(() => syncBtn?.click());
     const dirInput2 = host.querySelector<HTMLInputElement>('input[aria-label="镜像目标目录"]');
     setValue(dirInput2!, '/Users/demo/vault');
@@ -140,6 +140,19 @@ describe('Phase 5 SettingsPage', () => {
       enabled: false,
       targetDir: '/Users/demo/vault',
     });
+    expect(guardDialog()).toBeUndefined();
+    expect(host.querySelector<HTMLInputElement>('[aria-label="镜像目标目录"]')?.value).toBe(
+      '/Users/demo/vault',
+    );
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('未保存');
+    act(() => appearanceBtn?.click());
+    await act(async () => {
+      Array.from(guardDialog()!.querySelectorAll('button'))
+        .find((b) => b.textContent?.includes('保存更改'))
+        ?.click();
+      await Promise.resolve();
+    });
+    expect(onSetMirrorConfig).toHaveBeenCalledTimes(2);
     expect(host.querySelector('h2')?.textContent).toBe('外观');
   });
 });

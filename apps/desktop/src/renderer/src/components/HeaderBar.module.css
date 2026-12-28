@@ -149,6 +149,19 @@
   }
 }
 
+.header[data-compact] .mainZone {
+  padding-inline: var(--space-1) var(--space-2);
+  gap: var(--space-1);
+}
+
+.header[data-compact] .divider {
+  display: none;
+}
+
+.header[data-compact] :is(.alertBadge, .updatePill) {
+  padding-inline: var(--space-icon);
+}
+
 .confirm {
   display: grid;
   gap: var(--space-3);

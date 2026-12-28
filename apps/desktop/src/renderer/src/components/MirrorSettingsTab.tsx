@@ -1,5 +1,5 @@
 import { FolderOpen, Trash2 } from 'lucide-react';
-import { useMemo, useState, type JSX, type RefObject } from 'react';
+import { useCallback, useMemo, useState, type JSX, type RefObject } from 'react';
 import type { DesktopSettingsDto, SettingsSetMirrorConfigInput } from '../../../shared/ipc.js';
 import { useDiagnosticsSettings } from '../hooks/useDiagnostics.js';
 import { useRegisterSettingsGuard } from '../hooks/useRegisterSettingsGuard.js';
@@ -10,7 +10,7 @@ import { Button, Switch } from './ui/index.js';
 interface MirrorSettingsTabProps {
   readonly settings: DesktopSettingsDto | null;
   readonly dirtyGuardRef?: RefObject<SettingsDirtyGuard | null>;
-  readonly onSetMirrorConfig: (input: SettingsSetMirrorConfigInput) => Promise<void>;
+  readonly onSetMirrorConfig: (input: SettingsSetMirrorConfigInput) => Promise<boolean>;
   readonly onPickMirrorDir: () => Promise<string | null>;
   readonly onMirrorAll: () => Promise<void>;
   readonly onCleanupOrphanBlobs: () => Promise<void>;
@@ -31,37 +31,38 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
   const [mirrorEnabled, setMirrorEnabled] = useState(baseEnabled);
   const [mirrorTargetDir, setMirrorTargetDir] = useState(baseDir);
   const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   const diagnostics = useDiagnosticsSettings();
   const usedMb = ((diagnostics.status?.totalBytes ?? 0) / (1024 * 1024)).toFixed(2);
   const maxMb = ((diagnostics.status?.maxBytes ?? 25 * 1024 * 1024) / (1024 * 1024)).toFixed(0);
   const isDirty = mirrorEnabled !== baseEnabled || mirrorTargetDir !== baseDir;
 
-  async function saveMirror(): Promise<boolean> {
+  const saveMirror = useCallback(async (): Promise<boolean> => {
     setSaving(true);
+    setSaveFailed(false);
     try {
-      await onSetMirrorConfig({ enabled: mirrorEnabled, targetDir: mirrorTargetDir });
-      return true;
+      const ok = await onSetMirrorConfig({ enabled: mirrorEnabled, targetDir: mirrorTargetDir });
+      setSaveFailed(!ok);
+      return ok;
     } catch {
+      setSaveFailed(true);
       return false;
     } finally {
       setSaving(false);
     }
-  }
+  }, [mirrorEnabled, mirrorTargetDir, onSetMirrorConfig]);
 
   const guard = useMemo<SettingsDirtyGuard>(
     () => ({
-      isDirty: () => mirrorEnabled !== baseEnabled || mirrorTargetDir !== baseDir,
-      save: async () => {
-        await onSetMirrorConfig({ enabled: mirrorEnabled, targetDir: mirrorTargetDir });
-        return true;
-      },
+      isDirty: () => isDirty,
+      save: saveMirror,
       discard: () => {
         setMirrorEnabled(baseEnabled);
         setMirrorTargetDir(baseDir);
       },
     }),
-    [baseDir, baseEnabled, mirrorEnabled, mirrorTargetDir, onSetMirrorConfig],
+    [baseDir, baseEnabled, isDirty, saveMirror],
   );
   useRegisterSettingsGuard(dirtyGuardRef, guard);
 
@@ -83,6 +84,7 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
             </div>
             <Switch
               label="启用本地 Markdown 镜像"
+              disabled={saving}
               checked={mirrorEnabled}
               onChange={setMirrorEnabled}
             />
@@ -92,6 +94,7 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
               <input
                 type="text"
                 aria-label="镜像目标目录"
+                disabled={saving}
                 className={`${styles.input} ${styles.inputGrow}`}
                 value={mirrorTargetDir}
                 onChange={(e) => setMirrorTargetDir(e.target.value)}
@@ -99,6 +102,7 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
               />
               <Button
                 icon={FolderOpen}
+                disabled={saving}
                 onClick={() => {
                   void onPickMirrorDir().then((picked) => {
                     if (picked) setMirrorTargetDir(picked);
@@ -108,6 +112,11 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
                 选择
               </Button>
             </div>
+            {saveFailed && isDirty && (
+              <div className={styles.notice} data-tone="danger" role="alert">
+                镜像配置未保存。请检查目录后重试。
+              </div>
+            )}
             <div className={styles.actions}>
               <Button onClick={() => void onMirrorAll()}>立即全量镜像</Button>
               <Button

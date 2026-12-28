@@ -39,7 +39,7 @@ export interface SettingsPageProps extends AppearanceProps {
   readonly onDeleteAuthProfile: (profileId: string) => Promise<void>;
   readonly onLogout: () => Promise<void>;
   readonly onSyncNow: () => Promise<void>;
-  readonly onSetMirrorConfig: (input: SettingsSetMirrorConfigInput) => Promise<void>;
+  readonly onSetMirrorConfig: (input: SettingsSetMirrorConfigInput) => Promise<boolean>;
   readonly onPickMirrorDir: () => Promise<string | null>;
   readonly onMirrorAll: () => Promise<void>;
   readonly onCleanupOrphanBlobs: () => Promise<void>;
@@ -94,12 +94,9 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
     if (!pendingAction || savingGuard) return;
     setSavingGuard(true);
     try {
-      const ok = (await dirtyGuardRef.current?.save()) ?? true;
-      if (ok) {
-        const next = pendingAction;
-        setPendingAction(null);
-        applyAction(next);
-      }
+      const ok = await dirtyGuardRef.current?.save();
+      setPendingAction(null);
+      if (ok) applyAction(pendingAction);
     } finally {
       setSavingGuard(false);
     }
@@ -262,15 +259,24 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
       </div>
 
       {pendingAction && (
-        <Dialog label="未保存的更改" onClose={() => setPendingAction(null)}>
+        <Dialog
+          label="未保存的更改"
+          onClose={() => {
+            if (!savingGuard) setPendingAction(null);
+          }}
+        >
           <div className={styles.confirm}>
             <h2>有未保存的更改</h2>
             <p>离开当前设置前，请选择保存、放弃或继续编辑。</p>
             <div className={styles.confirmActions}>
-              <Button data-initial-focus onClick={() => setPendingAction(null)}>
+              <Button
+                data-initial-focus
+                disabled={savingGuard}
+                onClick={() => setPendingAction(null)}
+              >
                 继续编辑
               </Button>
-              <Button variant="danger" onClick={handleDiscardAndContinue}>
+              <Button variant="danger" disabled={savingGuard} onClick={handleDiscardAndContinue}>
                 放弃更改
               </Button>
               <Button

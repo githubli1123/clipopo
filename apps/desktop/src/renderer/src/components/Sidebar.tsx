@@ -158,14 +158,15 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     videoJobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
 
   const isLocalOnly = !authState?.authenticated || settings?.defaultSyncPolicy === 'local_only';
-  const hasSyncError = syncStatus?.state === 'error';
+  const busySync = syncing || syncStatus?.state === 'syncing';
+  const hasSyncError = !isLocalOnly && !busySync && syncStatus?.state === 'error';
   const pendingCount = syncStatus?.pendingCount ?? 0;
 
   let syncLabel = '仅本地';
   let syncTone: 'muted' | 'accent' = 'muted';
   let syncAction: () => void = () => onOpenSettings('account');
 
-  if (syncing || syncStatus?.state === 'syncing') {
+  if (busySync) {
     syncLabel = '同步中';
     syncTone = 'accent';
     syncAction = onSyncNow;
@@ -175,7 +176,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
       syncLabel = `待上传 ${pendingCount}`;
       syncTone = 'accent';
     } else {
-      syncLabel = '已同步';
+      syncLabel = syncStatus?.lastSyncedAt ? '已同步' : '立即同步';
       syncTone = 'muted';
     }
   }
@@ -328,27 +329,34 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             )}
           </button>
 
-          <button
-            type="button"
-            className={styles.footerBtn}
-            data-tone={syncTone}
-            disabled={syncing}
-            onClick={syncAction}
-            title={
-              isLocalOnly
-                ? '仅保存在本机，点击登录云同步'
-                : pendingCount > 0
-                  ? `${pendingCount} 项待上传，点击立即同步`
-                  : '点击立即同步'
-            }
-          >
-            {syncing || syncStatus?.state === 'syncing' ? (
-              <RefreshCw size={13} strokeWidth={1.65} className={styles.spin} aria-hidden="true" />
-            ) : (
-              <Cloud size={14} strokeWidth={1.65} aria-hidden="true" />
-            )}
-            <span>{syncLabel}</span>
-          </button>
+          {!hasSyncError && (
+            <button
+              type="button"
+              className={styles.footerBtn}
+              data-tone={syncTone}
+              disabled={busySync}
+              onClick={syncAction}
+              title={
+                isLocalOnly
+                  ? '仅保存在本机，点击登录云同步'
+                  : pendingCount > 0
+                    ? `${pendingCount} 项待上传，点击立即同步`
+                    : '点击立即同步'
+              }
+            >
+              {busySync ? (
+                <RefreshCw
+                  size={13}
+                  strokeWidth={1.65}
+                  className={styles.spin}
+                  aria-hidden="true"
+                />
+              ) : (
+                <Cloud size={14} strokeWidth={1.65} aria-hidden="true" />
+              )}
+              <span>{syncLabel}</span>
+            </button>
+          )}
         </div>
       </div>
     </aside>

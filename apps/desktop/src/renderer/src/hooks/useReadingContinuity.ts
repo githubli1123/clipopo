@@ -128,20 +128,18 @@ export function useReadingContinuity(params: ReadingContinuityParams): {
   const prevLayoutKeyRef = useRef<string>(
     `${String(editMode)}:${String(sourceView)}:${String(wideMode)}`,
   );
-  const prevDocIdRef = useRef<string | null>(docId);
   const headingsRef = useRef(headings);
   headingsRef.current = headings;
 
-  // Track scrolling, active heading, and video playback timestamps without auto-playing.
-  useEffect(() => {
+  // DocumentCanvas is keyed by document, so revisits also mount a fresh scroll container.
+  useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container || !docId || typeof window === 'undefined') return undefined;
 
     const memory = getOrCreateMemory(docId);
-    if (prevDocIdRef.current !== docId) {
-      prevDocIdRef.current = docId;
-      container.scrollTop = memory.scrollTop;
-    }
+    if (container.scrollTo) container.scrollTo({ top: memory.scrollTop, behavior: 'instant' });
+    else container.scrollTop = memory.scrollTop;
+    anchorRef.current = captureAnchor(container);
     setActiveHeadingId(computeActiveHeadingId(container, headingsRef.current));
 
     function onScroll(): void {

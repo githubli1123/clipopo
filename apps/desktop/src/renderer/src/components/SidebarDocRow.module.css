@@ -4,7 +4,7 @@
   grid-template-columns: minmax(0, 1fr) 56px;
   align-items: center;
   min-height: var(--row-height);
-  padding-inline: var(--space-2) 6px;
+  padding-inline: var(--space-2) var(--space-icon);
   border-radius: var(--radius-control);
   color: var(--text);
   flex-shrink: 0;
@@ -91,7 +91,7 @@
   display: none;
   align-items: center;
   justify-content: flex-end;
-  gap: 2px;
+  gap: var(--space-inset);
 }
 
 .row:hover .time,
@@ -111,6 +111,8 @@
   inset: auto;
   margin: 0;
   width: min(320px, calc(100vw - 2 * var(--space-2)));
+  max-height: calc(100vh - 2 * var(--space-2));
+  overflow-y: auto;
   padding: 14px;
   border-radius: var(--radius-panel);
   border: 1px solid var(--edge);
