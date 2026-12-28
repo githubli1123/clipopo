@@ -57,6 +57,16 @@ describe('@clipopo/server', () => {
       }),
     ).toThrow();
 
+    const defaultCosEnv = {
+      cosSecretId: undefined,
+      cosSecretKey: undefined,
+      cosBucket: undefined,
+      cosRegion: 'ap-shanghai',
+      cosEndpoint: 'https://cos.ap-shanghai.myqcloud.com',
+      cosReleasePrefix: 'releases/',
+      releasePresignExpiresSec: 900,
+    };
+
     expect(
       loadServerEnv({
         DATABASE_URL: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
@@ -86,6 +96,7 @@ describe('@clipopo/server', () => {
       diagnosticsRetentionDays: 30,
       diagnosticsMaxReports: 1000,
       diagnosticsMaxTotalMb: 500,
+      ...defaultCosEnv,
     });
 
     expect(
@@ -111,6 +122,13 @@ describe('@clipopo/server', () => {
         ALLOW_REGISTRATION: '',
         REGISTRATION_INVITE_CODE: '',
         AUTO_RUN_MIGRATIONS: '',
+        COS_SECRET_ID: '',
+        COS_SECRET_KEY: '',
+        COS_BUCKET: '',
+        COS_REGION: '',
+        COS_ENDPOINT: '',
+        COS_RELEASE_PREFIX: '',
+        RELEASE_PRESIGN_EXPIRES_SEC: '',
       }),
     ).toEqual({
       host: '127.0.0.1',
@@ -136,6 +154,7 @@ describe('@clipopo/server', () => {
       diagnosticsRetentionDays: 30,
       diagnosticsMaxReports: 1000,
       diagnosticsMaxTotalMb: 500,
+      ...defaultCosEnv,
     });
 
     expect(
@@ -188,6 +207,7 @@ describe('@clipopo/server', () => {
       diagnosticsRetentionDays: 14,
       diagnosticsMaxReports: 500,
       diagnosticsMaxTotalMb: 250,
+      ...defaultCosEnv,
     });
 
     expect(() =>
