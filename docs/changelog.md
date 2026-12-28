@@ -15,6 +15,9 @@
 
 ### 关键变更
 
+- **桌面端内测版 v0.1.3** 将应用版本从 0.1.2 升至 0.1.3，面向 Apple 芯片 Mac、Intel Mac 和 Windows x64 分发，包含自动更新 P0/P1 修复（Windows 跨盘替换、无黑框、真实权限探测、系统代理与断流续传、失败退避重试）。
+  - 三个平台的 ZIP、Ed25519 签名与清单已上传至腾讯云 COS（`webclip-1381111088` / `ap-shanghai`），回拉校验 `latest.json` 与 `latest.json.sig` 与本地逐字节一致；Apple 芯片 Mac 原生完成工具与编码探测，Intel Mac 和 Windows x64 为交叉构建及校验，Windows 热替换脚本仍待实机验证。
+
 - **修复桌面端自动更新 P0/P1 问题（Windows 跨盘替换、无黑框、真实权限探测、代理与断流续传、失败退避重试）**：
   - Windows 热替换脚本（`update-installer-scripts.ts` / `update-installer.ts`）改为 UTF-8 BOM PowerShell + JSON 参数文件并由纯 ASCII `wscript.exe` VBS 无窗口启动（消除 Windows 11 黑框与中文路径编码坑）；用 `Get-Process` 精准等待主进程及同安装目录子进程退出；优先 `robocopy /E` 暂存同盘符后原子替换，遇目录句柄占用自动回退 `robocopy /MIR` 原地同步，并记录 `updates/apply-update.log`。
   - macOS 热替换增加 `/AppTranslocation/` 只读路径拦截、同卷 `ditto` 预暂存与日志；双端 `isInstallTargetWritable` 改为真实临时文件写入探测（修复 Windows `fs.access(W_OK)` 假阳性）。
