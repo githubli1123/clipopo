@@ -15,6 +15,11 @@
 
 ### 关键变更
 
+- **修复桌面端自动更新 P0/P1 问题（Windows 跨盘替换、无黑框、真实权限探测、代理与断流续传、失败退避重试）**：
+  - Windows 热替换脚本（`update-installer-scripts.ts` / `update-installer.ts`）改为 UTF-8 BOM PowerShell + JSON 参数文件并由纯 ASCII `wscript.exe` VBS 无窗口启动（消除 Windows 11 黑框与中文路径编码坑）；用 `Get-Process` 精准等待主进程及同安装目录子进程退出；优先 `robocopy /E` 暂存同盘符后原子替换，遇目录句柄占用自动回退 `robocopy /MIR` 原地同步，并记录 `updates/apply-update.log`。
+  - macOS 热替换增加 `/AppTranslocation/` 只读路径拦截、同卷 `ditto` 预暂存与日志；双端 `isInstallTargetWritable` 改为真实临时文件写入探测（修复 Windows `fs.access(W_OK)` 假阳性）。
+  - 下载与解压（`update-downloader.ts` / `updater-subsystem.ts` / `update-service.ts`）接入 `electron.net.fetch` 继承系统代理；Windows 解压优先调用 `%SystemRoot%\System32\tar.exe`（`windowsHide: true`）并回退 `Expand-Archive`；下载中途断流/5xx/403 支持带退避的 `Range` 自动续传重试；检查失败新增 `5m / 15m` 短退避重试。
+
 - **桌面端内测版 v0.1.2** 将应用版本从 0.1.1 升至 0.1.2，面向 Apple 芯片 Mac、Intel Mac 和 Windows x64 分发，包含新版文档信息面板与拖拽交互。
   - 三个平台的 ZIP、更新签名和清单已发布至腾讯云 COS。远端大小与 CRC64 校验一致，三个目标的更新接口均返回 0.1.2，签名和分段下载验证通过。
   - Apple 芯片 Mac 在受限命令行环境中无法完成工具与启动探测，改用解压后的应用实测启动。文档列表、账号列表和设置均加载成功，四项内置工具均已就绪。Intel Mac 和 Windows x64 仅交叉构建及校验。

@@ -24,6 +24,7 @@ import {
 
 const STARTUP_CHECK_DELAY_MS = 8_000;
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
+const DEFAULT_RETRY_BACKOFF_MS: readonly number[] = [5 * 60_000, 15 * 60_000];
 
 const LatestReleaseEnvelopeSchema = createResultEnvelopeSchema(LatestReleaseResponseSchema);
 
@@ -40,6 +41,7 @@ export interface UpdateServiceDeps {
   readonly publicKeys?: readonly string[];
   readonly allowInsecureLocalHttp?: boolean;
   readonly fetchImpl?: typeof fetch;
+  readonly retryBackoffMs?: readonly number[];
   readonly openFolder: (folderPath: string) => Promise<void>;
   readonly quitApp: () => void;
   readonly onStatusChange?: (status: AppUpdateStatusDto) => void;
@@ -55,6 +57,9 @@ export interface UpdateServiceDeps {
 export class UpdateService {
   private startupTimer: NodeJS.Timeout | null = null;
   private intervalTimer: NodeJS.Timeout | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
+  private started = false;
+  private consecutiveFailures = 0;
   private checkInFlight: Promise<AppUpdateStatusDto> | null = null;
   private readyUpdate: ReadyUpdateRecord | null = null;
   private status: AppUpdateStatusDto;
@@ -103,6 +108,7 @@ export class UpdateService {
     if (!this.deps.enabled || !this.deps.target) {
       return;
     }
+    this.started = true;
     void this.restoreCachedReadyUpdate().catch((error: unknown) => {
       this.deps.logger.warn('failed to restore cached update', { error });
     });
@@ -118,7 +124,32 @@ export class UpdateService {
     this.intervalTimer.unref();
   }
 
+  private clearRetryTimer(): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  private scheduleRetryIfNeeded(): void {
+    if (!this.started || this.readyUpdate !== null || this.retryTimer !== null) {
+      return;
+    }
+    const schedule = this.deps.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS;
+    const delayMs = schedule[this.consecutiveFailures];
+    if (delayMs === undefined) {
+      return;
+    }
+    this.consecutiveFailures += 1;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.checkAndDownload();
+    }, delayMs);
+    this.retryTimer.unref();
+  }
+
   dispose(): void {
+    this.started = false;
     if (this.startupTimer) {
       clearTimeout(this.startupTimer);
       this.startupTimer = null;
@@ -127,6 +158,7 @@ export class UpdateService {
       clearInterval(this.intervalTimer);
       this.intervalTimer = null;
     }
+    this.clearRetryTimer();
   }
 
   private async computeCanAutoInstall(): Promise<boolean> {
@@ -195,6 +227,8 @@ export class UpdateService {
 
     try {
       const latest = await this.fetchVerifiedLatest(target);
+      this.consecutiveFailures = 0;
+      this.clearRetryTimer();
       if (!latest) {
         return hadReady ? this.getStatus() : this.setStatus({ status: 'idle', error: null });
       }
@@ -251,6 +285,7 @@ export class UpdateService {
       if (hadReady) {
         return this.getStatus();
       }
+      this.scheduleRetryIfNeeded();
       return this.setStatus({ status: 'error', error: message });
     }
   }

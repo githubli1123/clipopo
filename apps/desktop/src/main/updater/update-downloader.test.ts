@@ -112,8 +112,61 @@ describe('update-downloader', () => {
         refreshUrl: () => Promise.resolve(null),
         logger: noopLogger,
         fetchImpl: fetchMock,
+        retryDelayMs: 0,
         extractArchive: () => Promise.resolve(undefined),
       }),
     ).rejects.toThrow(/SHA-256/i);
+  });
+
+  it('resumes with HTTP Range after a partial download error and verifies sha256', async () => {
+    const updatesDir = await makeTempDir();
+    const payload = Buffer.from('0123456789abcdef-complete-archive');
+    const firstChunk = payload.subarray(0, 10);
+    const remainingChunk = payload.subarray(10);
+    const sha256 = createHash('sha256').update(payload).digest('hex');
+
+    let sentFirst = false;
+    const firstStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!sentFirst) {
+          sentFirst = true;
+          controller.enqueue(firstChunk);
+          return;
+        }
+        controller.error(new Error('network reset'));
+      },
+    });
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(firstStream, { status: 200 }))
+      .mockImplementationOnce((_input, init) => {
+        const headers = new Headers(init?.headers);
+        expect(headers.get('Range')).toBe(`bytes=${String(firstChunk.byteLength)}-`);
+        return Promise.resolve(new Response(remainingChunk, { status: 206 }));
+      });
+
+    const record = await downloadAndStageUpdate({
+      updatesDir,
+      version: '0.1.3',
+      notes: 'Resumed update',
+      target: 'win32-x64',
+      asset: { key: 'releases/0.1.3/Clipopo-win32-x64.zip', sha256, size: payload.byteLength },
+      initialUrl: 'https://webclip-1381111088.cos.ap-shanghai.myqcloud.com/win.zip',
+      updateServerUrl: 'https://clipopo.gulpwarm.cn',
+      allowInsecureLocalHttp: false,
+      refreshUrl: () => Promise.resolve(null),
+      logger: noopLogger,
+      fetchImpl: fetchMock,
+      retryDelayMs: 0,
+      extractArchive: async (_zipPath, unpackedDir) => {
+        const entry = join(unpackedDir, 'Clipopo.exe');
+        await mkdir(dirname(entry), { recursive: true });
+        await writeFile(entry, 'exe');
+      },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(record.version).toBe('0.1.3');
   });
 });

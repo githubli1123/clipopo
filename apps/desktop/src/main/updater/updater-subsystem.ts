@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import type { ReleaseTarget } from '@clipopo/shared';
-import { app, shell } from 'electron';
+import { app, net, shell } from 'electron';
 import type { AppUpdateStatusDto } from '../../shared/updater-ipc-schemas.js';
 import { UpdateService } from './update-service.js';
 
@@ -33,6 +33,7 @@ export function createUpdaterSubsystem(deps: {
     pid: process.pid,
     logger: deps.logger,
     allowInsecureLocalHttp,
+    fetchImpl: (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init),
     openFolder: async (folderPath) => {
       await shell.openPath(folderPath);
     },

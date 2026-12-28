@@ -193,4 +193,53 @@ describe('UpdateService', () => {
     expect(applied.action).toBe('opened_folder');
     expect(openFolder).toHaveBeenCalledTimes(1);
   });
+
+  it('retries with short backoff after a failed check and stops cleanly on dispose', async () => {
+    const updatesDir = await makeTempDir();
+    const pair = generateKeyPairSync('ed25519');
+    const pubBase64 = pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    const archive = Buffer.from('retried-update-zip');
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(buildSignedEnvelope('0.1.4', archive, pair.privateKey)), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(archive, { status: 200 }));
+
+    const service = new UpdateService({
+      enabled: true,
+      currentVersion: '0.1.0',
+      target: 'darwin-arm64',
+      updateServerUrl: 'https://clipopo.gulpwarm.cn',
+      updatesDir,
+      execPath: '/Applications/Clipopo.app/Contents/MacOS/Clipopo',
+      platform: 'darwin',
+      pid: 12345,
+      logger: noopLogger,
+      publicKeys: [pubBase64],
+      fetchImpl: fetchMock,
+      retryBackoffMs: [20, 60],
+      extractArchive: async (_zip, unpackedDir) => {
+        const entry = join(unpackedDir, 'Clipopo.app', 'Contents', 'MacOS', 'Clipopo');
+        await mkdir(dirname(entry), { recursive: true });
+        await writeFile(entry, 'bin');
+      },
+      checkWritable: () => Promise.resolve(true),
+      openFolder: vi.fn(),
+      quitApp: vi.fn(),
+    });
+
+    service.start();
+    const first = await service.checkAndDownload();
+    expect(first.status).toBe('error');
+
+    await new Promise((resolveWait) => setTimeout(resolveWait, 120));
+    expect(service.getStatus().status).toBe('ready');
+    expect(service.getStatus().availableVersion).toBe('0.1.4');
+    service.dispose();
+  });
 });

@@ -48,6 +48,10 @@ export function getSystemPathEnv(): string {
   return process.env['PATH'] ?? process.env['Path'] ?? '';
 }
 
+export function getWindowsSystemRoot(): string {
+  return process.env['SystemRoot'] || process.env['WINDIR'] || 'C:\\Windows';
+}
+
 export function loadDesktopEnv(
   rawEnv: Readonly<Record<string, string | undefined>> = process.env,
 ): DesktopEnv {
