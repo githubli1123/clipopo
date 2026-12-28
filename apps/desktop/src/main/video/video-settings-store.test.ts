@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createElectronSafeStorageCodec } from '../db/secret-codec.js';
+import {
+  BUILT_IN_ASR_API_KEY,
+  BUILT_IN_ASR_BASE_URL,
+  BUILT_IN_LLM_API_KEY,
+  BUILT_IN_LLM_BASE_URL,
+} from './bailian-defaults.js';
 import { VideoSettingsStore } from './video-settings-store.js';
 
 function setup(available = true) {
@@ -19,29 +25,95 @@ function setup(available = true) {
 }
 
 describe('BYOK video provider settings', () => {
-  it('prefills the two Bailian endpoints without distributing credentials or enabling requests', () => {
+  it('enables built-in Bailian BYOK defaults out of the box without exposing secrets or writing KV', () => {
     const { store, defaults, kv } = setup();
-    const workspace = 'https://ws-5h6q9vxg5mxqmset.cn-beijing.maas.aliyuncs.com';
     expect(defaults.llm).toEqual({
-      enabled: false,
-      baseUrl: workspace + '/compatible-mode/v1',
+      enabled: true,
+      baseUrl: BUILT_IN_LLM_BASE_URL,
       model: 'kimi-k3.1-pro',
-      hasApiKey: false,
+      hasApiKey: true,
+      usingBuiltInKey: true,
     });
     expect(defaults.asr).toEqual({
-      enabled: false,
-      baseUrl: workspace + '/api/v1',
+      enabled: true,
+      baseUrl: BUILT_IN_ASR_BASE_URL,
       protocol: 'dashscope',
       model: 'paraformer-v2',
       language: 'zh',
-      hasApiKey: false,
+      hasApiKey: true,
+      usingBuiltInKey: true,
     });
-    expect(store.getResolvedLlmConfig()).toBeNull();
-    expect(store.getResolvedAsrConfig()).toBeNull();
+    expect(JSON.stringify(defaults)).not.toContain('sk-ws-');
+    expect(store.getResolvedLlmConfig()).toMatchObject({
+      baseUrl: BUILT_IN_LLM_BASE_URL,
+      model: 'kimi-k3.1-pro',
+      apiKey: BUILT_IN_LLM_API_KEY,
+    });
+    expect(store.getResolvedAsrConfig()).toMatchObject({
+      baseUrl: BUILT_IN_ASR_BASE_URL,
+      protocol: 'dashscope',
+      model: 'paraformer-v2',
+      language: 'zh',
+      apiKey: BUILT_IN_ASR_API_KEY,
+    });
     expect(kv.size).toBe(0);
   });
 
-  it('round-trips separate keys without decrypting them for display and respects explicit clearing', () => {
+  it('never leaks built-in keys to another endpoint, supports explicit clear, and restores defaults', () => {
+    const { store, defaults, open } = setup();
+    const otherUrl = 'https://another.example/v1';
+    expect(store.getConnectionTestConfig({ kind: 'llm', baseUrl: otherUrl })).toBeNull();
+    expect(store.getConnectionTestConfig({ kind: 'asr', baseUrl: otherUrl })).toBeNull();
+    expect(store.getConnectionTestConfig({ kind: 'asr' })?.apiKey).toBe(BUILT_IN_ASR_API_KEY);
+
+    store.updateAiProviders({ asr: { ...defaults.asr, clearApiKey: true } });
+    expect(open().getResolvedAsrConfig()).toBeNull();
+    expect(open().getAiProvidersPublic().asr).toMatchObject({
+      hasApiKey: false,
+      usingBuiltInKey: false,
+    });
+
+    store.updateAiProviders({ asr: { ...defaults.asr, baseUrl: otherUrl, restoreDefault: true } });
+    expect(open().getResolvedAsrConfig()).toMatchObject({
+      baseUrl: BUILT_IN_ASR_BASE_URL,
+      apiKey: BUILT_IN_ASR_API_KEY,
+    });
+    expect(open().getAiProvidersPublic().asr.usingBuiltInKey).toBe(true);
+  });
+
+  it('heals swapped Bailian LLM/ASR keys saved in existing local DB and upgrades legacy unconfigured records', () => {
+    const { store, kv, codec } = setup();
+    kv.set(
+      'video_ai_providers',
+      JSON.stringify({
+        llm: {
+          enabled: false,
+          baseUrl: BUILT_IN_LLM_BASE_URL,
+          model: 'kimi-k3.1-pro',
+          apiKeyEnc: null,
+        },
+        asr: {
+          enabled: true,
+          protocol: 'dashscope',
+          baseUrl: BUILT_IN_ASR_BASE_URL,
+          model: 'paraformer-v2',
+          language: 'zh',
+          apiKeyEnc: codec.encrypt(BUILT_IN_LLM_API_KEY),
+        },
+      }),
+    );
+
+    expect(store.getResolvedLlmConfig()).toMatchObject({
+      baseUrl: BUILT_IN_LLM_BASE_URL,
+      apiKey: BUILT_IN_LLM_API_KEY,
+    });
+    expect(store.getResolvedAsrConfig()).toMatchObject({
+      baseUrl: BUILT_IN_ASR_BASE_URL,
+      apiKey: BUILT_IN_ASR_API_KEY,
+    });
+  });
+
+  it('round-trips separate custom keys without decrypting them for display and respects explicit clearing', () => {
     const { store, defaults, codec, kv, open } = setup();
     const decrypt = vi.spyOn(codec, 'decrypt');
     store.updateAiProviders({
@@ -51,6 +123,7 @@ describe('BYOK video provider settings', () => {
     const reopened = open();
     const visible = reopened.getAiProvidersPublic();
     expect(visible.llm.hasApiKey && visible.asr.hasApiKey).toBe(true);
+    expect(visible.llm.usingBuiltInKey || visible.asr.usingBuiltInKey).toBe(false);
     expect(decrypt).not.toHaveBeenCalled();
     expect(JSON.stringify(visible)).not.toMatch(/secret|apiKeyEnc|enc:v1:/);
     expect(kv.get('video_ai_providers')).not.toContain('-secret');
@@ -66,7 +139,7 @@ describe('BYOK video provider settings', () => {
   });
 
   it.each(['llm', 'asr'] as const)(
-    'does not reuse %s credentials for a different address',
+    'does not reuse custom %s credentials for a different address',
     (kind) => {
       const { store, defaults, codec } = setup();
       const config = { ...defaults[kind], enabled: true };

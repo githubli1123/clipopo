@@ -77,6 +77,36 @@ export class DashScopeAsrAdapter implements AsrPort {
     return ok(payload.data);
   }
 
+  private async probeModelPermission(
+    baseUrl: string,
+    model: string,
+  ): Promise<Result<true, AppError>> {
+    const probeResp = await withCombinedSignal(undefined, 15_000, (combined) =>
+      this.fetchImpl(`${baseUrl}/services/audio/asr/transcription`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.config.apiKey.trim()}`,
+          'Content-Type': 'application/json',
+          'X-DashScope-Async': 'enable',
+        },
+        body: JSON.stringify({ model, input: { file_urls: [] } }),
+        signal: combined,
+      }),
+    );
+    if (probeResp.status === 401 || probeResp.status === 403) {
+      const bodyText = await probeResp.text().catch(() => '');
+      return err(mapHttpError(probeResp.status, bodyText, 'DashScope'));
+    }
+    if (probeResp.status === 404) {
+      return err(
+        createAppError('INVALID_INPUT', `DashScope 模型不存在或不可用（${model}）`, {
+          retryable: false,
+        }),
+      );
+    }
+    return ok(true);
+  }
+
   async testConnection(): Promise<Result<ConnectionTestSuccess, AppError>> {
     const baseUrl = normalizeBaseUrl(this.config.baseUrl);
     const model = this.config.model.trim();
@@ -88,6 +118,10 @@ export class DashScopeAsrAdapter implements AsrPort {
       const policyRes = await this.fetchUploadPolicy(baseUrl, model);
       if (!policyRes.ok) {
         return policyRes;
+      }
+      const permRes = await this.probeModelPermission(baseUrl, model);
+      if (!permRes.ok) {
+        return permRes;
       }
       return ok({ model, latencyMs: Date.now() - start });
     } catch (error: unknown) {
@@ -234,11 +268,10 @@ export class DashScopeAsrAdapter implements AsrPort {
             strField(pollData.output?.results?.[0]?.message) ||
             strField(pollData.output?.message) ||
             status;
-          return err(
-            createAppError('INTERNAL_ERROR', `DashScope 转写任务失败: ${reason}`, {
-              retryable: false,
-            }),
-          );
+          const message = reason.includes('SUCCESS_WITH_NO_VALID_FRAGMENT')
+            ? 'DashScope 转写任务未识别到有效人声片段'
+            : `DashScope 转写任务失败: ${reason}`;
+          return err(createAppError('INTERNAL_ERROR', message, { retryable: false }));
         }
         await sleepWithAbort(this.pollIntervalMs, request.signal);
       }

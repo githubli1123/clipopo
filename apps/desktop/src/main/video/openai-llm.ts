@@ -30,7 +30,11 @@ export function normalizeBaseUrl(raw: string): string {
 export function mapHttpError(status: number, bodyText: string, label: string): AppError {
   const detail = bodyText.trim().slice(0, 200);
   if (status === 401 || status === 403) {
-    return createAppError('UNAUTHORIZED', `${label} 认证失败 (HTTP ${String(status)})`, {
+    const restricted = /api-key\s+restrictions/i.test(bodyText);
+    const suffix = restricted
+      ? '：当前 API Key 无权调用该模型，请确认语音转写与大语言模型密钥未混用'
+      : '';
+    return createAppError('UNAUTHORIZED', `${label} 认证失败 (HTTP ${String(status)})${suffix}`, {
       retryable: false,
     });
   }

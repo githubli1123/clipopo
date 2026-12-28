@@ -100,6 +100,42 @@ describe('DashScopeAsrAdapter & asr-factory', () => {
     if (!err401.ok) {
       expect(err401.error.code).toBe('UNAUTHORIZED');
     }
+
+    const fetch403OnSubmit = vi.fn<typeof fetch>((url) => {
+      const target = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
+      if (target.includes('/uploads?action=getPolicy')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              data: { upload_host: 'https://dashscope-file-mgr.oss-cn-beijing.aliyuncs.com' },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            code: 'AccessDenied',
+            message: 'Access denied by API-Key restrictions.',
+          }),
+          { status: 403 },
+        ),
+      );
+    });
+    const err403 = await new DashScopeAsrAdapter(
+      {
+        baseUrl: 'https://ws-abc.cn-beijing.maas.aliyuncs.com/api/v1',
+        apiKey: 'sk-llm-only',
+        model: 'paraformer-v2',
+      },
+      fetch403OnSubmit,
+    ).testConnection();
+    expect(err403.ok).toBe(false);
+    if (!err403.ok) {
+      expect(err403.error.code).toBe('UNAUTHORIZED');
+      expect(err403.error.message).toContain('密钥未混用');
+    }
   });
 
   it('uploads audio with file last, submits async task, polls until SUCCEEDED, and parses millisecond sentences', async () => {

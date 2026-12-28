@@ -146,6 +146,7 @@ export const AiLlmPublicConfigSchema = z.object({
   baseUrl: z.string(),
   model: z.string(),
   hasApiKey: z.boolean(),
+  usingBuiltInKey: z.boolean().optional(),
 });
 
 export const AsrProtocolSchema = z.enum(['openai_compatible', 'dashscope']);
@@ -159,6 +160,7 @@ export const AiAsrPublicConfigSchema = z.object({
   model: z.string(),
   language: z.string(),
   hasApiKey: z.boolean(),
+  usingBuiltInKey: z.boolean().optional(),
 });
 
 export const AiProvidersPublicDtoSchema = z.object({
@@ -174,6 +176,7 @@ export const AiLlmUpdateInputSchema = z.object({
   model: z.string().max(200),
   apiKey: z.string().max(500).optional(),
   clearApiKey: z.boolean().optional(),
+  restoreDefault: z.boolean().optional(),
 });
 
 export const AiAsrUpdateInputSchema = z.object({
@@ -184,6 +187,7 @@ export const AiAsrUpdateInputSchema = z.object({
   language: z.string().max(32).optional(),
   apiKey: z.string().max(500).optional(),
   clearApiKey: z.boolean().optional(),
+  restoreDefault: z.boolean().optional(),
 });
 
 export const AiProvidersUpdateInputSchema = z.object({

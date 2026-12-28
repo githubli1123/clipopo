@@ -3,7 +3,14 @@ import type { AsrProtocol } from '../../../../shared/ipc.js';
 import { useRegisterSettingsGuard } from '../../hooks/useRegisterSettingsGuard.js';
 import type { VideoSettingsState } from '../../hooks/useVideoSettings.js';
 import { Button, Switch } from '../ui/index.js';
-import { ApiKeyField, ConnectionTestNotice } from './ApiKeyField.js';
+import {
+  ApiKeyField,
+  buildKeyDraftPatch,
+  ConnectionTestNotice,
+  EMPTY_KEY_DRAFT,
+  isKeyDraftDirty,
+  type ApiKeyDraft,
+} from './ApiKeyField.js';
 import type { SettingsDirtyGuard } from './settings-draft.js';
 import styles from './SettingsShared.module.css';
 
@@ -18,16 +25,14 @@ export function AiProvidersSettingsSection(props: {
   const [llmEnabled, setLlmEnabled] = useState<boolean | null>(null);
   const [llmBaseUrl, setLlmBaseUrl] = useState<string | null>(null);
   const [llmModel, setLlmModel] = useState<string | null>(null);
-  const [llmApiKey, setLlmApiKey] = useState('');
-  const [clearLlmKey, setClearLlmKey] = useState(false);
+  const [llmKey, setLlmKey] = useState<ApiKeyDraft>(EMPTY_KEY_DRAFT);
 
   const [asrEnabled, setAsrEnabled] = useState<boolean | null>(null);
   const [asrProtocol, setAsrProtocol] = useState<AsrProtocol | null>(null);
   const [asrBaseUrl, setAsrBaseUrl] = useState<string | null>(null);
   const [asrModel, setAsrModel] = useState<string | null>(null);
   const [asrLanguage, setAsrLanguage] = useState<string | null>(null);
-  const [asrApiKey, setAsrApiKey] = useState('');
-  const [clearAsrKey, setClearAsrKey] = useState(false);
+  const [asrKey, setAsrKey] = useState<ApiKeyDraft>(EMPTY_KEY_DRAFT);
   const [savedNotice, setSavedNotice] = useState(false);
 
   const effLlmEnabled = llmEnabled ?? llmPub?.enabled ?? false;
@@ -43,21 +48,17 @@ export function AiProvidersSettingsSection(props: {
     llmEnabled !== null ||
     llmBaseUrl !== null ||
     llmModel !== null ||
-    llmApiKey.length > 0 ||
-    clearLlmKey ||
+    isKeyDraftDirty(llmKey) ||
     asrEnabled !== null ||
     asrProtocol !== null ||
     asrBaseUrl !== null ||
     asrModel !== null ||
     asrLanguage !== null ||
-    asrApiKey.length > 0 ||
-    clearAsrKey;
+    isKeyDraftDirty(asrKey);
 
   const resetDrafts = useCallback(() => {
-    setLlmApiKey('');
-    setAsrApiKey('');
-    setClearLlmKey(false);
-    setClearAsrKey(false);
+    setLlmKey(EMPTY_KEY_DRAFT);
+    setAsrKey(EMPTY_KEY_DRAFT);
     setLlmEnabled(null);
     setLlmBaseUrl(null);
     setLlmModel(null);
@@ -76,8 +77,7 @@ export function AiProvidersSettingsSection(props: {
           enabled: effLlmEnabled,
           baseUrl: effLlmBaseUrl,
           model: effLlmModel,
-          ...(llmApiKey.trim() ? { apiKey: llmApiKey.trim() } : {}),
-          ...(clearLlmKey ? { clearApiKey: true } : {}),
+          ...buildKeyDraftPatch(llmKey),
         },
         asr: {
           enabled: effAsrEnabled,
@@ -85,8 +85,7 @@ export function AiProvidersSettingsSection(props: {
           baseUrl: effAsrBaseUrl,
           model: effAsrModel,
           language: effAsrLang,
-          ...(asrApiKey.trim() ? { apiKey: asrApiKey.trim() } : {}),
-          ...(clearAsrKey ? { clearApiKey: true } : {}),
+          ...buildKeyDraftPatch(asrKey),
         },
       },
     });
@@ -96,9 +95,7 @@ export function AiProvidersSettingsSection(props: {
     }
     return ok;
   }, [
-    asrApiKey,
-    clearAsrKey,
-    clearLlmKey,
+    asrKey,
     effAsrBaseUrl,
     effAsrEnabled,
     effAsrLang,
@@ -107,7 +104,7 @@ export function AiProvidersSettingsSection(props: {
     effLlmBaseUrl,
     effLlmEnabled,
     effLlmModel,
-    llmApiKey,
+    llmKey,
     resetDrafts,
     state,
   ]);
@@ -149,10 +146,10 @@ export function AiProvidersSettingsSection(props: {
                     kind: 'llm',
                     baseUrl: effLlmBaseUrl,
                     model: effLlmModel,
-                    ...(clearLlmKey
+                    ...(llmKey.clear
                       ? { apiKey: '' }
-                      : llmApiKey.trim()
-                        ? { apiKey: llmApiKey.trim() }
+                      : llmKey.value.trim()
+                        ? { apiKey: llmKey.value.trim() }
                         : {}),
                   })
                 }
@@ -194,18 +191,11 @@ export function AiProvidersSettingsSection(props: {
               </label>
             </div>
             <ApiKeyField
-              value={llmApiKey}
+              draft={llmKey}
               hasSavedKey={llmPub.hasApiKey}
-              clearFlag={clearLlmKey}
+              usingBuiltInKey={llmPub.usingBuiltInKey}
               placeholder="输入 sk-... 或兼容服务 API Key"
-              onChange={(next) => {
-                setLlmApiKey(next);
-                if (next) setClearLlmKey(false);
-              }}
-              onToggleClear={() => {
-                setClearLlmKey((prev) => !prev);
-                setLlmApiKey('');
-              }}
+              onChange={setLlmKey}
             />
             <ConnectionTestNotice result={llmTest} />
           </div>
@@ -232,10 +222,10 @@ export function AiProvidersSettingsSection(props: {
                     protocol: effAsrProtocol,
                     baseUrl: effAsrBaseUrl,
                     model: effAsrModel,
-                    ...(clearAsrKey
+                    ...(asrKey.clear
                       ? { apiKey: '' }
-                      : asrApiKey.trim()
-                        ? { apiKey: asrApiKey.trim() }
+                      : asrKey.value.trim()
+                        ? { apiKey: asrKey.value.trim() }
                         : {}),
                   })
                 }
@@ -310,18 +300,11 @@ export function AiProvidersSettingsSection(props: {
               </label>
             </div>
             <ApiKeyField
-              value={asrApiKey}
+              draft={asrKey}
               hasSavedKey={asrPub.hasApiKey}
-              clearFlag={clearAsrKey}
+              usingBuiltInKey={asrPub.usingBuiltInKey}
               placeholder="输入转写服务 API Key"
-              onChange={(next) => {
-                setAsrApiKey(next);
-                if (next) setClearAsrKey(false);
-              }}
-              onToggleClear={() => {
-                setClearAsrKey((prev) => !prev);
-                setAsrApiKey('');
-              }}
+              onChange={setAsrKey}
             />
             <ConnectionTestNotice result={asrTest} />
           </div>

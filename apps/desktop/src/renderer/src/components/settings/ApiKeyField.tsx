@@ -2,23 +2,53 @@ import type { JSX } from 'react';
 import { Button } from '../ui/index.js';
 import styles from './SettingsShared.module.css';
 
-interface ApiKeyFieldProps {
+export interface ApiKeyDraft {
   readonly value: string;
+  readonly clear: boolean;
+  readonly restore: boolean;
+}
+
+export const EMPTY_KEY_DRAFT: ApiKeyDraft = { value: '', clear: false, restore: false };
+
+export function isKeyDraftDirty(draft: ApiKeyDraft): boolean {
+  return draft.value.length > 0 || draft.clear || draft.restore;
+}
+
+export function buildKeyDraftPatch(draft: ApiKeyDraft): {
+  readonly apiKey?: string;
+  readonly clearApiKey?: boolean;
+  readonly restoreDefault?: boolean;
+} {
+  return {
+    ...(draft.value.trim() ? { apiKey: draft.value.trim() } : {}),
+    ...(draft.clear ? { clearApiKey: true } : {}),
+    ...(draft.restore ? { restoreDefault: true } : {}),
+  };
+}
+
+interface ApiKeyFieldProps {
+  readonly draft: ApiKeyDraft;
   readonly hasSavedKey: boolean;
-  readonly clearFlag: boolean;
+  readonly usingBuiltInKey?: boolean;
   readonly placeholder: string;
-  readonly onChange: (value: string) => void;
-  readonly onToggleClear: () => void;
+  readonly onChange: (next: ApiKeyDraft) => void;
 }
 
 export function ApiKeyField({
-  value,
+  draft,
   hasSavedKey,
-  clearFlag,
+  usingBuiltInKey = false,
   placeholder,
   onChange,
-  onToggleClear,
 }: ApiKeyFieldProps): JSX.Element {
+  const inputPlaceholder = draft.restore
+    ? '保存后将恢复内置百炼默认配置与密钥'
+    : usingBuiltInKey && !draft.clear
+      ? '已启用内置默认密钥（输入自定义密钥可替换）'
+      : hasSavedKey && !draft.clear
+        ? '已加密保存（留空保持不变）'
+        : placeholder;
+  const showRestore = !usingBuiltInKey || draft.clear;
   return (
     <label className={styles.field}>
       <span>API Key</span>
@@ -26,12 +56,19 @@ export function ApiKeyField({
         <input
           className={`${styles.input} ${styles.inputGrow}`}
           type="password"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={hasSavedKey && !clearFlag ? '已加密保存（留空保持不变）' : placeholder}
+          value={draft.value}
+          onChange={(e) => onChange({ value: e.target.value, clear: false, restore: false })}
+          placeholder={inputPlaceholder}
         />
-        {hasSavedKey && (
-          <Button onClick={onToggleClear}>{clearFlag ? '撤销清除' : '清除密钥'}</Button>
+        {hasSavedKey && !draft.restore && (
+          <Button onClick={() => onChange({ value: '', clear: !draft.clear, restore: false })}>
+            {draft.clear ? '撤销清除' : '清除密钥'}
+          </Button>
+        )}
+        {showRestore && (
+          <Button onClick={() => onChange({ value: '', clear: false, restore: !draft.restore })}>
+            {draft.restore ? '撤销恢复' : '恢复默认'}
+          </Button>
         )}
       </div>
     </label>

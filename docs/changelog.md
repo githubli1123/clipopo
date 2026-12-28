@@ -15,6 +15,9 @@
 
 ### 关键变更
 
+- **桌面端内置默认百炼 BYOK 配置与 DashScope HTTP 403 预检修复（`apps/desktop`）**：
+  - 新增 `bailian-defaults.ts`，为百炼工作空间的语音转写（`/api/v1` + `paraformer-v2`）与大语言模型（`/compatible-mode/v1` + `kimi-k3.1-pro`）提供开箱即用的内置默认 BYOK 配置，严格按默认端点隔离（改用其他服务地址时不泄露内置密钥），支持用户自定义密钥覆盖、显式清除与一键「恢复默认」，并自动自愈本机旧库中误混填的百炼 LLM/ASR 密钥与旧版未配密钥记录。
+  - 修复 `DashScopeAsrAdapter.testConnection` 仅探测 `/uploads?action=getPolicy` 导致的模型权限 403 假阳性：补充零费用 `/services/audio/asr/transcription` 权限预检，`mapHttpError` 对 `API-Key restrictions` 给出明确中文提示，并将静音音频的 `SUCCESS_WITH_NO_VALID_FRAGMENT` 转为可读提示。
 - **桌面端「已落库文档重新解析」完整体验闭环（`apps/desktop`）**：
   - **分层重新解析后端**：扩展本地存储 `UpdateLocalDocumentPatch`（零表结构变更、零 `packages/shared` 改动）支持原地刷新 `sourceUrl` / `author` / `publishedAt` / `clipRule` 并保留 `id`、`createdAt` 与既有标签；网页剪藏新增 `CLIP_REPARSE_DOC` 通道与「重新采集网页（`full`） / 仅补抓缺失图片（`repair_media`，基于最新正文替换 `blob://` 不丢手写文字）」两档队列任务；视频笔记扩展 `VIDEO_REGENERATE_NOTE` 为「仅重新生成 AI 笔记（`summary_only`） / 完整重新解析视频（`full_reparse`，清理旧字幕缓存并重跑完整 L1/L2 源解析与本地 CAS 重提）」两档，均支持「覆盖当前文档 / 另存为新副本」与并发正文编辑防覆盖保护（仅增删标签不再误中断）。
   - **克制常态入口与降级主动修复**：移除视频笔记标题下常驻的「重新生成并另存为副本」行以保持阅读骨架纯净；在顶栏「更多操作」、侧栏条目菜单（不切换当前阅读文档）与右栏信息面板统一提供「重新解析...」；新增统一 `ReparseModal`（按 `localRev` 与降级态智能默认覆盖或另存副本，已编辑文档切覆盖时主动提示，并附内置浏览器打开来源页快捷入口）及 `DocumentReparseBanner`（仅在后台重解析进行中、缺图、正文降级或视频无字幕占位态时展示进度/一键补抓/重新解析）；`ClipTaskView` 与 `VideoJobView` 补齐「返回原文档」与失败态「内置浏览器登录/验证」；`useTargetDiagnosticTrace` 按文档 `updatedAt` 自动刷新最新诊断记录。

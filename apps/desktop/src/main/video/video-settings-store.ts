@@ -12,6 +12,19 @@ import type {
 } from '../../shared/video-ipc-schemas.js';
 import { createPlainSecretCodec, ENC_SECRET_PREFIX, type SecretCodec } from '../db/secret-codec.js';
 import { resolveAsrProtocol } from './asr-factory.js';
+import {
+  BUILT_IN_ASR_BASE_URL,
+  BUILT_IN_ASR_LANGUAGE,
+  BUILT_IN_ASR_MODEL,
+  BUILT_IN_ASR_PROTOCOL,
+  BUILT_IN_LLM_BASE_URL,
+  BUILT_IN_LLM_MODEL,
+  getBuiltInApiKey,
+  healSwappedBailianKey,
+  isBuiltInEndpoint,
+  usesBuiltInDefaultKey,
+  type AiProviderKind,
+} from './bailian-defaults.js';
 import { normalizeBaseUrl } from './openai-llm.js';
 import type { OpenAiAsrConfig, OpenAiLlmConfig } from './openai-providers.js';
 
@@ -31,6 +44,7 @@ interface StoredLlmProvider {
   readonly baseUrl: string;
   readonly model: string;
   readonly apiKeyEnc: string | null;
+  readonly keyCleared?: boolean;
 }
 
 interface StoredAsrProvider extends StoredLlmProvider {
@@ -39,40 +53,54 @@ interface StoredAsrProvider extends StoredLlmProvider {
 }
 
 interface StoredAiProviders {
+  readonly schemaVersion?: number;
   readonly llm: StoredLlmProvider;
   readonly asr: StoredAsrProvider;
 }
 
-const BAILIAN_WORKSPACE = 'https://ws-5h6q9vxg5mxqmset.cn-beijing.maas.aliyuncs.com';
-
 const DEFAULT_AI_PROVIDERS: StoredAiProviders = {
+  schemaVersion: 2,
   llm: {
-    enabled: false,
-    baseUrl: BAILIAN_WORKSPACE + '/compatible-mode/v1',
-    model: 'kimi-k3.1-pro',
+    enabled: true,
+    baseUrl: BUILT_IN_LLM_BASE_URL,
+    model: BUILT_IN_LLM_MODEL,
     apiKeyEnc: null,
+    keyCleared: false,
   },
   asr: {
-    enabled: false,
-    protocol: 'dashscope',
-    baseUrl: BAILIAN_WORKSPACE + '/api/v1',
-    model: 'paraformer-v2',
-    language: 'zh',
+    enabled: true,
+    protocol: BUILT_IN_ASR_PROTOCOL,
+    baseUrl: BUILT_IN_ASR_BASE_URL,
+    model: BUILT_IN_ASR_MODEL,
+    language: BUILT_IN_ASR_LANGUAGE,
     apiKeyEnc: null,
+    keyCleared: false,
   },
 };
 
 function readProvider(
+  kind: AiProviderKind,
   stored: StoredLlmProvider | undefined,
   defaults: StoredLlmProvider,
+  isLegacySchema: boolean,
 ): StoredLlmProvider {
   // Never associate an orphaned key with a new default endpoint.
-  if (typeof stored?.baseUrl !== 'string') return defaults;
+  if (typeof stored?.baseUrl !== 'string') {
+    if (typeof stored?.apiKeyEnc === 'string' && stored.apiKeyEnc.length > 0) {
+      return { ...defaults, enabled: false, apiKeyEnc: null, keyCleared: true };
+    }
+    return defaults;
+  }
+  const apiKeyEnc = typeof stored.apiKeyEnc === 'string' ? stored.apiKeyEnc : null;
+  const keyCleared = stored.keyCleared === true;
+  const upgradeLegacyDefault =
+    isLegacySchema && !apiKeyEnc && !keyCleared && isBuiltInEndpoint(kind, stored.baseUrl);
   return {
-    enabled: stored.enabled === true,
+    enabled: upgradeLegacyDefault ? true : stored.enabled === true,
     baseUrl: stored.baseUrl,
     model: typeof stored.model === 'string' ? stored.model : '',
-    apiKeyEnc: typeof stored.apiKeyEnc === 'string' ? stored.apiKeyEnc : null,
+    apiKeyEnc,
+    keyCleared,
   };
 }
 
@@ -167,10 +195,12 @@ export class VideoSettingsStore {
     if (!raw) return DEFAULT_AI_PROVIDERS;
     try {
       const parsed = JSON.parse(raw) as Partial<StoredAiProviders>;
-      const asr = readProvider(parsed.asr, DEFAULT_AI_PROVIDERS.asr);
+      const isLegacySchema = typeof parsed.schemaVersion !== 'number' || parsed.schemaVersion < 2;
+      const asr = readProvider('asr', parsed.asr, DEFAULT_AI_PROVIDERS.asr, isLegacySchema);
       const protocol = parsed.asr?.protocol;
       return {
-        llm: readProvider(parsed.llm, DEFAULT_AI_PROVIDERS.llm),
+        schemaVersion: 2,
+        llm: readProvider('llm', parsed.llm, DEFAULT_AI_PROVIDERS.llm, isLegacySchema),
         asr: {
           ...asr,
           protocol:
@@ -188,18 +218,41 @@ export class VideoSettingsStore {
     }
   }
 
-  private resolveKeyEnc(
+  private resolveKeyState(
     existing: StoredLlmProvider,
     patch: NonNullable<AiProvidersUpdateInput['llm']>,
-  ): string | null {
-    if (patch.clearApiKey) return null;
+  ): { readonly apiKeyEnc: string | null; readonly keyCleared: boolean } {
+    if (patch.clearApiKey) return { apiKeyEnc: null, keyCleared: true };
     const key = patch.apiKey?.trim();
-    if (!key) return keyForEndpoint(existing, patch.baseUrl);
+    if (!key) {
+      const kept = keyForEndpoint(existing, patch.baseUrl);
+      return { apiKeyEnc: kept, keyCleared: kept ? false : existing.keyCleared === true };
+    }
     const encrypted = this.secretCodec.encrypt(key);
     if (!encrypted.startsWith(ENC_SECRET_PREFIX)) {
       throwAppError('STORAGE_IO_ERROR', '系统加密不可用，未保存 API Key。');
     }
-    return encrypted;
+    return { apiKeyEnc: encrypted, keyCleared: false };
+  }
+
+  private resolveApiKey(
+    kind: AiProviderKind,
+    provider: StoredLlmProvider,
+    overrideBaseUrl?: string,
+  ): string | null {
+    const targetBaseUrl = (overrideBaseUrl ?? provider.baseUrl).trim();
+    if (provider.apiKeyEnc) {
+      const keyEnc =
+        overrideBaseUrl !== undefined
+          ? keyForEndpoint(provider, targetBaseUrl)
+          : provider.apiKeyEnc;
+      const decrypted = keyEnc ? this.secretCodec.decrypt(keyEnc) : null;
+      return decrypted ? healSwappedBailianKey(kind, targetBaseUrl, decrypted) : null;
+    }
+    if (usesBuiltInDefaultKey(kind, provider, targetBaseUrl)) {
+      return getBuiltInApiKey(kind);
+    }
+    return null;
   }
 
   getConnectionTestConfig(input: AiTestConnectionInput) {
@@ -207,8 +260,10 @@ export class VideoSettingsStore {
     const saved = providers[input.kind];
     const baseUrl = (input.baseUrl ?? saved.baseUrl).trim();
     const model = (input.model ?? saved.model).trim();
-    const storedKey = input.apiKey === undefined ? keyForEndpoint(saved, baseUrl) : null;
-    const apiKey = storedKey ? this.secretCodec.decrypt(storedKey) : input.apiKey?.trim();
+    const apiKey =
+      input.apiKey === undefined
+        ? this.resolveApiKey(input.kind, saved, baseUrl)
+        : input.apiKey.trim();
     if (!baseUrl || !model || !apiKey) return null;
     const protocol = input.kind === 'asr' ? asrProtocolFor(providers.asr, input) : undefined;
     return { baseUrl, model, apiKey, protocol };
@@ -216,12 +271,15 @@ export class VideoSettingsStore {
 
   getAiProvidersPublic(): AiProvidersPublicDto {
     const stored = this.readStoredAiProviders();
+    const llmBuiltIn = usesBuiltInDefaultKey('llm', stored.llm);
+    const asrBuiltIn = usesBuiltInDefaultKey('asr', stored.asr);
     return {
       llm: {
         enabled: stored.llm.enabled,
         baseUrl: stored.llm.baseUrl,
         model: stored.llm.model,
-        hasApiKey: Boolean(stored.llm.apiKeyEnc),
+        hasApiKey: Boolean(stored.llm.apiKeyEnc || llmBuiltIn),
+        usingBuiltInKey: llmBuiltIn,
       },
       asr: {
         enabled: stored.asr.enabled,
@@ -229,7 +287,8 @@ export class VideoSettingsStore {
         baseUrl: stored.asr.baseUrl,
         model: stored.asr.model,
         language: stored.asr.language,
-        hasApiKey: Boolean(stored.asr.apiKeyEnc),
+        hasApiKey: Boolean(stored.asr.apiKeyEnc || asrBuiltIn),
+        usingBuiltInKey: asrBuiltIn,
       },
     };
   }
@@ -237,23 +296,28 @@ export class VideoSettingsStore {
   updateAiProviders(patch: AiProvidersUpdateInput): AiProvidersPublicDto {
     const current = this.readStoredAiProviders();
     const next: StoredAiProviders = {
+      schemaVersion: 2,
       llm: patch.llm
-        ? {
-            enabled: patch.llm.enabled,
-            baseUrl: patch.llm.baseUrl.trim(),
-            model: patch.llm.model.trim(),
-            apiKeyEnc: this.resolveKeyEnc(current.llm, patch.llm),
-          }
+        ? patch.llm.restoreDefault
+          ? { ...DEFAULT_AI_PROVIDERS.llm }
+          : {
+              enabled: patch.llm.enabled,
+              baseUrl: patch.llm.baseUrl.trim(),
+              model: patch.llm.model.trim(),
+              ...this.resolveKeyState(current.llm, patch.llm),
+            }
         : current.llm,
       asr: patch.asr
-        ? {
-            enabled: patch.asr.enabled,
-            protocol: asrProtocolFor(current.asr, patch.asr),
-            baseUrl: patch.asr.baseUrl.trim(),
-            model: patch.asr.model.trim(),
-            language: (patch.asr.language ?? '').trim(),
-            apiKeyEnc: this.resolveKeyEnc(current.asr, patch.asr),
-          }
+        ? patch.asr.restoreDefault
+          ? { ...DEFAULT_AI_PROVIDERS.asr }
+          : {
+              enabled: patch.asr.enabled,
+              protocol: asrProtocolFor(current.asr, patch.asr),
+              baseUrl: patch.asr.baseUrl.trim(),
+              model: patch.asr.model.trim(),
+              language: (patch.asr.language ?? '').trim(),
+              ...this.resolveKeyState(current.asr, patch.asr),
+            }
         : current.asr,
     };
     this.kv.setKv(VIDEO_AI_PROVIDERS_KEY, JSON.stringify(next));
@@ -263,8 +327,8 @@ export class VideoSettingsStore {
   getResolvedLlmConfig(requireEnabled = true): OpenAiLlmConfig | null {
     const { llm } = this.readStoredAiProviders();
     if (requireEnabled && !llm.enabled) return null;
-    if (!llm.apiKeyEnc || !llm.baseUrl.trim() || !llm.model.trim()) return null;
-    const apiKey = this.secretCodec.decrypt(llm.apiKeyEnc);
+    if (!llm.baseUrl.trim() || !llm.model.trim()) return null;
+    const apiKey = this.resolveApiKey('llm', llm);
     if (!apiKey) return null;
     return { baseUrl: llm.baseUrl.trim(), apiKey, model: llm.model.trim() };
   }
@@ -272,8 +336,8 @@ export class VideoSettingsStore {
   getResolvedAsrConfig(requireEnabled = true): OpenAiAsrConfig | null {
     const { asr } = this.readStoredAiProviders();
     if (requireEnabled && !asr.enabled) return null;
-    if (!asr.apiKeyEnc || !asr.baseUrl.trim() || !asr.model.trim()) return null;
-    const apiKey = this.secretCodec.decrypt(asr.apiKeyEnc);
+    if (!asr.baseUrl.trim() || !asr.model.trim()) return null;
+    const apiKey = this.resolveApiKey('asr', asr);
     if (!apiKey) return null;
     return {
       protocol: asr.protocol,
