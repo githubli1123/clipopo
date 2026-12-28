@@ -15,6 +15,7 @@
 
 ### 关键变更
 
+- **桌面端应用图标与品牌资源接入**：将浅/深色应用图标与品牌 SVG 归档至 `apps/desktop/resources/icons/`；`scripts/package.mjs` 接入 macOS `.icns` / Windows `.ico` 与运行时 PNG 图标资源，主进程补齐 Windows/Linux 窗口图标与 macOS 开发态 Dock 图标，渲染入口新增随系统配色切换的 SVG favicon。
 - **桌面端 Phase 8（工作区交互修复）**。镜像设置保存失败会保留目录草稿，编辑保存失败时前进和后退位置不变。侧栏在同步失败时提供重试，快速搜索立即按本次输入匹配本地结果，返回文档时恢复阅读位置。侧栏按需预览其他文档，迷你目录可查看章节摘要并用键盘定位。窄窗口将前进、搜索收进更多菜单。新增失败后重试、搜索、导航、阅读位置和预览交互回归测试。
 - **桌面端视觉改造 Phase 7（微交互、快捷键、内置浏览器顶栏与防回退收口）**：内置浏览器标签关闭按钮改为悬停/聚焦/活动标签显现并补全无障碍标签与输入法保护；补齐全局后退（`⌘[`/`Alt+←`）、前进（`⌘]`/`Alt+→`）与设置（`⌘,`/`Ctrl+,`）快捷键；从 `tokens.css` 删除废弃别名 `--bg`/`--border`/`--surface-hover`，并在 `renderer-styles.test.ts` 新增防回退扫描测试（禁止废弃别名与 `backdrop-filter`）。
 - **桌面端视觉改造 Phase 6（任务视图、侧栏任务行与媒体状态）**：新增 `TaskView.module.css` 与 `SidebarVideoJobs.module.css`，统一 `ClipTaskView`、`VideoJobView` 与 `SidebarVideoJobs` 为语义反馈色对与 `components/ui` 原语；清除 `MarkdownImage` 内联样式并区分 `needs_confirm` / `failed` 媒体徽章配色。

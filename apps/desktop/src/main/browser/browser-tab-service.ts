@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import type { SiteSpec } from '@clipopo/shared';
 import { getDefaultSiteSpecs } from '@clipopo/site-specs';
-import { BrowserWindow, WebContentsView } from 'electron';
+import { app, BrowserWindow, WebContentsView } from 'electron';
+import { resolveAppIconPath } from '../app-icon.js';
 import {
   CLIP_PARTITION,
   ensureClipSession,
@@ -59,6 +60,14 @@ export class BrowserTabService {
       return this.hostWindow;
     }
     ensureClipSession(this.logger);
+    const iconPath =
+      process.platform !== 'darwin'
+        ? resolveAppIconPath({
+            isPackaged: app.isPackaged,
+            resourcesPath: process.resourcesPath,
+            appPath: app.getAppPath(),
+          })
+        : undefined;
     const win = new BrowserWindow({
       width: 1180,
       height: 800,
@@ -66,6 +75,7 @@ export class BrowserTabService {
       minHeight: 520,
       show: false,
       title: '内置浏览器 — Clipopo',
+      ...(iconPath ? { icon: iconPath } : {}),
       // chrome 页需经 contextBridge 调用受控 IPC，必须挂与应用一致的沙箱 preload
       webPreferences: createSecureWebPreferences(join(__dirname, '../preload/index.cjs')),
     });

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="888" height="204" viewBox="0 0 888 204">
+  <title>clipopo</title>
+<g transform="translate(98 102) scale(.382) translate(-256 -256)">  <path fill="#286EBE" d="M310 116 H424 Q426 120 423 126 L414 153 V297 Q414 301 411 298 L362 249 L313 298 Q310 301 310 297 Z"/>
+  <path fill="#154780" d="M376 117 L424 117 Q426 120 423 126 L414 155 Z"/>
+  <path fill="#202329" d="M425 119 C425 115 423 112 420 109 L366 55 C356 45 346 41 332 39 C316 37 299 36 282 36 C160.5 36 62 134.5 62 256 C62 377.5 160.5 476 282 476 C347 476 405 444 448 391 Q453 385 447 379 L406 338 Q400 332 394 339 C362 376 326 397 282 397 C204.1 397 141 333.9 141 256 C141 178.1 204.1 115 282 115 C297 115 304 118 322 118 Z"/></g>
+<g transform="translate(213 8)">  <path fill="#202329" d="M94 63 L78 75 C72 67 63 62 52 62 A32 32 0 1 0 52 126 C63 126 72 121 78 113 L94 125 C84 138 69 146 52 146 A52 52 0 1 1 52 42 C69 42 84 50 94 63 Z" fill-rule="evenodd" transform="translate(0 0)"/>
+  <path fill="#202329" d="M0 6 H20 V143 H0 Z" fill-rule="evenodd" transform="translate(111 0)"/>
+  <path fill="#202329" d="M0 45 H20 V143 H0 Z M10 5 A12 12 0 1 1 10 29 A12 12 0 1 1 10 5 Z" fill-rule="evenodd" transform="translate(154 0)"/>
+  <path fill="#202329" d="M0 180 V45 H19 V58 C27 48 39 42 54 42 C82 42 104 65 104 94 C104 123 82 146 54 146 C39 146 27 140 20 131 V180 Z M52 62 A32 32 0 1 0 52 126 A32 32 0 1 0 52 62 Z" fill-rule="evenodd" transform="translate(196 0)"/>
+  <path fill="#202329" d="M52 42 A52 52 0 1 1 52 146 A52 52 0 1 1 52 42 Z M52 62 A32 32 0 1 0 52 126 A32 32 0 1 0 52 62 Z" fill-rule="evenodd" transform="translate(312 0)"/>
+  <path fill="#202329" d="M0 180 V45 H19 V58 C27 48 39 42 54 42 C82 42 104 65 104 94 C104 123 82 146 54 146 C39 146 27 140 20 131 V180 Z M52 62 A32 32 0 1 0 52 126 A32 32 0 1 0 52 62 Z" fill-rule="evenodd" transform="translate(433 0)"/>
+  <path fill="#202329" d="M52 42 A52 52 0 1 1 52 146 A52 52 0 1 1 52 42 Z M52 62 A32 32 0 1 0 52 126 A32 32 0 1 0 52 62 Z" fill-rule="evenodd" transform="translate(549 0)"/></g>
+</svg>

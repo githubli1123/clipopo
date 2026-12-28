@@ -26,7 +26,10 @@ async function build(target) {
   try {
     const app = join(tmp, 'app');
     const resources = join(tmp, 'bin', target);
+    const icons = join(tmp, 'icons');
     await mkdir(resources, { recursive: true });
+    await mkdir(icons, { recursive: true });
+    await copyFile(join(desktop, 'resources', 'icons', 'clipopo.png'), join(icons, 'clipopo.png'));
     for (const name of Object.keys(tools[target]))
       await copyFile(join(dir, name), join(resources, name));
     await writeFile(join(resources, 'sources.json'), JSON.stringify(tools[target], null, 2));
@@ -47,7 +50,8 @@ async function build(target) {
       overwrite: true,
       asar: true,
       prune: false,
-      extraResource: [join(tmp, 'bin')],
+      icon: join(desktop, 'resources', 'icons', 'clipopo'),
+      extraResource: [join(tmp, 'bin'), icons],
     });
     const appPath = join(bundle, 'Clipopo.app');
     const contents = mac ? join(appPath, 'Contents', 'Resources') : join(bundle, 'resources');

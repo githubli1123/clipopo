@@ -20,6 +20,7 @@ import { disposeBrowserTabService, getBrowserTabService } from './browser/browse
 import { registerIpcHandlers } from './ipc.js';
 import { registerBrowserTabHandlers } from './ipc-browser-tabs.js';
 import { createFileLogger } from './logger.js';
+import { resolveAppIconPath } from './app-icon.js';
 import { MdMirrorService } from './mirror/md-mirror.js';
 import { showAppWindowWhenReady } from './show-app-window.js';
 import { createSecureWebPreferences } from './security.js';
@@ -52,12 +53,20 @@ function createMainWindow(
   instanceName: string | null,
 ): BrowserWindow {
   const isMac = process.platform === 'darwin';
+  const iconPath = !isMac
+    ? resolveAppIconPath({
+        isPackaged: app.isPackaged,
+        resourcesPath: process.resourcesPath,
+        appPath: app.getAppPath(),
+      })
+    : undefined;
   const win = new BrowserWindow({
     width: 1200,
     height: 780,
     minWidth: 720,
     minHeight: 520,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#151517' : '#f8f8f9',
+    ...(iconPath ? { icon: iconPath } : {}),
     ...(isMac
       ? {
           titleBarStyle: 'hiddenInset' as const,
@@ -133,6 +142,14 @@ let startupGcTimer: NodeJS.Timeout | null = null;
 void app
   .whenReady()
   .then(() => {
+    if (!app.isPackaged && process.platform === 'darwin') {
+      const dockIconPath = resolveAppIconPath({
+        isPackaged: false,
+        resourcesPath: process.resourcesPath,
+        appPath: app.getAppPath(),
+      });
+      if (dockIconPath) app.dock?.setIcon(dockIconPath);
+    }
     initClipUserAgentFallback();
     const appDataDir = app.getPath('appData');
     const userDataDir = app.getPath('userData');
