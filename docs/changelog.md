@@ -15,6 +15,9 @@
 
 ### 关键变更
 
+- **桌面端内测版 v0.1.4** 将应用版本从 0.1.3 升至 0.1.4，面向 Apple 芯片 Mac、Intel Mac 和 Windows x64 分发，用于端到端实机验证自动更新（`v0.1.3 → v0.1.4`）。
+  - 三个平台的 ZIP、Ed25519 签名与清单已上传至腾讯云 COS（`webclip-1381111088` / `ap-shanghai`），回拉校验 `latest.json` 与 `latest.json.sig` 与本地逐字节一致；Apple 芯片 Mac 原生完成工具与编码探测，Intel Mac 和 Windows x64 为交叉构建及校验。
+
 - **桌面端内测版 v0.1.3** 将应用版本从 0.1.2 升至 0.1.3，面向 Apple 芯片 Mac、Intel Mac 和 Windows x64 分发，包含自动更新 P0/P1 修复（Windows 跨盘替换、无黑框、真实权限探测、系统代理与断流续传、失败退避重试）。
   - 三个平台的 ZIP、Ed25519 签名与清单已上传至腾讯云 COS（`webclip-1381111088` / `ap-shanghai`），回拉校验 `latest.json` 与 `latest.json.sig` 与本地逐字节一致；Apple 芯片 Mac 原生完成工具与编码探测，Intel Mac 和 Windows x64 为交叉构建及校验，Windows 热替换脚本仍待实机验证。
 
