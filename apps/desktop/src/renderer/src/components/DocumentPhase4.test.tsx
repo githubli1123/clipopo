@@ -233,10 +233,53 @@ describe('Phase 4 reading & editing experience', () => {
     const source = host.querySelector('a[href="https://example.com/map-design"]');
     expect(source?.textContent?.trim()).toBe('example.com');
     expect(source?.getAttribute('title')).toBe('https://example.com/map-design');
+    const active = host.querySelector('button[aria-current="location"]');
+    expect(active?.textContent).toBe('第一节');
+    expect(active?.getAttribute('data-depth')).toBe('0');
+    expect(host.querySelector('button[data-depth="1"]')?.textContent).toBe('子章节');
+    const triggers = Array.from(host.querySelectorAll<HTMLButtonElement>('button[aria-expanded]'));
+    expect(triggers.map((el) => el.getAttribute('aria-expanded'))).toEqual([
+      'true',
+      'true',
+      'false',
+      'false',
+    ]);
+    const storage = triggers.find((el) => el.textContent === '存储与版本');
+    const assets = triggers.find((el) => el.textContent === '附件清单1 份');
+    expect(host.textContent).not.toContain('已开启');
+    act(() => storage?.click());
     expect(host.textContent).toContain('v3');
     expect(host.textContent).toContain('已开启');
-    expect(host.textContent).toContain('附件清单（1 份）');
-    expect(host.querySelector('button[aria-current="location"]')?.textContent).toBe('第一节');
+    act(() => assets?.click());
+    expect(storage?.getAttribute('aria-expanded')).toBe('true');
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="复制附件地址"]')?.click());
+    expect(onCopyText).toHaveBeenCalledWith(`blob://${doc.assetHashes[0]}`, '附件地址');
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="复制来源地址"]')?.click());
+    expect(onCopyText).toHaveBeenCalledWith(doc.sourceUrl, '来源地址');
+  });
+
+  it('skips an empty outline and keeps the close and reparse controls independent of the disclosure', () => {
+    const close = vi.fn();
+    const reparse = vi.fn();
+    const doc = makeDoc({ contentMd: '无标题正文', assetHashes: [], syncStatus: 'conflict' });
+    act(() =>
+      root.render(<RightOutlinePanel doc={doc} overlay onClose={close} onOpenReparse={reparse} />),
+    );
+    const panel = host.querySelector('aside[data-overlay="true"]');
+    expect(panel?.textContent).not.toContain('章节目录');
+    expect(panel?.textContent).not.toContain('附件清单');
+    expect(panel?.querySelector('[role="alert"]')?.textContent).toContain('冲突副本');
+    act(() => panel?.querySelector<HTMLButtonElement>('[aria-label="重新解析..."]')?.click());
+    expect(reparse).toHaveBeenCalledOnce();
+    expect(panel?.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded')).toBe(
+      'true',
+    );
+    act(() => panel?.querySelector<HTMLButtonElement>('[aria-label="关闭面板"]')?.click());
+    expect(close).toHaveBeenCalledOnce();
+    act(() => {
+      panel?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(close).toHaveBeenCalledTimes(2);
   });
 
   it('exposes a single keyboard trigger for MiniToc and selects headings', () => {

@@ -14,7 +14,7 @@ import {
   TrashIcon,
   WarningIcon,
 } from '@phosphor-icons/react';
-import { useState, type JSX } from 'react';
+import { useState, type JSX, type Ref } from 'react';
 import type { ReadyUpdateView } from '../hooks/useAppUpdate.js';
 import type { DesktopDocDto } from '../../../shared/ipc.js';
 import { formatShortcut, isMacPlatform } from '../utils/platform.js';
@@ -29,6 +29,7 @@ interface HeaderBarProps {
   readonly sidebarOverlay?: boolean;
   readonly sidebarWidth?: number;
   readonly inspectorOpen: boolean;
+  readonly inspectorToggleRef?: Ref<HTMLButtonElement>;
   readonly wideMode: boolean;
   readonly editMode: boolean;
   readonly theme: 'light' | 'dark';
@@ -279,6 +280,8 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
           <span className={styles.divider} aria-hidden="true" />
 
           <IconButton
+            ref={props.inspectorToggleRef}
+            aria-controls={inspectorOpen ? 'document-inspector' : undefined}
             panel="right"
             icon={SidebarSimpleIcon}
             aria-pressed={inspectorOpen}

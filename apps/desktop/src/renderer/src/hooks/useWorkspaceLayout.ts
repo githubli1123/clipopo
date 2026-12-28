@@ -4,12 +4,14 @@ import {
   clampSidebarWidth,
   computeResponsiveLayout,
   loadWorkspaceLayout,
+  maxDockedInspectorWidth,
   saveWorkspaceLayout,
   type ResponsiveLayoutState,
   type WorkspaceLayoutPrefs,
 } from '../appearance/workspace-layout.js';
 
 export interface WorkspaceLayoutController {
+  readonly inspectorMax: number;
   readonly compactHeader: boolean;
   readonly prefs: WorkspaceLayoutPrefs;
   readonly layout: ResponsiveLayoutState;
@@ -122,6 +124,7 @@ export function useWorkspaceLayout(): WorkspaceLayoutController {
   );
 
   return {
+    inspectorMax: maxDockedInspectorWidth(windowWidth, prefs),
     compactHeader: windowWidth < 640,
     prefs,
     layout,

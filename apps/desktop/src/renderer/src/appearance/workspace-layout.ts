@@ -73,6 +73,14 @@ export function saveWorkspaceLayout(prefs: WorkspaceLayoutPrefs): void {
   }
 }
 
+// Match --space-2 for the outer insets and the draggable gap between panes.
+const PANE_GAP = 8;
+
+export function maxDockedInspectorWidth(windowWidth: number, prefs: WorkspaceLayoutPrefs): number {
+  const left = prefs.sidebarCollapsed ? PANE_GAP : prefs.sidebarWidth;
+  return Math.min(INSPECTOR_MAX, windowWidth - left - 2 * PANE_GAP - MIN_CANVAS_WIDTH);
+}
+
 export function computeResponsiveLayout(
   windowWidth: number,
   prefs: WorkspaceLayoutPrefs,
@@ -82,18 +90,10 @@ export function computeResponsiveLayout(
   const sidebarDockedCandidate = !prefs.sidebarCollapsed;
   const inspectorWanted = prefs.inspectorOpen;
 
-  let inspectorOverlay = false;
-  if (inspectorWanted) {
-    const dockedSidebarSpace = sidebarDockedCandidate ? prefs.sidebarWidth : 0;
-    if (safeWidth - dockedSidebarSpace - prefs.inspectorWidth < MIN_CANVAS_WIDTH) {
-      inspectorOverlay = true;
-    }
-  }
-
-  let sidebarAutoCollapsed = false;
-  if (sidebarDockedCandidate && safeWidth - prefs.sidebarWidth < MIN_CANVAS_WIDTH) {
-    sidebarAutoCollapsed = true;
-  }
+  const inspectorOverlay =
+    inspectorWanted && prefs.inspectorWidth > maxDockedInspectorWidth(safeWidth, prefs);
+  const sidebarAutoCollapsed =
+    sidebarDockedCandidate && safeWidth - prefs.sidebarWidth - PANE_GAP < MIN_CANVAS_WIDTH;
 
   if (sidebarAutoCollapsed) {
     return {

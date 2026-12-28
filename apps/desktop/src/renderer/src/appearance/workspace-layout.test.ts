@@ -8,6 +8,7 @@ import {
   INSPECTOR_MAX,
   INSPECTOR_MIN,
   loadWorkspaceLayout,
+  maxDockedInspectorWidth,
   parseWorkspaceLayout,
   saveWorkspaceLayout,
   SIDEBAR_MAX,
@@ -44,6 +45,22 @@ describe('workspace-layout', () => {
     expect(loadWorkspaceLayout()).toEqual(defaultWorkspaceLayout);
   });
 
+  it('reserves both canvas gaps and caps resizing before the inspector becomes an overlay', () => {
+    const prefs = { ...defaultWorkspaceLayout, inspectorOpen: true };
+    const max = maxDockedInspectorWidth(1100, prefs);
+    expect(max).toBe(284);
+    expect(
+      computeResponsiveLayout(1100, { ...prefs, inspectorWidth: max }, false).inspectorOverlay,
+    ).toBe(false);
+    expect(
+      computeResponsiveLayout(1100, { ...prefs, inspectorWidth: max + 1 }, false).inspectorOverlay,
+    ).toBe(true);
+    expect(maxDockedInspectorWidth(1600, prefs)).toBe(INSPECTOR_MAX);
+    expect(maxDockedInspectorWidth(864, { ...prefs, sidebarCollapsed: true })).toBe(280);
+    expect(computeResponsiveLayout(807, prefs, false).sidebarAutoCollapsed).toBe(true);
+    expect(computeResponsiveLayout(808, prefs, false).sidebarAutoCollapsed).toBe(false);
+  });
+
   it('overlays inspector first, then auto-collapses sidebar while preserving canvas width', () => {
     const prefs = {
       sidebarWidth: 240,
@@ -52,7 +69,7 @@ describe('workspace-layout', () => {
       inspectorOpen: true,
     };
 
-    // 1200 - 240 - 280 = 680 >= 560 => both docked
+    // 1200 - 240 - 280 - 16 = 664 >= 560 => both docked
     expect(computeResponsiveLayout(1200, prefs, false)).toEqual({
       sidebarVisible: true,
       sidebarOverlay: false,
@@ -61,7 +78,7 @@ describe('workspace-layout', () => {
       inspectorOverlay: false,
     });
 
-    // 900 - 240 - 280 = 380 < 560, 900 - 240 = 660 >= 560 => inspector overlays, sidebar stays docked
+    // 900 - 240 - 280 - 16 = 364 < 560, 900 - 240 - 8 = 652 >= 560 => inspector overlays, sidebar stays docked
     expect(computeResponsiveLayout(900, prefs, false)).toEqual({
       sidebarVisible: true,
       sidebarOverlay: false,
@@ -70,7 +87,7 @@ describe('workspace-layout', () => {
       inspectorOverlay: true,
     });
 
-    // 720 - 240 = 480 < 560 => sidebar auto-collapses until user opens overlay drawer
+    // 720 - 240 - 8 = 472 < 560 => sidebar auto-collapses until user opens overlay drawer
     expect(computeResponsiveLayout(720, prefs, false)).toEqual({
       sidebarVisible: false,
       sidebarOverlay: false,

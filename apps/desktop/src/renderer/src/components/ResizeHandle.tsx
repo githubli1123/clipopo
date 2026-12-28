@@ -87,10 +87,11 @@ export function ResizeHandle(props: ResizeHandleProps): JSX.Element {
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={value}
+      data-side={side}
       data-dragging={dragging || undefined}
       className={styles.handle}
       onPointerDown={onPointerDown}
-      onDoubleClick={() => onChange(defaultValue)}
+      onDoubleClick={() => onChange(clamp(defaultValue))}
       onKeyDown={onKeyDown}
     />
   );

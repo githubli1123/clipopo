@@ -29,21 +29,22 @@
 
 统一从 `apps/desktop/src/renderer/src/components/ui/index.ts` 导入（样式位于同目录 `Controls.module.css` 与 `Overlays.module.css`，定位逻辑位于 `floating.ts`，交互测试位于 `interaction.test.tsx`）。
 
-| 组件 / 类型        | 关键 Props                                                                               | 交互与无障碍特性                                                                                       | 适用场景                                        |
-| ------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
-| `Button`           | `variant`: `'primary' \| 'secondary' \| 'ghost' \| 'danger'`、`icon`、`busy`、`disabled` | `busy` 保留宽度并显示加载图标、禁用重复提交；默认 `type="button"`                                      | 主确认（`solid`）、次要操作、幽灵按钮、危险操作 |
-| `IconButton`       | `label`（必填）、`icon`、`size`: `'small' \| 'normal' \| 'large'`、`shortcut`、`panel`   | 自动设置 `aria-label`；非禁用且未展开菜单时内置 `Tooltip`                                              | 工具栏、弹窗关闭、行内快捷操作等纯图标按钮      |
-| `Input`            | `label`（必填）、`hint`、`error`、其余原生 `<input>` props                               | 自动生成 `id` / `aria-invalid` / `aria-describedby`；错误带图标与 `role="alert"`                       | 单行表单输入                                    |
-| `TextArea`         | `label`（必填）、`hint`、`error`、其余原生 `<textarea>` props                            | 同 `Input`，最小高适合多行编辑                                                                         | 批量链接输入、摘要与备注                        |
-| `SegmentedControl` | `label`、`options`（`[key, title][]`）、`value`、`onChange`、`disabled`、`stretch`       | 原生 `radio` + `role="radiogroup"`，天然支持方向键切换；浅色选段用 `surface`，深色用 `pressed`         | 2–4 个互斥短选项（密度、阅读宽度、分类筛选等）  |
-| `Switch`           | `label`、`checked`、`onChange`、`disabled`                                               | `role="switch"` + `aria-checked`，开启用 `accent-fill` / `on-accent`，关闭用 `strong` / `surface`      | 二元即时开关                                    |
-| `Dialog`           | `label`、`onClose`、`toast`、`layout`: `'default' \| 'settings'`                         | 基于原生 `<dialog>` + `showModal()`；支持 `[data-initial-focus]`、遮罩点击、`Esc` 拦截与关闭后焦点归还 | 采集弹窗、删除确认弹窗、设置主窗口              |
-| `DropdownMenu`     | `label`、`groups`、`icon`、`side`、`onOpenChange`                                        | Radix Dropdown Menu，方向键跳过禁用项，Esc 恢复焦点。弹窗内挂到当前 dialog                             | 顶栏向下，文档行传 `side="right"`               |
-| `ContextMenu`      | `label`、`groups`、`onOpenChange`、单个可转发 ref 的子节点                               | Radix Context Menu，与更多菜单共享分组和动作                                                           | 文档行右键菜单                                  |
-| `Popover`          | `label`、`trigger`、`children(close)`                                                    | HTML Popover API，边界翻转，失焦、外部点击、滚动或 Esc 关闭                                            | 非模态信息面板                                  |
-| `Tooltip`          | `label`、`shortcut`                                                                      | 停留 `500ms` 或键盘 `:focus-visible` 时展示；拖动/滚动/按下/`Esc` 立即收起                             | 纯图标按钮功能名与快捷键提示                    |
+| 组件 / 类型                      | 关键 Props                                                                               | 交互与无障碍特性                                                                                       | 适用场景                                        |
+| -------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| `Button`                         | `variant`: `'primary' \| 'secondary' \| 'ghost' \| 'danger'`、`icon`、`busy`、`disabled` | `busy` 保留宽度并显示加载图标、禁用重复提交；默认 `type="button"`                                      | 主确认（`solid`）、次要操作、幽灵按钮、危险操作 |
+| `IconButton`                     | `label`（必填）、`icon`、`size`: `'small' \| 'normal' \| 'large'`、`shortcut`、`panel`   | 自动设置 `aria-label`；非禁用且未展开菜单时内置 `Tooltip`                                              | 工具栏、弹窗关闭、行内快捷操作等纯图标按钮      |
+| `Input`                          | `label`（必填）、`hint`、`error`、其余原生 `<input>` props                               | 自动生成 `id` / `aria-invalid` / `aria-describedby`；错误带图标与 `role="alert"`                       | 单行表单输入                                    |
+| `TextArea`                       | `label`（必填）、`hint`、`error`、其余原生 `<textarea>` props                            | 同 `Input`，最小高适合多行编辑                                                                         | 批量链接输入、摘要与备注                        |
+| `SegmentedControl`               | `label`、`options`（`[key, title][]`）、`value`、`onChange`、`disabled`、`stretch`       | 原生 `radio` + `role="radiogroup"`，天然支持方向键切换；浅色选段用 `surface`，深色用 `pressed`         | 2–4 个互斥短选项（密度、阅读宽度、分类筛选等）  |
+| `Switch`                         | `label`、`checked`、`onChange`、`disabled`                                               | `role="switch"` + `aria-checked`，开启用 `accent-fill` / `on-accent`，关闭用 `strong` / `surface`      | 二元即时开关                                    |
+| `Dialog`                         | `label`、`onClose`、`toast`、`layout`: `'default' \| 'settings'`                         | 基于原生 `<dialog>` + `showModal()`；支持 `[data-initial-focus]`、遮罩点击、`Esc` 拦截与关闭后焦点归还 | 采集弹窗、删除确认弹窗、设置主窗口              |
+| `Accordion` / `AccordionSection` | `type`、`defaultValue`，分组传 `value`、`title`、可选 `meta`、`action`、`divider`        | Radix Accordion，方向键切换分组焦点，Enter 或空格展开。操作按钮与标题并列，避免按钮嵌套                | 右栏目录、文档信息、附件和采集记录              |
+| `DropdownMenu`                   | `label`、`groups`、`icon`、`side`、`onOpenChange`                                        | Radix Dropdown Menu，方向键跳过禁用项，Esc 恢复焦点。弹窗内挂到当前 dialog                             | 顶栏向下，文档行传 `side="right"`               |
+| `ContextMenu`                    | `label`、`groups`、`onOpenChange`、单个可转发 ref 的子节点                               | Radix Context Menu，与更多菜单共享分组和动作                                                           | 文档行右键菜单                                  |
+| `Popover`                        | `label`、`trigger`、`children(close)`                                                    | HTML Popover API，边界翻转，失焦、外部点击、滚动或 Esc 关闭                                            | 非模态信息面板                                  |
+| `Tooltip`                        | `label`、`shortcut`                                                                      | 停留 `500ms` 或键盘 `:focus-visible` 时展示；拖动/滚动/按下/`Esc` 立即收起                             | 纯图标按钮功能名与快捷键提示                    |
 
-图标从 `@phosphor-icons/react` 导入带 `Icon` 后缀的组件，文档类型共用 `components/document-kind.ts`。菜单复用 Radix 原语，间距和分组参考 shadcn/ui，用项目的 CSS Modules 与主题变量实现。全局搜索保留 `QuickSearchModal` 的本地与全文检索。设置分页共用 `SettingsPage` 外壳，不按分类切换尺寸。
+图标从 `@phosphor-icons/react` 导入带 `Icon` 后缀的组件，文档类型共用 `components/document-kind.ts`。菜单和折叠分组复用 Radix 原语，间距和分组参考 shadcn/ui，用项目的 CSS Modules 与主题变量实现。全局搜索保留 `QuickSearchModal` 的本地与全文检索。设置分页共用 `SettingsPage` 外壳，不按分类切换尺寸。
 
 文档与任务行均使用 `useSidebarPreview`，提供图标、读屏标签和值。菜单打开时传入阻止预览的状态，行尾按钮始终保留在键盘顺序中。验证时从按钮跨过空隙移入菜单，按 Esc 后检查焦点和当前文档。
 

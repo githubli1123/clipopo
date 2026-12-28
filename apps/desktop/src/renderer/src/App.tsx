@@ -3,7 +3,6 @@ import { appearance } from './appearance/bootstrap.js';
 import type { Appearance } from './appearance/preferences.js';
 import {
   INSPECTOR_DEFAULT,
-  INSPECTOR_MAX,
   INSPECTOR_MIN,
   SIDEBAR_DEFAULT,
   SIDEBAR_MAX,
@@ -52,6 +51,7 @@ export function App(): JSX.Element {
     showToast: app.showToast,
   });
   const ws = useWorkspaceLayout();
+  const inspectorToggle = useRef<HTMLButtonElement>(null);
   const { theme, preferences } = useSyncExternalStore(appearance.subscribe, appearance.getSnapshot);
   const [editMode, setEditMode] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
@@ -216,7 +216,8 @@ export function App(): JSX.Element {
         sidebarCollapsed={!ws.layout.sidebarVisible}
         sidebarOverlay={ws.layout.sidebarOverlay}
         sidebarWidth={ws.prefs.sidebarWidth}
-        inspectorOpen={ws.layout.inspectorVisible}
+        inspectorOpen={ws.layout.inspectorVisible && !showingTaskView}
+        inspectorToggleRef={inspectorToggle}
         wideMode={preferences.wide}
         editMode={editMode}
         theme={theme}
@@ -299,7 +300,7 @@ export function App(): JSX.Element {
             side="right"
             value={ws.prefs.inspectorWidth}
             min={INSPECTOR_MIN}
-            max={INSPECTOR_MAX}
+            max={ws.inspectorMax}
             defaultValue={INSPECTOR_DEFAULT}
             onChange={ws.setInspectorWidth}
           />
@@ -316,7 +317,10 @@ export function App(): JSX.Element {
             onOpenReparse={() => {
               if (app.activeDoc) reparse.openReparseForDoc(app.activeDoc);
             }}
-            onClose={() => ws.setInspectorOpen(false)}
+            onClose={() => {
+              ws.setInspectorOpen(false);
+              inspectorToggle.current?.focus({ preventScroll: true });
+            }}
           />
         )}
       </div>
