@@ -37,6 +37,12 @@ function sanitizePersistedJob(raw: unknown): MutableVideoJob | null {
     ...(typeof obj['noteStyle'] === 'string'
       ? { noteStyle: obj['noteStyle'] as MutableVideoJob['noteStyle'] }
       : {}),
+    ...(obj['reparseMode'] === 'summary_only' || obj['reparseMode'] === 'full_reparse'
+      ? { reparseMode: obj['reparseMode'] }
+      : {}),
+    ...(obj['targetMode'] === 'overwrite' || obj['targetMode'] === 'copy'
+      ? { targetMode: obj['targetMode'] }
+      : {}),
     sourceLabel: typeof obj['sourceLabel'] === 'string' ? obj['sourceLabel'] : id,
     displayTitle: typeof obj['displayTitle'] === 'string' ? obj['displayTitle'] : id,
     syncPolicy:
@@ -96,6 +102,8 @@ export function createKvVideoJobStore(
           ...(j.mediaId !== undefined ? { mediaId: j.mediaId } : {}),
           ...(j.forceArchive !== undefined ? { forceArchive: j.forceArchive } : {}),
           ...(j.noteStyle !== undefined ? { noteStyle: j.noteStyle } : {}),
+          ...(j.reparseMode !== undefined ? { reparseMode: j.reparseMode } : {}),
+          ...(j.targetMode !== undefined ? { targetMode: j.targetMode } : {}),
           sourceLabel: j.sourceLabel,
           displayTitle: j.displayTitle,
           syncPolicy: j.syncPolicy,

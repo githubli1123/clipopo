@@ -55,6 +55,10 @@ export interface UpdateLocalDocumentPatch {
   readonly title?: string;
   readonly contentMd?: string;
   readonly tags?: readonly string[];
+  readonly sourceUrl?: string | null;
+  readonly author?: string | null;
+  readonly publishedAt?: string | null;
+  readonly clipRule?: string | null;
   readonly wordCount?: number;
   readonly assetHashes?: readonly string[];
   readonly mediaManifest?: readonly MediaAsset[];

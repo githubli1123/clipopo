@@ -165,11 +165,15 @@ export function registerVideoHandlers(deps: {
     logger,
     inputSchema: VideoRegenerateNoteInputSchema,
     handler: ({ input }) => {
-      const displayTitle = localStore.getDocument(input.docId)?.title;
+      const doc = localStore.getDocument(input.docId);
+      const displayTitle = doc?.title;
       return videoQueue.enqueueRegenerateNote({
         docId: input.docId,
         ...(displayTitle ? { displayTitle } : {}),
+        ...(doc?.sourceUrl ? { sourceUrl: doc.sourceUrl } : {}),
         noteStyle: input.noteStyle,
+        reparseMode: input.reparseMode,
+        targetMode: input.targetMode,
       });
     },
   });

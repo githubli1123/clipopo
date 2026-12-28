@@ -81,8 +81,9 @@ export function useTargetDiagnosticTrace(query: {
   readonly taskId?: string | null;
   readonly documentId?: string | null;
   readonly enabled?: boolean;
+  readonly refreshKey?: string | number | null;
 }): TargetDiagnosticTraceState {
-  const { taskId, documentId, enabled = true } = query;
+  const { taskId, documentId, enabled = true, refreshKey } = query;
   const [trace, setTrace] = useState<ClipTraceRecord | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -118,7 +119,7 @@ export function useTargetDiagnosticTrace(query: {
     return () => {
       cancelled = true;
     };
-  }, [taskId, documentId, enabled]);
+  }, [taskId, documentId, enabled, refreshKey]);
 
   const openFolder = useCallback(async () => {
     const bridge = typeof window !== 'undefined' ? window.clipopoBridge : undefined;

@@ -1,11 +1,19 @@
-import { buildPlatformTimestampUrl, type MediaAsset, type VideoNoteStyle } from '@clipopo/shared';
+import { buildPlatformTimestampUrl, type MediaAsset } from '@clipopo/shared';
 import { Plus } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState, type JSX, type RefObject } from 'react';
-import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
+import type {
+  ArticleReparseMode,
+  DesktopDocDto,
+  DesktopSettingsDto,
+  VideoReparseMode,
+} from '../../../shared/ipc.js';
+import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
 import { useReadingContinuity, useSyncedActiveHeading } from '../hooks/useReadingContinuity.js';
 import { extractHeadingsFromMarkdown, type MarkdownHeading } from '../markdown-codec/index.js';
+import type { ActiveReparseStatus } from '../utils/reparse.js';
 import { DocumentErrorBoundary } from './DocumentErrorBoundary.js';
 import { DocumentPropertiesCard } from './DocumentPropertiesCard.js';
+import { DocumentReparseBanner } from './DocumentReparseBanner.js';
 import { EditorPanel } from './editor/EditorPanel.js';
 import { MiniToc } from './MiniToc.js';
 import { MarkdownReader } from './reader/MarkdownReader.js';
@@ -18,6 +26,7 @@ export interface DocumentCanvasProps {
   readonly wideMode: boolean;
   readonly showMiniToc?: boolean;
   readonly editMode: boolean;
+  readonly activeReparse?: ActiveReparseStatus | null;
   readonly onAutoSave: (docId: string, title: string, contentMd: string) => Promise<boolean>;
   readonly onExitEdit: () => void;
   readonly onUpdateTags: (tags: string[]) => void;
@@ -25,7 +34,17 @@ export interface DocumentCanvasProps {
   readonly onArchiveMedia?: (docId: string, mediaId: string) => void;
   readonly onReleaseMedia?: (docId: string, mediaId: string) => void;
   readonly onAttachLocalMedia?: (docId: string, mediaId: string) => void;
-  readonly onRegenerateNote?: (docId: string, noteStyle: VideoNoteStyle) => void;
+  readonly onOpenReparse?: (
+    doc: DesktopDocDto,
+    preset?: {
+      readonly articleMode?: ArticleReparseMode;
+      readonly videoMode?: VideoReparseMode;
+    },
+  ) => void;
+  readonly onQuickRepairMedia?: (docId: string) => void;
+  readonly onInspectReparse?: (status: ActiveReparseStatus) => void;
+  readonly onCancelReparse?: (status: ActiveReparseStatus) => void;
+  readonly onOpenBrowser?: (url: string) => void;
   readonly onError?: (message: string) => void;
   readonly onActiveHeadingChange?: (headingId: string | null) => void;
   readonly flushRef?: RefObject<(() => Promise<boolean>) | null>;
@@ -44,6 +63,7 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
     wideMode,
     showMiniToc = true,
     editMode,
+    activeReparse = null,
     onAutoSave,
     onExitEdit,
     onUpdateTags,
@@ -51,11 +71,22 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
     onArchiveMedia,
     onReleaseMedia,
     onAttachLocalMedia,
-    onRegenerateNote,
+    onOpenReparse,
+    onQuickRepairMedia,
+    onInspectReparse,
+    onCancelReparse,
+    onOpenBrowser,
     onError,
     onActiveHeadingChange,
     flushRef,
   } = props;
+
+  const isClipDoc = doc?.kind === 'article_clip' || doc?.kind === 'video_note';
+  const { trace } = useTargetDiagnosticTrace({
+    documentId: isClipDoc ? doc.id : null,
+    enabled: Boolean(isClipDoc),
+    refreshKey: doc?.updatedAt ?? null,
+  });
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [sourceView, setSourceView] = useState(false);
@@ -126,11 +157,20 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
   }
 
   const metaSlot = (
-    <DocumentPropertiesCard
+    <DocumentPropertiesCard doc={doc} settings={settings} onUpdateTags={onUpdateTags} />
+  );
+
+  const reparseBanner = (
+    <DocumentReparseBanner
       doc={doc}
-      settings={settings}
-      onUpdateTags={onUpdateTags}
-      onRegenerateNote={onRegenerateNote ? (style) => onRegenerateNote(doc.id, style) : undefined}
+      editMode={editMode}
+      trace={trace}
+      activeReparse={activeReparse}
+      onInspectReparse={onInspectReparse}
+      onCancelReparse={onCancelReparse}
+      onOpenReparse={onOpenReparse}
+      onQuickRepairMedia={onQuickRepairMedia}
+      onOpenBrowser={onOpenBrowser}
     />
   );
 
@@ -146,23 +186,27 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
 
       <div className={`canvas-inner ${wideMode ? 'wide' : ''}`}>
         {editMode ? (
-          <EditorPanel
-            key={doc.id}
-            doc={doc}
-            mediaById={mediaById}
-            metaSlot={metaSlot}
-            sourceView={sourceView}
-            onToggleSourceView={() => setSourceView((prev) => !prev)}
-            onAutoSave={onAutoSave}
-            onExitEdit={onExitEdit}
-            onError={onError}
-            flushRef={flushRef}
-            onHeadingsChange={handleEditHeadingsChange}
-          />
+          <>
+            {reparseBanner}
+            <EditorPanel
+              key={doc.id}
+              doc={doc}
+              mediaById={mediaById}
+              metaSlot={metaSlot}
+              sourceView={sourceView}
+              onToggleSourceView={() => setSourceView((prev) => !prev)}
+              onAutoSave={onAutoSave}
+              onExitEdit={onExitEdit}
+              onError={onError}
+              flushRef={flushRef}
+              onHeadingsChange={handleEditHeadingsChange}
+            />
+          </>
         ) : (
           <>
             <h1 className={styles.title}>{doc.title}</h1>
             {metaSlot}
+            {reparseBanner}
             <DocumentErrorBoundary contentMd={doc.contentMd}>
               <MarkdownReader
                 markdown={doc.contentMd}

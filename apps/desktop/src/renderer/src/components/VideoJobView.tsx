@@ -32,8 +32,8 @@ interface StageStepDef {
   readonly stages: readonly VideoJobStage[];
 }
 
-function sourceKindLabel(kind: VideoJobDto['sourceKind']): string {
-  switch (kind) {
+function sourceKindLabel(job: VideoJobDto): string {
+  switch (job.sourceKind) {
     case 'local_file':
       return '本地视频导入';
     case 'url':
@@ -41,7 +41,7 @@ function sourceKindLabel(kind: VideoJobDto['sourceKind']): string {
     case 'embedded_backfill':
       return '内嵌视频回填';
     case 'regenerate_note':
-      return '重新生成 AI 笔记';
+      return job.reparseMode === 'full_reparse' ? '完整重新解析视频' : '重新生成 AI 笔记';
   }
 }
 
@@ -95,9 +95,9 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
   const { docId } = job;
   const canOpenBrowser =
     job.status === 'failed' &&
-    job.sourceKind === 'url' &&
     Boolean(onOpenBrowser) &&
-    job.sourceLabel.includes('.');
+    ((job.sourceKind === 'url' && job.sourceLabel.includes('.')) ||
+      (job.sourceKind === 'regenerate_note' && /^https?:\/\//i.test(job.sourceLabel)));
   const { openFolder } = useTargetDiagnosticTrace({
     taskId: job.id,
     enabled: job.status === 'failed',
@@ -114,7 +114,7 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
               <span className={styles.kindBadge}>
                 <Film size={12} aria-hidden="true" />
               </span>
-              <span>{sourceKindLabel(job.sourceKind)}</span>
+              <span>{sourceKindLabel(job)}</span>
             </div>
             <span className={styles.statusPill} data-tone={tone}>
               {job.status === 'running' && (

@@ -1,4 +1,4 @@
-import { Copy, ExternalLink, FileText, Film, Globe, Trash2 } from 'lucide-react';
+import { Copy, ExternalLink, FileText, Film, Globe, RotateCcw, Trash2 } from 'lucide-react';
 import { useId, useRef, useState, type JSX, type MouseEvent } from 'react';
 import type { DesktopDocSummaryDto } from '../../../shared/ipc.js';
 import { useDocPreview } from '../hooks/useDocPreview.js';
@@ -6,6 +6,7 @@ import { useSidePreview } from '../hooks/useSidePreview.js';
 import { useHoverPreviewState } from '../hooks/useWorkspaceEffects.js';
 import { formatDocFullTime, formatDocRelativeTime } from '../utils/doc-time.js';
 import { domainLabelFromUrl } from '../utils/markdown.js';
+import { canReparseDocSummary } from '../utils/reparse.js';
 import { SidebarContextMenu } from './SidebarContextMenu.js';
 import { Button, Dialog, DropdownMenu, IconButton, type MenuAction } from './ui/index.js';
 import styles from './SidebarDocRow.module.css';
@@ -18,6 +19,7 @@ interface SidebarDocRowProps {
   readonly onSelect: (id: string) => void;
   readonly onDelete?: (id: string) => void;
   readonly onCopyText?: (text: string, label: string) => void;
+  readonly onReparse?: (id: string) => void;
 }
 
 function docIcon(kind: DesktopDocSummaryDto['kind']) {
@@ -33,7 +35,7 @@ function docKindText(kind: DesktopDocSummaryDto['kind']): string {
 }
 
 export function SidebarDocRow(props: SidebarDocRowProps): JSX.Element {
-  const { doc, isActive, hoverPreview, excerpt, onSelect, onDelete, onCopyText } = props;
+  const { doc, isActive, hoverPreview, excerpt, onSelect, onDelete, onCopyText, onReparse } = props;
   const rowRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
@@ -63,6 +65,16 @@ export function SidebarDocRow(props: SidebarDocRowProps): JSX.Element {
       label: '复制来源链接',
       icon: Copy,
       onSelect: () => onCopyText(url, '来源链接'),
+    });
+  }
+  if (onReparse && canReparseDocSummary(doc)) {
+    primaryActions.push({
+      label: '重新解析...',
+      icon: RotateCcw,
+      onSelect: () => {
+        hidePreviewNow();
+        onReparse(doc.id);
+      },
     });
   }
   const dangerActions: MenuAction[] = onDelete

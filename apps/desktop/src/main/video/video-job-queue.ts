@@ -9,10 +9,12 @@ import {
   type VideoNoteStyle,
 } from '@clipopo/shared';
 import type {
+  ReparseTargetMode,
   VideoEnqueueLocalResult,
   VideoJobDto,
   VideoJobStage,
   VideoQueueUpdateEvent,
+  VideoReparseMode,
 } from '../../shared/ipc.js';
 import type { LocalDocument } from '../db/types.js';
 import type { LocalVideoImporter } from './local-video-importer.js';
@@ -22,6 +24,7 @@ import {
   buildLocalFileJobs,
   buildRegenerateNoteJob,
   buildVideoUrlJobs,
+  dispatchVideoJob,
   orderVideoJobsForDisplay,
   recomputeVideoQueuePositions,
   toVideoJobDto,
@@ -157,7 +160,10 @@ export class VideoJobQueue {
   enqueueRegenerateNote(input: {
     readonly docId: string;
     readonly displayTitle?: string;
+    readonly sourceUrl?: string | null;
     readonly noteStyle?: VideoNoteStyle;
+    readonly reparseMode?: VideoReparseMode;
+    readonly targetMode?: ReparseTargetMode;
   }): VideoJobDto | null {
     if (!this.deps.remoteRunner) return null;
     if (this.activeDedupeKeys().has(`regen:${input.docId}`)) return null;
@@ -259,39 +265,7 @@ export class VideoJobQueue {
       this.deps.logger.info('video job step', { jobId: job.id, stage, method, detail });
       this.emitUpdate();
     };
-    const runOpts = { signal, onProgress, onTrace };
-    if (job.sourceKind === 'local_file') {
-      return this.deps.localImporter.importLocalFile(
-        { taskId: job.id, filePath: job.filePath ?? '', syncPolicy: job.syncPolicy },
-        runOpts,
-      );
-    }
-    if (!this.deps.remoteRunner) {
-      return Promise.resolve(
-        err(createAppError('INTERNAL_ERROR', '远程视频处理器未初始化', { retryable: false })),
-      );
-    }
-    if (job.sourceKind === 'url') {
-      return this.deps.remoteRunner.clipVideoUrl(
-        { taskId: job.id, url: job.url ?? '', syncPolicy: job.syncPolicy },
-        runOpts,
-      );
-    }
-    if (job.sourceKind === 'regenerate_note') {
-      return this.deps.remoteRunner.regenerateVideoNote(
-        { taskId: job.id, docId: job.docId ?? '', noteStyle: job.noteStyle },
-        runOpts,
-      );
-    }
-    return this.deps.remoteRunner.backfillEmbeddedVideo(
-      {
-        taskId: job.id,
-        docId: job.docId ?? '',
-        mediaId: job.mediaId ?? '',
-        forceArchive: job.forceArchive,
-      },
-      runOpts,
-    );
+    return dispatchVideoJob(this.deps, job, { signal, onProgress, onTrace });
   }
 
   private async pump(): Promise<void> {

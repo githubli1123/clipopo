@@ -285,7 +285,7 @@ describe('MarkdownMedia & DocumentCanvas', () => {
     expect(docHtml).not.toContain('href="#t=83" target="_blank"');
   });
 
-  it('renders native collapsible <details> blocks with interactive timestamps and shows regenerate control for video_note', () => {
+  it('renders native collapsible <details> blocks with interactive timestamps without cluttering healthy video_note reading view', () => {
     const videoDoc: DesktopDocDto = {
       ...createDoc(
         '## 一句话核心摘要\n\n测试摘要\n\n<details>\n<summary>原始字幕与时间轴（共 2 段）</summary>\n\n[01:23](#t=83) Hello world\n\n</details>',
@@ -302,7 +302,7 @@ describe('MarkdownMedia & DocumentCanvas', () => {
         onExitEdit={vi.fn()}
         onUpdateTags={vi.fn()}
         onOpenCapture={vi.fn()}
-        onRegenerateNote={vi.fn()}
+        onOpenReparse={vi.fn()}
       />,
     );
 
@@ -312,6 +312,6 @@ describe('MarkdownMedia & DocumentCanvas', () => {
     );
     expect(html).toContain('class="prose-timestamp-link"');
     expect(html).not.toContain('prose-raw-markdown-body');
-    expect(html).toContain('重新生成并另存为副本');
+    expect(html).not.toContain('重新生成并另存为副本');
   });
 });

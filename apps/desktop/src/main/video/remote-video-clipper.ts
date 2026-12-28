@@ -4,14 +4,14 @@ import {
   createAppError,
   err,
   evaluateVideoAutoArchive,
-  ok,
   type AppError,
   type MediaAsset,
   type Result,
   type SyncPolicy,
   type VideoAutoArchiveAction,
+  type VideoNoteStyle,
 } from '@clipopo/shared';
-import { mutationSignal, publishDocument } from '../document-mutations.js';
+import { mutationSignal } from '../document-mutations.js';
 import { isSafeExternalUrl } from '../clip/capturer-security.js';
 import type { LocalDocument } from '../db/types.js';
 import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
@@ -21,12 +21,15 @@ import {
   type RemoteVideoRunOptions,
   type RemoteVideoRuntime,
 } from './remote-video-embedded.js';
+import { processCapturedVideoSource } from './remote-media-materializer.js';
 import {
-  buildSourceFromBrowserCapture,
-  processCapturedVideoSource,
-} from './remote-media-materializer.js';
-import { buildClippedVideoAsset, isWithinNotesOnlyValves } from './remote-video-asset.js';
-import { pickVideoSourceResolver, type VideoTraceCallback } from './resolvers/registry.js';
+  buildClippedVideoAsset,
+  commitClippedVideoDocument,
+  isWithinNotesOnlyValves,
+  resolveVideoSourceWithFallback,
+  type VideoCommitTarget,
+} from './remote-video-asset.js';
+import type { VideoTraceCallback } from './resolvers/registry.js';
 import { DEFAULT_HARD_MEDIA_DOWNLOAD_BYTES } from './safe-media-fetch.js';
 import {
   buildVideoNoteContent,
@@ -40,6 +43,9 @@ export interface ClipVideoUrlInput {
   readonly url: string;
   readonly syncPolicy?: SyncPolicy;
   readonly forceArchive?: boolean;
+  readonly noteStyle?: VideoNoteStyle;
+  readonly bypassTranscriptCache?: boolean;
+  readonly commitTarget?: VideoCommitTarget;
 }
 
 export interface ClipVideoUrlRuntime extends RemoteVideoRuntime {
@@ -77,40 +83,29 @@ export async function runClipVideoUrl(
   const signal = mutationSignal(rt.deps.localStore, runOptions?.signal);
   const { onProgress, onTrace } = runOptions ?? {};
   const route = classifyClipUrl(url);
-  const resolver = pickVideoSourceResolver(url, route);
   const settings = rt.deps.settingsStore.getSettings();
   const llmConfig = rt.deps.settingsStore.getResolvedLlmConfig(true);
   const asrConfig = rt.deps.settingsStore.getResolvedAsrConfig(true);
   const ytDlpOpts = await rt.buildYtDlpOptsWithProgress(url, undefined, signal, onProgress);
 
   onProgress?.('probing', '正在探测媒体元数据...');
-  const browserCaptureFn = rt.deps.captureViaBrowser
-    ? (targetUrl: string) => rt.deps.captureViaBrowser!({ url: targetUrl, signal, onProgress })
-    : undefined;
-  let metaRes = await resolver.resolveMetadata({
+  const metaRes = await resolveVideoSourceWithFallback(rt, {
     url,
     route,
-    ytDlp: rt.deps.ytDlp,
     ytDlpOpts,
-    getCookieHeader: rt.getCookieHeader,
-    captureViaBrowser: browserCaptureFn,
-    logger: rt.deps.logger,
     signal,
+    onProgress,
     onTrace,
   });
-  if (!metaRes.ok && !signal.aborted && resolver.id !== 'douyin' && browserCaptureFn) {
-    onTrace?.('probing', 'l2_browser_fallback', `直连解析失败，尝试内置浏览器 L2 捕获`);
-    const capRes = await browserCaptureFn(url);
-    if (capRes.ok) {
-      metaRes = ok(buildSourceFromBrowserCapture(capRes.value, route));
-    }
-  }
   if (!metaRes.ok) return metaRes;
   const meta = metaRes.value;
   const platform = meta.platform;
   const videoId = meta.videoId;
   const effectiveUrl = meta.normalizedUrl;
   const sourceKey = buildSourceKey(effectiveUrl, platform, videoId);
+  if (input.bypassTranscriptCache) {
+    rt.deps.transcriptCache.remove?.(sourceKey);
+  }
   const decision = input.forceArchive
     ? { action: 'archive' as VideoAutoArchiveAction }
     : evaluateVideoAutoArchive({
@@ -276,15 +271,19 @@ export async function runClipVideoUrl(
 
     if (signal.aborted) return await cancelAndReclaim();
 
+    const targetMediaId =
+      input.commitTarget?.targetMode === 'overwrite'
+        ? (rt.deps.localStore.getDocument(input.commitTarget.docId)?.mediaManifest[0]?.id ?? 'v1')
+        : 'v1';
     const built = await buildVideoNoteContent(
       {
         taskId: input.taskId,
         title: meta.title,
-        mediaId: 'v1',
+        mediaId: targetMediaId,
         durationSec: effectiveDurationSec,
         sourceUrl: meta.webpageUrl ?? effectiveUrl,
         transcript,
-        noteStyle: settings.noteStyle,
+        noteStyle: input.noteStyle ?? settings.noteStyle,
         videoFilePath: meta.isAudioOnly ? null : tempMediaPath,
         llmConfig,
         signal,
@@ -304,6 +303,7 @@ export async function runClipVideoUrl(
     if (signal.aborted) return await cancelAndReclaim();
 
     const asset = buildClippedVideoAsset({
+      mediaId: targetMediaId,
       meta,
       platform,
       effectiveUrl,
@@ -317,22 +317,22 @@ export async function runClipVideoUrl(
     });
     const assetHashes = [...new Set(ingestedHashes)];
     const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
-    const doc = rt.deps.localStore.createDocument({
-      kind: 'video_note',
-      title: meta.title,
+    const committedRes = await commitClippedVideoDocument(rt, {
+      url,
+      meta,
+      platform,
       contentMd,
-      tags: [],
-      sourceUrl: meta.webpageUrl ?? url,
-      author: meta.uploader ?? null,
-      clipRule: `video:${platform}`,
+      asset,
       assetHashes,
-      mediaManifest: [asset],
-      syncPolicy: requestedPolicy,
+      requestedPolicy,
+      commitTarget: input.commitTarget,
     });
+    if (!committedRes.ok) {
+      await reclaimIngested();
+      return committedRes;
+    }
     documentCommitted = true;
-
-    await publishDocument(rt.deps, doc);
-    return ok(doc);
+    return committedRes;
   } catch (error: unknown) {
     if (!documentCommitted) {
       await reclaimIngested();

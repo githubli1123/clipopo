@@ -37,7 +37,8 @@ export interface RemoteVideoRunnerDeps {
     readonly onProgress?: VideoProgressCallback;
   }) => Promise<Result<BrowserCapturedVideo, AppError>>;
   readonly imageFetcher: Pick<ImageFetcher, 'fetchImage'>;
-  readonly transcriptCache: Pick<VideoTranscriptCache, 'get' | 'set'>;
+  readonly transcriptCache: Pick<VideoTranscriptCache, 'get' | 'set'> &
+    Partial<Pick<VideoTranscriptCache, 'remove'>>;
   readonly settingsStore: Pick<
     VideoSettingsStore,
     'getSettings' | 'getProxyUrl' | 'getResolvedLlmConfig' | 'getResolvedAsrConfig'

@@ -2,15 +2,18 @@ import type { JSX, ReactNode, RefObject } from 'react';
 import type { Appearance } from '../appearance/preferences.js';
 import type { useClipopoApp } from '../hooks/useClipopoApp.js';
 import type { useClipQueue } from '../hooks/useClipQueue.js';
+import type { ReparseActionsState } from '../hooks/useReparseActions.js';
 import type { useVideoQueue } from '../hooks/useVideoQueue.js';
 import { CaptureModal } from './CaptureModal.js';
 import { QuickSearchModal } from './QuickSearchModal.js';
+import { ReparseModal } from './ReparseModal.js';
 import { SettingsPage, type SettingsSectionId } from './settings/SettingsPage.js';
 
 interface WorkspaceModalsProps {
   readonly app: ReturnType<typeof useClipopoApp>;
   readonly clipQueue: ReturnType<typeof useClipQueue>;
   readonly videoQueue: ReturnType<typeof useVideoQueue>;
+  readonly reparse: ReparseActionsState;
   readonly preferences: Appearance;
   readonly editMode: boolean;
   readonly flushEditRef: RefObject<(() => Promise<boolean>) | null>;
@@ -31,6 +34,7 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
     app,
     clipQueue,
     videoQueue,
+    reparse,
     preferences,
     editMode,
     flushEditRef,
@@ -101,7 +105,21 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
           onCleanupOrphanBlobs={app.cleanupOrphanBlobs}
         />
       )}
-      {!settingsSection && !captureOpen && !searchOpen && toast}
+      {reparse.modalTarget && (
+        <ReparseModal
+          key={reparse.modalTarget.doc.id}
+          doc={reparse.modalTarget.doc}
+          trace={reparse.modalTarget.trace}
+          initialArticleMode={reparse.modalTarget.articleMode}
+          initialVideoMode={reparse.modalTarget.videoMode}
+          defaultNoteStyle={reparse.defaultNoteStyle}
+          onClose={reparse.closeModal}
+          onOpenBrowser={reparse.openSourceBrowser}
+          onSubmitArticle={reparse.submitArticleReparse}
+          onSubmitVideo={reparse.submitVideoReparse}
+        />
+      )}
+      {!settingsSection && !captureOpen && !searchOpen && !reparse.modalTarget && toast}
     </>
   );
 }

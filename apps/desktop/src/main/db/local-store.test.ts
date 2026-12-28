@@ -460,4 +460,44 @@ describe('LocalStore (node:sqlite)', () => {
       store.close();
     }
   });
+
+  it('updateDocumentAtomic updates clip metadata in place while preserving id, createdAt, and tags', () => {
+    const store = createTestStore();
+    try {
+      const created = store.createDocument({
+        id: 'reparse-meta-1',
+        kind: 'article_clip',
+        title: 'Old Preview',
+        contentMd: 'Short preview',
+        tags: ['精选', '稍后读'],
+        sourceUrl: 'https://example.com/post?old=1',
+        author: null,
+        publishedAt: null,
+        clipRule: 'generic',
+        syncPolicy: 'cloud_sync',
+      });
+
+      const updated = store.updateDocumentAtomic(created.id, () => ({
+        title: 'Full Article Title',
+        contentMd: 'Full article body after login',
+        sourceUrl: 'https://example.com/post',
+        author: 'Alice',
+        publishedAt: '2026-12-20T00:00:00.000Z',
+        clipRule: 'zhihu',
+      }));
+
+      expect(updated?.id).toBe(created.id);
+      expect(updated?.createdAt).toBe(created.createdAt);
+      expect(updated?.tags).toEqual(['精选', '稍后读']);
+      expect(updated?.title).toBe('Full Article Title');
+      expect(updated?.sourceUrl).toBe('https://example.com/post');
+      expect(updated?.author).toBe('Alice');
+      expect(updated?.publishedAt).toBe('2026-12-20T00:00:00.000Z');
+      expect(updated?.clipRule).toBe('zhihu');
+      expect(updated?.localRev).toBe(2);
+      expect(updated?.syncStatus).toBe('pending_upload');
+    } finally {
+      store.close();
+    }
+  });
 });

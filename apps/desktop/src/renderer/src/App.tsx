@@ -9,20 +9,19 @@ import {
   SIDEBAR_MAX,
   SIDEBAR_MIN,
 } from './appearance/workspace-layout.js';
-import { ClipTaskView } from './components/ClipTaskView.js';
-import { DocumentCanvas } from './components/DocumentCanvas.js';
 import { HeaderBar } from './components/HeaderBar.js';
 import { ResizeHandle } from './components/ResizeHandle.js';
 import { RightOutlinePanel } from './components/RightOutlinePanel.js';
 import type { SettingsSectionId } from './components/settings/SettingsPage.js';
 import { Sidebar } from './components/Sidebar.js';
-import { VideoJobView } from './components/VideoJobView.js';
+import { WorkspaceMain } from './components/WorkspaceMain.js';
 import { WorkspaceModals } from './components/WorkspaceModals.js';
 import { useAppUpdate } from './hooks/useAppUpdate.js';
 import { useClipopoApp } from './hooks/useClipopoApp.js';
 import { useClipQueue } from './hooks/useClipQueue.js';
 import { useDocHistory } from './hooks/useDocHistory.js';
 import { useGlobalErrorReporter } from './hooks/useGlobalErrorReporter.js';
+import { useReparseActions } from './hooks/useReparseActions.js';
 import { useVideoQueue } from './hooks/useVideoQueue.js';
 import { excerptFromMarkdown, useWorkspaceShortcuts } from './hooks/useWorkspaceEffects.js';
 import { useWorkspaceLayout } from './hooks/useWorkspaceLayout.js';
@@ -134,6 +133,42 @@ export function App(): JSX.Element {
 
   const handleDeleteDocById = useCallback((id: string) => void app.deleteDoc(id), [app]);
 
+  const handleSelectClipTask = useCallback(
+    (taskId: string) =>
+      guardEditExit(() => {
+        videoQueue.setActiveJobId(null);
+        clipQueue.setActiveTaskId(taskId);
+        setEditMode(false);
+      }, '保存失败，已留在编辑现场，请重试后再切换条目'),
+    [clipQueue, guardEditExit, videoQueue],
+  );
+
+  const handleSelectVideoJob = useCallback(
+    (jobId: string) =>
+      guardEditExit(() => {
+        clipQueue.setActiveTaskId(null);
+        videoQueue.setActiveJobId(jobId);
+        setEditMode(false);
+      }, '保存失败，已留在编辑现场，请重试后再切换条目'),
+    [clipQueue, guardEditExit, videoQueue],
+  );
+
+  const reparse = useReparseActions({
+    activeDoc: app.activeDoc,
+    editMode,
+    flushEditRef,
+    setEditMode,
+    clipTasks: clipQueue.tasks,
+    videoJobs: videoQueue.jobs,
+    reparseArticleDoc: clipQueue.reparseArticleDoc,
+    regenerateVideoNote: videoQueue.regenerateVideoNote,
+    cancelClipTask: clipQueue.cancelClipTask,
+    cancelVideoJob: videoQueue.cancelVideoJob,
+    onInspectClipTask: handleSelectClipTask,
+    onInspectVideoJob: handleSelectVideoJob,
+    showToast: app.showToast,
+  });
+
   const toast = app.toastMessage && (
     <div role="status" className="toast-banner" onClick={app.dismissToast}>
       <span className="status-dot toast-dot" />
@@ -163,20 +198,9 @@ export function App(): JSX.Element {
       onSelectDoc={handleSelectDoc}
       onDeleteDoc={handleDeleteDocById}
       onCopyText={handleCopyText}
-      onSelectTask={(taskId) =>
-        guardEditExit(() => {
-          videoQueue.setActiveJobId(null);
-          clipQueue.setActiveTaskId(taskId);
-          setEditMode(false);
-        }, '保存失败，已留在编辑现场，请重试后再切换条目')
-      }
-      onSelectVideoJob={(jobId) =>
-        guardEditExit(() => {
-          clipQueue.setActiveTaskId(null);
-          videoQueue.setActiveJobId(jobId);
-          setEditMode(false);
-        }, '保存失败，已留在编辑现场，请重试后再切换条目')
-      }
+      onReparseDoc={reparse.openReparseById}
+      onSelectTask={handleSelectClipTask}
+      onSelectVideoJob={handleSelectVideoJob}
       onCancelVideoJob={(id) => void videoQueue.cancelVideoJob(id)}
       onRetryVideoJob={(id) => void videoQueue.retryVideoJob(id)}
       onDismissVideoJob={(id) => void videoQueue.dismissVideoJob(id)}
@@ -184,65 +208,6 @@ export function App(): JSX.Element {
       onOpenCapture={() => setCaptureOpen(true)}
       onOpenSettings={setSettingsSection}
       onSyncNow={() => void app.syncNow()}
-    />
-  );
-
-  const mainContent = app.loading ? (
-    <div className="workspace-loading">加载工作区...</div>
-  ) : clipQueue.activeTask ? (
-    <ClipTaskView
-      task={clipQueue.activeTask}
-      onCancel={(id) => void clipQueue.cancelClipTask(id)}
-      onRetry={(id) => void clipQueue.retryClipTask(id)}
-      onDismiss={(id) => void clipQueue.dismissClipTask(id)}
-      onCopyUrl={(url) => handleCopyText(url, '链接')}
-    />
-  ) : videoQueue.activeJob ? (
-    <VideoJobView
-      job={videoQueue.activeJob}
-      onCancel={(id) => void videoQueue.cancelVideoJob(id)}
-      onRetry={(id) => void videoQueue.retryVideoJob(id)}
-      onDismiss={(id) => void videoQueue.dismissVideoJob(id)}
-      onCopySource={(text) => handleCopyText(text, '来源信息')}
-      onOpenDoc={handleSelectDoc}
-      onOpenBrowser={(url) => {
-        const target = /^https?:\/\//i.test(url) ? url : `https://${url}`;
-        void window.clipopoBridge?.openBrowserWindow({ url: target }).then((res) => {
-          if (res && !res.ok) app.showToast(res.error.message);
-        });
-      }}
-    />
-  ) : (
-    <DocumentCanvas
-      showMiniToc={preferences.miniToc}
-      key={app.activeDoc?.id ?? 'empty'}
-      doc={app.activeDoc}
-      settings={app.settings}
-      wideMode={preferences.wide}
-      editMode={editMode}
-      onAutoSave={(docId, title, contentMd) =>
-        app.updateDoc({ id: docId, title, contentMd }, { silent: true })
-      }
-      onExitEdit={() => setEditMode(false)}
-      onUpdateTags={(tags) => {
-        if (app.activeDoc) void app.updateDoc({ id: app.activeDoc.id, tags });
-      }}
-      onOpenCapture={() => setCaptureOpen(true)}
-      onArchiveMedia={(docId, mediaId) => void videoQueue.archiveVideoMedia(docId, mediaId)}
-      onReleaseMedia={(docId, mediaId) =>
-        void videoQueue.releaseVideoMedia(docId, mediaId).then((updated) => {
-          if (updated) void app.refreshAll();
-        })
-      }
-      onAttachLocalMedia={(docId, mediaId) =>
-        void videoQueue.attachLocalVideoMedia(docId, mediaId).then((updated) => {
-          if (updated) void app.refreshAll();
-        })
-      }
-      onRegenerateNote={(docId, noteStyle) => void videoQueue.regenerateVideoNote(docId, noteStyle)}
-      onError={app.showToast}
-      onActiveHeadingChange={setActiveHeadingId}
-      flushRef={flushEditRef}
     />
   );
 
@@ -280,6 +245,10 @@ export function App(): JSX.Element {
           if (app.activeDoc) handleDeleteDocById(app.activeDoc.id);
         }}
         onCopyText={handleCopyText}
+        isReparsing={Boolean(reparse.activeDocReparse)}
+        onOpenReparse={() => {
+          if (app.activeDoc) reparse.openReparseForDoc(app.activeDoc);
+        }}
         readyUpdate={appUpdate.readyUpdate}
         applyingUpdate={appUpdate.applyingUpdate}
         onApplyUpdate={() => void appUpdate.applyUpdate()}
@@ -312,7 +281,20 @@ export function App(): JSX.Element {
           </>
         )}
         <div className="workspace-body" data-left-gap={!hasDockedSidebar || undefined}>
-          {mainContent}
+          <WorkspaceMain
+            app={app}
+            clipQueue={clipQueue}
+            videoQueue={videoQueue}
+            reparse={reparse}
+            preferences={preferences}
+            editMode={editMode}
+            flushEditRef={flushEditRef}
+            onExitEdit={() => setEditMode(false)}
+            onOpenCapture={() => setCaptureOpen(true)}
+            onSelectDoc={handleSelectDoc}
+            onCopyText={handleCopyText}
+            onActiveHeadingChange={setActiveHeadingId}
+          />
         </div>
         {ws.layout.inspectorVisible && !showingTaskView && !ws.layout.inspectorOverlay && (
           <ResizeHandle
@@ -332,7 +314,11 @@ export function App(): JSX.Element {
             activeHeadingId={activeHeadingId}
             width={ws.prefs.inspectorWidth}
             overlay={ws.layout.inspectorOverlay}
+            isReparsing={Boolean(reparse.activeDocReparse)}
             onCopyText={handleCopyText}
+            onOpenReparse={() => {
+              if (app.activeDoc) reparse.openReparseForDoc(app.activeDoc);
+            }}
             onClose={() => ws.setInspectorOpen(false)}
           />
         )}
@@ -342,6 +328,7 @@ export function App(): JSX.Element {
         app={app}
         clipQueue={clipQueue}
         videoQueue={videoQueue}
+        reparse={reparse}
         preferences={preferences}
         editMode={editMode}
         flushEditRef={flushEditRef}

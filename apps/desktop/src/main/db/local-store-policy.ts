@@ -193,6 +193,11 @@ export function applyDocumentUpdateInDb(
   const nextTitle = patch.title ?? existing.title;
   const nextContent = patch.contentMd ?? existing.contentMd;
   const nextTags = patch.tags ?? existing.tags;
+  const nextSourceUrl = patch.sourceUrl !== undefined ? patch.sourceUrl : existing.sourceUrl;
+  const nextAuthor = patch.author !== undefined ? patch.author : existing.author;
+  const nextPublishedAt =
+    patch.publishedAt !== undefined ? patch.publishedAt : existing.publishedAt;
+  const nextClipRule = patch.clipRule !== undefined ? patch.clipRule : existing.clipRule;
   const nextManifest = patch.mediaManifest ?? existing.mediaManifest;
   const nextAssets =
     patch.assetHashes !== undefined
@@ -207,7 +212,8 @@ export function applyDocumentUpdateInDb(
 
   db.prepare(
     `UPDATE documents
-     SET title = ?, content_md = ?, tags_json = ?, word_count = ?,
+     SET title = ?, content_md = ?, tags_json = ?, source_url = ?, author = ?,
+         published_at = ?, clip_rule = ?, word_count = ?,
          asset_hashes_json = ?, media_manifest_json = ?, sync_status = ?,
          local_rev = local_rev + 1, updated_at = ?
      WHERE id = ?`,
@@ -215,6 +221,10 @@ export function applyDocumentUpdateInDb(
     nextTitle,
     nextContent,
     JSON.stringify(nextTags),
+    nextSourceUrl,
+    nextAuthor,
+    nextPublishedAt,
+    nextClipRule,
     nextWords,
     JSON.stringify(nextAssets),
     JSON.stringify(nextManifest),

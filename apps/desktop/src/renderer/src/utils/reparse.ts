@@ -1,0 +1,198 @@
+import type { ClipTraceRecord, MediaAsset } from '@clipopo/shared';
+import type {
+  ArticleReparseMode,
+  ClipTaskDto,
+  DesktopDocDto,
+  DesktopDocSummaryDto,
+  ReparseTargetMode,
+  VideoJobDto,
+  VideoReparseMode,
+} from '../../../shared/ipc.js';
+import { isSafeHttpUrl } from './markdown.js';
+
+export type DocDegradedKind =
+  'missing_media' | 'degraded_content' | 'placeholder_transcript' | 'degraded_video';
+
+export interface DocDegradedStatus {
+  readonly kind: DocDegradedKind;
+  readonly message: string;
+  readonly failedMediaCount?: number;
+  readonly suggestedArticleMode?: ArticleReparseMode;
+  readonly suggestedVideoMode?: VideoReparseMode;
+}
+
+export interface ActiveReparseStatus {
+  readonly queue: 'clip' | 'video';
+  readonly taskId: string;
+  readonly status: 'queued' | 'running';
+  readonly message: string;
+  readonly label: string;
+}
+
+export function isRepairableArticleMediaItem(item: MediaAsset): boolean {
+  if (item.kind === 'image') {
+    return (item.status === 'failed' || !item.blobHash) && isSafeHttpUrl(item.sourceUrl);
+  }
+  if (item.kind === 'live_photo') {
+    const missingPhoto =
+      (item.status === 'failed' || !item.blobHash) && isSafeHttpUrl(item.sourceUrl);
+    const missingMotion = Boolean(
+      item.motionUrl && !item.motionBlobHash && isSafeHttpUrl(item.motionUrl),
+    );
+    return missingPhoto || missingMotion;
+  }
+  return false;
+}
+
+export function countRepairableArticleMedia(doc: DesktopDocDto): number {
+  if (doc.kind !== 'article_clip' || !doc.mediaManifest) return 0;
+  return doc.mediaManifest.filter(isRepairableArticleMediaItem).length;
+}
+
+export function canReparseDocSummary(
+  doc: Pick<DesktopDocSummaryDto, 'kind' | 'sourceUrl'>,
+): boolean {
+  if (doc.kind === 'video_note') return true;
+  if (doc.kind === 'article_clip') {
+    return Boolean(doc.sourceUrl && isSafeHttpUrl(doc.sourceUrl));
+  }
+  return false;
+}
+
+export function canReparseDoc(doc: DesktopDocDto): boolean {
+  if (canReparseDocSummary(doc)) return true;
+  return countRepairableArticleMedia(doc) > 0;
+}
+
+export function isVideoNotePlaceholder(doc: Pick<DesktopDocDto, 'kind' | 'contentMd'>): boolean {
+  if (doc.kind !== 'video_note') return false;
+  return (
+    doc.contentMd.includes('> 转写来源：暂无字幕') ||
+    doc.contentMd.includes('暂无可用字幕或转写内容')
+  );
+}
+
+export function hasLocalArchivedVideo(doc: DesktopDocDto): boolean {
+  const asset = doc.mediaManifest?.[0];
+  return Boolean(asset?.blobHash);
+}
+
+export function hasRemoteVideoSource(doc: DesktopDocDto): boolean {
+  if (doc.sourceUrl && isSafeHttpUrl(doc.sourceUrl)) return true;
+  const assetUrl = doc.mediaManifest?.[0]?.sourceUrl;
+  return Boolean(assetUrl && isSafeHttpUrl(assetUrl));
+}
+
+export function detectDocDegradedStatus(
+  doc: DesktopDocDto,
+  trace: ClipTraceRecord | null,
+): DocDegradedStatus | null {
+  if (doc.kind === 'article_clip') {
+    const failedMediaCount = countRepairableArticleMedia(doc);
+    const traceReasons = trace?.degradedReasons ?? [];
+    const hasContentDegrade =
+      traceReasons.includes('EMPTY_OR_SHORT_CONTENT') ||
+      traceReasons.includes('SITE_SPEC_FALLBACK_USED') ||
+      (doc.wordCount < 40 && (doc.mediaManifest?.length ?? 0) === 0 && Boolean(doc.sourceUrl));
+
+    if (hasContentDegrade) {
+      return {
+        kind: 'degraded_content',
+        message: '正文可能未抓取完整（如受站点登录限制或触发了降级提取），可登录来源页后重新采集。',
+        ...(failedMediaCount > 0 ? { failedMediaCount } : {}),
+        suggestedArticleMode: 'full',
+      };
+    }
+    if (failedMediaCount > 0) {
+      return {
+        kind: 'missing_media',
+        message: `有 ${String(failedMediaCount)} 张图片未能离线归档，可补抓图片（保留现有正文修改）或重新采集网页。`,
+        failedMediaCount,
+        suggestedArticleMode: 'repair_media',
+      };
+    }
+    if (trace?.outcome === 'degraded') {
+      return {
+        kind: 'degraded_content',
+        message: '上次采集处于降级状态，可尝试重新采集网页以获得更完整的内容。',
+        suggestedArticleMode: 'full',
+      };
+    }
+    return null;
+  }
+
+  if (doc.kind === 'video_note') {
+    if (isVideoNotePlaceholder(doc)) {
+      return {
+        kind: 'placeholder_transcript',
+        message: '尚未提取到字幕或语音转写（可能受登录限制或当时未配置转写服务），可完整重新解析。',
+        suggestedVideoMode: 'full_reparse',
+      };
+    }
+    const archiveFailed = doc.mediaManifest?.[0]?.archiveState === 'failed';
+    if (trace?.outcome === 'degraded' || archiveFailed) {
+      return {
+        kind: 'degraded_video',
+        message: '上次视频解析存在降级项（如 AI 总结或媒体归档未完成），可重新生成或完整重新解析。',
+        suggestedVideoMode: archiveFailed ? 'full_reparse' : 'summary_only',
+      };
+    }
+  }
+  return null;
+}
+
+export function isLikelyManuallyEdited(
+  doc: DesktopDocDto,
+  degraded: DocDegradedStatus | null,
+): boolean {
+  if ((doc.localRev ?? 1) <= 1) return false;
+  if (degraded?.kind === 'placeholder_transcript') return false;
+  if (doc.kind === 'article_clip' && doc.wordCount < 40 && (doc.mediaManifest?.length ?? 0) === 0) {
+    return false;
+  }
+  return true;
+}
+
+export function getDefaultReparseTargetMode(
+  doc: DesktopDocDto,
+  degraded: DocDegradedStatus | null,
+): ReparseTargetMode {
+  return isLikelyManuallyEdited(doc, degraded) ? 'copy' : 'overwrite';
+}
+
+export function findActiveReparseForDoc(
+  docId: string | null | undefined,
+  clipTasks: readonly ClipTaskDto[],
+  videoJobs: readonly VideoJobDto[],
+): ActiveReparseStatus | null {
+  if (!docId) return null;
+  const clipTask = clipTasks.find(
+    (t) => t.docId === docId && (t.status === 'queued' || t.status === 'running'),
+  );
+  if (clipTask && (clipTask.status === 'queued' || clipTask.status === 'running')) {
+    return {
+      queue: 'clip',
+      taskId: clipTask.id,
+      status: clipTask.status,
+      message: clipTask.message,
+      label: clipTask.reparseMode === 'repair_media' ? '正在补抓图片' : '正在重新采集',
+    };
+  }
+  const videoJob = videoJobs.find(
+    (j) =>
+      j.docId === docId &&
+      j.sourceKind === 'regenerate_note' &&
+      (j.status === 'queued' || j.status === 'running'),
+  );
+  if (videoJob && (videoJob.status === 'queued' || videoJob.status === 'running')) {
+    return {
+      queue: 'video',
+      taskId: videoJob.id,
+      status: videoJob.status,
+      message: videoJob.message,
+      label:
+        videoJob.reparseMode === 'full_reparse' ? '正在完整重新解析视频' : '正在重新生成 AI 笔记',
+    };
+  }
+  return null;
+}

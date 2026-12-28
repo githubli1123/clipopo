@@ -10,6 +10,7 @@ import {
   PanelLeft,
   PanelRight,
   Pencil,
+  RotateCcw,
   Search,
   Sun,
   Trash2,
@@ -18,6 +19,7 @@ import { useState, type JSX } from 'react';
 import type { ReadyUpdateView } from '../hooks/useAppUpdate.js';
 import type { DesktopDocDto } from '../../../shared/ipc.js';
 import { formatShortcut, isMacPlatform } from '../utils/platform.js';
+import { canReparseDoc } from '../utils/reparse.js';
 import { Button, Dialog, DropdownMenu, IconButton, type MenuAction } from './ui/index.js';
 import styles from './HeaderBar.module.css';
 
@@ -44,6 +46,8 @@ interface HeaderBarProps {
   readonly onToggleTheme: () => void;
   readonly onDeleteDoc: () => void;
   readonly onCopyText: (text: string, label: string) => void;
+  readonly isReparsing?: boolean;
+  readonly onOpenReparse?: () => void;
   readonly readyUpdate?: ReadyUpdateView | null;
   readonly applyingUpdate?: boolean;
   readonly onApplyUpdate?: () => void;
@@ -73,6 +77,8 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
     onToggleTheme,
     onDeleteDoc,
     onCopyText,
+    isReparsing = false,
+    onOpenReparse,
     readyUpdate,
     applyingUpdate,
     onApplyUpdate,
@@ -99,6 +105,14 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
       icon: Copy,
       onSelect: () => onCopyText(doc.contentMd, 'Markdown 正文'),
     });
+    if (onOpenReparse && canReparseDoc(doc)) {
+      copyActions.push({
+        label: isReparsing ? '正在重新解析...' : '重新解析...',
+        icon: RotateCcw,
+        disabled: isReparsing,
+        onSelect: onOpenReparse,
+      });
+    }
   }
 
   const showAbnormalBadge =

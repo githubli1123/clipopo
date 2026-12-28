@@ -28,11 +28,17 @@ export const VideoJobTraceEntrySchema = z.object({
 
 export type VideoJobTraceEntry = z.infer<typeof VideoJobTraceEntrySchema>;
 
+export const VideoReparseModeSchema = z.enum(['summary_only', 'full_reparse']);
+
+export type VideoReparseMode = z.infer<typeof VideoReparseModeSchema>;
+
 export const VideoJobDtoSchema = z.object({
   id: z.string().min(1),
   sourceKind: z.enum(['local_file', 'url', 'embedded_backfill', 'regenerate_note']),
   docId: z.string().min(1).optional(),
   mediaId: z.string().min(1).optional(),
+  reparseMode: VideoReparseModeSchema.optional(),
+  targetMode: z.enum(['overwrite', 'copy']).optional(),
   sourceLabel: z.string().min(1),
   displayTitle: z.string().min(1),
   syncPolicy: z.enum(['inherit', 'local_only', 'cloud_sync']),
@@ -87,6 +93,8 @@ export type VideoAttachLocalMediaInput = z.infer<typeof VideoAttachLocalMediaInp
 export const VideoRegenerateNoteInputSchema = z.object({
   docId: z.string().min(1).max(128),
   noteStyle: VideoNoteStyleSchema.optional(),
+  reparseMode: VideoReparseModeSchema.optional(),
+  targetMode: z.enum(['overwrite', 'copy']).optional(),
 });
 
 export type VideoRegenerateNoteInput = z.infer<typeof VideoRegenerateNoteInputSchema>;

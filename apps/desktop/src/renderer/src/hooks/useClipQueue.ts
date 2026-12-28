@@ -1,6 +1,6 @@
 import type { SyncPolicy } from '@clipopo/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ClipTaskDto } from '../../../shared/ipc.js';
+import type { ClipReparseInput, ClipTaskDto } from '../../../shared/ipc.js';
 import { requireBridge, runGuarded } from './clipopoAppActions.js';
 
 export interface UseClipQueueOptions {
@@ -15,6 +15,7 @@ export interface ClipQueueState {
   readonly activeTask: ClipTaskDto | null;
   readonly setActiveTaskId: (id: string | null) => void;
   readonly enqueueClips: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
+  readonly reparseArticleDoc: (input: ClipReparseInput) => Promise<boolean>;
   readonly cancelClipTask: (taskId: string) => Promise<void>;
   readonly retryClipTask: (taskId: string) => Promise<void>;
   readonly dismissClipTask: (taskId: string) => Promise<void>;
@@ -117,6 +118,41 @@ export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
     [showToast],
   );
 
+  const reparseArticleDoc = useCallback(
+    async (input: ClipReparseInput): Promise<boolean> =>
+      runGuarded(
+        async () => {
+          const bridge = requireBridge();
+          if (!bridge.reparseArticleDoc) {
+            showToast('当前版本暂不支持网页重新解析');
+            return false;
+          }
+          const res = await bridge.reparseArticleDoc(input);
+          if (!res.ok) {
+            showToast(res.error.message);
+            return false;
+          }
+          if (!res.value) {
+            showToast('该文档已在重新解析队列中');
+            return true;
+          }
+          if (input.mode === 'repair_media') {
+            showToast('已加入后台队列，正在补抓缺失图片');
+          } else {
+            showToast(
+              input.targetMode === 'copy'
+                ? '已加入后台重新采集队列，完成后将另存为新副本'
+                : '已加入后台重新采集队列，完成后将更新当前文档',
+            );
+          }
+          return true;
+        },
+        showToast,
+        false,
+      ),
+    [showToast],
+  );
+
   const cancelClipTask = useCallback(
     (taskId: string) =>
       runGuarded(
@@ -183,6 +219,7 @@ export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
     activeTask,
     setActiveTaskId,
     enqueueClips,
+    reparseArticleDoc,
     cancelClipTask,
     retryClipTask,
     dismissClipTask,

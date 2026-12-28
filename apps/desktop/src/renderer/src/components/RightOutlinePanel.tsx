@@ -1,4 +1,4 @@
-import { AlertTriangle, Copy, FolderOpen, X } from 'lucide-react';
+import { AlertTriangle, Copy, FolderOpen, RotateCcw, X } from 'lucide-react';
 import type { JSX } from 'react';
 import { syncBadgeText } from './sync-status.js';
 import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
@@ -6,6 +6,7 @@ import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
 import { extractHeadingsFromMarkdown } from '../markdown-codec/index.js';
 import { formatDocFullTime } from '../utils/doc-time.js';
 import { isSafeHttpUrl } from '../utils/markdown.js';
+import { canReparseDoc } from '../utils/reparse.js';
 import { Button, IconButton } from './ui/index.js';
 import styles from './RightOutlinePanel.module.css';
 
@@ -15,7 +16,9 @@ interface RightOutlinePanelProps {
   readonly activeHeadingId?: string | null;
   readonly width?: number;
   readonly overlay?: boolean;
+  readonly isReparsing?: boolean;
   readonly onCopyText?: (text: string, label: string) => void;
+  readonly onOpenReparse?: () => void;
   readonly onClose: () => void;
 }
 
@@ -25,7 +28,9 @@ export function RightOutlinePanel({
   activeHeadingId,
   width = 280,
   overlay = false,
+  isReparsing = false,
   onCopyText,
+  onOpenReparse,
   onClose,
 }: RightOutlinePanelProps): JSX.Element {
   const headings = doc ? extractHeadingsFromMarkdown(doc.contentMd) : [];
@@ -33,7 +38,9 @@ export function RightOutlinePanel({
   const { trace, openFolder } = useTargetDiagnosticTrace({
     documentId: isClipDoc ? doc.id : null,
     enabled: Boolean(isClipDoc),
+    refreshKey: doc?.updatedAt ?? null,
   });
+  const canReparse = Boolean(doc && onOpenReparse && canReparseDoc(doc));
 
   const syncLabel = doc ? syncBadgeText(doc).label : '';
 
@@ -75,7 +82,19 @@ export function RightOutlinePanel({
             </section>
 
             <section className={styles.section} aria-label="文档属性与存储">
-              <div className={styles.sectionTitle}>文档属性与存储</div>
+              <div className={styles.sectionHead}>
+                <span className={styles.sectionTitle}>文档属性与存储</span>
+                {canReparse && !trace && onOpenReparse && (
+                  <Button
+                    variant="ghost"
+                    icon={RotateCcw}
+                    disabled={isReparsing}
+                    onClick={onOpenReparse}
+                  >
+                    {isReparsing ? '解析中...' : '重新解析...'}
+                  </Button>
+                )}
+              </div>
               {doc.syncStatus === 'conflict' && (
                 <div className={styles.conflictAlert} role="alert">
                   <AlertTriangle size={14} aria-hidden="true" />
@@ -168,9 +187,21 @@ export function RightOutlinePanel({
               <section className={styles.section} aria-label="采集记录">
                 <div className={styles.sectionHead}>
                   <span className={styles.sectionTitle}>采集记录</span>
-                  <Button variant="ghost" icon={FolderOpen} onClick={() => void openFolder()}>
-                    打开诊断文件夹
-                  </Button>
+                  <div className={styles.sectionActions}>
+                    {canReparse && onOpenReparse && (
+                      <Button
+                        variant="ghost"
+                        icon={RotateCcw}
+                        disabled={isReparsing}
+                        onClick={onOpenReparse}
+                      >
+                        {isReparsing ? '解析中...' : '重新解析...'}
+                      </Button>
+                    )}
+                    <Button variant="ghost" icon={FolderOpen} onClick={() => void openFolder()}>
+                      打开诊断文件夹
+                    </Button>
+                  </div>
                 </div>
                 <div className={styles.card}>
                   <div className={styles.metaRow}>

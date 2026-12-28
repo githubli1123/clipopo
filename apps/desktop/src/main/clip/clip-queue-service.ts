@@ -3,17 +3,22 @@ import type { LoggerPort } from '@clipopo/core';
 import { extractHttpUrlFromInput, throwAppError, type SyncPolicy } from '@clipopo/shared';
 import {
   buildClipTaskDisplayTitle,
+  type ArticleReparseMode,
   type ClipEnqueueResult,
   type ClipProgressEvent,
   type ClipQueueUpdateEvent,
   type ClipTaskDto,
   type ClipTaskStage,
   type ClipTaskStatus,
+  type ReparseTargetMode,
 } from '../../shared/ipc.js';
 import type { ClipService } from './clip-service.js';
 
 interface MutableClipTask {
   readonly id: string;
+  readonly docId?: string;
+  readonly reparseMode?: ArticleReparseMode;
+  readonly targetMode?: ReparseTargetMode;
   readonly url: string;
   readonly displayTitle: string;
   readonly syncPolicy: SyncPolicy;
@@ -29,7 +34,8 @@ interface MutableClipTask {
 }
 
 export interface ClipQueueServiceDeps {
-  readonly clipService: Pick<ClipService, 'clipUrl' | 'cancelActiveClip'>;
+  readonly clipService: Pick<ClipService, 'clipUrl' | 'cancelActiveClip'> &
+    Partial<Pick<ClipService, 'reparseDocument'>>;
   readonly logger: LoggerPort;
   readonly onUpdate?: (event: ClipQueueUpdateEvent) => void;
 }
@@ -37,6 +43,9 @@ export interface ClipQueueServiceDeps {
 function toDto(task: MutableClipTask): ClipTaskDto {
   return {
     id: task.id,
+    ...(task.docId ? { docId: task.docId } : {}),
+    ...(task.reparseMode ? { reparseMode: task.reparseMode } : {}),
+    ...(task.targetMode ? { targetMode: task.targetMode } : {}),
     url: task.url,
     displayTitle: task.displayTitle,
     syncPolicy: task.syncPolicy,
@@ -65,7 +74,9 @@ export class ClipQueueService {
   }): ClipEnqueueResult {
     const syncPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
     const activeUrls = new Set(
-      this.tasks.filter((t) => t.status === 'queued' || t.status === 'running').map((t) => t.url),
+      this.tasks
+        .filter((t) => !t.docId && (t.status === 'queued' || t.status === 'running'))
+        .map((t) => t.url),
     );
     const created: MutableClipTask[] = [];
     let skippedDuplicates = 0;
@@ -111,6 +122,45 @@ export class ClipQueueService {
       enqueued: created.map(toDto),
       skippedDuplicates,
     };
+  }
+
+  enqueueReparse(input: {
+    readonly docId: string;
+    readonly url: string;
+    readonly title: string;
+    readonly syncPolicy: SyncPolicy;
+    readonly mode: ArticleReparseMode;
+    readonly targetMode: ReparseTargetMode;
+  }): ClipTaskDto | null {
+    const hasActiveForDoc = this.tasks.some(
+      (t) => t.docId === input.docId && (t.status === 'queued' || t.status === 'running'),
+    );
+    if (hasActiveForDoc) {
+      return null;
+    }
+    const now = new Date().toISOString();
+    const label = input.title.trim() || buildClipTaskDisplayTitle(input.url);
+    const task: MutableClipTask = {
+      id: randomUUID(),
+      docId: input.docId,
+      reparseMode: input.mode,
+      targetMode: input.targetMode,
+      url: input.url,
+      displayTitle: input.mode === 'repair_media' ? `补抓图片：${label}` : `重新采集：${label}`,
+      syncPolicy: input.syncPolicy,
+      status: 'queued',
+      stage: 'queued',
+      message: input.mode === 'repair_media' ? '排队等待补抓图片...' : '排队等待重新采集...',
+      queuePosition: 0,
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.tasks.push(task);
+    this.recomputeQueuePositions();
+    this.emitUpdate();
+    void this.pump();
+    return toDto(task);
   }
 
   listTasks(): ClipTaskDto[] {
@@ -229,29 +279,43 @@ export class ClipQueueService {
           break;
         }
         next.status = 'running';
-        next.stage = 'loading';
-        next.message = '正在打开页面并等待正文就绪...';
+        next.stage = next.reparseMode === 'repair_media' ? 'archiving' : 'loading';
+        next.message =
+          next.reparseMode === 'repair_media'
+            ? '正在补抓未归档的图片与媒体...'
+            : '正在打开页面并等待正文就绪...';
         next.updatedAt = new Date().toISOString();
         this.recomputeQueuePositions();
         this.emitUpdate();
 
-        const res = await this.deps.clipService.clipUrl(
-          { url: next.url, syncPolicy: next.syncPolicy },
-          {
-            taskId: next.id,
-            onProgress: (event: ClipProgressEvent) => {
-              if (this.disposed || !this.tasks.includes(next) || next.status !== 'running') {
-                return;
-              }
-              next.stage = event.stage;
-              next.message = event.message;
-              next.gateKind = event.gateKind;
-              next.siteLabel = event.siteLabel;
-              next.updatedAt = new Date().toISOString();
-              this.emitUpdate();
-            },
+        const runOpts = {
+          taskId: next.id,
+          onProgress: (event: ClipProgressEvent) => {
+            if (this.disposed || !this.tasks.includes(next) || next.status !== 'running') {
+              return;
+            }
+            next.stage = event.stage;
+            next.message = event.message;
+            next.gateKind = event.gateKind;
+            next.siteLabel = event.siteLabel;
+            next.updatedAt = new Date().toISOString();
+            this.emitUpdate();
           },
-        );
+        };
+        const res =
+          next.docId && next.reparseMode && this.deps.clipService.reparseDocument
+            ? await this.deps.clipService.reparseDocument(
+                {
+                  docId: next.docId,
+                  mode: next.reparseMode,
+                  targetMode: next.targetMode ?? 'overwrite',
+                },
+                runOpts,
+              )
+            : await this.deps.clipService.clipUrl(
+                { url: next.url, syncPolicy: next.syncPolicy },
+                runOpts,
+              );
 
         if (this.disposed) {
           break;

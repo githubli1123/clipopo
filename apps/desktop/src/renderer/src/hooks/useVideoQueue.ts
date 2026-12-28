@@ -1,6 +1,6 @@
-import type { SyncPolicy, VideoNoteStyle } from '@clipopo/shared';
+import type { SyncPolicy } from '@clipopo/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DesktopDocDto, VideoJobDto } from '../../../shared/ipc.js';
+import type { DesktopDocDto, VideoJobDto, VideoRegenerateNoteInput } from '../../../shared/ipc.js';
 import { requireBridge, runGuarded } from './clipopoAppActions.js';
 
 export interface UseVideoQueueOptions {
@@ -19,7 +19,7 @@ export interface VideoQueueState {
   readonly archiveVideoMedia: (docId: string, mediaId: string) => Promise<boolean>;
   readonly releaseVideoMedia: (docId: string, mediaId: string) => Promise<DesktopDocDto | null>;
   readonly attachLocalVideoMedia: (docId: string, mediaId: string) => Promise<DesktopDocDto | null>;
-  readonly regenerateVideoNote: (docId: string, noteStyle?: VideoNoteStyle) => Promise<boolean>;
+  readonly regenerateVideoNote: (input: VideoRegenerateNoteInput) => Promise<boolean>;
   readonly cancelVideoJob: (jobId: string) => Promise<void>;
   readonly retryVideoJob: (jobId: string) => Promise<void>;
   readonly dismissVideoJob: (jobId: string) => Promise<void>;
@@ -223,15 +223,23 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
   );
 
   const regenerateVideoNote = useCallback(
-    async (docId: string, noteStyle?: VideoNoteStyle): Promise<boolean> =>
+    async (input: VideoRegenerateNoteInput): Promise<boolean> =>
       runGuarded(
         async () => {
-          const res = await requireBridge().regenerateVideoNote({ docId, noteStyle });
+          const res = await requireBridge().regenerateVideoNote(input);
           if (!res.ok) {
             showToast(res.error.message);
             return false;
           }
-          showToast(res.value ? '已加入队列，生成后将另存为副本' : '该文档正在重新生成中');
+          if (!res.value) {
+            showToast('该文档正在重新解析中');
+            return true;
+          }
+          const actionLabel =
+            input.reparseMode === 'full_reparse' ? '完整重新解析视频' : '重新生成 AI 笔记';
+          const targetLabel =
+            input.targetMode === 'overwrite' ? '完成后将更新当前文档' : '完成后将另存为新副本';
+          showToast(`已加入队列（${actionLabel}），${targetLabel}`);
           return true;
         },
         showToast,

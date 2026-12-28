@@ -1,12 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import type { SyncPolicy, VideoNoteStyle } from '@clipopo/shared';
+import {
+  createAppError,
+  err,
+  type AppError,
+  type Result,
+  type SyncPolicy,
+  type VideoNoteStyle,
+} from '@clipopo/shared';
 import type {
+  ReparseTargetMode,
   VideoJobDto,
   VideoJobStage,
   VideoJobStatus,
   VideoJobTraceEntry,
+  VideoReparseMode,
 } from '../../shared/ipc.js';
+import type { LocalDocument } from '../db/types.js';
+import type { LocalVideoImporter } from './local-video-importer.js';
+import type { RemoteVideoRunOptions, RemoteVideoRunner } from './remote-video-runner.js';
 import { normalizeLocalPathForKey, normalizeVideoUrlForKey } from './video-key-normalizer.js';
 
 export interface MutableVideoJob {
@@ -19,6 +31,8 @@ export interface MutableVideoJob {
   readonly mediaId?: string;
   readonly forceArchive?: boolean;
   readonly noteStyle?: VideoNoteStyle;
+  readonly reparseMode?: VideoReparseMode;
+  readonly targetMode?: ReparseTargetMode;
   readonly sourceLabel: string;
   readonly displayTitle: string;
   readonly syncPolicy: SyncPolicy;
@@ -38,6 +52,8 @@ export function toVideoJobDto(job: MutableVideoJob): VideoJobDto {
     sourceKind: job.sourceKind,
     ...(job.docId ? { docId: job.docId } : {}),
     ...(job.mediaId ? { mediaId: job.mediaId } : {}),
+    ...(job.reparseMode ? { reparseMode: job.reparseMode } : {}),
+    ...(job.targetMode ? { targetMode: job.targetMode } : {}),
     sourceLabel: job.sourceLabel,
     displayTitle: job.displayTitle,
     syncPolicy: job.syncPolicy,
@@ -171,9 +187,13 @@ export function buildEmbeddedBackfillJob(input: {
 export function buildRegenerateNoteJob(input: {
   readonly docId: string;
   readonly displayTitle?: string;
+  readonly sourceUrl?: string | null;
   readonly noteStyle?: VideoNoteStyle;
+  readonly reparseMode?: VideoReparseMode;
+  readonly targetMode?: ReparseTargetMode;
 }): MutableVideoJob {
   const label = input.displayTitle?.trim() || input.docId;
+  const isFullReparse = input.reparseMode === 'full_reparse';
   const now = new Date().toISOString();
   return {
     id: randomUUID(),
@@ -181,12 +201,14 @@ export function buildRegenerateNoteJob(input: {
     dedupeKey: `regen:${input.docId}`,
     docId: input.docId,
     ...(input.noteStyle ? { noteStyle: input.noteStyle } : {}),
-    sourceLabel: label,
-    displayTitle: `重新总结：${label}`,
+    ...(input.reparseMode ? { reparseMode: input.reparseMode } : {}),
+    ...(input.targetMode ? { targetMode: input.targetMode } : {}),
+    sourceLabel: input.sourceUrl?.trim() || label,
+    displayTitle: isFullReparse ? `重新解析：${label}` : `重新总结：${label}`,
     syncPolicy: 'inherit',
     status: 'queued',
     stage: 'queued',
-    message: '排队等待重新生成笔记...',
+    message: isFullReparse ? '排队等待完整重新解析视频...' : '排队等待重新生成笔记...',
     steps: [],
     queuePosition: 0,
     error: null,
@@ -217,4 +239,55 @@ export function orderVideoJobsForDisplay(jobs: readonly MutableVideoJob[]): Vide
   const queued = jobs.filter((j) => j.status === 'queued');
   const failed = jobs.filter((j) => j.status === 'failed');
   return [...running, ...queued, ...failed].map(toVideoJobDto);
+}
+
+export function dispatchVideoJob(
+  deps: {
+    readonly localImporter: Pick<LocalVideoImporter, 'importLocalFile'>;
+    readonly remoteRunner?: Pick<
+      RemoteVideoRunner,
+      'clipVideoUrl' | 'backfillEmbeddedVideo' | 'regenerateVideoNote'
+    >;
+  },
+  job: MutableVideoJob,
+  runOpts: RemoteVideoRunOptions,
+): Promise<Result<LocalDocument, AppError>> {
+  if (job.sourceKind === 'local_file') {
+    return deps.localImporter.importLocalFile(
+      { taskId: job.id, filePath: job.filePath ?? '', syncPolicy: job.syncPolicy },
+      runOpts,
+    );
+  }
+  if (!deps.remoteRunner) {
+    return Promise.resolve(
+      err(createAppError('INTERNAL_ERROR', '远程视频处理器未初始化', { retryable: false })),
+    );
+  }
+  if (job.sourceKind === 'url') {
+    return deps.remoteRunner.clipVideoUrl(
+      { taskId: job.id, url: job.url ?? '', syncPolicy: job.syncPolicy },
+      runOpts,
+    );
+  }
+  if (job.sourceKind === 'regenerate_note') {
+    return deps.remoteRunner.regenerateVideoNote(
+      {
+        taskId: job.id,
+        docId: job.docId ?? '',
+        noteStyle: job.noteStyle,
+        reparseMode: job.reparseMode,
+        targetMode: job.targetMode,
+      },
+      runOpts,
+    );
+  }
+  return deps.remoteRunner.backfillEmbeddedVideo(
+    {
+      taskId: job.id,
+      docId: job.docId ?? '',
+      mediaId: job.mediaId ?? '',
+      forceArchive: job.forceArchive,
+    },
+    runOpts,
+  );
 }

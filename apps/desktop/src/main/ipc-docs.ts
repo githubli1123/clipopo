@@ -3,6 +3,7 @@ import { throwAppError, toAppException } from '@clipopo/shared';
 import {
   BlobsIngestImageInputSchema,
   ClipEnqueueInputSchema,
+  ClipReparseInputSchema,
   ClipStartInputSchema,
   ClipTaskIdInputSchema,
   DocsCreateNoteInputSchema,
@@ -42,6 +43,7 @@ function toDocSummaryDto(doc: LocalDocumentSummary): DesktopDocSummaryDto {
     syncPolicy: doc.syncPolicy,
     syncStatus: doc.syncStatus,
     baseVersion: doc.baseVersion,
+    localRev: doc.localRev,
     conflictOf: doc.conflictOf,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
@@ -205,6 +207,29 @@ export function registerDocAndClipHandlers(deps: {
         urls: input.urls,
         syncPolicy: input.syncPolicy,
       }),
+  });
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.CLIP_REPARSE_DOC,
+    logger,
+    inputSchema: ClipReparseInputSchema,
+    handler: ({ input }) => {
+      const doc = localStore.getDocument(input.docId);
+      if (!doc || doc.deletedAt || doc.kind !== 'article_clip') {
+        throwAppError('NOT_FOUND', '网页剪藏文档不存在', { retryable: false });
+      }
+      if (input.mode === 'full' && !doc.sourceUrl) {
+        throwAppError('INVALID_INPUT', '当前文档缺少来源网址，无法重新采集', { retryable: false });
+      }
+      return clipQueue.enqueueReparse({
+        docId: doc.id,
+        url: doc.sourceUrl ?? `https://local.clipopo.invalid/${doc.id}`,
+        title: doc.title,
+        syncPolicy: doc.syncPolicy,
+        mode: input.mode,
+        targetMode: input.targetMode,
+      });
+    },
   });
 
   registerSafeIpcHandler({

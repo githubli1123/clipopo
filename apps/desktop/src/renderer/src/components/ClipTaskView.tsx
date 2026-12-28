@@ -2,7 +2,9 @@ import {
   AlertTriangle,
   Clock,
   Copy,
+  FileText,
   FolderOpen,
+  Globe,
   Loader2,
   RotateCcw,
   Trash2,
@@ -11,7 +13,7 @@ import {
 import type { JSX } from 'react';
 import type { ClipTaskDto, ClipTaskStage } from '../../../shared/ipc.js';
 import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
-import { domainLabelFromUrl } from '../utils/markdown.js';
+import { domainLabelFromUrl, isSafeHttpUrl } from '../utils/markdown.js';
 import { Button, IconButton } from './ui/index.js';
 import styles from './TaskView.module.css';
 
@@ -21,6 +23,8 @@ interface ClipTaskViewProps {
   readonly onRetry: (taskId: string) => void;
   readonly onDismiss: (taskId: string) => void;
   readonly onCopyUrl: (url: string) => void;
+  readonly onOpenDoc?: (docId: string) => void;
+  readonly onOpenBrowser?: (url: string) => void;
 }
 
 const STAGE_STEPS: readonly { readonly id: ClipTaskStage; readonly label: string }[] = [
@@ -46,9 +50,11 @@ function statusBadgeLabel(task: ClipTaskDto): string {
 }
 
 export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
-  const { task, onCancel, onRetry, onDismiss, onCopyUrl } = props;
+  const { task, onCancel, onRetry, onDismiss, onCopyUrl, onOpenDoc, onOpenBrowser } = props;
   const domain = domainLabelFromUrl(task.url, 'article_clip');
   const activeIdx = stageIndex(task.stage);
+  const canOpenBrowser =
+    task.status === 'failed' && Boolean(onOpenBrowser) && isSafeHttpUrl(task.url);
   const { trace, openFolder } = useTargetDiagnosticTrace({
     taskId: task.id,
     enabled: task.status === 'failed',
@@ -144,24 +150,44 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
             </details>
           )}
 
-          <div className={styles.actions}>
-            {task.status === 'failed' ? (
-              <>
-                <Button icon={FolderOpen} onClick={() => void openFolder()}>
-                  打开现场记录
-                </Button>
-                <Button icon={Trash2} onClick={() => onDismiss(task.id)}>
-                  移除任务
-                </Button>
-                <Button variant="primary" icon={RotateCcw} onClick={() => onRetry(task.id)}>
-                  重新采集
-                </Button>
-              </>
-            ) : (
-              <Button icon={XCircle} onClick={() => onCancel(task.id)}>
-                取消采集
-              </Button>
+          <div
+            className={
+              (task.docId && onOpenDoc) || canOpenBrowser ? styles.actionsSplit : styles.actions
+            }
+          >
+            {((task.docId && onOpenDoc) || (canOpenBrowser && onOpenBrowser)) && (
+              <div className={styles.actionGroup}>
+                {task.docId && onOpenDoc && (
+                  <Button icon={FileText} onClick={() => onOpenDoc(task.docId!)}>
+                    返回原文档
+                  </Button>
+                )}
+                {canOpenBrowser && onOpenBrowser && (
+                  <Button icon={Globe} onClick={() => onOpenBrowser(task.url)}>
+                    内置浏览器登录/验证
+                  </Button>
+                )}
+              </div>
             )}
+            <div className={styles.actionGroup}>
+              {task.status === 'failed' ? (
+                <>
+                  <Button icon={FolderOpen} onClick={() => void openFolder()}>
+                    打开现场记录
+                  </Button>
+                  <Button icon={Trash2} onClick={() => onDismiss(task.id)}>
+                    移除任务
+                  </Button>
+                  <Button variant="primary" icon={RotateCcw} onClick={() => onRetry(task.id)}>
+                    重新采集
+                  </Button>
+                </>
+              ) : (
+                <Button icon={XCircle} onClick={() => onCancel(task.id)}>
+                  取消采集
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       </div>

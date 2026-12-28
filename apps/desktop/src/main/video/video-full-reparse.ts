@@ -1,0 +1,71 @@
+import { createAppError, err, type AppError, type Result } from '@clipopo/shared';
+import { isSafeExternalUrl } from '../clip/capturer-security.js';
+import type { LocalDocument } from '../db/types.js';
+import { runClipVideoUrl, type ClipVideoUrlRuntime } from './remote-video-clipper.js';
+import { buildSourceKey, type RemoteVideoRunOptions } from './remote-video-embedded.js';
+import { runRegenerateVideoNote, type RegenerateVideoNoteInput } from './video-note-regenerator.js';
+
+export async function runFullReparseVideoNote(
+  rt: ClipVideoUrlRuntime,
+  input: RegenerateVideoNoteInput,
+  runOptions?: RemoteVideoRunOptions,
+): Promise<Result<LocalDocument, AppError>> {
+  const doc = rt.deps.localStore.getDocument(input.docId);
+  if (!doc || doc.deletedAt || doc.kind !== 'video_note') {
+    return err(createAppError('NOT_FOUND', '文档不存在', { retryable: false }));
+  }
+
+  const asset = doc.mediaManifest[0];
+  const remoteUrl = [doc.sourceUrl, asset?.sourceUrl].find((u): u is string =>
+    Boolean(u && isSafeExternalUrl(u)),
+  );
+  const targetMode = input.targetMode ?? 'overwrite';
+
+  if (remoteUrl) {
+    if (asset?.blobHash) {
+      rt.deps.transcriptCache.remove?.(`media:${asset.blobHash}`);
+    }
+    rt.deps.transcriptCache.remove?.(buildSourceKey(remoteUrl, asset?.provider ?? 'generic'));
+    return runClipVideoUrl(
+      rt,
+      {
+        taskId: input.taskId,
+        url: remoteUrl,
+        syncPolicy: doc.syncPolicy,
+        noteStyle: input.noteStyle,
+        bypassTranscriptCache: true,
+        commitTarget: {
+          docId: doc.id,
+          baselineContentMd: doc.contentMd,
+          targetMode,
+        },
+      },
+      runOptions,
+    );
+  }
+
+  const localPath = asset?.blobHash
+    ? await rt.deps.casStore.getExistingBlobFilePath(asset.blobHash)
+    : null;
+  if (!asset?.blobHash || !localPath) {
+    return err(
+      createAppError(
+        'INVALID_INPUT',
+        '未找到本地归档视频且无来源链接，请先关联本地视频文件后再重新解析',
+        { retryable: false },
+      ),
+    );
+  }
+
+  rt.deps.transcriptCache.remove?.(`media:${asset.blobHash}`);
+  rt.deps.transcriptCache.remove?.(`doc:${doc.id}`);
+  return runRegenerateVideoNote(
+    rt,
+    {
+      ...input,
+      reparseMode: 'summary_only',
+      targetMode,
+    },
+    runOptions,
+  );
+}

@@ -48,6 +48,7 @@ interface SidebarProps {
   readonly onSelectDoc: (id: string) => void;
   readonly onDeleteDoc?: (id: string) => void;
   readonly onCopyText?: (text: string, label: string) => void;
+  readonly onReparseDoc?: (id: string) => void;
   readonly onSelectTask: (taskId: string) => void;
   readonly onSelectVideoJob: (jobId: string) => void;
   readonly onCancelVideoJob: (jobId: string) => void;
@@ -112,6 +113,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     onSelectDoc,
     onDeleteDoc,
     onCopyText,
+    onReparseDoc,
     onSelectTask,
     onSelectVideoJob,
     onCancelVideoJob,
@@ -287,6 +289,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                     onSelect={onSelectDoc}
                     onDelete={onDeleteDoc}
                     onCopyText={onCopyText}
+                    onReparse={onReparseDoc}
                   />
                 );
               })}

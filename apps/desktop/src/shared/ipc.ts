@@ -32,6 +32,7 @@ import type {
   ClipEnqueueInput,
   ClipEnqueueResult,
   ClipQueueUpdateEvent,
+  ClipReparseInput,
   ClipTaskDto,
 } from './clip-queue-schemas.js';
 import type {
@@ -104,6 +105,7 @@ export const IPC_CHANNELS = {
   CLIP_CANCEL: 'clipopo:clip:cancel',
   CLIP_PROGRESS: 'clipopo:clip:progress',
   CLIP_ENQUEUE: 'clipopo:clip:enqueue',
+  CLIP_REPARSE_DOC: 'clipopo:clip:reparse-doc',
   CLIP_LIST_TASKS: 'clipopo:clip:list-tasks',
   CLIP_CANCEL_TASK: 'clipopo:clip:cancel-task',
   CLIP_RETRY_TASK: 'clipopo:clip:retry-task',
@@ -202,6 +204,7 @@ export interface ClipopoDesktopBridge {
   cancelClip?(): Promise<ResultEnvelope<Ack>>;
   onClipProgress?(listener: (event: ClipProgressEvent) => void): () => void;
   enqueueClips(input: ClipEnqueueInput): Promise<ResultEnvelope<ClipEnqueueResult>>;
+  reparseArticleDoc?(input: ClipReparseInput): Promise<ResultEnvelope<ClipTaskDto | null>>;
   listClipTasks(): Promise<ResultEnvelope<ClipTaskDto[]>>;
   cancelClipTask(taskId: string): Promise<ResultEnvelope<Ack>>;
   retryClipTask(taskId: string): Promise<ResultEnvelope<ClipTaskDto | null>>;

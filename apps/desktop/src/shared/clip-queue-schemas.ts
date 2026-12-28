@@ -14,8 +14,19 @@ export const ClipTaskStageSchema = z.enum([
 
 export type ClipTaskStage = z.infer<typeof ClipTaskStageSchema>;
 
+export const ArticleReparseModeSchema = z.enum(['full', 'repair_media']);
+
+export type ArticleReparseMode = z.infer<typeof ArticleReparseModeSchema>;
+
+export const ReparseTargetModeSchema = z.enum(['overwrite', 'copy']);
+
+export type ReparseTargetMode = z.infer<typeof ReparseTargetModeSchema>;
+
 export const ClipTaskDtoSchema = z.object({
   id: z.string().min(1),
+  docId: z.string().min(1).optional(),
+  reparseMode: ArticleReparseModeSchema.optional(),
+  targetMode: ReparseTargetModeSchema.optional(),
   url: z.string().min(1),
   displayTitle: z.string().min(1),
   syncPolicy: z.enum(['inherit', 'local_only', 'cloud_sync']),
@@ -31,6 +42,14 @@ export const ClipTaskDtoSchema = z.object({
 });
 
 export type ClipTaskDto = z.infer<typeof ClipTaskDtoSchema>;
+
+export const ClipReparseInputSchema = z.object({
+  docId: z.string().min(1).max(128),
+  mode: ArticleReparseModeSchema.default('full'),
+  targetMode: ReparseTargetModeSchema.default('overwrite'),
+});
+
+export type ClipReparseInput = z.infer<typeof ClipReparseInputSchema>;
 
 export const ClipEnqueueInputSchema = z.object({
   urls: z.array(z.string().min(1).max(4000)).min(1).max(50),

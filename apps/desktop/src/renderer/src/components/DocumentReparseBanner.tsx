@@ -1,0 +1,120 @@
+import type { ClipTraceRecord } from '@clipopo/shared';
+import {
+  AlertTriangle,
+  ExternalLink,
+  Globe,
+  ImageDown,
+  Loader2,
+  RotateCcw,
+  XCircle,
+} from 'lucide-react';
+import type { JSX } from 'react';
+import type { ArticleReparseMode, DesktopDocDto, VideoReparseMode } from '../../../shared/ipc.js';
+import { isSafeHttpUrl } from '../utils/markdown.js';
+import { detectDocDegradedStatus, type ActiveReparseStatus } from '../utils/reparse.js';
+import { Button } from './ui/index.js';
+import styles from './DocumentReparseBanner.module.css';
+
+export interface DocumentReparseBannerProps {
+  readonly doc: DesktopDocDto;
+  readonly editMode: boolean;
+  readonly trace?: ClipTraceRecord | null;
+  readonly activeReparse?: ActiveReparseStatus | null;
+  readonly onInspectReparse?: (status: ActiveReparseStatus) => void;
+  readonly onCancelReparse?: (status: ActiveReparseStatus) => void;
+  readonly onOpenReparse?: (
+    doc: DesktopDocDto,
+    preset?: {
+      readonly articleMode?: ArticleReparseMode;
+      readonly videoMode?: VideoReparseMode;
+    },
+  ) => void;
+  readonly onQuickRepairMedia?: (docId: string) => void;
+  readonly onOpenBrowser?: (url: string) => void;
+}
+
+export function DocumentReparseBanner(props: DocumentReparseBannerProps): JSX.Element | null {
+  const {
+    doc,
+    editMode,
+    trace = null,
+    activeReparse = null,
+    onInspectReparse,
+    onCancelReparse,
+    onOpenReparse,
+    onQuickRepairMedia,
+    onOpenBrowser,
+  } = props;
+
+  if (activeReparse) {
+    return (
+      <div className={styles.banner} data-tone="running" role="status">
+        <div className={styles.main}>
+          <Loader2 size={14} className={`${styles.icon} ${styles.spin}`} aria-hidden="true" />
+          <span className={styles.text}>
+            {activeReparse.label}：{activeReparse.message}
+          </span>
+        </div>
+        <div className={styles.actions}>
+          {onInspectReparse && (
+            <Button
+              variant="ghost"
+              icon={ExternalLink}
+              onClick={() => onInspectReparse(activeReparse)}
+            >
+              查看进度
+            </Button>
+          )}
+          {onCancelReparse && (
+            <Button variant="ghost" icon={XCircle} onClick={() => onCancelReparse(activeReparse)}>
+              取消
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (editMode || !onOpenReparse) {
+    return null;
+  }
+
+  const degraded = detectDocDegradedStatus(doc, trace);
+  if (!degraded) {
+    return null;
+  }
+
+  const safeSourceUrl = doc.sourceUrl && isSafeHttpUrl(doc.sourceUrl) ? doc.sourceUrl : null;
+
+  return (
+    <div className={styles.banner} data-tone="warning" role="status">
+      <div className={styles.main}>
+        <AlertTriangle size={14} className={styles.icon} aria-hidden="true" />
+        <span className={styles.text}>{degraded.message}</span>
+      </div>
+      <div className={styles.actions}>
+        {degraded.kind === 'missing_media' && onQuickRepairMedia && (
+          <Button icon={ImageDown} onClick={() => onQuickRepairMedia(doc.id)}>
+            补抓缺失图片
+          </Button>
+        )}
+        {safeSourceUrl && onOpenBrowser && (
+          <Button variant="ghost" icon={Globe} onClick={() => onOpenBrowser(safeSourceUrl)}>
+            内置浏览器打开
+          </Button>
+        )}
+        <Button
+          icon={RotateCcw}
+          onClick={() =>
+            onOpenReparse(doc, {
+              articleMode: degraded.suggestedArticleMode,
+              videoMode: degraded.suggestedVideoMode,
+            })
+          }
+        >
+          重新解析...
+        </Button>
+      </div>
+    </div>
+  );
+}

@@ -1,5 +1,70 @@
-import type { MediaAsset, VideoSafetyValves } from '@clipopo/shared';
-import type { ResolvedVideoSource } from './resolvers/registry.js';
+import {
+  createAppError,
+  err,
+  ok,
+  type AppError,
+  type MediaAsset,
+  type Result,
+  type SyncPolicy,
+  type VideoSafetyValves,
+} from '@clipopo/shared';
+import type { ReparseTargetMode } from '../../shared/ipc.js';
+import type { LocalDocument } from '../db/types.js';
+import { publishDocument } from '../document-mutations.js';
+import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
+import type { RemoteVideoRuntime } from './remote-video-types.js';
+import { buildSourceFromBrowserCapture } from './remote-media-materializer.js';
+import {
+  pickVideoSourceResolver,
+  type ResolvedVideoSource,
+  type VideoTraceCallback,
+} from './resolvers/registry.js';
+import type { VideoProgressCallback } from './video-transcript-resolver.js';
+import type { YtDlpRequestOptions } from './ytdlp-service.js';
+import type { ClipUrlRouteResult } from '@clipopo/shared';
+
+export interface VideoCommitTarget {
+  readonly docId: string;
+  readonly baselineContentMd: string;
+  readonly targetMode: ReparseTargetMode;
+}
+
+export async function resolveVideoSourceWithFallback(
+  rt: RemoteVideoRuntime,
+  params: {
+    readonly url: string;
+    readonly route: ClipUrlRouteResult;
+    readonly ytDlpOpts: YtDlpRequestOptions;
+    readonly signal: AbortSignal;
+    readonly onProgress?: VideoProgressCallback;
+    readonly onTrace?: VideoTraceCallback;
+  },
+): Promise<Result<ResolvedVideoSource, AppError>> {
+  const { url, route, ytDlpOpts, signal, onProgress, onTrace } = params;
+  const resolver = pickVideoSourceResolver(url, route);
+  const browserCaptureFn = rt.deps.captureViaBrowser
+    ? (targetUrl: string) => rt.deps.captureViaBrowser!({ url: targetUrl, signal, onProgress })
+    : undefined;
+  let metaRes = await resolver.resolveMetadata({
+    url,
+    route,
+    ytDlp: rt.deps.ytDlp,
+    ytDlpOpts,
+    getCookieHeader: rt.getCookieHeader,
+    captureViaBrowser: browserCaptureFn,
+    logger: rt.deps.logger,
+    signal,
+    onTrace,
+  });
+  if (!metaRes.ok && !signal.aborted && resolver.id !== 'douyin' && browserCaptureFn) {
+    onTrace?.('probing', 'l2_browser_fallback', '直连解析失败，尝试内置浏览器 L2 捕获');
+    const capRes = await browserCaptureFn(url);
+    if (capRes.ok) {
+      metaRes = ok(buildSourceFromBrowserCapture(capRes.value, route));
+    }
+  }
+  return metaRes;
+}
 
 export function isWithinNotesOnlyValves(
   meta: Pick<ResolvedVideoSource, 'filesizeApprox' | 'durationSec'>,
@@ -12,6 +77,7 @@ export function isWithinNotesOnlyValves(
 }
 
 export function buildClippedVideoAsset(params: {
+  readonly mediaId?: string;
   readonly meta: ResolvedVideoSource;
   readonly platform: string;
   readonly effectiveUrl: string;
@@ -30,7 +96,7 @@ export function buildClippedVideoAsset(params: {
       : 'audio/mpeg'
     : 'video/mp4';
   return {
-    id: 'v1',
+    id: params.mediaId ?? 'v1',
     kind: meta.isAudioOnly ? 'audio' : 'video',
     provider: params.platform,
     sourceUrl: meta.webpageUrl ?? params.effectiveUrl,
@@ -48,4 +114,128 @@ export function buildClippedVideoAsset(params: {
     posterBlobHash: params.posterBlobHash,
     status: params.mediaBlobHash ? 'local' : 'remote_only',
   };
+}
+
+export async function commitClippedVideoDocument(
+  rt: RemoteVideoRuntime,
+  params: {
+    readonly url: string;
+    readonly meta: ResolvedVideoSource;
+    readonly platform: string;
+    readonly contentMd: string;
+    readonly asset: MediaAsset;
+    readonly assetHashes: readonly string[];
+    readonly requestedPolicy: SyncPolicy;
+    readonly commitTarget?: VideoCommitTarget;
+  },
+): Promise<Result<LocalDocument, AppError>> {
+  const { url, meta, platform, contentMd, asset, assetHashes, requestedPolicy, commitTarget } =
+    params;
+
+  if (!commitTarget) {
+    const doc = rt.deps.localStore.createDocument({
+      kind: 'video_note',
+      title: meta.title,
+      contentMd,
+      tags: [],
+      sourceUrl: meta.webpageUrl ?? url,
+      author: meta.uploader ?? null,
+      clipRule: `video:${platform}`,
+      assetHashes,
+      mediaManifest: [asset],
+      syncPolicy: requestedPolicy,
+    });
+    await publishDocument(rt.deps, doc);
+    return ok(doc);
+  }
+
+  const existing = rt.deps.localStore.getDocument(commitTarget.docId);
+  if (!existing || existing.deletedAt) {
+    return err(createAppError('NOT_FOUND', '原视频笔记已删除', { retryable: false }));
+  }
+  if (existing.contentMd !== commitTarget.baselineContentMd) {
+    return err(
+      createAppError('CONFLICT', '原笔记正文在解析期间已变更，为保护修改已停止写入', {
+        retryable: true,
+      }),
+    );
+  }
+
+  if (commitTarget.targetMode === 'copy') {
+    const copy = rt.deps.localStore.createDocument({
+      kind: 'video_note',
+      title: `${meta.title || existing.title}（重新解析）`,
+      contentMd,
+      tags: [...existing.tags],
+      sourceUrl: meta.webpageUrl ?? url,
+      author: meta.uploader ?? existing.author,
+      publishedAt: existing.publishedAt,
+      clipRule: `video:${platform}`,
+      assetHashes,
+      mediaManifest: [asset],
+      syncPolicy: existing.syncPolicy,
+    });
+    await publishDocument(rt.deps, copy);
+    return ok(copy);
+  }
+
+  let finalAsset = asset;
+  const mergedHashes = new Set(assetHashes);
+  const existingAsset = existing.mediaManifest[0];
+  if (!asset.blobHash && existingAsset?.blobHash) {
+    const preservedPath = await rt.deps.casStore.getExistingBlobFilePath(existingAsset.blobHash);
+    if (preservedPath) {
+      finalAsset = {
+        ...asset,
+        blobHash: existingAsset.blobHash,
+        status: 'local',
+        archiveState: 'archived',
+      };
+      mergedHashes.add(existingAsset.blobHash);
+    }
+  }
+  if (!finalAsset.posterBlobHash && existingAsset?.posterBlobHash) {
+    finalAsset = { ...finalAsset, posterBlobHash: existingAsset.posterBlobHash };
+    mergedHashes.add(existingAsset.posterBlobHash);
+  }
+
+  const previousAssetHashes = [...existing.assetHashes];
+  let conflictError: AppError | null = null;
+  const updated = rt.deps.localStore.updateDocumentAtomic(commitTarget.docId, (latest) => {
+    if (latest.contentMd !== commitTarget.baselineContentMd) {
+      conflictError = createAppError(
+        'CONFLICT',
+        '原笔记正文在解析期间已变更，为保护修改已停止覆盖；可选择另存为新副本',
+        { retryable: true },
+      );
+      return null;
+    }
+    return {
+      title: meta.title || latest.title,
+      contentMd,
+      sourceUrl: meta.webpageUrl ?? url,
+      author: meta.uploader ?? latest.author,
+      clipRule: `video:${platform}`,
+      mediaManifest: [finalAsset],
+      assetHashes: [...mergedHashes],
+    };
+  });
+
+  if (conflictError) {
+    return err(conflictError);
+  }
+  if (!updated) {
+    return err(createAppError('NOT_FOUND', '原视频笔记已删除', { retryable: false }));
+  }
+
+  await publishDocument(rt.deps, updated);
+  if (previousAssetHashes.length > 0) {
+    await reclaimUnreferencedBlobsNow({
+      localStore: rt.deps.localStore,
+      casStore: rt.deps.casStore,
+      logger: rt.deps.logger,
+      hashes: previousAssetHashes,
+    });
+  }
+  return ok(updated);
 }

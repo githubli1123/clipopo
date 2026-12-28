@@ -45,6 +45,7 @@ export const DesktopDocDtoSchema = z.object({
   syncPolicy: DesktopSyncPolicySchema,
   syncStatus: DesktopSyncStatusSchema,
   baseVersion: z.number().int().nonnegative(),
+  localRev: z.number().int().positive().optional(),
   conflictOf: z.string().nullable(),
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),

@@ -1,17 +1,14 @@
-import type { VideoNoteStyle } from '@clipopo/shared';
-import { ExternalLink, Plus, Sparkles, X } from 'lucide-react';
+import { ExternalLink, Plus, X } from 'lucide-react';
 import { useState, type JSX } from 'react';
 import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
 import { formatDocRelativeTime } from '../utils/doc-time.js';
 import { domainLabelFromUrl, isSafeHttpUrl } from '../utils/markdown.js';
-import { Button } from './ui/index.js';
 import styles from './DocumentPropertiesCard.module.css';
 
 interface DocumentPropertiesCardProps {
   readonly doc: DesktopDocDto;
   readonly settings?: DesktopSettingsDto | null;
   readonly onUpdateTags: (tags: string[]) => void;
-  readonly onRegenerateNote?: (noteStyle: VideoNoteStyle) => void;
 }
 
 function formatMetaDate(iso: string): string {
@@ -28,11 +25,9 @@ function formatMetaDate(iso: string): string {
 export function DocumentPropertiesCard({
   doc,
   onUpdateTags,
-  onRegenerateNote,
 }: DocumentPropertiesCardProps): JSX.Element {
   const [addingTag, setAddingTag] = useState(false);
   const [newTagText, setNewTagText] = useState('');
-  const [noteStyle, setNoteStyle] = useState<VideoNoteStyle>('concise');
 
   const readingMinutes = Math.max(1, Math.round(doc.wordCount / 300));
   const domain = domainLabelFromUrl(doc.sourceUrl, doc.kind);
@@ -125,24 +120,6 @@ export function DocumentPropertiesCard({
           )}
         </div>
       </div>
-
-      {doc.kind === 'video_note' && onRegenerateNote && (
-        <div className={styles.videoRow}>
-          <select
-            aria-label="AI 笔记风格"
-            className={styles.select}
-            value={noteStyle}
-            onChange={(e) => setNoteStyle(e.target.value as VideoNoteStyle)}
-          >
-            <option value="concise">精简总结</option>
-            <option value="detailed">详尽笔记</option>
-            <option value="timeline">时间轴拆解</option>
-          </select>
-          <Button icon={Sparkles} onClick={() => onRegenerateNote(noteStyle)}>
-            重新生成并另存为副本
-          </Button>
-        </div>
-      )}
     </div>
   );
 }

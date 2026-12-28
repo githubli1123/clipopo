@@ -30,6 +30,7 @@ import {
 } from './remote-video-embedded.js';
 import type { VideoTraceCallback } from './resolvers/registry.js';
 import { attachLocalMediaToDocument, type AttachLocalMediaInput } from './video-attach-local.js';
+import { runFullReparseVideoNote } from './video-full-reparse.js';
 import { runRegenerateVideoNote, type RegenerateVideoNoteInput } from './video-note-regenerator.js';
 import {
   resolveVideoTranscript,
@@ -221,6 +222,9 @@ export class RemoteVideoRunner {
     input: RegenerateVideoNoteInput,
     runOptions?: RemoteVideoRunOptions,
   ): Promise<Result<LocalDocument, AppError>> {
+    if (input.reparseMode === 'full_reparse') {
+      return runFullReparseVideoNote(this.runtime, input, runOptions);
+    }
     return runRegenerateVideoNote(this.runtime, input, runOptions);
   }
 
