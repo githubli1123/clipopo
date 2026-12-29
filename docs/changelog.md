@@ -15,6 +15,8 @@
 
 ### 关键变更
 
+- **新增多模态桌面智能体运行时与个人知识工作台架构设计（[ADR-0010](./adr/0010-multimodal-agent-runtime-and-knowledge-workspace.md) · [三阶段实施路线图](./proposals/multimodal-agent-roadmap.md)）**：明确采用 `Vercel AI SDK` 在 `apps/desktop/src/main/agent/` 构建隔离于 `@clipopo/core` 的单一多模态主模型智能体底座，完整规划「Stage 1：`CapturePageSession` 会话式抓取、0 Token 快筛 + 多模态图文/视频无损分流与云端版本绑定本地规则自进化 → Stage 2：`folderPath` 多级文件夹同步/镜像、自动归档与原稿快照保护整理 → Stage 3：SQLite 标题感知分块 FTS5 Agentic 检索与右侧栏并排全库个性化问答」三阶段实施蓝图（本次仅落盘架构设计与路线图文档，未改动业务代码）。
+
 - **桌面端内测版 v0.1.5** 将应用版本从 0.1.4 升至 0.1.5，面向 Apple 芯片 Mac、Intel Mac 和 Windows x64 分发，包含顶栏下载/校验/解压圆环进度、应用内同盘预暂存安装准备进度与瞬切重启。
   - 三个平台的 ZIP、Ed25519 签名与清单已上传至腾讯云 COS（`webclip-1381111088` / `ap-shanghai`），回拉校验 `latest.json` 与 `latest.json.sig` 与本地逐字节一致；Apple 芯片 Mac 原生完成工具与编码探测，Intel Mac 和 Windows x64 为交叉构建及校验。
 
