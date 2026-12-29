@@ -1,5 +1,4 @@
 import { rm } from 'node:fs/promises';
-import { buildEmbeddedVideoDetailsBlock } from '@clipopo/core';
 import {
   classifyClipUrl,
   createAppError,
@@ -26,7 +25,7 @@ import type {
 } from './remote-video-types.js';
 import { releaseArchivedVideoFromDocument } from './video-attach-local.js';
 import { buildCanonicalVideoSourceKey } from './video-key-normalizer.js';
-import { buildVideoNoteContent, type ResolvedTranscript } from './video-transcript-resolver.js';
+import { buildVideoNoteContent } from './video-transcript-resolver.js';
 
 export type {
   BackfillEmbeddedVideoInput,
@@ -41,10 +40,6 @@ export function isHttpUrl(raw: string): boolean {
 
 export function buildSourceKey(url: string, platform: string, videoId?: string): string {
   return buildCanonicalVideoSourceKey(url, platform, videoId);
-}
-
-export function escapeSummaryTitle(raw: string): string {
-  return raw.replace(/</g, '&lt;').replace(/>/g, '&gt;').trim() || '视频';
 }
 
 function isPlaceholderVideoNoteContent(contentMd: string): boolean {
@@ -100,11 +95,7 @@ export async function runEmbeddedVideoBackfill(
   const { onProgress, onTrace } = runOptions ?? {};
   const updateAsset = (
     patch: Partial<MediaAsset>,
-    opts?: {
-      readonly noteContentMd?: string;
-      readonly detailsBlock?: string;
-      readonly marker?: string;
-    },
+    noteContentMd?: string,
   ): Promise<Result<LocalDocument, AppError>> => {
     if (signal.aborted)
       return Promise.resolve(
@@ -126,23 +117,13 @@ export async function runEmbeddedVideoBackfill(
           : {}),
       };
       const manifest = latest.mediaManifest.map((m, i) => (i === idx ? mergedAsset : m));
-      let nextContentMd: string | undefined;
-      if (
-        opts?.noteContentMd !== undefined &&
+      const writeNote =
+        noteContentMd !== undefined &&
         latest.localRev === doc.localRev &&
-        latest.contentMd === doc.contentMd
-      ) {
-        nextContentMd = opts.noteContentMd;
-      } else if (
-        opts?.detailsBlock !== undefined &&
-        opts.marker !== undefined &&
-        !latest.contentMd.includes(opts.marker)
-      ) {
-        nextContentMd = `${latest.contentMd.trimEnd()}\n\n${opts.detailsBlock}`;
-      }
+        latest.contentMd === doc.contentMd;
       return {
         mediaManifest: manifest,
-        ...(nextContentMd !== undefined ? { contentMd: nextContentMd } : {}),
+        ...(writeNote ? { contentMd: noteContentMd } : {}),
       };
     });
     return persistDocAndNotify(rt, updated);
@@ -207,34 +188,10 @@ export async function runEmbeddedVideoBackfill(
     ...(posterBlobHash ? { posterBlobHash } : {}),
   };
 
-  if (decision.action === 'needs_confirm' && !input.forceArchive) {
+  if (decision.action === 'needs_confirm') {
     return updateAsset({ ...basePatch, archiveState: 'needs_confirm' });
   }
 
-  const isStandaloneVideoNote = doc.kind === 'video_note';
-  const shouldGenerateNotes = isStandaloneVideoNote
-    ? doc.localRev === 1 && isPlaceholderVideoNoteContent(doc.contentMd)
-    : settings.preset !== 'lightweight' || Boolean(input.forceArchive);
-
-  const route = classifyClipUrl(asset.sourceUrl);
-  const platform = route.kind === 'video' ? route.platform : (asset.provider ?? 'generic');
-  const videoId = route.kind === 'video' ? route.videoId : undefined;
-  const transcript: ResolvedTranscript = shouldGenerateNotes
-    ? await rt.resolveTranscriptForUrl({
-        taskId: input.taskId,
-        url: asset.sourceUrl,
-        platform,
-        videoId,
-        allowAsr: true,
-        ytDlpOpts,
-        signal,
-        onProgress,
-      })
-    : { source: 'none', language: null, segments: [] };
-
-  let contentUpdate:
-    | { readonly noteContentMd?: string; readonly detailsBlock?: string; readonly marker?: string }
-    | undefined;
   let patch: Partial<MediaAsset> = { ...basePatch, archiveState: 'metadata_only' };
   let tempVideoPath: string | null = null;
   let committed = false;
@@ -265,29 +222,40 @@ export async function runEmbeddedVideoBackfill(
             archiveState: 'archived',
           }
         : { ...basePatch, archiveState: 'failed' };
-      if (dl.blobHash && transcript.segments.length > 0 && transcript.source !== 'none') {
-        rt.deps.transcriptCache.set({
-          sourceKey: `media:${dl.blobHash}`,
-          sourceType: transcript.source,
-          language: transcript.language,
-          segments: transcript.segments,
-        });
-      }
     }
 
-    if (signal.aborted) {
-      await reclaimIngested();
-      return err(createAppError('FORBIDDEN', '视频回填已取消', { retryable: true }));
-    }
-
-    if (shouldGenerateNotes && transcript.segments.length > 0) {
-      const displayTitle = asset.title || meta.title;
-      const marker = `<summary>视频笔记与字幕：${escapeSummaryTitle(displayTitle)}</summary>`;
-      if (isStandaloneVideoNote || !doc.contentMd.includes(marker)) {
+    signal.throwIfAborted();
+    let noteContentMd: string | undefined;
+    if (
+      doc.kind === 'video_note' &&
+      doc.localRev === 1 &&
+      isPlaceholderVideoNoteContent(doc.contentMd)
+    ) {
+      const route = classifyClipUrl(asset.sourceUrl);
+      const transcript = await rt.resolveTranscriptForUrl({
+        taskId: input.taskId,
+        url: asset.sourceUrl,
+        platform: route.kind === 'video' ? route.platform : (asset.provider ?? 'generic'),
+        videoId: route.kind === 'video' ? route.videoId : undefined,
+        allowAsr: true,
+        ytDlpOpts,
+        signal,
+        onProgress,
+      });
+      signal.throwIfAborted();
+      if (transcript.segments.length > 0) {
+        if (patch.blobHash && transcript.source !== 'none') {
+          rt.deps.transcriptCache.set({
+            sourceKey: `media:${patch.blobHash}`,
+            sourceType: transcript.source,
+            language: transcript.language,
+            segments: transcript.segments,
+          });
+        }
         const built = await buildVideoNoteContent(
           {
             taskId: input.taskId,
-            title: displayTitle,
+            title: asset.title || meta.title,
             mediaId: asset.id,
             durationSec: meta.durationSec,
             sourceUrl: asset.sourceUrl,
@@ -308,24 +276,11 @@ export async function runEmbeddedVideoBackfill(
           },
         );
         ingestedHashes.push(...built.extraAssetHashes);
-        if (signal.aborted) {
-          await reclaimIngested();
-          return err(createAppError('FORBIDDEN', '视频回填已取消', { retryable: true }));
-        }
-        if (isStandaloneVideoNote) {
-          contentUpdate = { noteContentMd: built.contentMd };
-        } else {
-          const detailsBlock = buildEmbeddedVideoDetailsBlock({
-            title: displayTitle,
-            ...(built.summaryMd ? { summaryMd: built.summaryMd } : {}),
-            segments: transcript.segments,
-          });
-          contentUpdate = { detailsBlock, marker };
-        }
+        signal.throwIfAborted();
+        noteContentMd = built.contentMd;
       }
     }
-
-    const saved = await updateAsset(patch, contentUpdate);
+    const saved = await updateAsset(patch, noteContentMd);
     committed = saved.ok;
     if (!committed) {
       await reclaimIngested();

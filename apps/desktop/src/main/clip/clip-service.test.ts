@@ -509,6 +509,7 @@ describe('ClipService', () => {
             <p>${'Rich technical article with decorative looping animation video. '.repeat(3)}</p>
             <video autoplay muted loop data-clipopo-decorative="1" src="https://cdn.example.com/loop.mp4"></video>
             <video controls src="https://cdn.example.com/full.mp4"></video>
+            <video controls src="blob:unresolved"></video>
           </article></body></html>`,
         }),
       ),
@@ -519,7 +520,9 @@ describe('ClipService', () => {
         mimeType: 'video/mp4',
       }),
     );
+    const onEmbeddedVideosDiscovered = vi.fn();
     const service = new ClipService({
+      onEmbeddedVideosDiscovered,
       localStore,
       casStore,
       mdMirror,
@@ -545,6 +548,11 @@ describe('ClipService', () => {
       expect(deco?.blobHash).toBeTruthy();
       expect(full?.status).toBe('remote_only');
       expect(full?.blobHash).toBeNull();
+      expect(onEmbeddedVideosDiscovered).toHaveBeenCalledWith(res.value, [full?.id]);
+      expect(res.value.mediaManifest[2]).toMatchObject({
+        sourceUrl: res.value.sourceUrl,
+        archiveState: 'failed',
+      });
     } finally {
       localStore.close();
     }

@@ -1,15 +1,6 @@
 import { CAPTURE_DOM_ATTRS, type CleanRequest } from '@clipopo/shared';
 import { imgSrcFallback, resolveUrl } from '../clean.js';
-
-export interface PreprocessedVideoMeta {
-  readonly durationSec?: number;
-  readonly decorative?: boolean;
-}
-
-export interface PreprocessedHints {
-  readonly videoPosters: ReadonlyMap<string, string>;
-  readonly videoMeta: ReadonlyMap<string, PreprocessedVideoMeta>;
-}
+import { pickImgUrl } from '../srcset.js';
 
 const LAZY_IMG_CHECK_ATTRS = [
   CAPTURE_DOM_ATTRS.src,
@@ -20,13 +11,25 @@ const LAZY_IMG_CHECK_ATTRS = [
   'data-backsrc',
 ] as const;
 
-function parseDim(raw: string | null): number | undefined {
+export function parseDim(raw: string | null): number | undefined {
   if (!raw) return undefined;
   const n = Number.parseInt(raw.trim(), 10);
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
-function hasRealLazySource(img: Element): boolean {
+export function resolveImgSource(img: Element, baseUrl: string): string | null {
+  const frozen = resolveUrl(img.getAttribute(CAPTURE_DOM_ATTRS.src) ?? '', baseUrl);
+  if (frozen) return frozen;
+  const picked = resolveUrl(pickImgUrl(img) ?? '', baseUrl);
+  if (picked) return picked;
+  for (const attr of LAZY_IMG_CHECK_ATTRS) {
+    const url = resolveUrl(img.getAttribute(attr) ?? '', baseUrl);
+    if (url) return url;
+  }
+  return null;
+}
+
+export function hasRealLazySource(img: Element): boolean {
   for (const attr of LAZY_IMG_CHECK_ATTRS) {
     const val = img.getAttribute(attr)?.trim();
     if (val && !/^(data:|blob:)/i.test(val)) {
@@ -37,13 +40,9 @@ function hasRealLazySource(img: Element): boolean {
   return dataW !== undefined && dataW > 2;
 }
 
-export function preprocessDocument(doc: Document, req: CleanRequest): PreprocessedHints {
-  const videoPosters = new Map<string, string>();
-  const videoMeta = new Map<string, PreprocessedVideoMeta>();
+export function preprocessDocument(doc: Document, req: CleanRequest): void {
   const root = doc.body ?? doc.documentElement;
-  if (!root) {
-    return { videoPosters, videoMeta };
-  }
+  if (!root) return;
 
   for (const hiddenEl of Array.from(root.querySelectorAll(`[${CAPTURE_DOM_ATTRS.hidden}="1"]`))) {
     hiddenEl.remove();
@@ -89,58 +88,4 @@ export function preprocessDocument(doc: Document, req: CleanRequest): Preprocess
       }
     }
   }
-
-  for (const video of Array.from(root.querySelectorAll('video'))) {
-    const w = parseDim(video.getAttribute(CAPTURE_DOM_ATTRS.width) ?? video.getAttribute('width'));
-    const h = parseDim(
-      video.getAttribute(CAPTURE_DOM_ATTRS.height) ?? video.getAttribute('height'),
-    );
-    if (w !== undefined && !video.hasAttribute('width')) {
-      video.setAttribute('width', String(w));
-    }
-    if (h !== undefined && !video.hasAttribute('height')) {
-      video.setAttribute('height', String(h));
-    }
-
-    const rawSrc =
-      video.getAttribute(CAPTURE_DOM_ATTRS.src) ??
-      video.getAttribute('src') ??
-      video.querySelector('source[src]')?.getAttribute('src') ??
-      '';
-    const resolvedSrc = rawSrc ? resolveUrl(rawSrc, req.url) : null;
-    if (resolvedSrc && !video.getAttribute('src')) {
-      video.setAttribute('src', resolvedSrc);
-    }
-
-    const rawPoster =
-      video.getAttribute(CAPTURE_DOM_ATTRS.mediaPoster) ?? video.getAttribute('poster') ?? '';
-    const resolvedPoster = rawPoster ? resolveUrl(rawPoster, req.url) : null;
-    if (resolvedPoster) {
-      if (!video.getAttribute('poster')) {
-        video.setAttribute('poster', resolvedPoster);
-      }
-      if (resolvedSrc) {
-        videoPosters.set(resolvedSrc, resolvedPoster);
-      }
-    }
-
-    if (resolvedSrc) {
-      const rawDuration = video.getAttribute(CAPTURE_DOM_ATTRS.mediaDuration);
-      const parsedDuration = rawDuration ? Number.parseFloat(rawDuration) : Number.NaN;
-      const durationSec =
-        Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : undefined;
-      const decorative =
-        video.getAttribute(CAPTURE_DOM_ATTRS.mediaDecorative) === '1' ||
-        (!video.hasAttribute('controls') &&
-          video.hasAttribute('autoplay') &&
-          video.hasAttribute('muted') &&
-          video.hasAttribute('loop'));
-      videoMeta.set(resolvedSrc, {
-        ...(durationSec !== undefined ? { durationSec } : {}),
-        ...(decorative ? { decorative: true } : {}),
-      });
-    }
-  }
-
-  return { videoPosters, videoMeta };
 }

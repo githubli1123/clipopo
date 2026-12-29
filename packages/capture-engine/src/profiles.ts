@@ -14,6 +14,7 @@ export const DEFAULT_EMBED_HOSTS: readonly string[] = [
   'vimeo.com',
   'fast.wistia.net',
   'wistia.net',
+  'wistia.com',
   'www.loom.com',
   'loom.com',
 ];

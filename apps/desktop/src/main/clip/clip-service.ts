@@ -236,7 +236,12 @@ export class ClipService {
       steps.push({
         stage: 'extracting',
         step: 'clean_engine',
-        status: cleanResult.status === 'ok' ? 'ok' : 'error',
+        status:
+          cleanResult.status !== 'ok'
+            ? 'error'
+            : cleanResult.diagnostics?.mediaReconciliation?.missing.length
+              ? 'warn'
+              : 'ok',
         startedAt: new Date(cleanStart).toISOString(),
         durationMs: Math.max(0, Date.now() - cleanStart),
         detail:

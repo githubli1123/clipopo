@@ -146,6 +146,49 @@ describe('@clipopo/capture-engine', () => {
     expect(document.getElementById('hero')?.hasAttribute(CAPTURE_DOM_ATTRS.src)).toBe(false);
   });
 
+  it('freezes runtime playback flags, usable sources and lazy embeds without mutating the page', () => {
+    const { document } = parseHTML(`<html><head></head><body>
+      <video id="demo" src="blob:local" data-poster="/demo.jpg">
+        <source src="blob:second" /><source src="/real.mp4" />
+      </video>
+      <iframe src="about:blank" data-src="https://player.vimeo.com/video/123"></iframe>
+      <iframe data-src="https://not-vimeo.com/ads"></iframe>
+      <div class="video-player" data-video-src="/trailer.mp4"></div>
+    </body></html>`);
+    Object.defineProperty(document, 'URL', { value: 'https://blog.example.org/post' });
+    const video = document.querySelector('video')!;
+    Object.assign(video, {
+      currentSrc: 'blob:local',
+      autoplay: true,
+      muted: true,
+      loop: true,
+      controls: true,
+      duration: 11.2,
+      videoWidth: 720,
+      videoHeight: 400,
+    });
+    const before = document.documentElement.outerHTML;
+    const snap = runSnapshotCollector(document, {}, createConfig());
+    const copy = parseHTML(snap.html).document;
+    expect(document.documentElement.outerHTML).toBe(before);
+    expect(copy.querySelector('video[controls][muted][autoplay][loop]')).not.toBeNull();
+    expect(copy.querySelector('[data-video-src]')?.getAttribute('data-video-src')).toBe(
+      '/trailer.mp4',
+    );
+    expect(snap.mediaHints).toMatchObject([
+      {
+        kind: 'video',
+        url: 'https://blog.example.org/real.mp4',
+        posterUrl: 'https://blog.example.org/demo.jpg',
+        width: 720,
+        height: 400,
+        durationSec: 11.2,
+        role: 'content',
+      },
+      { kind: 'embed', url: 'https://player.vimeo.com/video/123', provider: 'vimeo' },
+    ]);
+  });
+
   it('flattens open shadow DOM when enabled and skips when disabled (mobile profile)', () => {
     const { document } = parseHTML('<html><body><x-card></x-card></body></html>');
     const host = document.querySelector('x-card');

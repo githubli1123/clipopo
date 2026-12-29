@@ -49,14 +49,14 @@ DesktopRunner 或 CloudRunner 采集 → Server 验证并保存快照 → Server
 
 ## 3. Phase 1 的接入顺序
 
-### 1.2 保护媒体，先验证一页多视频
+### 1.2 媒体锚点与桌面归档（已实施）
 
-1. 在 `packages/clip-engine/src/pipeline.test.ts` 固定一份混排图片、视频、播放器和 Live Photo 的 HTML。让清洗器删掉其中一个容器，复现丢失。
-2. `packages/capture-engine/src/snapshot-collector.ts` 保留真实地址、尺寸和播放属性。`packages/clip-engine/src/clip.ts` 在站点和通用提取两条路径进入清洗前记录候选并放置锚点。复用 `pipeline/preprocess.ts` 的元数据。
-3. `pipeline/media-pass.ts` 先识别本次生成的锚点，再走普通图片分支。当前分支会过滤非 HTTP 图片，直接放入 `media://` 会丢失。统一分配媒体编号，按正文顺序对账，记录缺失项。
-4. 在桌面 `clip/article-reparse.ts` → `main/index.ts` → `video/video-job-queue.ts` → `video/remote-video-embedded.ts` 这条回填链上分离归档与转写。当前 `shouldGenerateNotes` 会受采集预设和 `forceArchive` 影响。只给独立视频笔记或明确的分析请求启动转写。
+1. [采集脚本](../../packages/capture-engine/src/snapshot-collector.ts)把浏览器中的真实地址、封面、尺寸、时长和播放属性写到快照副本。脚本保留白名单播放器，并支持延迟加载的 iframe。
+2. [清洗管线](../../packages/clip-engine/src/clip.ts)先让站点适配器还原内容、排除规则指定的噪声，再由 [media-slots.ts](../../packages/clip-engine/src/pipeline/media-slots.ts) 记录候选并原位放置锚点。通用提取独立扫描快照，站点提取失败时不沿用上次尝试的清单。
+3. Defuddle 会去掉自定义属性。[media-pass.ts](../../packages/clip-engine/src/pipeline/media-pass.ts) 在普通图片筛选前查找槽位属性或临时图片地址，按正文顺序分配最终编号，再核对缺失项。对账结果见[产品规范](../spec.md#2-网页抓取与清洗)。桌面诊断用 `MEDIA_SLOTS_MISSING` 标记部分丢失，只在诊断摘要里记录数量和位置。
+4. [文章回填](../../apps/desktop/src/main/video/remote-video-embedded.ts)按 `docId` 和 `mediaId` 归档。预设和 `forceArchive` 不授权视频分析。独立 `video_note` 的初始占位笔记仍可补全，已编辑的笔记保留原样。用户通过 AI 指定文章内视频的入口留在后续 Agent 阶段。
 
-验收时覆盖站点规则命中和通用提取两条路径。六个内容视频保留四个时，能定位另外两个。普通剪藏和手动归档都不调用 ASR，独立视频仍可生成笔记。
+[清洗回归测试](../../packages/clip-engine/src/media-slots.test.ts)覆盖两条路径、规则失败后重试通用提取、同一地址出现六次时丢失第 2 和第 5 项、混排图文及小红书实况图。[桌面回填测试](../../apps/desktop/src/main/video/remote-video-runner.test.ts)验证普通剪藏、手动归档和重复归档保持正文不变，独立视频笔记仍可生成。
 
 ### 1.3 服务端先完成一次入库
 

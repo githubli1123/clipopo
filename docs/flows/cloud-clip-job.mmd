@@ -30,7 +30,7 @@ sequenceDiagram
             Server->>DB: Verify lease and store checkpoint
             Server->>Engine: clipDocument(CleanRequest, site rules)
             Engine->>Engine: Protect media slots, clean, reconcile, render
-            Engine-->>Server: CleanResult
+            Engine-->>Server: CleanResult with diagnostics.mediaReconciliation when applicable
             alt no_rule or error
                 Server->>DB: Record failed step and reason
                 Server-->>Client: Report failure without local recleaning

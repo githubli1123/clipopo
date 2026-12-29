@@ -26,6 +26,7 @@ sequenceDiagram
     DesktopMain->>CaptureEngine: Extract metadata and media hints from page state
     DesktopMain->>CaptureEngine: Build site-preset lazy-scroll + snapshot scripts
     ClipWindow-->>DesktopMain: Return CaptureSnapshot { html, finalUrl, metaHints, mediaHints }
+    Note over ClipEngine,CloudServer: clipDocument protects slots before Defuddle, then assigns media IDs and reports missing positions.
     alt Authenticated cloud_sync
         DesktopMain->>CloudServer: POST /v1/clean { url, html, captureProfile, metaHints, mediaHints, capturedAt }
         alt Cloud request succeeds
@@ -43,6 +44,9 @@ sequenceDiagram
     break CleanResult is no_rule or error
         DesktopMain-->>Renderer: Report failed capture
     end
+    opt Missing slots in diagnostics.mediaReconciliation
+        DesktopMain->>DesktopMain: Mark extraction degraded, record count and slot IDs, keep usable content
+    end
     loop For each image / video poster / live_photo motion clip
         DesktopMain->>ClipWindow: session.fetch(url) with aligned UA & cookies
         DesktopMain->>LocalCAS: ingest(byteStream) -> sha256
@@ -52,4 +56,5 @@ sequenceDiagram
     opt One-way Obsidian MD mirror enabled
         DesktopMain->>MDMirror: Export readable .md + relative assets/
     end
+    DesktopMain->>DesktopMain: Enqueue resolved content videos by media ID for archival only
     DesktopMain-->>Renderer: Clip completed & display document

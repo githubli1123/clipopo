@@ -15,6 +15,8 @@
 
 ### 关键变更
 
+- **Phase 1.2 媒体保护和按需转写**。对站点和通用提取路径，在 Defuddle 前保护视频、播放器和 Live Photo，清洗后按正文顺序编号并通过 `diagnostics.mediaReconciliation` 报告缺失项。桌面端保存可用正文并记录缺失位置。普通文章剪藏、手动归档和重试不再下载字幕、调用 ASR 或向正文追加 AI 笔记，独立视频笔记保留原有生成流程。详见[实施方案](./proposals/code-structure-migration.md)。
+
 - **统一网页清洗职责和工程边界**。[ADR-0012](./adr/0012-server-cleaning-and-workspace-boundaries.md) 确定新任务由 Runner 抓取、Server 清洗和提交。同步更新工程规则、[产品规范](./spec.md)、[迁移方案](./proposals/code-structure-migration.md)和流程图，单列旧版桌面退出条件。将 Markdown 图片链接替换移至共享包，桌面端仅保留 `article-reparse.ts` 的旧版清洗入口。ESLint 按宿主限定依赖，并将越界导入测试纳入 `pnpm check`。
 
 - **Phase 1.1 共享契约与[文件级迁移方案](./proposals/code-structure-migration.md)**。为文档推送和拉取增加最多三层的 `folderPath`，复用服务端 `syncSeq` 比较写入顺序，按 `deletedAt` 计算 30 天回收期限。新增[剪藏任务、租约和按媒体区分的检查点](./flows/cloud-clip-job.mmd)，补充[同步目标流程](./flows/document-sync-lww.mmd)。服务端队列、数据库迁移和桌面转写行为留到后续步骤接入。

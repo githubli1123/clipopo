@@ -17,13 +17,6 @@ export interface OfflineVideoNoteInput {
   readonly groupIntervalSec?: number;
 }
 
-export interface EmbeddedVideoDetailsInput {
-  readonly title: string;
-  readonly summaryMd?: string;
-  readonly segments?: readonly VideoTranscriptSegment[];
-  readonly groupIntervalSec?: number;
-}
-
 function sourceLabel(source: VideoTranscriptSource): string {
   switch (source) {
     case 'platform_subtitle':
@@ -33,10 +26,6 @@ function sourceLabel(source: VideoTranscriptSource): string {
     case 'none':
       return '暂无字幕';
   }
-}
-
-function escapeSummaryTitle(raw: string): string {
-  return raw.replace(/</g, '&lt;').replace(/>/g, '&gt;').trim() || '视频';
 }
 
 function formatGroupedTranscript(
@@ -147,24 +136,4 @@ export function buildOfflineVideoNoteMarkdown(input: OfflineVideoNoteInput): str
   }
 
   return blocks.join('\n\n');
-}
-
-export function buildEmbeddedVideoDetailsBlock(input: EmbeddedVideoDetailsInput): string {
-  const safeTitle = escapeSummaryTitle(input.title);
-  const sections: string[] = [];
-
-  const trimmedSummary = input.summaryMd?.trim();
-  if (trimmedSummary) {
-    sections.push(trimmedSummary);
-  }
-
-  const transcriptLines = input.segments
-    ? formatGroupedTranscript(input.segments, input.groupIntervalSec ?? 60)
-    : [];
-  if (transcriptLines.length > 0) {
-    sections.push(`### 时间轴字幕\n\n${transcriptLines.join('\n\n')}`);
-  }
-
-  const body = sections.length > 0 ? sections.join('\n\n') : '暂无可用字幕或笔记。';
-  return `<details>\n<summary>视频笔记与字幕：${safeTitle}</summary>\n\n${body}\n\n</details>`;
 }

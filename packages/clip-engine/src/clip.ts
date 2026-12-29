@@ -11,7 +11,8 @@ import { extractMetadata } from './metadata.js';
 import { detectBlockedClipRequest } from './pipeline/blocked-guard.js';
 import { clampNestingDepth } from './pipeline/depth-guard.js';
 import { extractAndNormalizeMedia } from './pipeline/media-pass.js';
-import { preprocessDocument, type PreprocessedHints } from './pipeline/preprocess.js';
+import { protectMediaSlots, reconcileMediaSlots, type MediaSlots } from './pipeline/media-slots.js';
+import { preprocessDocument } from './pipeline/preprocess.js';
 import { frontmatter } from './render-md.js';
 import { defaultStandardizer } from './standardizer/defuddle-adapter.js';
 import type {
@@ -63,6 +64,20 @@ function stripDuplicateTitle(markdown: string, title: string): string {
   return markdown;
 }
 
+function cleanDiagnostics(
+  strategy: CleanStrategy,
+  fallbackFrom: string | undefined,
+  slots: MediaSlots,
+  retained?: ReadonlySet<string>,
+): CleanDiagnostics {
+  const mediaReconciliation = reconcileMediaSlots(slots, retained);
+  return {
+    strategy,
+    ...(fallbackFrom ? { fallbackFrom } : {}),
+    ...(mediaReconciliation ? { mediaReconciliation } : {}),
+  };
+}
+
 async function trySiteSpec(params: {
   readonly doc: Document;
   readonly req: CleanRequest;
@@ -75,6 +90,7 @@ async function trySiteSpec(params: {
   readonly meta: ClipDocMeta;
   readonly ruleName: string;
   readonly strategy: CleanStrategy;
+  readonly slots: MediaSlots;
 } | null> {
   const { doc, req, spec, adapter, standardizer, host } = params;
   const clean = spec.clean;
@@ -101,6 +117,7 @@ async function trySiteSpec(params: {
 
   adapter?.postprocess?.(selected, req);
 
+  const slots = protectMediaSlots(selected, req);
   const standardized = await standardizer.standardize(doc, {
     url: req.url,
     contentSelector: clean.contentSelector,
@@ -121,6 +138,7 @@ async function trySiteSpec(params: {
     container,
     meta: mergeMeta(meta, standardized.meta, req.metaHints, host),
     ruleName: spec.id,
+    slots,
     strategy: adapter ? 'site_adapter' : 'site_spec',
   };
 }
@@ -160,14 +178,14 @@ export async function clipDocument(
       readonly ruleName: string;
       readonly strategy: CleanStrategy;
       readonly fallbackFrom?: string;
-      readonly preHints: PreprocessedHints;
+      readonly slots: MediaSlots;
     } | null = null;
 
     let fallbackFrom: string | undefined;
 
     if (cleanSpec) {
       const workDoc = parseDoc(req.html);
-      const preHints = preprocessDocument(workDoc, req);
+      preprocessDocument(workDoc, req);
       const attempt = await trySiteSpec({
         doc: workDoc,
         req,
@@ -177,7 +195,7 @@ export async function clipDocument(
         host,
       });
       if (attempt) {
-        resolved = { ...attempt, preHints };
+        resolved = attempt;
       } else {
         const blockedReason = detectBlockedClipRequest(parsedUrl, workDoc, req, captureSpec);
         if (blockedReason) {
@@ -193,25 +211,22 @@ export async function clipDocument(
       if (blockedReason) {
         return { status: 'error', message: blockedReason };
       }
-      const preHints = preprocessDocument(genericDoc, req);
+      preprocessDocument(genericDoc, req);
+      const slots = protectMediaSlots(genericDoc.body ?? genericDoc.documentElement, req);
       const generic = await standardizer.standardize(genericDoc, {
         url: req.url,
         strictContentSelector: false,
       });
-      if (!generic) {
+      const contentDoc = generic && parseDoc(generic.contentHtml);
+      const container = contentDoc?.body ?? contentDoc?.documentElement;
+      if (!generic || !container) {
         return {
           status: 'no_rule',
           domain: host,
-          message: `No matching site spec for ${host} and generic extraction failed`,
-        };
-      }
-      const contentDoc = parseDoc(generic.contentHtml);
-      const container = contentDoc.body ?? contentDoc.documentElement;
-      if (!container) {
-        return {
-          status: 'no_rule',
-          domain: host,
-          message: `Generic extraction produced no container for ${host}`,
+          message: generic
+            ? `Generic extraction produced no container for ${host}`
+            : `No matching site spec for ${host} and generic extraction failed`,
+          diagnostics: cleanDiagnostics('generic', fallbackFrom, slots),
         };
       }
       resolved = {
@@ -220,17 +235,28 @@ export async function clipDocument(
         ruleName: generic.extractorType || 'defuddle',
         strategy: 'generic',
         fallbackFrom,
-        preHints,
+        slots,
       };
     }
 
     clampNestingDepth(resolved.container, 4);
-    const media = extractAndNormalizeMedia(resolved.container, req.url, req, resolved.preHints);
+    const { media, retained } = extractAndNormalizeMedia(
+      resolved.container,
+      req.url,
+      resolved.slots,
+    );
+    const diagnostics = cleanDiagnostics(
+      resolved.strategy,
+      resolved.fallbackFrom,
+      resolved.slots,
+      retained,
+    );
 
     if (!hasUsableContent(resolved.container, media)) {
       return {
         status: 'no_rule',
         domain: host,
+        diagnostics,
         message: `Rule ${resolved.ruleName} produced empty content`,
       };
     }
@@ -242,6 +268,7 @@ export async function clipDocument(
       return {
         status: 'no_rule',
         domain: host,
+        diagnostics,
         message: `Rule ${resolved.ruleName} produced empty markdown`,
       };
     }
@@ -255,10 +282,6 @@ export async function clipDocument(
       ? frontmatter({ ...resolved.meta, source: req.url, clippedAt }) + body
       : body;
     const wordCount = body.replace(/\s+/g, '').length;
-    const diagnostics: CleanDiagnostics = resolved.fallbackFrom
-      ? { strategy: resolved.strategy, fallbackFrom: resolved.fallbackFrom }
-      : { strategy: resolved.strategy };
-
     return {
       status: 'ok',
       markdown,

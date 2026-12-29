@@ -242,6 +242,111 @@ describe('RemoteVideoRunner', () => {
     expect(res.value.mediaManifest[0]?.archiveState).toBe('needs_confirm');
   });
 
+  it.each([
+    { preset: 'full_archive', forceArchive: false },
+    { preset: 'lightweight', forceArchive: true },
+    { preset: 'notes_only', forceArchive: false },
+  ] as const)(
+    'archives article assets without reading subtitles, ASR or LLM ($preset, force=$forceArchive)',
+    async ({ preset, forceArchive }) => {
+      const doc = localStore.createDocument({
+        kind: 'article_clip',
+        title: 'Tutorial',
+        contentMd: 'Article\n\n![demo](media://m1)',
+        sourceUrl: 'https://blog.example.com/post',
+        mediaManifest: [
+          {
+            id: 'm1',
+            kind: 'video',
+            sourceUrl: 'https://cdn.example.com/a.mp4',
+            status: 'remote_only',
+          },
+        ],
+        syncPolicy: 'local_only',
+      });
+      const path = join(rootDir, 'demo.mp4');
+      await writeFile(path, Buffer.from('video'));
+      const downloadSubtitles = vi.fn().mockResolvedValue(
+        ok({
+          language: 'en',
+          segments: [{ startSec: 0, endSec: 1, text: 'Should not be read' }],
+        }),
+      );
+      const downloadVideo = vi.fn().mockResolvedValue(ok(path));
+      const downloadAudio = vi.fn();
+      const createAsr = vi.fn();
+      const createLlm = vi.fn();
+      const getResolvedAsrConfig = vi.fn(() => null);
+      const getResolvedLlmConfig = vi.fn(() => null);
+      const runner = new RemoteVideoRunner({
+        localStore,
+        casStore,
+        mdMirror,
+        transcriptCache,
+        createAsr,
+        createLlm,
+        ytDlp: {
+          dumpMetadata: vi.fn().mockResolvedValue(
+            ok({
+              id: 'a',
+              title: 'Demo',
+              durationSec: 42,
+              thumbnailUrl: 'https://cdn.example.com/poster.jpg',
+            }),
+          ),
+          downloadSubtitles,
+          downloadAudio,
+          downloadVideo,
+        },
+        ffmpegService: {
+          extractKeyframeAt: vi.fn(),
+          extractEmbeddedSubtitle: vi.fn(),
+          extractMonoAudio: vi.fn(),
+          splitAudioIntoChunks: vi.fn(),
+          probeMedia: vi.fn(),
+        },
+        imageFetcher: {
+          fetchImage: vi
+            .fn()
+            .mockResolvedValue({ data: new Uint8Array([1, 2, 3]), mimeType: 'image/jpeg' }),
+        },
+        settingsStore: {
+          getSettings: () => VideoClipSettingsSchema.parse({ preset }),
+          getProxyUrl: () => '',
+          getResolvedLlmConfig,
+          getResolvedAsrConfig,
+        },
+        logger: createNoopLogger(),
+        tempDir: rootDir,
+        exportNetscapeCookies: () => Promise.resolve(null),
+      });
+      const result = await runner.backfillEmbeddedVideo({
+        taskId: 'article',
+        docId: doc.id,
+        mediaId: 'm1',
+        forceArchive,
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      for (const call of [
+        downloadSubtitles,
+        downloadAudio,
+        createAsr,
+        createLlm,
+        getResolvedAsrConfig,
+        getResolvedLlmConfig,
+      ])
+        expect(call).not.toHaveBeenCalled();
+      expect(result.value.contentMd).toBe(doc.contentMd);
+      expect(result.value.mediaManifest[0]?.posterBlobHash).toBeTruthy();
+      expect(result.value.mediaManifest[0]?.durationSec).toBe(42);
+      expect(downloadVideo).toHaveBeenCalledTimes(preset === 'notes_only' ? 0 : 1);
+      expect(result.value.mediaManifest[0]?.archiveState).toBe(
+        preset === 'notes_only' ? 'metadata_only' : 'archived',
+      );
+    },
+  );
+
   it('guards multi-video articles with needs_confirm, supports forceArchive idempotently, and isolates DRM failure', async () => {
     const fakeVideoPath = join(rootDir, 'emb.mp4');
     await writeFile(fakeVideoPath, Buffer.from('emb-bytes'));
@@ -327,7 +432,7 @@ describe('RemoteVideoRunner', () => {
     expect(r2.ok).toBe(true);
     if (!r2.ok) return;
     expect(r2.value.mediaManifest[0]?.archiveState).toBe('archived');
-    expect(r2.value.contentMd).toContain('<summary>视频笔记与字幕：Embed m1</summary>');
+    expect(r2.value.contentMd).toBe(article.contentMd);
 
     await writeFile(fakeVideoPath, Buffer.from('emb-bytes'));
     const r3 = await runner.backfillEmbeddedVideo({
@@ -338,9 +443,7 @@ describe('RemoteVideoRunner', () => {
     });
     expect(r3.ok).toBe(true);
     if (!r3.ok) return;
-    const occurrences =
-      r3.value.contentMd.split('<summary>视频笔记与字幕：Embed m1</summary>').length - 1;
-    expect(occurrences).toBe(1);
+    expect(r3.value.contentMd).toBe(article.contentMd);
 
     const r4 = await runner.backfillEmbeddedVideo({
       taskId: 'b4',
@@ -1106,8 +1209,7 @@ describe('RemoteVideoRunner', () => {
     });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.value.contentMd).toContain('Edited by user concurrently');
-    expect(res.value.contentMd).toContain('<summary>视频笔记与字幕：Race Video</summary>');
+    expect(res.value.contentMd).toBe('Edited by user concurrently\n\n![e](media://e1)');
     expect(res.value.mediaManifest[0]?.blobHash).toBe(attachedHash);
     expect(res.value.mediaManifest[0]?.archiveState).toBe('archived');
     expect(res.value.assetHashes).toContain(attachedHash);

@@ -96,8 +96,23 @@ export const CleanStrategySchema = z.enum(['site_spec', 'site_adapter', 'generic
 
 export type CleanStrategy = z.infer<typeof CleanStrategySchema>;
 
+export const MediaReconciliationSchema = z.object({
+  candidateCount: z.number().int().nonnegative(),
+  missing: z.array(
+    z.object({
+      slotId: z.string().regex(/^s[1-9]\d*$/),
+      kind: z.enum(['video', 'embed', 'live_photo']),
+      sourceUrl: HttpUrlSchema.optional(),
+      title: z.string().optional(),
+    }),
+  ),
+});
+
+export type MediaReconciliation = z.infer<typeof MediaReconciliationSchema>;
+
 export const CleanDiagnosticsSchema = z.object({
   strategy: CleanStrategySchema,
+  mediaReconciliation: MediaReconciliationSchema.optional(),
   fallbackFrom: z.string().min(1).optional(),
 });
 
@@ -143,6 +158,7 @@ export const CleanResultSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('no_rule'),
     domain: z.string(),
+    diagnostics: CleanDiagnosticsSchema.optional(),
     message: z.string(),
   }),
   z.object({

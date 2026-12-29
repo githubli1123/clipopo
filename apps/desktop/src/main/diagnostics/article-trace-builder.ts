@@ -36,6 +36,9 @@ export function detectArticleDegradedReasons(params: {
   if (params.mediaFailures.length > 0) {
     reasons.push('MEDIA_ARCHIVE_FAILED');
   }
+  if (params.cleanResult.diagnostics?.mediaReconciliation?.missing.length) {
+    reasons.push('MEDIA_SLOTS_MISSING');
+  }
   if (params.cleanResult.wordCount < 40 && params.cleanResult.media.length === 0) {
     reasons.push('EMPTY_OR_SHORT_CONTENT');
   }
@@ -68,6 +71,16 @@ export function buildArticleClipTraceRecord(params: {
   const sanitizedFinal = sanitizeDiagnosticUrl(params.finalUrl || params.inputUrl);
   const domain = extractSafeDomain(params.finalUrl || params.inputUrl);
   const mediaSummary = summarizeMediaManifest(params.mediaManifest);
+  const reconciliation =
+    params.cleanResult?.status === 'error'
+      ? undefined
+      : params.cleanResult?.diagnostics?.mediaReconciliation;
+  let missingSummary: string | undefined;
+  if (reconciliation?.missing.length) {
+    const { candidateCount, missing } = reconciliation;
+    const slots = missing.map((item) => item.slotId).join('、');
+    missingSummary = `清洗前有 ${candidateCount} 个内容媒体，清洗后缺少 ${missing.length} 个（${slots}）`;
+  }
 
   let outcome: DiagnosticOutcome;
   let failedStage: string | null = params.failedStage ?? null;
@@ -116,6 +129,13 @@ export function buildArticleClipTraceRecord(params: {
     failedStage = failedStage ?? 'loading';
     errorCode = 'UNKNOWN';
     errorMessage = '未获取到清洗结果';
+  }
+
+  if (missingSummary && !params.canceled) {
+    errorMessage =
+      errorCode === 'MEDIA_SLOTS_MISSING'
+        ? missingSummary.slice(0, 1000)
+        : `${errorMessage}。${missingSummary}`.slice(0, 1000);
   }
 
   const fingerprint = buildDiagnosticFingerprint({

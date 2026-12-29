@@ -172,6 +172,7 @@ export function notifyDiscoveredEmbeddedVideos(deps: ClipServiceDeps, doc: Local
       (m) =>
         (m.kind === 'video' || m.kind === 'embed') &&
         m.role !== 'decorative' &&
+        m.archiveState !== 'failed' &&
         isSafeExternalUrl(m.sourceUrl),
     )
     .map((m) => m.id);

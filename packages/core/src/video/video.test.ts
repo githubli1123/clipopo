@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 import type { LlmPort } from '../ports.js';
 import {
   buildCollapsibleTranscriptDetails,
-  buildEmbeddedVideoDetailsBlock,
   buildOfflineVideoNoteMarkdown,
   chunkTranscriptSegments,
   computeAsrTimeoutMs,
@@ -44,20 +43,6 @@ describe('@clipopo/core video helpers', () => {
       segments: [],
     });
     expect(emptyMd).toContain('暂无可用字幕或转写内容。');
-  });
-
-  it('wraps embedded video notes inside a collapsible details block', () => {
-    const html = buildEmbeddedVideoDetailsBlock({
-      title: 'Intro <Part 1>',
-      summaryMd: '- Key takeaway',
-      segments: [{ startSec: 10, endSec: 15, text: 'Welcome.' }],
-    });
-
-    expect(html).toContain('<details>');
-    expect(html).toContain('<summary>视频笔记与字幕：Intro &lt;Part 1&gt;</summary>');
-    expect(html).toContain('- Key takeaway');
-    expect(html).toContain('[00:10](#t=10) Welcome.');
-    expect(html).toContain('</details>');
   });
 
   it('chunks transcript segments including oversized single lines', () => {

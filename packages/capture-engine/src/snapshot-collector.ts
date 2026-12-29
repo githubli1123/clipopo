@@ -54,128 +54,99 @@ export function runSnapshotCollector(
     }
   };
 
-  const inlineOpenShadowDom = (liveEl: Element, cloneEl: Element): void => {
-    const shadowRoot = (liveEl as { shadowRoot?: ShadowRoot | null }).shadowRoot;
-    if (shadowRoot && shadowRoot.mode === 'open') {
-      const wrapper = doc.createElement('div');
-      wrapper.setAttribute('data-clipopo-shadow-host', liveEl.tagName.toLowerCase());
-      for (const node of Array.from(shadowRoot.childNodes)) {
-        wrapper.appendChild(node.cloneNode(true));
-      }
-      cloneEl.replaceChildren(wrapper);
-      return;
-    }
-    const liveChildren = Array.from(liveEl.children);
-    const cloneChildren = Array.from(cloneEl.children);
-    const count = Math.min(liveChildren.length, cloneChildren.length);
-    for (let i = 0; i < count; i++) {
-      const lc = liveChildren[i];
-      const cc = cloneChildren[i];
-      if (lc && cc) inlineOpenShadowDom(lc, cc);
-    }
-  };
-
-  const markedLiveElements: Array<{ el: Element; attr: string }> = [];
-  const mark = (el: Element, attr: string, val: string): void => {
-    el.setAttribute(attr, val);
-    markedLiveElements.push({ el, attr });
-  };
   const rootEl = doc.documentElement;
   if (!rootEl) {
     return { html: '', pageTitle: doc.title || '', metaHints: {}, mediaHints: [] };
   }
 
-  let clone: Element;
-  try {
-    const isHiddenStyle = (el: Element, tag: string): boolean => {
-      const style = win.getComputedStyle?.(el);
-      if (!style) return false;
-      if (style.display === 'none') return true;
-      if (style.visibility !== 'hidden') return false;
-      if (el.id === 'js_content' || tag === 'IMG' || tag === 'PICTURE' || tag === 'VIDEO') {
-        return false;
-      }
-      return !el.querySelector(
-        'img[data-src], img[data-original], img[data-actualsrc], img[data-backsrc]',
-      );
-    };
+  const isHiddenStyle = (el: Element, tag: string): boolean => {
+    const style = win.getComputedStyle?.(el);
+    if (!style) return false;
+    if (style.display === 'none') return true;
+    if (style.visibility !== 'hidden') return false;
+    if (el.id === 'js_content' || tag === 'IMG' || tag === 'PICTURE' || tag === 'VIDEO') {
+      return false;
+    }
+    return !el.querySelector(
+      'img[data-src], img[data-original], img[data-actualsrc], img[data-backsrc]',
+    );
+  };
 
-    if (config.markHiddenElements && typeof win.getComputedStyle === 'function') {
-      for (const el of Array.from(rootEl.querySelectorAll('*'))) {
-        const tag = el.tagName.toUpperCase();
-        if (['HTML', 'HEAD', 'BODY', 'META', 'LINK'].includes(tag)) continue;
-        if (isHiddenStyle(el, tag)) {
-          mark(el, attrs.hidden, '1');
-        }
-      }
+  const freezeVideo = (video: HTMLVideoElement, copy: Element): void => {
+    const url =
+      isHttpUrl(video.currentSrc) ??
+      isHttpUrl(video.getAttribute('src')) ??
+      isHttpUrl(video.getAttribute('data-src')) ??
+      isHttpUrl(video.getAttribute('data-video-src')) ??
+      isHttpUrl(video.getAttribute('data-video-url')) ??
+      Array.from(video.querySelectorAll('source[src]'), (source) =>
+        isHttpUrl(source.getAttribute('src')),
+      ).find(Boolean);
+    if (url) copy.setAttribute(attrs.src, url);
+    const poster = isHttpUrl(video.getAttribute('poster') || video.getAttribute('data-poster'));
+    if (poster) copy.setAttribute(attrs.mediaPoster, poster);
+    if (video.videoWidth > 0) copy.setAttribute(attrs.width, String(video.videoWidth));
+    if (video.videoHeight > 0) copy.setAttribute(attrs.height, String(video.videoHeight));
+    const duration = video.duration;
+    const validDuration = Number.isFinite(duration) && duration > 0;
+    if (validDuration)
+      copy.setAttribute(attrs.mediaDuration, String(Math.round(duration * 10) / 10));
+    for (const key of ['autoplay', 'muted', 'loop', 'controls'] as const) {
+      if (typeof video[key] === 'boolean') copy.toggleAttribute(key, video[key]);
     }
+    const autoMuted = copy.hasAttribute('autoplay') && copy.hasAttribute('muted');
+    if (
+      !copy.hasAttribute('controls') &&
+      copy.hasAttribute('loop') &&
+      (autoMuted || (validDuration && duration <= 15))
+    ) {
+      copy.setAttribute(attrs.mediaDecorative, '1');
+    }
+  };
 
-    for (const img of Array.from(rootEl.querySelectorAll('img'))) {
-      const imgProp = img as unknown as {
-        currentSrc?: string;
-        naturalWidth?: number;
-        naturalHeight?: number;
-      };
-      const frozenSrc = isHttpUrl(imgProp.currentSrc);
-      if (frozenSrc && !img.hasAttribute(attrs.src)) {
-        mark(img, attrs.src, frozenSrc);
-      }
-      if (frozenSrc) {
-        if (typeof imgProp.naturalWidth === 'number' && imgProp.naturalWidth > 0) {
-          mark(img, attrs.width, String(imgProp.naturalWidth));
-        }
-        if (typeof imgProp.naturalHeight === 'number' && imgProp.naturalHeight > 0) {
-          mark(img, attrs.height, String(imgProp.naturalHeight));
-        }
-      }
+  // Read browser-only properties from the live tree, writing solely to the snapshot.
+  const freezeTree = (live: Element, copy: Element): void => {
+    const tag = live.tagName.toUpperCase();
+    if (
+      config.markHiddenElements &&
+      !['HTML', 'HEAD', 'BODY', 'META', 'LINK'].includes(tag) &&
+      isHiddenStyle(live, tag)
+    ) {
+      copy.setAttribute(attrs.hidden, '1');
+      return;
     }
-
-    for (const video of Array.from(rootEl.querySelectorAll('video'))) {
-      const videoProp = video as unknown as {
-        currentSrc?: string;
-        videoWidth?: number;
-        videoHeight?: number;
-        duration?: number;
-      };
-      const sourceSrc = video.querySelector('source[src]')?.getAttribute('src');
-      const frozenSrc = isHttpUrl(videoProp.currentSrc || video.getAttribute('src') || sourceSrc);
-      if (frozenSrc) {
-        mark(video, attrs.src, frozenSrc);
+    if (tag === 'IMG') {
+      const image = live as HTMLImageElement;
+      const url = isHttpUrl(image.currentSrc);
+      if (url) {
+        copy.setAttribute(attrs.src, url);
+        if (image.naturalWidth > 0) copy.setAttribute(attrs.width, String(image.naturalWidth));
+        if (image.naturalHeight > 0) copy.setAttribute(attrs.height, String(image.naturalHeight));
       }
-      const poster = isHttpUrl(video.getAttribute('poster'));
-      if (poster) {
-        mark(video, attrs.mediaPoster, poster);
-      }
-      if (typeof videoProp.videoWidth === 'number' && videoProp.videoWidth > 0) {
-        mark(video, attrs.width, String(videoProp.videoWidth));
-      }
-      if (typeof videoProp.videoHeight === 'number' && videoProp.videoHeight > 0) {
-        mark(video, attrs.height, String(videoProp.videoHeight));
-      }
-      const duration = videoProp.duration;
-      const validDuration =
-        typeof duration === 'number' && Number.isFinite(duration) && duration > 0;
-      if (validDuration) {
-        mark(video, attrs.mediaDuration, String(Math.round(duration * 10) / 10));
-      }
-      const noControls = !video.hasAttribute('controls');
-      const isLoop = video.hasAttribute('loop');
-      const isAutoMuted = video.hasAttribute('autoplay') && video.hasAttribute('muted');
-      const isShortLoop = isLoop && validDuration && duration <= 15;
-      if (noControls && ((isAutoMuted && isLoop) || isShortLoop)) {
-        mark(video, attrs.mediaDecorative, '1');
-      }
+    } else if (config.preserveVideos && ['VIDEO', 'VIDEO-JS', 'MUX-PLAYER'].includes(tag)) {
+      freezeVideo(live as HTMLVideoElement, copy);
     }
-
-    clone = rootEl.cloneNode(true) as Element;
-    if (config.flattenShadowDom) {
-      inlineOpenShadowDom(rootEl, clone);
+    const shadow = config.flattenShadowDom ? live.shadowRoot : null;
+    let parent = copy;
+    let children: Element[];
+    if (shadow?.mode === 'open') {
+      parent = doc.createElement('div');
+      parent.setAttribute('data-clipopo-shadow-host', tag.toLowerCase());
+      const nodes = Array.from(shadow.childNodes);
+      for (const node of nodes) parent.appendChild(node.cloneNode(true));
+      children = nodes.filter((node): node is Element => node.nodeType === 1);
+      copy.replaceChildren(parent);
+    } else {
+      children = Array.from(live.children);
     }
-  } finally {
-    for (const item of markedLiveElements) {
-      item.el.removeAttribute(item.attr);
-    }
-  }
+    const copies = Array.from(parent.children);
+    children.forEach((child, index) => {
+      const target = copies[index];
+      if (target) freezeTree(child, target);
+    });
+  };
+  const clone = rootEl.cloneNode(true) as Element;
+  freezeTree(rootEl, clone);
 
   const extractBgUrls = (rawStyle: string | null): string[] => {
     if (!rawStyle) return [];
@@ -236,13 +207,18 @@ export function runSnapshotCollector(
   }
 
   if (!config.preserveVideos) {
-    for (const el of Array.from(clone.querySelectorAll('video, audio'))) {
+    for (const el of Array.from(
+      clone.querySelectorAll(
+        'video, audio, video-js, mux-player, lite-youtube, wistia-player, [data-video-src], [data-video-url], .video-player[data-src], [data-video-player][data-src]',
+      ),
+    )) {
       el.remove();
     }
   }
 
   for (const iframe of Array.from(clone.querySelectorAll('iframe'))) {
-    const absSrc = isHttpUrl(iframe.getAttribute('src'));
+    const absSrc =
+      isHttpUrl(iframe.getAttribute('src')) ?? isHttpUrl(iframe.getAttribute('data-src'));
     const provider = absSrc ? resolveEmbedProvider(absSrc) : null;
     if (!absSrc || !provider || !config.preserveVideos) {
       iframe.remove();
@@ -303,11 +279,11 @@ export function runSnapshotCollector(
         height: parseDim(el.getAttribute(attrs.height) || el.getAttribute('height')),
       });
     } else if (tag === 'VIDEO') {
-      const sourceEl = el.querySelector('source[src]');
-      const url = isHttpUrl(
-        el.getAttribute(attrs.src) || el.getAttribute('src') || sourceEl?.getAttribute('src'),
-      );
+      const url = isHttpUrl(el.getAttribute(attrs.src));
       if (!url) continue;
+      const sourceEl = Array.from(el.querySelectorAll('source[src]')).find(
+        (source) => isHttpUrl(source.getAttribute('src')) === url,
+      );
       const rawDur = el.getAttribute(attrs.mediaDuration);
       const parsedDur = rawDur ? Number.parseFloat(rawDur) : Number.NaN;
       const durationSec = Number.isFinite(parsedDur) && parsedDur > 0 ? parsedDur : undefined;

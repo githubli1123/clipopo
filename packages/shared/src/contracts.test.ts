@@ -56,6 +56,49 @@ describe('@clipopo/shared contracts', () => {
     expect(login.deviceId).toBeUndefined();
   });
 
+  it('preserves media loss diagnostics on successful and empty extractions', () => {
+    const diagnostics = {
+      strategy: 'generic',
+      mediaReconciliation: {
+        candidateCount: 2,
+        missing: [
+          {
+            slotId: 's1',
+            kind: 'embed',
+            sourceUrl: 'https://player.vimeo.com/video/123',
+            title: 'Demo',
+          },
+          { slotId: 's2', kind: 'video' },
+        ],
+      },
+    };
+    for (const result of [
+      {
+        status: 'ok',
+        markdown: 'Content',
+        doc: { title: 'Test' },
+        media: [],
+        rule: 'defuddle',
+        wordCount: 7,
+      },
+      { status: 'no_rule', domain: 'blog.example.org', message: 'Empty source' },
+    ]) {
+      expect(CleanResultSchema.parse({ ...result, diagnostics })).toEqual({
+        ...result,
+        diagnostics,
+      });
+      expect(
+        CleanResultSchema.safeParse({
+          ...result,
+          diagnostics: {
+            strategy: 'generic',
+            mediaReconciliation: { candidateCount: 1, missing: [{ slotId: 'm1', kind: 'image' }] },
+          },
+        }).success,
+      ).toBe(false);
+    }
+  });
+
   it('validates clean request and discriminated clean result', () => {
     const req = CleanRequestSchema.parse({
       url: 'https://zhuanlan.zhihu.com/p/12345',
