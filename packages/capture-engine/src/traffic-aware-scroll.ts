@@ -1,6 +1,6 @@
-import { scrollOptionsForPreset } from '@clipopo/capture-engine';
 import type { ScrollPreset, SiteSpec } from '@clipopo/shared';
 import { DEFAULT_GATE_TIMINGS } from '@clipopo/site-specs';
+import { scrollOptionsForPreset } from './profiles.js';
 import { assertDriverAlive, isDualSignalQuiet, type SpaCaptureDriver } from './spa-readiness.js';
 
 export type TrafficScrollExitReason =

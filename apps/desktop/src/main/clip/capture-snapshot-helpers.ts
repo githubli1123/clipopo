@@ -1,26 +1,20 @@
 import {
   DESKTOP_CAPTURE_OPTIONS,
   buildStateExtractorScript,
-  type ExtractedPageState,
-} from '@clipopo/capture-engine';
-import type { LoggerPort } from '@clipopo/core';
-import {
-  CaptureMediaHintSchema,
-  CaptureMetaHintsSchema,
-  type CaptureMediaHint,
-  type CaptureMetaHints,
-  type ScrollPreset,
-  type SiteSpec,
-} from '@clipopo/shared';
-import { BrowserWindow, type Session } from 'electron';
-import {
   isCleanMediaCandidateUrl,
+  mergeCapturedHints,
   pickBestCleanMedia,
   type CleanMediaCandidate,
-} from '../video/clean-media-sniffer.js';
+  type ExtractedPageState,
+  type TrafficScrollSummary,
+} from '@clipopo/capture-engine';
+import type { LoggerPort } from '@clipopo/core';
+import type { ScrollPreset, SiteSpec } from '@clipopo/shared';
+import { BrowserWindow, type Session } from 'electron';
 import { CLIP_PARTITION, registerClipBeforeRequestObserver } from './clip-session.js';
 import { installCaptureNavigationGuard } from './navigation-guard.js';
-import type { TrafficScrollSummary } from './traffic-aware-scroll.js';
+
+export { mergeCapturedHints };
 
 export function attachCleanVideoSniffer(
   clipSes: Session,
@@ -68,61 +62,6 @@ export function createHiddenClipWindow(logger: LoggerPort): BrowserWindow {
   });
   installCaptureNavigationGuard(win.webContents, logger);
   return win;
-}
-
-export function mergeCapturedHints(
-  domSnap: { readonly html: string; readonly metaHints?: unknown; readonly mediaHints?: unknown },
-  stateSnap: ExtractedPageState | null,
-  finalUrl: string,
-): {
-  readonly html: string;
-  readonly finalUrl: string;
-  readonly captureProfile: 'desktop';
-  readonly metaHints: CaptureMetaHints;
-  readonly mediaHints?: readonly CaptureMediaHint[];
-} {
-  const domMetaParsed = CaptureMetaHintsSchema.safeParse(domSnap.metaHints);
-  const stateMetaParsed = CaptureMetaHintsSchema.safeParse(stateSnap?.metaHints);
-  const domMeta = domMetaParsed.success ? domMetaParsed.data : {};
-  const stateMeta = stateMetaParsed.success ? stateMetaParsed.data : {};
-
-  const mergedMeta: CaptureMetaHints = {
-    title: stateMeta.title || domMeta.title,
-    canonicalUrl: domMeta.canonicalUrl || stateMeta.canonicalUrl,
-    language: domMeta.language || stateMeta.language,
-    author: stateMeta.author || domMeta.author,
-    published: stateMeta.published || domMeta.published,
-    description: stateMeta.description || domMeta.description,
-  };
-
-  const mediaHints: CaptureMediaHint[] = [];
-  const seen = new Set<string>();
-  const liveUrls = new Set<string>();
-
-  const pushUnique = (raw: unknown): void => {
-    const parsed = CaptureMediaHintSchema.safeParse(raw);
-    if (!parsed.success) return;
-    const h = parsed.data;
-    if (h.kind === 'live_photo') liveUrls.add(h.url);
-    if (h.kind === 'image' && liveUrls.has(h.url)) return;
-    const key = `${h.kind}:${h.url}`;
-    if (seen.has(key) || mediaHints.length >= DESKTOP_CAPTURE_OPTIONS.maxMediaHints) return;
-    seen.add(key);
-    mediaHints.push(h);
-  };
-
-  for (const h of stateSnap?.mediaHints ?? []) pushUnique(h);
-  if (Array.isArray(domSnap.mediaHints)) {
-    for (const h of domSnap.mediaHints) pushUnique(h);
-  }
-
-  return {
-    html: domSnap.html,
-    finalUrl,
-    captureProfile: 'desktop',
-    metaHints: mergedMeta,
-    mediaHints: mediaHints.length > 0 ? mediaHints : undefined,
-  };
 }
 
 export function attachSniffedVideoHint(

@@ -1,12 +1,43 @@
 import { DEFAULT_GATE_TIMINGS } from '@clipopo/site-specs';
-import type {
-  ClipNetworkLifecycleObserver,
-  ClipNetworkRequestEndEvent,
-  ClipNetworkRequestStartEvent,
-  ClipNetworkResponseHeadersEvent,
-} from './clip-web-request.js';
 
-const CRITICAL_RESOURCE_TYPES = new Set(['mainFrame', 'subFrame', 'script', 'stylesheet', 'xhr']);
+export interface CaptureNetworkRequestStartEvent {
+  readonly id: number;
+  readonly url: string;
+  readonly method: string;
+  readonly resourceType: string;
+  readonly timestampMs: number;
+}
+
+export interface CaptureNetworkResponseHeadersEvent {
+  readonly id: number;
+  readonly url: string;
+  readonly statusCode: number;
+  readonly contentType: string;
+  readonly contentLength?: number;
+  readonly timestampMs: number;
+}
+
+export interface CaptureNetworkRequestEndEvent {
+  readonly id: number;
+  readonly url: string;
+  readonly timestampMs: number;
+}
+
+export interface CaptureNetworkLifecycleObserver {
+  onRequestStart?(event: CaptureNetworkRequestStartEvent): void;
+  onResponseHeaders?(event: CaptureNetworkResponseHeadersEvent): void;
+  onRequestEnd?(event: CaptureNetworkRequestEndEvent): void;
+}
+
+const CRITICAL_RESOURCE_TYPES = new Set([
+  'mainFrame',
+  'subFrame',
+  'document',
+  'script',
+  'stylesheet',
+  'xhr',
+  'fetch',
+]);
 
 const NOISE_HOST_SUFFIXES = [
   'google-analytics.com',
@@ -52,7 +83,7 @@ export interface NetworkActivitySnapshot {
   readonly exemptedStaleCount: number;
 }
 
-export interface NetworkActivityTracker extends ClipNetworkLifecycleObserver {
+export interface NetworkActivityTracker extends CaptureNetworkLifecycleObserver {
   getSnapshot(): NetworkActivitySnapshot;
   resetEpoch(): void;
 }
@@ -64,6 +95,10 @@ interface TrackedRequest {
   readonly startedAtMs: number;
   readonly prevLastStartMs: number;
   readonly prevLastActivityMs: number;
+}
+
+function isXhrLike(resourceType: string): boolean {
+  return resourceType === 'xhr' || resourceType === 'fetch';
 }
 
 function isNoiseRequestUrl(rawUrl: string, method: string, resourceType: string): boolean {
@@ -81,7 +116,7 @@ function isNoiseRequestUrl(rawUrl: string, method: string, resourceType: string)
   if (NOISE_URL_PATTERNS.some((re) => re.test(pathWithQuery))) {
     return true;
   }
-  if (resourceType === 'xhr' && method.toUpperCase() === 'POST') {
+  if (isXhrLike(resourceType) && method.toUpperCase() === 'POST') {
     return POST_BEACON_PATH_RE.test(parsed.pathname);
   }
   return false;
@@ -108,7 +143,7 @@ function isExemptResponse(
   if (EXEMPT_CONTENT_TYPE_PREFIXES.some((prefix) => mime.startsWith(prefix))) {
     return true;
   }
-  if (entry.resourceType !== 'xhr') {
+  if (!isXhrLike(entry.resourceType)) {
     return false;
   }
   if (statusCode === 204) {
@@ -157,7 +192,7 @@ export function createNetworkActivityTracker(options?: {
   };
 
   return {
-    onRequestStart(event: ClipNetworkRequestStartEvent): void {
+    onRequestStart(event: CaptureNetworkRequestStartEvent): void {
       if (!isCriticalCaptureRequest(event.url, event.method, event.resourceType)) {
         exemptedCount += 1;
         return;
@@ -178,7 +213,7 @@ export function createNetworkActivityTracker(options?: {
       totalCriticalRequests += 1;
     },
 
-    onResponseHeaders(event: ClipNetworkResponseHeadersEvent): void {
+    onResponseHeaders(event: CaptureNetworkResponseHeadersEvent): void {
       const entry = inflight.get(event.id);
       if (!entry) return;
       if (!isExemptResponse(entry, event.contentType, event.statusCode, event.contentLength)) {
@@ -194,7 +229,7 @@ export function createNetworkActivityTracker(options?: {
       }
     },
 
-    onRequestEnd(event: ClipNetworkRequestEndEvent): void {
+    onRequestEnd(event: CaptureNetworkRequestEndEvent): void {
       if (exemptedIds.delete(event.id)) {
         return;
       }

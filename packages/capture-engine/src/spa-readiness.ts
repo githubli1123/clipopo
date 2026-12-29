@@ -1,12 +1,9 @@
-import type {
-  DomActivitySnapshot,
-  PageProbeResult,
-  TrafficScrollStepConfig,
-  TrafficScrollStepResult,
-} from '@clipopo/capture-engine';
 import { throwAppError, type SiteSpec } from '@clipopo/shared';
 import { DEFAULT_GATE_TIMINGS, matchSiteSpecForCapture } from '@clipopo/site-specs';
+import type { DomActivitySnapshot } from './dom-quiescence.js';
+import type { TrafficScrollStepConfig, TrafficScrollStepResult } from './lazy-scroll.js';
 import type { NetworkActivitySnapshot } from './network-activity-tracker.js';
+import type { PageProbeResult } from './probe.js';
 
 export type ViewportZeroExitReason =
   | 'fast_ssr'

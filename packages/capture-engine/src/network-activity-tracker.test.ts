@@ -7,6 +7,7 @@ import {
 describe('NetworkActivityTracker', () => {
   it('classifies page-building resource types as critical and exempts media/ws/telemetry', () => {
     expect(isCriticalCaptureRequest('https://x.com/i/api/graphql/abc', 'GET', 'xhr')).toBe(true);
+    expect(isCriticalCaptureRequest('https://x.com/i/api/graphql/abc', 'GET', 'fetch')).toBe(true);
     expect(isCriticalCaptureRequest('https://abs.twimg.com/main.js', 'GET', 'script')).toBe(true);
     expect(isCriticalCaptureRequest('https://x.com/frame', 'GET', 'subFrame')).toBe(true);
 
@@ -33,7 +34,6 @@ describe('NetworkActivityTracker', () => {
     let now = 1_000;
     const tracker = createNetworkActivityTracker({ nowMs: () => now });
 
-    // Real GraphQL request finishes at t=1200
     tracker.onRequestStart?.({
       id: 1,
       url: 'https://x.com/i/api/graphql/TweetResultByRestId',
@@ -48,7 +48,6 @@ describe('NetworkActivityTracker', () => {
       timestampMs: 1_200,
     });
 
-    // 400ms later, an SSE stream opens and answers with text/event-stream
     now = 1_600;
     tracker.onRequestStart?.({
       id: 2,
@@ -69,10 +68,8 @@ describe('NetworkActivityTracker', () => {
     });
     const afterSse = tracker.getSnapshot();
     expect(afterSse.activeCriticalCount).toBe(0);
-    // Quiet window preserved back to t=1200 -> 450ms quiet already reached
     expect(afterSse.networkQuietForMs).toBe(450);
 
-    // 204 POST tracking beacon also evicted cleanly
     now = 1_700;
     tracker.onRequestStart?.({
       id: 3,

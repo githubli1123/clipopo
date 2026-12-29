@@ -1,38 +1,20 @@
+import {
+  isAllowedClipSubresourceUrl,
+  type CaptureNetworkLifecycleObserver,
+  type CaptureNetworkRequestEndEvent,
+  type CaptureNetworkRequestStartEvent,
+  type CaptureNetworkResponseHeadersEvent,
+} from '@clipopo/capture-engine';
 import type { LoggerPort } from '@clipopo/core';
 import type { Session } from 'electron';
-import { isAllowedClipSubresourceUrl } from './capturer-security.js';
 
 export type BeforeRequestObserver = (url: string, resourceType: string) => void;
 export type ResponseHeaderObserver = (url: string, contentType: string, statusCode: number) => void;
 
-export interface ClipNetworkRequestStartEvent {
-  readonly id: number;
-  readonly url: string;
-  readonly method: string;
-  readonly resourceType: string;
-  readonly timestampMs: number;
-}
-
-export interface ClipNetworkResponseHeadersEvent {
-  readonly id: number;
-  readonly url: string;
-  readonly statusCode: number;
-  readonly contentType: string;
-  readonly contentLength?: number;
-  readonly timestampMs: number;
-}
-
-export interface ClipNetworkRequestEndEvent {
-  readonly id: number;
-  readonly url: string;
-  readonly timestampMs: number;
-}
-
-export interface ClipNetworkLifecycleObserver {
-  onRequestStart?(event: ClipNetworkRequestStartEvent): void;
-  onResponseHeaders?(event: ClipNetworkResponseHeadersEvent): void;
-  onRequestEnd?(event: ClipNetworkRequestEndEvent): void;
-}
+export type ClipNetworkRequestStartEvent = CaptureNetworkRequestStartEvent;
+export type ClipNetworkResponseHeadersEvent = CaptureNetworkResponseHeadersEvent;
+export type ClipNetworkRequestEndEvent = CaptureNetworkRequestEndEvent;
+export type ClipNetworkLifecycleObserver = CaptureNetworkLifecycleObserver;
 
 interface SessionObserverStore {
   readonly beforeRequest: Map<number, Set<BeforeRequestObserver>>;

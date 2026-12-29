@@ -5,8 +5,12 @@ import {
   buildProbeScript,
   buildTrafficScrollResetScript,
   buildTrafficScrollStepScript,
+  createNetworkActivityTracker,
+  settleViewportZero,
   type DomActivitySnapshot,
+  type NetworkActivityTracker,
   type PageProbeResult,
+  type SpaCaptureDriver,
   type TrafficScrollStepConfig,
   type TrafficScrollStepResult,
 } from '@clipopo/capture-engine';
@@ -22,11 +26,6 @@ import type { BrowserWindow } from 'electron';
 import type { ClipProgressEvent } from '../../shared/ipc.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import { registerClipNetworkLifecycleObserver } from './clip-session.js';
-import {
-  createNetworkActivityTracker,
-  type NetworkActivityTracker,
-} from './network-activity-tracker.js';
-import { settleViewportZero, type SpaCaptureDriver } from './spa-readiness.js';
 
 export interface GateWaitOptions {
   readonly signal?: AbortSignal;

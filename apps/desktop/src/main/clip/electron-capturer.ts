@@ -1,7 +1,12 @@
 import {
   DESKTOP_CAPTURE_OPTIONS,
   buildSnapshotScript,
+  createNetworkActivityTracker,
   detectChallengeSignature,
+  isCapturedSnapshotEmptyShell,
+  runBudgetedTrafficScroll,
+  settlePostScrollTop,
+  settleViewportZero,
 } from '@clipopo/capture-engine';
 import type { LoggerPort } from '@clipopo/core';
 import {
@@ -34,10 +39,7 @@ import {
 import { isSafeExternalUrl } from './capturer-security.js';
 import { recoverFromCapturedChallenge } from './challenge-recovery.js';
 import { applyClipUserAgent } from './clip-ua.js';
-import { createNetworkActivityTracker } from './network-activity-tracker.js';
 import { loadWithProxyFallback } from './proxy-load.js';
-import { isCapturedSnapshotEmptyShell, settleViewportZero } from './spa-readiness.js';
-import { runBudgetedTrafficScroll, settlePostScrollTop } from './traffic-aware-scroll.js';
 import {
   createClipImageFetcher,
   ensureClipSession,
