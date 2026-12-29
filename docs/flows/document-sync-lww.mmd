@@ -1,28 +1,39 @@
 sequenceDiagram
     autonumber
-    participant A as Client A
-    participant Server
+    participant A as Client A (Mobile or Desktop)
+    participant Server as apps/server
     participant DB as PostgreSQL
-    participant B as Client B
-    Note over A,B: ADR-0012 target. Phase 1.1 defines fields only. Current push still checks baseVersion.
-    A->>Server: Edit document with optional folderPath
-    Server->>Server: Parse FolderPathSchema when assigned
-    Note over Server,DB: Omitted keeps folder, null unfiles, a path moves the document
-    Server->>DB: Commit under userId and document id, advance version and syncSeq
-    Server-->>A: SyncPushAck (id, version, syncSeq, updatedAt)
-    B->>Server: Pull since account cursor
-    Server-->>B: CloudDocument with folderPath, write stamp and deletedAt
-    opt Incoming syncSeq exceeds cached sequence for this document
-        B->>B: Update read cache and optional Markdown mirror
+    participant B as Client B (Second Desktop or Mobile)
+    Note over A,B: ADR-0013 target. Server is sole write authority; offline cache is read-only.
+    alt Metadata-only edit (folderPath / tags) or Runner media backfill by mediaId
+        A->>Server: Partial mutation (omits contentMd)
+        Server->>DB: Reject if deletedAt != null; else merge target fields and advance version + syncSeq
+        Server-->>A: SyncPushAck (id, version, syncSeq, updatedAt)
+    else Body edit (contentMd with baseVersion)
+        A->>Server: Save document body with baseVersion
+        Server->>DB: Lock user row and check deletedAt and version
+        alt Document is soft-deleted
+            Server-->>A: Rejected (DOCUMENT_DELETED, never resurrect)
+        else baseVersion matches current server version
+            Server->>DB: Commit body under userId + id, advance version and syncSeq
+            Server-->>A: SyncPushAck (id, version, syncSeq, updatedAt)
+        else Concurrent edit advanced server version
+            Server-->>A: Conflict (VERSION_MISMATCH with authoritative serverDoc)
+            Note over A,Server: Client pulls cloud truth first; user chooses overwrite (keeps 1 previous body snapshot) or save draft as new note
+        end
     end
-    A->>Server: Delete document
+    B->>Server: Pull since device cursor
+    Server-->>B: CloudDocument (folderPath, write stamp, cloud-verified mediaManifest, deletedAt)
+    opt Incoming syncSeq exceeds cached sequence for this document
+        B->>B: Update local read cache (and local-only Markdown mirror if enabled on B)
+    end
+    A->>Server: Soft-delete document
     Server->>DB: Mark deletedAt and assign next syncSeq
-    Note over Server,DB: Expiry is deletedAt plus 30 days
-    Note over Server,DB: Late edits and media backfill cannot clear deletedAt
+    Note over Server,DB: Retention is deletedAt + 30 days. Late edits and media backfill cannot clear deletedAt.
     alt User restores within retention period
         A->>Server: Explicit restore
         Server->>DB: Clear deletedAt and assign next syncSeq
     else Retention period ends while still deleted
-        Server->>DB: Purge expired content and release asset references
-        Server->>Server: Collect only unreferenced blobs
+        Server->>DB: Purge expired document
+        Server->>Server: Collect blobs unreferenced by live docs, active recycle bin, active jobs, or valid checkpoints
     end

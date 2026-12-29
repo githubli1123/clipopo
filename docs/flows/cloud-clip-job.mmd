@@ -3,46 +3,52 @@ sequenceDiagram
     participant Client as Mobile or desktop
     participant Server as apps/server
     participant DB as PostgreSQL
-    participant Runner as DesktopRunner or CloudRunner
+    participant Runner as Primary #1 / Backup #2 / CloudRunner
     participant Engine as clip-engine in apps/server
-    Note over Client,Engine: ADR-0012 target. The runner selection never selects the cleaner.
-    Client->>Server: SubmitClipJob (url, targetRunner, optional customInstruction)
-    Server->>DB: Resolve canonical URL for authenticated user
-    alt Concurrent duplicate
+    Note over Client,Engine: ADR-0012 + ADR-0013 target. Server cleans HTML. One runner executes at a time.
+    Client->>Server: SubmitClipJob (url, targetRunner, optional targetDeviceId / overwriteDocId / customInstruction)
+    Server->>DB: Resolve canonical URL and verify targetDeviceId ownership
+    alt Concurrent active duplicate
         Server-->>Client: ACCEPTED with existing ClipJobDto
-    else Already bookmarked
+    else Already bookmarked without overwriteDocId
         Server-->>Client: DUPLICATE_BOOKMARK with existing docId
-    else New submission
+    else New submission or confirmed recapture
         Server->>DB: Create queued job in article or video pool
         Server-->>Client: ACCEPTED with queued ClipJobDto
-        Runner->>Server: Claim job
-        Server-->>Runner: ClipJobLease (jobId, leaseId, ownerId, expiresAt)
+        Note over Server,Runner: Dispatch order: pinned targetDeviceId, or online runner_order (#1 then #2, 15s grace, skip offline/failed), then CloudRunner for auto
+        Runner->>Server: Claim job (user device JWT or CloudRunner token)
+        Server-->>Runner: ClipJobLease (jobId, leaseId, ownerId, expiresAt), egress policy, completed checkpoints
         Server-->>Client: ClipJobDto (leased, public ownerId and expiresAt)
         opt Capture needs more time
             Runner->>Server: Renew current leaseId
             Server-->>Runner: Same leaseId with new expiresAt
         end
-        alt Public capture blocked
-            Runner->>Server: Report gate and source metadata
-            Server-->>Client: waiting_human with title and URL when available
+        alt Runner blocked or timed out
+            Runner->>Server: Report gate or failure with current leaseId
+            alt Unpinned cascade has next eligible runner
+                Server->>DB: Record failed_device_id and requeue for next runner in order
+            else Cascade exhausted or pinned device blocked
+                Server->>DB: Pause as quiet waiting_human (no multi-desktop popup) with title/URL stub
+                Server-->>Client: waiting_human until user explicitly takes over on a chosen desktop
+            end
         else Article snapshot ready
             Runner->>Server: Submit html_snapshot with current leaseId
-            Server->>DB: Verify lease and store checkpoint
+            Server->>DB: Verify lease and store html_snapshot checkpoint
             Server->>Engine: clipDocument(CleanRequest, site rules)
             Engine->>Engine: Protect media slots, clean, reconcile, render
-            Engine-->>Server: CleanResult with diagnostics.mediaReconciliation when applicable
+            Engine-->>Server: CleanResult (with mediaReconciliation)
             alt no_rule or error
                 Server->>DB: Record failed step and reason
                 Server-->>Client: Report failure without local recleaning
             else ok
-                Server->>DB: Save media_manifest and report missing slots
-                opt Lease expired before asset retrieval
-                    Server-->>Runner: New leaseId with verified checkpoints
+                Server->>DB: Save media_manifest checkpoint and return asset work list
+                opt Lease expired or device revoked before asset retrieval
+                    Server-->>Runner: Next runner claims new leaseId with verified checkpoints
                 end
-                Server-->>Runner: Fetch surviving assets by media ID
-                Runner->>Server: Return asset references under current lease
-                Server->>DB: Commit document and completed status together
-                Server-->>Client: ClipJobDto (completed, docId)
+                Server-->>Runner: Fetch surviving assets by media ID (upload <=25 MiB to cloud blobs)
+                Runner->>Server: Complete assets under current lease (partial 401/403 marked degraded)
+                Server->>DB: Verify blob ownership, rewrite image refs, commit document (keep 1 snapshot on overwrite) + completed status in one tx
+                Server-->>Client: ClipJobDto (completed, docId; degraded badge prompts Primary/Cloud re-parse if partial loss)
                 Note over Client,Runner: Embedded videos remain in place. No automatic ASR.
             end
         else Standalone video or requested embedded analysis

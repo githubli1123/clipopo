@@ -4,7 +4,7 @@ Record only irreversible or cross-cutting architecture decisions here (not routi
 
 ## Current architecture
 
-[ADR-0011](./0011-cloud-control-plane-dual-runner-agent-and-mobile.md) defines the server-authoritative product and [ADR-0012](./0012-server-cleaning-and-workspace-boundaries.md) sets the execution boundary. All new article jobs use server-side cleaning. Earlier records retain the reasons for legacy behavior. The [product spec](../spec.md) and [migration plan](../proposals/code-structure-migration.md) distinguish the target from the running desktop.
+[ADR-0011](./0011-cloud-control-plane-dual-runner-agent-and-mobile.md) defines the server-authoritative product, [ADR-0012](./0012-server-cleaning-and-workspace-boundaries.md) sets the server-only cleaning boundary, and [ADR-0013](./0013-multi-device-scheduling-and-cloud-authoritative-writes.md) defines multi-device runner priority, cascade gate handling, and cloud-authoritative partial vs. guarded-body writes. Earlier records retain the reasons for legacy behavior. The [product spec](../spec.md) and [migration plan](../proposals/code-structure-migration.md) distinguish the target from the running desktop.
 
 ## When to Add an ADR
 

@@ -1,6 +1,6 @@
 # 代码结构重构与迁移实施方案
 
-2026-12-29 · 旧版基线 `add34fa` · [ADR-0011](../adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md) · [四阶段路线图](./cloud-agent-mobile-roadmap.md)
+2026-12-29 · 旧版基线 `add34fa` · [ADR-0011](../adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md) · [ADR-0012](../adr/0012-server-cleaning-and-workspace-boundaries.md) · [ADR-0013](../adr/0013-multi-device-scheduling-and-cloud-authoritative-writes.md) · [四阶段路线图](./cloud-agent-mobile-roadmap.md)
 
 首条要跑通的链路是手机分享一个公开链接，电脑关机，云端生成一篇带图文档，手机能打开，电脑上线后拉到同一个文档。先用这一条链路验证每次交接，再扩展到八类站点。每一步只引入该步实际使用的模块。
 
@@ -58,14 +58,14 @@ DesktopRunner 或 CloudRunner 采集 → Server 验证并保存快照 → Server
 
 [清洗回归测试](../../packages/clip-engine/src/media-slots.test.ts)覆盖两条路径、规则失败后重试通用提取、同一地址出现六次时丢失第 2 和第 5 项、混排图文及小红书实况图。[桌面回填测试](../../apps/desktop/src/main/video/remote-video-runner.test.ts)验证普通剪藏、手动归档和重复归档保持正文不变，独立视频笔记仍可生成。
 
-### 1.3 服务端先完成一次入库
+### 1.3 服务端先完成一次入库（含多主机顺位与云端权威写入）
 
-1. 在 `apps/server/src/db/schema.ts` 和 `apps/server/drizzle/` 添加目录、任务、检查点及出口策略。保留 `documents` 已有的联合主键、`sync_seq`、`deleted_at`。复用现有用户和设备身份。
-2. 在 `routes/clip-jobs.ts` 接收已登录用户提交。规范化 URL 后区分并发重复与再次收藏。先用固定快照打通领单、提交检查点、服务端调用 `clipDocument`、写文档和拉取。文档写入与任务完成在同一事务提交。
-3. 在 `repositories/pg-document-repository.ts` 和 `routes/sync.ts` 落实写入顺序、显式恢复和回收期限。按媒体 ID 更新清单，保留用户编辑过的正文。先切换写入方，再退役旧的整篇冲突处理。
-4. 在 `routes/blobs.ts` 校验归属后发短时下载地址。复用 `storage/` 的本地和云端适配器。过期清理只回收无引用资源，保留其他文档、未到期回收站和有效检查点引用的对象。
+1. 在 `apps/server/src/db/schema.ts` 和 `apps/server/drizzle/` 扩展现有 `devices`（设备别名、`runner_enabled`、`runner_order`）和 `documents`（`folder_path`、最近 1 份 `previous_snapshot`），并新增 `clip_jobs`（含 `target_device_id`、`overwrite_doc_id`、`failed_device_ids`）、`clip_job_checkpoints`（联合主键 `(job_id, step_key)`）及 `site_egress_policies`。保留 `documents` 已有的联合主键、`sync_seq`、`deleted_at`，复用现有用户和设备身份。
+2. 在 `routes/devices.ts` 和 `routes/clip-jobs.ts` 落实多主机生命周期与领单调度：支持设备列表/改名/心跳/调整顺位与接单开关/移除吊销（吊销立即失效鉴权并释放活跃租约）；提交任务规范化 URL 后区分并发重复合并、再次收藏 `DUPLICATE_BOOKMARK` 与确认重抓 `overwriteDocId`；领单支持「`targetDeviceId` 锁死单机 > 在线桌面按 `runner_order`（主力 `#1` → 备用 `#2`）+ `15s` 短认领保护窗 + 跳过离线与 `failed_device_ids` > `CloudRunner` 兜底」，未锁死单机遇门禁或失败先顺延下一台，整条链受限才进静默 `waiting_human`；先用固定快照打通提交检查点、服务端调用 `clipDocument`、写文档（含降级状态与 `<= 25 MiB` 云端资源核验）和任务完成同事务提交。
+3. 在 `repositories/pg-document-repository.ts` 和 `routes/sync.ts` 落实云端权威写入：元数据（`folderPath` 三态、`tags`）、按 `mediaId` 增量更新清单与显式恢复按 `syncSeq` 局部提交且不覆盖正文；正文（`contentMd`）保存保留 `baseVersion` 校验防止过期草稿静默覆写云端（覆盖前支持保存 1 份回退快照），并在 Phase 1.5 退役桌面端自动生成冲突副本的行为；软删文档拒绝普通编辑与迟到媒体回填（`DOCUMENT_DELETED`），仅 30 天内显式恢复可清除删除标记。
+4. 在 `routes/blobs.ts` 校验归属后发短时下载地址（S3/COS 预签名并兼容本地磁盘存储适配器）。过期清理硬删超期回收站文档，并核查存活文档、未到期回收站、活跃任务暂存和有效检查点四处引用，仅回收零引用孤儿 Blob。
 
-验收用 `apps/server/src/server.integration.test.ts` 覆盖两账号隔离、并发提交、过期租约、重复完成、回收站恢复与共用附件。先验证任务完成后 `/v1/sync/pull` 能拉到同一文档，再接真实浏览器。
+验收用 `apps/server/src/server.integration.test.ts` 覆盖两账号隔离、并发合并与 `DUPLICATE_BOOKMARK`/重抓、同账号多台电脑主力优先防抢单/离线与失败自动顺延/单机锁死/移除设备立即释放租约、过期租约拒绝旧 `leaseId` 与复用检查点、重复完成幂等、局部元数据与 `baseVersion` 正文校验、软删防复活与 30 天内恢复、共用附件过期 GC 安全，以及完成后 `/v1/sync/pull` 拉到同一文档。先跑通这一闭环，再接真实浏览器。
 
 ### 1.4 云端抓取公开页面
 
@@ -89,17 +89,17 @@ Android 手机和 iPad 各跑一轮分享、回到原应用、任务完成通知
 
 ## 4. 后续阶段与切换条件
 
-| 阶段        | 文件与职责                                                                                                                                                 | 完成条件                                                                     |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| 2 双 Runner | 由 DesktopRunner 接收服务端租约并调度 `main/clip/` 和 `main/video/`，复用既有采集器和工具链。服务端新增 `jobs/` 下的设备调度、`ai/` 网关和 `credits/` 账本 | 模拟电脑休眠和云端接力。一个任务里的两个视频各自续跑，同一转写重试只结算一次 |
-| 3 Agent     | 有实际调用方时再建 `packages/agent-core`，由 Runner 提供浏览器操作，`apps/server/src/` 承担推理、全文检索和提案提交                                        | 普通剪藏不调用 Agent。问答能定位来源，批量移动可预览、重试和撤销             |
-| 4 演进      | 保留路线图中的语义分类、完整视频理解、远程验证和混合检索选项                                                                                               | 按使用数据决定是否启动，当前不建空包、占位接口或备用实现                     |
+| 阶段        | 文件与职责                                                                                                                                                               | 完成条件                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| 2 双 Runner | 由 DesktopRunner 接入 Phase 1.3 已就绪的设备心跳/顺位接口与租约拉取，调度 `main/clip/` 和 `main/video/`，复用既有采集器和工具链。服务端新增 `ai/` 网关和 `credits/` 账本 | 模拟双电脑主力休眠顺延备用与云端接力。一个任务里的两个视频各自续跑，同一转写重试只结算一次 |
+| 3 Agent     | 有实际调用方时再建 `packages/agent-core`，由 Runner 提供浏览器操作，`apps/server/src/` 承担推理、全文检索和提案提交                                                      | 普通剪藏不调用 Agent。问答能定位来源，批量移动可预览、重试和撤销                           |
+| 4 演进      | 保留路线图中的语义分类、完整视频理解、远程验证和混合检索选项                                                                                                             | 按使用数据决定是否启动，当前不建空包、占位接口或备用实现                                   |
 
 ## 5. 旧版桌面端的退出条件
 
 本节仅描述旧安装及其迁移。现有 `apps/desktop/src/main/clip/clip-service.ts` 串起采集、清洗、归档和本地保存。已登录的云同步请求先调用 `/v1/clean`。请求失败、未登录或仅本地时，旧版 `clip/article-reparse.ts` 仍会本机清洗。这解释了[旧流程图](../flows/article-clip-two-phase.mmd)中的分支。新任务直接按[服务端流程图](../flows/cloud-clip-job.mmd)实现。
 
-1. 先在 Phase 1.3 验证服务端提交顺序、删除后仅显式恢复、迟到媒体回填不复活文档，随后替换旧版 `baseVersion` 冲突处理。
+1. 先在 Phase 1.3 验证服务端提交顺序（元数据/媒体按 `syncSeq` 局部提交 + 正文 `baseVersion` 防静默覆写 + 1 版回退快照）、删除后仅显式恢复、迟到媒体回填不复活文档，随后在 Phase 1.5 退役桌面端离线本地权威与自动冲突副本生成逻辑。
 2. Phase 1.5 切换前确认已登录用户的 `local_only`、冲突副本和待撤云记录如何保留。ADR-0011 对未归属账号的预发布文档免除迁移要求。本次不删除或上传旧数据。
 3. 切换时一并删除 `cleanArticleWithPolicy`、桌面 `package.json` 中的 `@clipopo/clip-engine`、ESLint 例外和旧版降级测试。把例外测试改为禁止导入，验证桌面全部源码对清洗包零依赖。云端失败时任务可见失败原因，不能生成本地成功记录。
 

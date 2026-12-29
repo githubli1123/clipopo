@@ -4,6 +4,7 @@
 - **Status**: Accepted
 - **Supersedes**: [ADR-0010](./0010-multimodal-agent-runtime-and-knowledge-workspace.md)
 - **Execution boundary**: [ADR-0012](./0012-server-cleaning-and-workspace-boundaries.md). Both runners capture pages. The server alone cleans article HTML, including previews and recaptures.
+- **Multi-device scheduling & writes**: [ADR-0013](./0013-multi-device-scheduling-and-cloud-authoritative-writes.md). Defines ordered desktop priority (`#1 → #2 → Cloud`), single-device pinning, cascade-first gate handling, `25 MiB` cloud/local asset separation, and partial metadata vs. `baseVersion`-guarded body writes.
 
 ## Context
 

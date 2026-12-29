@@ -15,6 +15,8 @@
 
 ### 关键变更
 
+- **补完单用户多主机调度与云端权威写入规范（[ADR-0013](./adr/0013-multi-device-scheduling-and-cloud-authoritative-writes.md)）**。统一全仓多设备表名（扩展 `devices`，固定 `clip_jobs`、`clip_job_checkpoints`、`site_egress_policies`）并前置到 Phase 1.3；确定电脑顺位（`#1` 主力 → `#2` 备用）、接单开关、`15s` 防抢单保护窗、失败设备跳过防死循环与 `targetDeviceId` 锁死单机；明确单机执行遇门禁先顺延再静默进入 `waiting_human`（绝不跨机弹窗）、不完整剪藏提醒主力/云端重解析、`25 MiB` 云端与单机缓存分离防跨机 404、元数据/媒体局部 `syncSeq` 更新与正文 `baseVersion` 防静默覆写（配 1 版回退快照）、移除设备即刻吊销鉴权并释放租约，以及 Markdown 镜像单机本地隔离；同步更新 [spec.md](./spec.md)、[四阶段路线图](./proposals/cloud-agent-mobile-roadmap.md)、[迁移方案](./proposals/code-structure-migration.md) 与目标流程图。
+
 - **Phase 1.2 媒体保护和按需转写**。对站点和通用提取路径，在 Defuddle 前保护视频、播放器和 Live Photo，清洗后按正文顺序编号并通过 `diagnostics.mediaReconciliation` 报告缺失项。桌面端保存可用正文并记录缺失位置。普通文章剪藏、手动归档和重试不再下载字幕、调用 ASR 或向正文追加 AI 笔记，独立视频笔记保留原有生成流程。详见[实施方案](./proposals/code-structure-migration.md)。
 
 - **统一网页清洗职责和工程边界**。[ADR-0012](./adr/0012-server-cleaning-and-workspace-boundaries.md) 确定新任务由 Runner 抓取、Server 清洗和提交。同步更新工程规则、[产品规范](./spec.md)、[迁移方案](./proposals/code-structure-migration.md)和流程图，单列旧版桌面退出条件。将 Markdown 图片链接替换移至共享包，桌面端仅保留 `article-reparse.ts` 的旧版清洗入口。ESLint 按宿主限定依赖，并将越界导入测试纳入 `pnpm check`。

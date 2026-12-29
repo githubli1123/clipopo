@@ -3,6 +3,7 @@
 - **Date**: 2026-12-29
 - **Status**: Accepted
 - **Extends**: [ADR-0011](./0011-cloud-control-plane-dual-runner-agent-and-mobile.md)
+- **Extended by**: [ADR-0013](./0013-multi-device-scheduling-and-cloud-authoritative-writes.md) (multi-device runner ordering, device revocation, cloud-vs-local media boundary, and guarded body writes)
 - **Replaces in part**: the generic app dependency list in ADR-0001, dual cleaning and local authority in ADR-0002, the extraction order and output fields in ADR-0003, and the provider and embedded video defaults in ADR-0007.
 
 ## Decision

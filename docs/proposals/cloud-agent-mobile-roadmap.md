@@ -4,7 +4,7 @@
 - **状态**: 已拍板确认（基于 95 题产品决策记录与 `/grill-me` 架构访谈）
 - **关联文档**:
   - [代码结构重构与迁移实施方案](./code-structure-migration.md)（文件分工、切换顺序和分步验收）
-  - [ADR-0011: Server-Authoritative Control Plane, Dual-Runner Execution, Shared Agent Core, and Mobile App](../adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md)（取代 [ADR-0010](../adr/0010-multimodal-agent-runtime-and-knowledge-workspace.md)）
+  - [ADR-0011: Server-Authoritative Control Plane, Dual-Runner Execution, Shared Agent Core, and Mobile App](../adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md)（取代 [ADR-0010](../adr/0010-multimodal-agent-runtime-and-knowledge-workspace.md)） · [ADR-0012](../adr/0012-server-cleaning-and-workspace-boundaries.md) · [ADR-0013](../adr/0013-multi-device-scheduling-and-cloud-authoritative-writes.md)
   - [ADR-0003](../adr/0003-capture-clean-engine-and-media-manifest.md) · [ADR-0005](../adr/0005-unified-site-spec-and-media-model.md) · [ADR-0007](../adr/0007-video-clipping-and-local-runner.md) · [ADR-0008](../adr/0008-clip-flight-recorder-and-failure-collection.md)
   - [Clipopo 桌面端全局视觉规范](../visual-spec.md) · [桌面端视觉与交互设计禁忌](../ui-anti-patterns.md) · [云服务器部署指南](../deploy-vps.md)
 
@@ -29,7 +29,7 @@
   - 放弃「仅本地隐私模式」与未登录使用，所有入口需登录，任务与文档由服务端权威管理（电脑仅留本地读缓存与 Markdown 镜像导出）。
   - 放弃 BYOK（自带 Key），移除桌面源码硬编码百炼密钥，统一走平台托管 **Flash / Pro** 多模态模型与积分制。
   - 首期不做云端第三方登录态（Cookie）托管、不做手机端 5 分钟远程云浏览器过滑块、不做 AI 改写正文，均留到 Phase 4 演进。
-  - 多端冲突按服务端为同一用户分配的 `syncSeq` 执行 **Last-Write-Wins**，删除后只能显式恢复；知识库组织采用 **最多 3 层路径式文件夹 `folderPath` + 标签**；删除进 **30 天回收站** 后自动回收无引用 Blob。
+  - 多端写入以服务端为唯一权威：元数据（目录/标签）与按 `mediaId` 媒体回填按 `syncSeq` 局部提交，正文编辑经 `baseVersion` 防旧稿静默覆写并保留最近 1 份回退快照（删除后只能显式恢复）；知识库组织采用 **最多 3 层路径式文件夹 `folderPath` + 标签**；删除进 **30 天回收站** 后自动回收无引用 Blob。
 
 ### 1.2 Monorepo 新包布局与边界
 
@@ -85,15 +85,16 @@ flowchart TD
 
 ### 2.1 服务端统一控制面与双 Runner 调度（`apps/server` + `apps/cloud-runner` + `DesktopRunner`）
 
-1. **核心表结构（PostgreSQL）**：
-   - `clip_jobs`：`id`, `user_id`, `url`, `canonical_url`, `custom_instruction`, `target_runner ('auto'|'desktop'|'cloud')`, `pool ('article'|'video')`, `status ('queued'|'leased'|'capturing'|'processing_ai'|'waiting_human'|'completed'|'failed'|'canceled')`, `lease_id`, `lease_owner_id`, `lease_expires_at`, `doc_id`, `error_code`, `created_at`, `updated_at`。
-   - `job_checkpoints`：`(job_id, step_name)` 唯一键，保存已验证的昂贵步骤产物引用（`html_snapshot_key`、`media_manifest_json`、`audio_blob_key`、`transcript_json`、`ai_summary_md`）。`step_name` 使用共享契约的 `checkpointStepKey`，整页快照用 `html_snapshot`，同一页的视频转写按 `transcript:m2`、`transcript:m5` 分开。换租约不改变步骤标识。
-   - `runner_devices`：`device_id`, `user_id`, `kind ('desktop'|'cloud')`, `last_heartbeat_at`, `busy_slots`, `max_slots`, `capabilities_json`。
-   - `egress_policies`：按站点域名/任务类型配置 `direct` 或 `residential_proxy`，统计成功率、人机验证率、耗时与流量成本（`C8`），Runner 无须感知代理供应商。
-2. **派单与跨机接力机制（`Q2 / B9 / B11 / L4`）**：
-   - **双池公平排队**：图文池与视频池独立并发配额，按 `user_id` 轮转调度，防止单用户连发 50 条长视频阻塞全站图文解析。
-   - **提交去重**：同一用户短时间重复提交同一规范化 URL 自动合并；已收藏过的 URL 再次提交时返回 `DUPLICATE_BOOKMARK` 供前端弹窗询问是否重新抓取。
-   - **分层接力（关键解耦）**：Runner 仅负责「网页抓取、视频下载、ffmpeg 抽轻音频与关键帧」并写入 `job_checkpoints`；**网页清洗由 `apps/server` 从已验证的快照执行**。所有 Flash/Pro 大模型推理、视觉理解与 ASR 语音转写统一在 `apps/server` 网关执行。电脑抓完或抽完音频后哪怕立即合盖休眠，服务端也能无缝完成转写与总结并推送给手机（桌面端同时提供可选「执行任务期间防休眠」开关）。
+1. **核心表结构（PostgreSQL，与 [ADR-0013](../adr/0013-multi-device-scheduling-and-cloud-authoritative-writes.md) 及 Phase 1.3 迁移对齐）**：
+   - `devices`（复用并扩展现有设备表，不另建独立 `runner_devices` 表）：`id`, `user_id`, `name`（用户可改别名）, `platform`, `runner_enabled`（桌面默认 `true`，手机 `false`）, `runner_order`（`#1` 主力 → `#2` 备用）, `last_seen_at`, `created_at`；移除设备立即吊销鉴权并释放其活跃租约。
+   - `clip_jobs`：`id`, `user_id`, `url`, `canonical_url`, `custom_instruction`, `target_runner ('auto'|'desktop'|'cloud')`, `target_device_id`（可选锁死单机）, `overwrite_doc_id`（可选确认重抓目标）, `failed_device_ids`（记录本单已失败/超时设备以跳过防死循环）, `pool ('article'|'video')`, `status ('queued'|'leased'|'capturing'|'processing_ai'|'waiting_human'|'completed'|'failed'|'canceled')`, `lease_id`, `lease_owner_id`, `lease_expires_at`, `doc_id`, `gate_reason`, `failed_stage`, `error_code`, `error_message`, `created_at`, `updated_at`。
+   - `clip_job_checkpoints`：`(job_id, step_key)` 联合主键，保存已验证的昂贵步骤产物引用（`step_name`、`media_id`、`payload` JSONB、关联存储键与 Blob 哈希）。`step_key` 使用共享契约的 `checkpointStepKey`，整页快照用 `html_snapshot`，同一页的视频转写按 `transcript:m2`、`transcript:m5` 分开。换租约不改变步骤标识。
+   - `site_egress_policies`：按站点域名模式与任务池配置 `direct` 或 `residential_proxy`，统计成功率、人机验证率、耗时与流量成本（`C8`），Runner 无须感知代理供应商。
+2. **派单、多主机顺位与跨机接力机制（`Q2 / B9 / B11 / L4`）**：
+   - **双池账号级公平排队**：图文池与视频池独立并发配额，按 `user_id` 公平调度（配额不因单用户多台设备而翻倍），防止单用户连发 50 条长视频阻塞全站图文解析；每台个人电脑自行限制本机抓取并发。
+   - **多电脑顺位与单机锁定**：在线桌面按 `runner_order`（`#1` 主力 → `#2` 备用）依次接单；离线机 `0ms` 跳过，多台在线时给更高顺位留 `15s` 短认领保护窗防抢单；未锁死单机时遇失败/超时/登录墙先顺延下一台，仅当整条顺位链均受限（或锁死单机受限）才静默转入 `waiting_human`（绝不跨机自动弹窗）；单机本机发起或显式锁主力时通过 `target_device_id` 严格绑定。
+   - **提交去重与重抓确认**：同一用户短时间重复提交同一规范化 URL 自动合并；已收藏过的 URL 再次提交时返回 `DUPLICATE_BOOKMARK` 供前端弹窗询问是否携带 `overwrite_doc_id` 重新抓取（覆盖前自动保留 1 份历史正文快照，且保留原目录与标签）。
+   - **分层接力（关键解耦）**：Runner 仅负责「网页抓取、视频下载、ffmpeg 抽轻音频与关键帧」并写入 `clip_job_checkpoints`；**网页清洗由 `apps/server` 从已验证的快照执行**。部分媒体缺失或接力拉取受保护资源失败时先落盘存活正文并明确标记降级，提醒用户在主力电脑或云端重解析。所有 Flash/Pro 大模型推理、视觉理解与 ASR 语音转写统一在 `apps/server` 网关执行。电脑抓完或抽完音频后哪怕立即合盖休眠，服务端也能无缝完成转写与总结并推送给手机（桌面端同时提供可选「执行任务期间防休眠」开关）。
    - **临时产物清理**：Runner 本地临时 HTML/原视频/音频在任务完成后立即删除，失败保留短 TTL 供排查后自动清理（`L6`）。
 
 ### 2.2 确定性媒体锚点保护与前后对账（解决 `openai.com/meet-skydive` 等富媒体长文）
@@ -147,14 +148,14 @@ flowchart TD
 
 **进度**　Phase 1.1 [共享契约与流程图](./code-structure-migration.md#2-phase-11-共享契约)与工程依赖边界已完成。Phase 1.2 已完成清洗前媒体保护、缺失对账和桌面归档与转写解耦。八类公开站点仍需按下方验收条件实测。现有桌面端仍使用[旧流程](./code-structure-migration.md#5-旧版桌面端的退出条件)。
 
-| 序号    | 模块与主要工作                                      | 关键交付与验证标准                                                                                                                                                                                                                                        |
-| ------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1.1** | **`@clipopo/shared` 契约升级**                      | 新增 `FolderPathSchema`（最多 3 层路径规范化与安全字符校验）、`ClipJobDto` / 租约 / 检查点契约、回收站 `deletedAt` 保留期契约、LWW 同步字段；同步更新 `docs/flows/`。                                                                                     |
-| **1.2** | **`capture-engine` + `clip-engine` 媒体锚点与对账** | 实现清洗前 `<video>` / 白名单 `<iframe>` / 播放器预扫描与 `<figure data-clipopo-slot>` 保护，修复 `clip.ts` 顺序，实现清洗前后候选视频对账与缺失项明示，补齐小红书 Live Photo 顺序保真与抖音/B站/知乎/微信/V2EX/Linux.do 公开页适配。                     |
-| **1.3** | **`apps/server` 云控制面与队列**                    | 新增 PostgreSQL `clip_jobs`、`job_checkpoints`、`egress_policies` 与 `documents.folder_path` 迁移；实现任务提交（含重复合并/再收藏询问）、双池公平排队、轮询 + 关键状态推送事件、鉴权后 COS 短时签名链接下载、30 天回收站与定时 Blob GC。                 |
-| **1.4** | **新增 `apps/cloud-runner` 独立进程**               | 搭建 Playwright Chromium 独立容器进程（纳入 `docker-compose.prod.yml` 同机隔离）；每任务独立上下文与资源限制；支持直连与静态住宅 IP 按站点配置出口；完成即删临时文件、失败短 TTL 清理；云端遇人机验证/登录墙暂停为 `waiting_human` 并保留标题与原链占位。 |
-| **1.5** | **`apps/desktop` 减法瘦身与文件夹升级**             | 移除本地清洗入口与清洗包依赖、未登录本地态、「仅本地隐私模式」开关、BYOK 密钥设置与 `bailian-defaults.ts` 硬编码密钥；对接服务端统一任务列表、LWW 同步、30 天回收站、侧边栏最多 3 层 `folderPath` 树与 `MdMirrorService` 物理子目录搬迁。                 |
-| **1.6** | **新增 `apps/mobile`（Expo Dev Build）**            | 跑通 Android 手机 + iPad 真机构建：登录、Android `ACTION_SEND` + iOS Share Extension 本地可靠入队秒返、多链接筛选、任务状态与完成推送、WebView 只读阅读器（含图片/Live Photo/视频占位卡片）、目录移动/标签/搜索/删除。                                    |
+| 序号    | 模块与主要工作                                       | 关键交付与验证标准                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1.1** | **`@clipopo/shared` 契约升级**                       | 新增 `FolderPathSchema`（最多 3 层路径规范化与安全字符校验）、`ClipJobDto` / 租约 / 检查点契约、回收站 `deletedAt` 保留期契约、LWW 同步字段；同步更新 `docs/flows/`。                                                                                                                                                                                                                                                                         |
+| **1.2** | **`capture-engine` + `clip-engine` 媒体锚点与对账**  | 实现清洗前 `<video>` / 白名单 `<iframe>` / 播放器预扫描与 `<figure data-clipopo-slot>` 保护，修复 `clip.ts` 顺序，实现清洗前后候选视频对账与缺失项明示，补齐小红书 Live Photo 顺序保真与抖音/B站/知乎/微信/V2EX/Linux.do 公开页适配。                                                                                                                                                                                                         |
+| **1.3** | **`apps/server` 云控制面、多主机顺位队列与权威写入** | 扩展现有 `devices`（别名、`runner_enabled`、`runner_order` 与移除吊销）并新增 `clip_jobs`（含 `target_device_id`/`overwrite_doc_id`/`failed_device_ids`）、`clip_job_checkpoints`、`site_egress_policies` 与 `documents.folder_path` / 1 版正文回退快照迁移；实现任务提交（并发合并/再收藏询问/确认重抓）、按序主力→备用→云端派单、局部元数据/媒体 `syncSeq` 更新与 `baseVersion` 正文防覆写、短时 Blob 签名下载、30 天回收站与安全 Blob GC。 |
+| **1.4** | **新增 `apps/cloud-runner` 独立进程**                | 搭建 Playwright Chromium 独立容器进程（纳入 `docker-compose.prod.yml` 同机隔离）；每任务独立上下文与资源限制；支持直连与静态住宅 IP 按站点配置出口；完成即删临时文件、失败短 TTL 清理；云端遇人机验证/登录墙暂停为 `waiting_human` 并保留标题与原链占位。                                                                                                                                                                                     |
+| **1.5** | **`apps/desktop` 减法瘦身与文件夹升级**              | 移除本地清洗入口与清洗包依赖、未登录本地态、「仅本地隐私模式」开关、BYOK 密钥设置与 `bailian-defaults.ts` 硬编码密钥；对接服务端统一任务列表、LWW 同步、30 天回收站、侧边栏最多 3 层 `folderPath` 树与 `MdMirrorService` 物理子目录搬迁。                                                                                                                                                                                                     |
+| **1.6** | **新增 `apps/mobile`（Expo Dev Build）**             | 跑通 Android 手机 + iPad 真机构建：登录、Android `ACTION_SEND` + iOS Share Extension 本地可靠入队秒返、多链接筛选、任务状态与完成推送、WebView 只读阅读器（含图片/Live Photo/视频占位卡片）、目录移动/标签/搜索/删除。                                                                                                                                                                                                                        |
 
 **Phase 1 验收门禁**：
 
@@ -168,11 +169,11 @@ flowchart TD
 
 > **目标**：打通「在线电脑优先接单、休眠自动跨机转云续跑、云端遇验证转电脑人工过关」的双 Runner 协同，并上线无 BYOK 的平台 AI/ASR 网关、积分结算与独立视频云端笔记。
 
-| 序号    | 模块与主要工作                               | 关键交付与验证标准                                                                                                                                                                                                                               |
-| ------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **2.1** | **`DesktopRunner` 心跳、租约与人机验证协同** | 桌面端接入在线心跳、`clip_jobs` 租约拉取与防休眠设置；手机发任务时在线电脑优先接单，休眠租约过期自动转 `CloudRunner` 从已验证检查点续跑；云端任务遇验证/登录墙通知在线桌面端一键在内置浏览器完成接管。                                           |
-| **2.2** | **服务端平台 AI/ASR 网关与积分账本**         | 在 `apps/server` 接入 **Flash / Pro** 两档多模态模型与 ASR 代理接口；落地体验包发放、统一积分「执行前预留 → 按步结算 → 同一步去重」、实时成本展示与中止；超额/过期保留读与导出。                                                                 |
-| **2.3** | **独立视频云端笔记 & 静音演示视觉解释**      | 跑通跨机接力视频管线（Runner 下载/抽轻音频与关键帧 → 服务端 ASR 转写 + Flash/Pro 生成时间轴笔记、字幕与来源）；无语音演示视频自动抽帧调视觉模型生成可跳转原帧/时间点的笔记；超 120 分钟长视频入队前暂停确认；保留最近 1 版重抓回退快照（`G8`）。 |
+| 序号    | 模块与主要工作                               | 关键交付与验证标准                                                                                                                                                                                                                                                         |
+| ------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **2.1** | **`DesktopRunner` 客户端接入与人机验证协同** | 桌面端接入 Phase 1.3 已建好的 `/v1/devices` 心跳/顺位管理与 `/v1/runner/jobs/*` 租约拉取，并提供防休眠与接单开关；多电脑按主力→备用顺位执行，休眠或失败自动顺延下一台及云端复用检查点；整条顺位均遇验证墙转入静默 `waiting_human` 后支持用户在手边电脑一键内置浏览器接管。 |
+| **2.2** | **服务端平台 AI/ASR 网关与积分账本**         | 在 `apps/server` 接入 **Flash / Pro** 两档多模态模型与 ASR 代理接口；落地体验包发放、统一积分「执行前预留 → 按步结算 → 同一步去重」、实时成本展示与中止；超额/过期保留读与导出。                                                                                           |
+| **2.3** | **独立视频云端笔记 & 静音演示视觉解释**      | 跑通跨机接力视频管线（Runner 下载/抽轻音频与关键帧 → 服务端 ASR 转写 + Flash/Pro 生成时间轴笔记、字幕与来源）；无语音演示视频自动抽帧调视觉模型生成可跳转原帧/时间点的笔记；超 120 分钟长视频入队前暂停确认；保留最近 1 版重抓回退快照（`G8`）。                           |
 
 **Phase 2 验收门禁**：
 
