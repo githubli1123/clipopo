@@ -1,0 +1,261 @@
+import { timingSafeEqual } from 'node:crypto';
+import { clipDocument } from '@clipopo/clip-engine';
+import type { CloudBlobStoragePort } from '@clipopo/core';
+import {
+  ClaimClipJobRequestSchema,
+  CompleteClipJobRequestSchema,
+  FailClipJobRequestSchema,
+  RenewClipJobLeaseRequestSchema,
+  ReportClipJobGateRequestSchema,
+  SubmitClipJobCheckpointRequestSchema,
+  SubmitClipJobSchema,
+  SubmitHtmlSnapshotRequestSchema,
+  TakeoverClipJobRequestSchema,
+  throwAppError,
+  toAppException,
+  type ClaimClipJobResponse,
+  type SubmitHtmlSnapshotResponse,
+} from '@clipopo/shared';
+import { Hono, type MiddlewareHandler } from 'hono';
+import { verifyAccessToken } from '../auth/crypto.js';
+import type { SiteSpecRegistry } from '../clip/site-spec-registry.js';
+import type { ServerAppVariables } from '../http.js';
+import type { JobSchedulerConfig } from '../jobs/runner-scheduler.js';
+import type {
+  AuthRepository,
+  ClipJobRepository,
+  RunnerClaimCaller,
+} from '../repositories/types.js';
+import { BODY_LIMITS, createBodyLimitMiddleware } from './body-limit.js';
+import { okEnvelope, parseJsonBody, requireAuthUser, type ServerContext } from './helpers.js';
+
+function constantTimeEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+async function resolveRunnerCaller(
+  c: ServerContext,
+  deps: {
+    readonly jwtSecret: string;
+    readonly runnerToken?: string;
+    readonly authRepo: AuthRepository;
+  },
+  requestedOwnerId?: string,
+): Promise<RunnerClaimCaller> {
+  const rawAuth = c.req.header('authorization');
+  if (!rawAuth || !rawAuth.startsWith('Bearer ')) {
+    throwAppError('UNAUTHORIZED', 'Missing bearer token', { retryable: false });
+  }
+  const token = rawAuth.slice('Bearer '.length).trim();
+
+  if (deps.runnerToken && constantTimeEquals(token, deps.runnerToken)) {
+    const owner =
+      requestedOwnerId?.trim() || c.req.header('x-runner-owner')?.trim() || 'cloud:default';
+    return { kind: 'cloud', ownerId: owner };
+  }
+
+  const payload = verifyAccessToken(token, deps.jwtSecret);
+  if (!payload) {
+    throwAppError('UNAUTHORIZED', 'Invalid or expired access token', { retryable: false });
+  }
+  const active = await deps.authRepo.isDeviceActive(payload.sub, payload.did);
+  if (!active) {
+    throwAppError('UNAUTHORIZED', 'Device session has been revoked', { retryable: false });
+  }
+  return { kind: 'desktop', userId: payload.sub, deviceId: payload.did };
+}
+
+export function createUserClipJobRoutes(deps: {
+  readonly clipJobRepo: ClipJobRepository;
+  readonly authMiddleware: MiddlewareHandler<{ Variables: ServerAppVariables }>;
+  readonly schedulerConfig: JobSchedulerConfig;
+  readonly clock: () => Date;
+}): Hono<{ Variables: ServerAppVariables }> {
+  const router = new Hono<{ Variables: ServerAppVariables }>();
+  router.use('*', deps.authMiddleware);
+
+  router.post('/', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
+    const authUser = requireAuthUser(c);
+    const input = await parseJsonBody(c, SubmitClipJobSchema);
+    const result = await deps.clipJobRepo.submitJob(authUser.userId, input, deps.clock());
+    return okEnvelope(c, result, 200);
+  });
+
+  router.get('/:jobId', async (c) => {
+    const authUser = requireAuthUser(c);
+    const job = await deps.clipJobRepo.getJobForUser(authUser.userId, c.req.param('jobId'));
+    if (!job) {
+      throwAppError('NOT_FOUND', 'Clip job not found', { retryable: false });
+    }
+    return okEnvelope(c, { job }, 200);
+  });
+
+  router.post('/:jobId/cancel', async (c) => {
+    const authUser = requireAuthUser(c);
+    const job = await deps.clipJobRepo.cancelJob(
+      authUser.userId,
+      c.req.param('jobId'),
+      deps.clock(),
+    );
+    return okEnvelope(c, { job }, 200);
+  });
+
+  router.post('/:jobId/takeover', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
+    const authUser = requireAuthUser(c);
+    const raw = await c.req.text();
+    const input = raw.trim()
+      ? TakeoverClipJobRequestSchema.parse(JSON.parse(raw))
+      : { deviceId: undefined };
+    const claimed = await deps.clipJobRepo.takeoverWaitingJob(
+      authUser.userId,
+      c.req.param('jobId'),
+      input.deviceId ?? authUser.deviceId,
+      deps.schedulerConfig.humanLeaseTtlMs,
+      deps.clock(),
+    );
+    return okEnvelope(c, { claimed }, 200);
+  });
+
+  return router;
+}
+
+export function createRunnerJobRoutes(deps: {
+  readonly jwtSecret: string;
+  readonly runnerToken?: string;
+  readonly authRepo: AuthRepository;
+  readonly clipJobRepo: ClipJobRepository;
+  readonly blobStorage: CloudBlobStoragePort;
+  readonly siteSpecRegistry: SiteSpecRegistry;
+  readonly schedulerConfig: JobSchedulerConfig;
+  readonly clock: () => Date;
+}): Hono<{ Variables: ServerAppVariables }> {
+  const router = new Hono<{ Variables: ServerAppVariables }>();
+
+  router.post('/claim', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
+    const input = await parseJsonBody(c, ClaimClipJobRequestSchema);
+    const caller = await resolveRunnerCaller(c, deps, input.ownerId);
+    const claimed = await deps.clipJobRepo.claimNextJob(
+      caller,
+      input.pools,
+      deps.schedulerConfig,
+      deps.clock(),
+    );
+    const payload: ClaimClipJobResponse = { claimed };
+    return okEnvelope(c, payload, 200);
+  });
+
+  router.post('/:jobId/renew', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
+    const caller = await resolveRunnerCaller(c, deps);
+    const input = await parseJsonBody(c, RenewClipJobLeaseRequestSchema);
+    const lease = await deps.clipJobRepo.renewLease(
+      c.req.param('jobId'),
+      caller,
+      input.leaseId,
+      deps.schedulerConfig.leaseTtlMs,
+      deps.clock(),
+    );
+    return okEnvelope(c, { lease }, 200);
+  });
+
+  router.post('/:jobId/snapshot', createBodyLimitMiddleware(BODY_LIMITS.clean), async (c) => {
+    const caller = await resolveRunnerCaller(c, deps);
+    const jobId = c.req.param('jobId');
+    const input = await parseJsonBody(c, SubmitHtmlSnapshotRequestSchema);
+    const found = await deps.clipJobRepo.getJobForRunner(jobId, caller);
+    if (!found) {
+      throwAppError('NOT_FOUND', 'Clip job not found', { retryable: false });
+    }
+
+    const storageKey = `job-snapshots/${found.userId}/${jobId}/html_snapshot.json`;
+    const encoded = new TextEncoder().encode(JSON.stringify(input.snapshot));
+    const putRes = await deps.blobStorage.put(storageKey, encoded, 'application/json');
+    if (!putRes.ok) {
+      throw toAppException(putRes.error);
+    }
+
+    const cleanResult = await clipDocument(input.snapshot, deps.siteSpecRegistry.getSpecs());
+    const recorded = await deps.clipJobRepo.recordSnapshotAndCleanResult({
+      jobId,
+      caller,
+      leaseId: input.leaseId,
+      snapshotStorageKey: storageKey,
+      cleanResult,
+      now: deps.clock(),
+    });
+
+    if (!recorded.ok || cleanResult.status !== 'ok') {
+      const failedPayload: SubmitHtmlSnapshotResponse = {
+        outcome: 'failed',
+        job: recorded.job,
+        message: recorded.message ?? 'Server clean failed',
+      };
+      return okEnvelope(c, failedPayload, 200);
+    }
+
+    const okPayload: SubmitHtmlSnapshotResponse = {
+      outcome: 'cleaned',
+      job: recorded.job,
+      mediaWorkList: cleanResult.media,
+      ...(cleanResult.diagnostics ? { diagnostics: cleanResult.diagnostics } : {}),
+    };
+    return okEnvelope(c, okPayload, 200);
+  });
+
+  router.post('/:jobId/checkpoint', createBodyLimitMiddleware(BODY_LIMITS.clean), async (c) => {
+    const caller = await resolveRunnerCaller(c, deps);
+    const input = await parseJsonBody(c, SubmitClipJobCheckpointRequestSchema);
+    await deps.clipJobRepo.saveCheckpoint({
+      jobId: c.req.param('jobId'),
+      caller,
+      leaseId: input.leaseId,
+      checkpoint: input.checkpoint,
+      now: deps.clock(),
+    });
+    return okEnvelope(c, { saved: true }, 200);
+  });
+
+  router.post('/:jobId/complete', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
+    const caller = await resolveRunnerCaller(c, deps);
+    const input = await parseJsonBody(c, CompleteClipJobRequestSchema);
+    const job = await deps.clipJobRepo.completeArticleJob(
+      c.req.param('jobId'),
+      caller,
+      input,
+      deps.clock(),
+    );
+    return okEnvelope(c, { job }, 200);
+  });
+
+  router.post('/:jobId/gate', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
+    const caller = await resolveRunnerCaller(c, deps);
+    const input = await parseJsonBody(c, ReportClipJobGateRequestSchema);
+    const job = await deps.clipJobRepo.reportGate(
+      c.req.param('jobId'),
+      caller,
+      input,
+      deps.schedulerConfig.deviceOnlineTtlMs,
+      deps.clock(),
+    );
+    return okEnvelope(c, { job }, 200);
+  });
+
+  router.post('/:jobId/fail', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
+    const caller = await resolveRunnerCaller(c, deps);
+    const input = await parseJsonBody(c, FailClipJobRequestSchema);
+    const job = await deps.clipJobRepo.failJob({
+      jobId: c.req.param('jobId'),
+      caller,
+      leaseId: input.leaseId,
+      errorCode: input.errorCode,
+      failedStage: input.failedStage,
+      errorMessage: input.errorMessage,
+      now: deps.clock(),
+    });
+    return okEnvelope(c, { job }, 200);
+  });
+
+  return router;
+}

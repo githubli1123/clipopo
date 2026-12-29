@@ -97,6 +97,7 @@ describe('GET /v1/releases/latest', () => {
         auth: {} as never,
         documents: {} as never,
         blobs: {} as never,
+        clipJobs: {} as never,
         diagnostics: {} as never,
       },
       blobStorage: {} as never,

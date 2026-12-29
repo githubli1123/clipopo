@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BlobDownloadUrlResponseSchema,
   CloudDocumentSchema,
   FolderPathSchema,
+  isDesktopPlatform,
   isNewerDocumentWrite,
+  PatchDocumentMediaRequestSchema,
+  PatchDocumentMetadataRequestSchema,
   recycleBinExpiresAt,
+  ReorderRunnerDevicesRequestSchema,
+  RestoreDocumentsRequestSchema,
   SyncPushAckSchema,
   SyncPushDocSchema,
+  UpdateDeviceRequestSchema,
 } from './index.js';
 
 const document = {
@@ -89,5 +96,34 @@ describe('server document writes', () => {
   it('retains deleted documents for exactly 30 days from the server deletion time', () => {
     expect(recycleBinExpiresAt(null)).toBeNull();
     expect(recycleBinExpiresAt('2026-12-29T16:00:00+08:00')).toBe('2027-01-28T08:00:00.000Z');
+  });
+
+  it('validates partial metadata/media updates, restore, blob download URL, and device policy schemas', () => {
+    expect(PatchDocumentMetadataRequestSchema.parse({ folderPath: ' 工作 / 资料 ' })).toEqual({
+      folderPath: '工作/资料',
+    });
+    expect(
+      PatchDocumentMediaRequestSchema.parse({
+        items: [{ mediaId: 'm1', archiveState: 'archived', blobHash: 'b'.repeat(64) }],
+      }).items,
+    ).toHaveLength(1);
+    expect(RestoreDocumentsRequestSchema.parse({ ids: ['doc-1'] })).toEqual({ ids: ['doc-1'] });
+    expect(
+      BlobDownloadUrlResponseSchema.parse({
+        url: 'https://cos.example.com/signed',
+        expiresAt: '2026-12-29T16:05:00+08:00',
+        mimeType: 'image/png',
+        byteSize: 128,
+      }).byteSize,
+    ).toBe(128);
+    expect(isDesktopPlatform('desktop_mac')).toBe(true);
+    expect(isDesktopPlatform('mobile')).toBe(false);
+    expect(UpdateDeviceRequestSchema.parse({ name: '主力 Mac', runnerEnabled: true })).toEqual({
+      name: '主力 Mac',
+      runnerEnabled: true,
+    });
+    expect(
+      ReorderRunnerDevicesRequestSchema.parse({ orderedDeviceIds: ['d1', 'd2'] }).orderedDeviceIds,
+    ).toEqual(['d1', 'd2']);
   });
 });

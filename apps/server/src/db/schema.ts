@@ -1,6 +1,13 @@
-import type { ClipTraceRecord, MediaAsset } from '@clipopo/shared';
+import type {
+  CleanResult,
+  ClipJobCheckpoint,
+  ClipTraceRecord,
+  DocumentBodySnapshot,
+  MediaAsset,
+} from '@clipopo/shared';
 import {
   bigint,
+  boolean,
   index,
   integer,
   jsonb,
@@ -10,6 +17,8 @@ import {
   timestamp,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
+
+export type OkCleanResult = Extract<CleanResult, { status: 'ok' }>;
 
 export const users = pgTable('users', {
   id: text('id').primaryKey(),
@@ -28,6 +37,8 @@ export const devices = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     platform: text('platform').notNull(),
+    runnerEnabled: boolean('runner_enabled').notNull().default(true),
+    runnerOrder: integer('runner_order'),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).defaultNow().notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -44,6 +55,7 @@ export const documents = pgTable(
     kind: text('kind').notNull(),
     title: text('title').notNull(),
     contentMd: text('content_md').notNull(),
+    folderPath: text('folder_path'),
     tags: jsonb('tags').$type<string[]>().notNull().default([]),
     sourceUrl: text('source_url'),
     author: text('author'),
@@ -52,6 +64,7 @@ export const documents = pgTable(
     wordCount: integer('word_count').notNull().default(0),
     assetHashes: jsonb('asset_hashes').$type<string[]>().notNull().default([]),
     mediaManifest: jsonb('media_manifest').$type<MediaAsset[]>().notNull().default([]),
+    previousSnapshot: jsonb('previous_snapshot').$type<DocumentBodySnapshot | null>(),
     version: integer('version').notNull().default(1),
     syncSeq: bigint('sync_seq', { mode: 'number' }).notNull(),
     lastMutationId: text('last_mutation_id'),
@@ -62,6 +75,7 @@ export const documents = pgTable(
   (table) => [
     primaryKey({ columns: [table.userId, table.id] }),
     index('documents_user_sync_seq_idx').on(table.userId, table.syncSeq),
+    index('documents_user_source_url_idx').on(table.userId, table.sourceUrl),
   ],
 );
 
@@ -78,6 +92,75 @@ export const blobs = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.hash] })],
+);
+
+export const clipJobs = pgTable(
+  'clip_jobs',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    url: text('url').notNull(),
+    canonicalUrl: text('canonical_url').notNull(),
+    pool: text('pool').notNull(),
+    targetRunner: text('target_runner').notNull().default('auto'),
+    targetDeviceId: text('target_device_id'),
+    overwriteDocId: text('overwrite_doc_id'),
+    folderPath: text('folder_path'),
+    customInstruction: text('custom_instruction'),
+    status: text('status').notNull().default('queued'),
+    leaseId: text('lease_id'),
+    leaseOwnerId: text('lease_owner_id'),
+    leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+    humanTakeover: boolean('human_takeover').notNull().default(false),
+    failedDeviceIds: jsonb('failed_device_ids').$type<string[]>().notNull().default([]),
+    cleanedResult: jsonb('cleaned_result').$type<OkCleanResult | null>(),
+    degradedReasons: jsonb('degraded_reasons').$type<string[]>().notNull().default([]),
+    docId: text('doc_id'),
+    gateReason: text('gate_reason'),
+    failedStage: text('failed_stage'),
+    errorCode: text('error_code'),
+    errorMessage: text('error_message'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('clip_jobs_user_canonical_idx').on(table.userId, table.canonicalUrl),
+    index('clip_jobs_status_pool_created_idx').on(table.status, table.pool, table.createdAt),
+    index('clip_jobs_user_status_idx').on(table.userId, table.status),
+  ],
+);
+
+export const clipJobCheckpoints = pgTable(
+  'clip_job_checkpoints',
+  {
+    jobId: text('job_id')
+      .notNull()
+      .references(() => clipJobs.id, { onDelete: 'cascade' }),
+    stepKey: text('step_key').notNull(),
+    stepName: text('step_name').notNull(),
+    mediaId: text('media_id'),
+    checkpoint: jsonb('checkpoint').$type<ClipJobCheckpoint>().notNull(),
+    storageKey: text('storage_key'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.jobId, table.stepKey] })],
+);
+
+export const siteEgressPolicies = pgTable(
+  'site_egress_policies',
+  {
+    id: text('id').primaryKey(),
+    hostPattern: text('host_pattern').notNull(),
+    pool: text('pool').notNull().default('article'),
+    mode: text('mode').notNull().default('direct'),
+    proxyGroup: text('proxy_group'),
+    enabled: boolean('enabled').notNull().default(true),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('site_egress_policies_host_pool_idx').on(table.hostPattern, table.pool)],
 );
 
 export const clipFailureReports = pgTable(

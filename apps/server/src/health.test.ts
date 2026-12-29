@@ -65,6 +65,8 @@ describe('@clipopo/server', () => {
       cosEndpoint: 'https://cos.ap-shanghai.myqcloud.com',
       cosReleasePrefix: 'releases/',
       releasePresignExpiresSec: 900,
+      runnerToken: undefined,
+      blobPresignExpiresSec: 300,
     };
 
     expect(
@@ -329,6 +331,7 @@ describe('@clipopo/server', () => {
         auth: {} as never,
         documents: {} as never,
         blobs: {} as never,
+        clipJobs: {} as never,
         diagnostics: {} as never,
       },
       blobStorage: {} as never,

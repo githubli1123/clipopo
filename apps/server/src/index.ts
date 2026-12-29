@@ -59,6 +59,23 @@ async function main(): Promise<void> {
   });
   diagnosticsJanitor.startPeriodic();
 
+  const s3PresignConfig =
+    env.blobStorageDriver === 's3' &&
+    env.s3Endpoint &&
+    env.s3Bucket &&
+    env.s3AccessKeyId &&
+    env.s3SecretAccessKey
+      ? {
+          endpoint: env.s3Endpoint,
+          bucket: env.s3Bucket,
+          region: env.s3Region,
+          accessKeyId: env.s3AccessKeyId,
+          secretAccessKey: env.s3SecretAccessKey,
+          forcePathStyle: env.s3ForcePathStyle,
+          expiresInSeconds: env.blobPresignExpiresSec,
+        }
+      : undefined;
+
   const app = createServerApp(logger, {
     jwtSecret: env.jwtSecret,
     repos,
@@ -68,6 +85,9 @@ async function main(): Promise<void> {
     trustProxy: env.trustProxy,
     allowRegistration: env.allowRegistration,
     registrationInviteCode: env.registrationInviteCode,
+    runnerToken: env.runnerToken,
+    blobPresignExpiresSec: env.blobPresignExpiresSec,
+    s3PresignConfig,
     cors: {
       allowedOrigins: env.corsAllowedOrigins,
       nodeEnv: env.nodeEnv,

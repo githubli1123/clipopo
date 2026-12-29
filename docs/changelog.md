@@ -15,6 +15,8 @@
 
 ### 关键变更
 
+- **Phase 1.3 服务端多主机顺位队列、唯一清洗入库与云端权威同步闭环（`packages/shared` · `apps/server`）**。新增 PostgreSQL `0003_multi_device_clip_jobs_and_folders.sql` 迁移（扩展 `devices` 顺位/接单开关与 `documents` 目录/1 版回退快照，新增 `clip_jobs`、`clip_job_checkpoints` 与 `site_egress_policies`）；落地 `/v1/devices` 设备管理、心跳、顺位重排与移除即刻吊销鉴权并释放活跃租约；落地 `/v1/clip-jobs` 与 `/v1/runner/jobs` 双通道调度（主力 `#1` → 备用 `#2` `15s` 保护窗、离线/失败跳过、`targetDeviceId` 锁死单机、门禁先顺延后静默 `waiting_human` 接管）、服务端调用 `clipDocument` 清洗及 `<= 25 MiB` 云端资源核验同事务入库；在 `/v1/sync` 补充局部元数据/按 `mediaId` 媒体回填、正文 `baseVersion` 防覆写与 1 版快照回退、软删防复活与 30 天显式恢复；在 `/v1/blobs` 补充短时签发下载地址与四源引用安全孤儿 Blob 回收，并在真实 PostgreSQL 集成测试中全量验证。
+
 - **补完单用户多主机调度与云端权威写入规范（[ADR-0013](./adr/0013-multi-device-scheduling-and-cloud-authoritative-writes.md)）**。统一全仓多设备表名（扩展 `devices`，固定 `clip_jobs`、`clip_job_checkpoints`、`site_egress_policies`）并前置到 Phase 1.3；确定电脑顺位（`#1` 主力 → `#2` 备用）、接单开关、`15s` 防抢单保护窗、失败设备跳过防死循环与 `targetDeviceId` 锁死单机；明确单机执行遇门禁先顺延再静默进入 `waiting_human`（绝不跨机弹窗）、不完整剪藏提醒主力/云端重解析、`25 MiB` 云端与单机缓存分离防跨机 404、元数据/媒体局部 `syncSeq` 更新与正文 `baseVersion` 防静默覆写（配 1 版回退快照）、移除设备即刻吊销鉴权并释放租约，以及 Markdown 镜像单机本地隔离；同步更新 [spec.md](./spec.md)、[四阶段路线图](./proposals/cloud-agent-mobile-roadmap.md)、[迁移方案](./proposals/code-structure-migration.md) 与目标流程图。
 
 - **Phase 1.2 媒体保护和按需转写**。对站点和通用提取路径，在 Defuddle 前保护视频、播放器和 Live Photo，清洗后按正文顺序编号并通过 `diagnostics.mediaReconciliation` 报告缺失项。桌面端保存可用正文并记录缺失位置。普通文章剪藏、手动归档和重试不再下载字幕、调用 ASR 或向正文追加 AI 笔记，独立视频笔记保留原有生成流程。详见[实施方案](./proposals/code-structure-migration.md)。

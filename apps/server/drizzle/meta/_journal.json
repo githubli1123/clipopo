@@ -22,6 +22,13 @@
       "when": 1798015857392,
       "tag": "0002_add_clip_failure_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798555910792,
+      "tag": "0003_multi_device_clip_jobs_and_folders",
+      "breakpoints": true
     }
   ]
 }

@@ -1,16 +1,36 @@
 import { z } from 'zod';
-import { MediaAssetSchema } from './clip.js';
+import { CleanDiagnosticsSchema, CleanRequestSchema, MediaAssetSchema } from './clip.js';
+import { DocumentMediaItemPatchSchema } from './document.js';
 import { AppErrorCodeSchema } from './errors.js';
+import { FolderPathSchema } from './folder-path.js';
 import { HttpUrlSchema } from './primitives.js';
 import { VideoTranscriptSegmentSchema } from './video.js';
 
 const Id = z.string().min(1).max(128);
+const IsoTime = z.iso.datetime({ offset: true });
 const TargetRunner = z.enum(['auto', 'desktop', 'cloud']);
+const JobPool = z.enum(['article', 'video']);
 const Instruction = z.string().trim().min(1);
+
+export const ClipJobGateReasonSchema = z.enum(['challenge', 'login_required', 'paywall']);
+export type ClipJobGateReason = z.infer<typeof ClipJobGateReasonSchema>;
+
+export const EgressModeSchema = z.enum(['direct', 'residential_proxy']);
+export type EgressMode = z.infer<typeof EgressModeSchema>;
+
+export const ClipJobEgressSchema = z.object({
+  mode: EgressModeSchema,
+  proxyGroup: z.string().min(1).nullable(),
+});
+
+export type ClipJobEgress = z.infer<typeof ClipJobEgressSchema>;
 
 export const SubmitClipJobSchema = z.strictObject({
   url: HttpUrlSchema,
   targetRunner: TargetRunner.default('auto'),
+  targetDeviceId: Id.optional(),
+  overwriteDocId: Id.optional(),
+  folderPath: FolderPathSchema.nullish(),
   customInstruction: Instruction.optional(),
 });
 
@@ -20,7 +40,7 @@ export const ClipJobLeaseSchema = z.object({
   jobId: Id,
   leaseId: Id,
   ownerId: Id,
-  expiresAt: z.iso.datetime(),
+  expiresAt: IsoTime,
 });
 
 export type ClipJobLease = z.infer<typeof ClipJobLeaseSchema>;
@@ -32,16 +52,25 @@ const jobFields = {
   canonicalUrl: HttpUrlSchema,
   customInstruction: Instruction.nullable(),
   targetRunner: TargetRunner,
-  pool: z.enum(['article', 'video']),
+  targetDeviceId: Id.nullable().optional(),
+  overwriteDocId: Id.nullable().optional(),
+  folderPath: FolderPathSchema.nullish(),
+  pool: JobPool,
   docId: Id.nullable(),
-  createdAt: z.iso.datetime(),
-  updatedAt: z.iso.datetime(),
+  degradedReasons: z.array(z.string().min(1)).optional(),
+  createdAt: IsoTime,
+  updatedAt: IsoTime,
 };
 
 export const ClipJobDtoSchema = z.discriminatedUnion('status', [
   z.object({
     ...jobFields,
-    status: z.enum(['queued', 'processing_ai', 'waiting_human', 'canceled']),
+    status: z.enum(['queued', 'processing_ai', 'canceled']),
+  }),
+  z.object({
+    ...jobFields,
+    status: z.literal('waiting_human'),
+    gateReason: ClipJobGateReasonSchema.optional(),
   }),
   z.object({
     ...jobFields,
@@ -49,7 +78,13 @@ export const ClipJobDtoSchema = z.discriminatedUnion('status', [
     lease: ClipJobLeaseSchema.pick({ ownerId: true, expiresAt: true }),
   }),
   z.object({ ...jobFields, status: z.literal('completed'), docId: Id }),
-  z.object({ ...jobFields, status: z.literal('failed'), errorCode: AppErrorCodeSchema }),
+  z.object({
+    ...jobFields,
+    status: z.literal('failed'),
+    errorCode: AppErrorCodeSchema,
+    failedStage: z.string().min(1).optional(),
+    errorMessage: z.string().min(1).optional(),
+  }),
 ]);
 
 export type ClipJobDto = z.infer<typeof ClipJobDtoSchema>;
@@ -101,3 +136,94 @@ export function checkpointStepKey(checkpoint: ClipJobCheckpoint): string {
     ? `${checkpoint.stepName}:${checkpoint.mediaId}`
     : checkpoint.stepName;
 }
+
+export const ClaimClipJobRequestSchema = z.strictObject({
+  pools: z.array(JobPool).min(1).max(2).default(['article']),
+  ownerId: Id.optional(),
+});
+
+export type ClaimClipJobRequest = z.infer<typeof ClaimClipJobRequestSchema>;
+
+export const ClaimedClipJobSchema = z.object({
+  job: ClipJobDtoSchema,
+  lease: ClipJobLeaseSchema,
+  egress: ClipJobEgressSchema,
+  checkpoints: z.array(ClipJobCheckpointSchema),
+  mediaWorkList: z.array(MediaAssetSchema).optional(),
+});
+
+export type ClaimedClipJob = z.infer<typeof ClaimedClipJobSchema>;
+
+export const ClaimClipJobResponseSchema = z.object({
+  claimed: ClaimedClipJobSchema.nullable(),
+});
+
+export type ClaimClipJobResponse = z.infer<typeof ClaimClipJobResponseSchema>;
+
+export const RenewClipJobLeaseRequestSchema = z.strictObject({
+  leaseId: Id,
+});
+
+export type RenewClipJobLeaseRequest = z.infer<typeof RenewClipJobLeaseRequestSchema>;
+
+export const SubmitHtmlSnapshotRequestSchema = z.strictObject({
+  leaseId: Id,
+  snapshot: CleanRequestSchema,
+});
+
+export type SubmitHtmlSnapshotRequest = z.infer<typeof SubmitHtmlSnapshotRequestSchema>;
+
+export const SubmitHtmlSnapshotResponseSchema = z.discriminatedUnion('outcome', [
+  z.object({
+    outcome: z.literal('cleaned'),
+    job: ClipJobDtoSchema,
+    mediaWorkList: z.array(MediaAssetSchema),
+    diagnostics: CleanDiagnosticsSchema.optional(),
+  }),
+  z.object({
+    outcome: z.literal('failed'),
+    job: ClipJobDtoSchema,
+    message: z.string().min(1),
+  }),
+]);
+
+export type SubmitHtmlSnapshotResponse = z.infer<typeof SubmitHtmlSnapshotResponseSchema>;
+
+export const SubmitClipJobCheckpointRequestSchema = z.strictObject({
+  leaseId: Id,
+  checkpoint: ClipJobCheckpointSchema,
+});
+
+export type SubmitClipJobCheckpointRequest = z.infer<typeof SubmitClipJobCheckpointRequestSchema>;
+
+export const CompleteClipJobRequestSchema = z.strictObject({
+  leaseId: Id,
+  mediaUpdates: z.array(DocumentMediaItemPatchSchema).default([]),
+});
+
+export type CompleteClipJobRequest = z.infer<typeof CompleteClipJobRequestSchema>;
+
+export const ReportClipJobGateRequestSchema = z.strictObject({
+  leaseId: Id,
+  gateReason: ClipJobGateReasonSchema,
+  title: z.string().trim().min(1).max(500).optional(),
+  finalUrl: HttpUrlSchema.optional(),
+  message: z.string().trim().min(1).max(500).optional(),
+});
+
+export type ReportClipJobGateRequest = z.infer<typeof ReportClipJobGateRequestSchema>;
+
+export const FailClipJobRequestSchema = z.strictObject({
+  leaseId: Id,
+  errorCode: AppErrorCodeSchema,
+  failedStage: z.string().trim().min(1).max(64).optional(),
+  errorMessage: z.string().trim().min(1).max(500).optional(),
+});
+
+export type FailClipJobRequest = z.infer<typeof FailClipJobRequestSchema>;
+
+export const TakeoverClipJobRequestSchema = z.strictObject({
+  deviceId: Id.optional(),
+});
+
+export type TakeoverClipJobRequest = z.infer<typeof TakeoverClipJobRequestSchema>;

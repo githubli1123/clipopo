@@ -58,7 +58,7 @@ DesktopRunner 或 CloudRunner 采集 → Server 验证并保存快照 → Server
 
 [清洗回归测试](../../packages/clip-engine/src/media-slots.test.ts)覆盖两条路径、规则失败后重试通用提取、同一地址出现六次时丢失第 2 和第 5 项、混排图文及小红书实况图。[桌面回填测试](../../apps/desktop/src/main/video/remote-video-runner.test.ts)验证普通剪藏、手动归档和重复归档保持正文不变，独立视频笔记仍可生成。
 
-### 1.3 服务端先完成一次入库（含多主机顺位与云端权威写入）
+### 1.3 服务端先完成一次入库（已实施，含多主机顺位与云端权威写入）
 
 1. 在 `apps/server/src/db/schema.ts` 和 `apps/server/drizzle/` 扩展现有 `devices`（设备别名、`runner_enabled`、`runner_order`）和 `documents`（`folder_path`、最近 1 份 `previous_snapshot`），并新增 `clip_jobs`（含 `target_device_id`、`overwrite_doc_id`、`failed_device_ids`）、`clip_job_checkpoints`（联合主键 `(job_id, step_key)`）及 `site_egress_policies`。保留 `documents` 已有的联合主键、`sync_seq`、`deleted_at`，复用现有用户和设备身份。
 2. 在 `routes/devices.ts` 和 `routes/clip-jobs.ts` 落实多主机生命周期与领单调度：支持设备列表/改名/心跳/调整顺位与接单开关/移除吊销（吊销立即失效鉴权并释放活跃租约）；提交任务规范化 URL 后区分并发重复合并、再次收藏 `DUPLICATE_BOOKMARK` 与确认重抓 `overwriteDocId`；领单支持「`targetDeviceId` 锁死单机 > 在线桌面按 `runner_order`（主力 `#1` → 备用 `#2`）+ `15s` 短认领保护窗 + 跳过离线与 `failed_device_ids` > `CloudRunner` 兜底」，未锁死单机遇门禁或失败先顺延下一台，整条链受限才进静默 `waiting_human`；先用固定快照打通提交检查点、服务端调用 `clipDocument`、写文档（含降级状态与 `<= 25 MiB` 云端资源核验）和任务完成同事务提交。

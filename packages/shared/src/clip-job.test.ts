@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkpointStepKey,
+  ClaimClipJobRequestSchema,
   ClipJobCheckpointSchema,
   ClipJobDtoSchema,
   ClipJobLeaseSchema,
+  CompleteClipJobRequestSchema,
+  ReportClipJobGateRequestSchema,
   SubmitClipJobResultSchema,
   SubmitClipJobSchema,
+  SubmitHtmlSnapshotRequestSchema,
+  TakeoverClipJobRequestSchema,
 } from './index.js';
 
 const url = 'https://example.com/post';
@@ -95,5 +100,46 @@ describe('clip job checkpoints', () => {
     expect(ClipJobCheckpointSchema.safeParse({ ...audio, stepName: 'ai_summary' }).success).toBe(
       false,
     );
+  });
+
+  it('validates multi-device pinning, recapture, runner snapshot, gate, and takeover payloads', () => {
+    expect(
+      SubmitClipJobSchema.parse({
+        url,
+        targetRunner: 'desktop',
+        targetDeviceId: 'dev-primary',
+        overwriteDocId: 'doc-old',
+        folderPath: ' 研究 / AI ',
+      }),
+    ).toEqual({
+      url,
+      targetRunner: 'desktop',
+      targetDeviceId: 'dev-primary',
+      overwriteDocId: 'doc-old',
+      folderPath: '研究/AI',
+    });
+    expect(ClaimClipJobRequestSchema.parse({})).toEqual({ pools: ['article'] });
+    expect(
+      SubmitHtmlSnapshotRequestSchema.parse({
+        leaseId: 'lease-1',
+        snapshot: { url, html: '<html><body><p>ok</p></body></html>' },
+      }).leaseId,
+    ).toBe('lease-1');
+    expect(
+      CompleteClipJobRequestSchema.parse({
+        leaseId: 'lease-1',
+        mediaUpdates: [{ mediaId: 'm1', status: 'local', blobHash: 'a'.repeat(64) }],
+      }).mediaUpdates,
+    ).toHaveLength(1);
+    expect(
+      ReportClipJobGateRequestSchema.parse({
+        leaseId: 'lease-1',
+        gateReason: 'login_required',
+        title: 'Members only',
+      }).gateReason,
+    ).toBe('login_required');
+    expect(TakeoverClipJobRequestSchema.parse({ deviceId: 'dev-2' })).toEqual({
+      deviceId: 'dev-2',
+    });
   });
 });

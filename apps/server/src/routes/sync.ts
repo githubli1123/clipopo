@@ -1,4 +1,7 @@
 import {
+  PatchDocumentMediaRequestSchema,
+  PatchDocumentMetadataRequestSchema,
+  RestoreDocumentsRequestSchema,
   SyncPushRequestSchema,
   throwAppError,
   type SyncConflict,
@@ -36,16 +39,19 @@ export function createSyncRoutes(deps: {
   readonly authRepo: AuthRepository;
   readonly docRepo: DocumentRepository;
   readonly authMiddleware: MiddlewareHandler<{ Variables: ServerAppVariables }>;
+  readonly clock?: () => Date;
 }): Hono<{ Variables: ServerAppVariables }> {
   const router = new Hono<{ Variables: ServerAppVariables }>();
+  const nowFn = deps.clock ?? (() => new Date());
 
   router.use('*', deps.authMiddleware);
 
   router.post('/push', createBodyLimitMiddleware(BODY_LIMITS.syncPush), async (c) => {
     const authUser = requireAuthUser(c);
     const input = await parseJsonBody(c, SyncPushRequestSchema);
+    const now = nowFn();
 
-    await deps.authRepo.touchDevice(authUser.userId, authUser.deviceId);
+    await deps.authRepo.touchDevice(authUser.userId, authUser.deviceId, now);
 
     const synced: SyncPushAck[] = [];
     const conflicts: SyncConflict[] = [];
@@ -54,7 +60,7 @@ export function createSyncRoutes(deps: {
 
     for (const doc of input.docs) {
       try {
-        const res = await deps.docRepo.pushDoc(authUser.userId, doc);
+        const res = await deps.docRepo.pushDoc(authUser.userId, doc, now);
         if (res.kind === 'synced') {
           synced.push(res.ack);
         } else if (res.kind === 'conflict') {
@@ -73,7 +79,7 @@ export function createSyncRoutes(deps: {
     }
 
     for (const item of input.revokes) {
-      const ack = await deps.docRepo.revokeDoc(authUser.userId, item);
+      const ack = await deps.docRepo.revokeDoc(authUser.userId, item, now);
       if (ack) {
         revoked.push(ack);
       }
@@ -88,6 +94,51 @@ export function createSyncRoutes(deps: {
     const { cursor, limit } = parseCursorAndLimit(c.req.query('cursor'), c.req.query('limit'));
     const pullRes = await deps.docRepo.pullSince(authUser.userId, cursor, limit);
     return okEnvelope(c, pullRes, 200);
+  });
+
+  router.post('/restore', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
+    const authUser = requireAuthUser(c);
+    const input = await parseJsonBody(c, RestoreDocumentsRequestSchema);
+    const res = await deps.docRepo.restoreDocuments(authUser.userId, input.ids, nowFn());
+    return okEnvelope(c, res, 200);
+  });
+
+  router.patch(
+    '/documents/:docId/metadata',
+    createBodyLimitMiddleware(BODY_LIMITS.auth),
+    async (c) => {
+      const authUser = requireAuthUser(c);
+      const input = await parseJsonBody(c, PatchDocumentMetadataRequestSchema);
+      const ack = await deps.docRepo.patchMetadata(
+        authUser.userId,
+        c.req.param('docId'),
+        input,
+        nowFn(),
+      );
+      return okEnvelope(c, { ack }, 200);
+    },
+  );
+
+  router.patch(
+    '/documents/:docId/media',
+    createBodyLimitMiddleware(BODY_LIMITS.auth),
+    async (c) => {
+      const authUser = requireAuthUser(c);
+      const input = await parseJsonBody(c, PatchDocumentMediaRequestSchema);
+      const ack = await deps.docRepo.patchMediaByIds(
+        authUser.userId,
+        c.req.param('docId'),
+        input.items,
+        nowFn(),
+      );
+      return okEnvelope(c, { ack }, 200);
+    },
+  );
+
+  router.post('/documents/:docId/rollback', async (c) => {
+    const authUser = requireAuthUser(c);
+    const ack = await deps.docRepo.rollbackSnapshot(authUser.userId, c.req.param('docId'), nowFn());
+    return okEnvelope(c, { ack }, 200);
   });
 
   return router;

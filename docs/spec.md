@@ -2,7 +2,7 @@
 
 [ADR-0011](./adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md) 确立服务端权威架构。[ADR-0012](./adr/0012-server-cleaning-and-workspace-boundaries.md) 固定采集、清洗和写入的责任。[ADR-0013](./adr/0013-multi-device-scheduling-and-cloud-authoritative-writes.md) 补充单用户多主机顺位派单、受限顺延与云端权威写入规则。本文第 1 至 5 节规定新架构的行为。第 6 节单独记录尚未切换的旧版桌面端。
 
-**当前进度**　Phase 1.1 已定义共享数据结构。Phase 1.2 已接入媒体对账，并分开处理桌面文章归档和视频笔记。新任务队列、双 Runner、移动端和服务端写入切换尚未上线。具体交付顺序见[迁移方案](./proposals/code-structure-migration.md)。
+**当前进度**　Phase 1.1 已定义共享数据结构。Phase 1.2 已接入媒体对账，并分开处理桌面文章归档和视频笔记。Phase 1.3 已落地服务端多主机顺位队列、租约接力、服务端 `clipDocument` 同事务入库、局部元数据/媒体更新、正文 `baseVersion` 保护与 1 版回退快照、短时 Blob 下载地址及 30 天安全回收。云端 Playwright Runner、桌面切换和移动端尚未上线。具体交付顺序见[迁移方案](./proposals/code-structure-migration.md)。
 
 ## 1. 首发路径
 

@@ -17,9 +17,13 @@ import type { ServerRepositories } from './repositories/types.js';
 import { createAuthRoutes, type AuthRateLimitConfig } from './routes/auth.js';
 import { createBlobRoutes } from './routes/blobs.js';
 import { createClipRoutes } from './routes/clip.js';
+import { createRunnerJobRoutes, createUserClipJobRoutes } from './routes/clip-jobs.js';
+import { createDeviceRoutes } from './routes/devices.js';
 import { createDiagnosticsRoutes, type DiagnosticsRateLimitConfig } from './routes/diagnostics.js';
 import { createReleaseRoutes, type ReleasesRateLimitConfig } from './routes/releases.js';
 import { createSyncRoutes } from './routes/sync.js';
+import { resolveJobSchedulerConfig, type JobSchedulerConfig } from './jobs/runner-scheduler.js';
+import type { BlobS3PresignConfig } from './storage/blob-download-token.js';
 import type { ReleaseStore } from './releases/cos-release-store.js';
 import {
   createDiagnosticsJanitor,
@@ -63,6 +67,11 @@ export interface ServerAppDeps {
   readonly diagnostics?: ServerDiagnosticsConfig;
   readonly releaseStore?: ReleaseStore;
   readonly releasesRateLimit?: ReleasesRateLimitConfig;
+  readonly runnerToken?: string;
+  readonly clock?: () => Date;
+  readonly jobSchedulerConfig?: Partial<JobSchedulerConfig>;
+  readonly blobPresignExpiresSec?: number;
+  readonly s3PresignConfig?: BlobS3PresignConfig;
 }
 
 export type ServerApp = Hono<{ Variables: ServerAppVariables }>;
@@ -161,7 +170,11 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
   });
 
   if (deps) {
-    const authMiddleware = createAuthMiddleware(deps.jwtSecret);
+    const clock = deps.clock ?? (() => new Date());
+    const schedulerConfig = resolveJobSchedulerConfig(deps.jobSchedulerConfig);
+    const authMiddleware = createAuthMiddleware(deps.jwtSecret, (userId, deviceId) =>
+      deps.repos.auth.isDeviceActive(userId, deviceId),
+    );
     app.route(
       '/v1/auth',
       createAuthRoutes({
@@ -172,6 +185,39 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
         trustProxy: deps.trustProxy,
         allowRegistration: deps.allowRegistration,
         registrationInviteCode: deps.registrationInviteCode,
+        clock,
+      }),
+    );
+    app.route(
+      '/v1/devices',
+      createDeviceRoutes({
+        authRepo: deps.repos.auth,
+        clipJobRepo: deps.repos.clipJobs,
+        authMiddleware,
+        onlineTtlMs: schedulerConfig.deviceOnlineTtlMs,
+        clock,
+      }),
+    );
+    app.route(
+      '/v1/clip-jobs',
+      createUserClipJobRoutes({
+        clipJobRepo: deps.repos.clipJobs,
+        authMiddleware,
+        schedulerConfig,
+        clock,
+      }),
+    );
+    app.route(
+      '/v1/runner/jobs',
+      createRunnerJobRoutes({
+        jwtSecret: deps.jwtSecret,
+        runnerToken: deps.runnerToken,
+        authRepo: deps.repos.auth,
+        clipJobRepo: deps.repos.clipJobs,
+        blobStorage: deps.blobStorage,
+        siteSpecRegistry: deps.siteSpecRegistry,
+        schedulerConfig,
+        clock,
       }),
     );
     app.route(
@@ -187,6 +233,10 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
         blobRepo: deps.repos.blobs,
         blobStorage: deps.blobStorage,
         authMiddleware,
+        jwtSecret: deps.jwtSecret,
+        presignExpiresSec: deps.blobPresignExpiresSec,
+        s3Presign: deps.s3PresignConfig,
+        clock,
       }),
     );
     app.route(
@@ -195,6 +245,7 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
         authRepo: deps.repos.auth,
         docRepo: deps.repos.documents,
         authMiddleware,
+        clock,
       }),
     );
     const diagJanitor =

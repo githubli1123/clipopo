@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { MediaAssetSchema } from './clip.js';
 import { FolderPathSchema } from './folder-path.js';
-import { BlobHashHexSchema, type BlobHashHex } from './primitives.js';
+import { BlobHashHexSchema, HttpUrlSchema, type BlobHashHex } from './primitives.js';
 
 export { BlobHashHexSchema, type BlobHashHex };
 
@@ -35,6 +35,18 @@ export const DocumentKindSchema = z.enum(['article_clip', 'note', 'video_note'])
 
 export type DocumentKind = z.infer<typeof DocumentKindSchema>;
 
+export const DocumentBodySnapshotSchema = z.object({
+  title: z.string().min(1).max(500),
+  contentMd: z.string().max(5_000_000),
+  wordCount: z.int().nonnegative(),
+  mediaManifest: z.array(MediaAssetSchema),
+  assetHashes: z.array(BlobHashHexSchema),
+  version: z.int().positive(),
+  savedAt: z.iso.datetime({ offset: true }),
+});
+
+export type DocumentBodySnapshot = z.infer<typeof DocumentBodySnapshotSchema>;
+
 export const CloudDocumentSchema = z.object({
   ...DocumentWriteStampSchema.shape,
   id: z.string().min(1).max(128),
@@ -51,6 +63,7 @@ export const CloudDocumentSchema = z.object({
   wordCount: z.number().int().nonnegative(),
   assetHashes: z.array(BlobHashHexSchema),
   mediaManifest: z.array(MediaAssetSchema).optional(),
+  hasPreviousSnapshot: z.boolean().optional(),
   createdAt: z.string().min(1),
   deletedAt: z.iso.datetime({ offset: true }).nullable(),
 });
@@ -72,6 +85,7 @@ export const SyncPushDocSchema = z.object({
   assetHashes: z.array(BlobHashHexSchema),
   mediaManifest: z.array(MediaAssetSchema).optional(),
   baseVersion: z.number().int().nonnegative(),
+  forceOverwrite: z.boolean().optional(),
   deleted: z.boolean().default(false),
   clientMutationId: z.string().min(1).max(128).optional(),
 });
@@ -116,7 +130,11 @@ export const SyncRevokeAckSchema = z.object({
 
 export type SyncRevokeAck = z.infer<typeof SyncRevokeAckSchema>;
 
-export const SyncRejectedReasonSchema = z.enum(['INVALID_BASE_VERSION', 'INTERNAL_ERROR']);
+export const SyncRejectedReasonSchema = z.enum([
+  'INVALID_BASE_VERSION',
+  'DOCUMENT_DELETED',
+  'INTERNAL_ERROR',
+]);
 
 export type SyncRejectedReason = z.infer<typeof SyncRejectedReasonSchema>;
 
@@ -157,3 +175,55 @@ export const BlobCheckResponseSchema = z.object({
 });
 
 export type BlobCheckResponse = z.infer<typeof BlobCheckResponseSchema>;
+
+export const PatchDocumentMetadataRequestSchema = z.strictObject({
+  folderPath: FolderPathSchema.nullish(),
+  tags: z.array(z.string().min(1).max(64)).max(50).optional(),
+});
+
+export type PatchDocumentMetadataRequest = z.infer<typeof PatchDocumentMetadataRequestSchema>;
+
+export const DocumentMediaItemPatchSchema = z.strictObject({
+  mediaId: z.string().min(1),
+  status: MediaAssetSchema.shape.status.optional(),
+  archiveState: MediaAssetSchema.shape.archiveState,
+  blobHash: BlobHashHexSchema.nullable().optional(),
+  posterBlobHash: BlobHashHexSchema.nullable().optional(),
+  motionBlobHash: BlobHashHexSchema.nullable().optional(),
+  mimeType: z.string().min(1).optional(),
+  durationSec: z.number().nonnegative().optional(),
+  width: z.int().nonnegative().optional(),
+  height: z.int().nonnegative().optional(),
+  title: z.string().min(1).optional(),
+  posterUrl: HttpUrlSchema.optional(),
+});
+
+export type DocumentMediaItemPatch = z.infer<typeof DocumentMediaItemPatchSchema>;
+
+export const PatchDocumentMediaRequestSchema = z.strictObject({
+  items: z.array(DocumentMediaItemPatchSchema).min(1).max(200),
+});
+
+export type PatchDocumentMediaRequest = z.infer<typeof PatchDocumentMediaRequestSchema>;
+
+export const RestoreDocumentsRequestSchema = z.strictObject({
+  ids: z.array(z.string().min(1).max(128)).min(1).max(100),
+});
+
+export type RestoreDocumentsRequest = z.infer<typeof RestoreDocumentsRequestSchema>;
+
+export const RestoreDocumentsResponseSchema = z.object({
+  restored: z.array(SyncPushAckSchema),
+  notFound: z.array(z.string().min(1).max(128)),
+});
+
+export type RestoreDocumentsResponse = z.infer<typeof RestoreDocumentsResponseSchema>;
+
+export const BlobDownloadUrlResponseSchema = z.object({
+  url: HttpUrlSchema,
+  expiresAt: z.iso.datetime({ offset: true }),
+  mimeType: z.string().min(1),
+  byteSize: z.int().positive(),
+});
+
+export type BlobDownloadUrlResponse = z.infer<typeof BlobDownloadUrlResponseSchema>;

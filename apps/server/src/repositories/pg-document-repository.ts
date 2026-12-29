@@ -1,81 +1,32 @@
-import { and, asc, eq, gt, sql } from 'drizzle-orm';
-import {
-  DocumentKindSchema,
-  type CloudDocument,
-  type DocumentKind,
-  type SyncConflict,
-  type SyncPullResponse,
-  type SyncPushAck,
-  type SyncPushDoc,
-  type SyncRejected,
-  type SyncRevokeAck,
-  type SyncRevokeItem,
+import type {
+  DocumentMediaItemPatch,
+  PatchDocumentMetadataRequest,
+  RestoreDocumentsResponse,
+  SyncConflict,
+  SyncPullResponse,
+  SyncPushAck,
+  SyncPushDoc,
+  SyncRejected,
+  SyncRevokeAck,
+  SyncRevokeItem,
 } from '@clipopo/shared';
+import { and, asc, eq, gt } from 'drizzle-orm';
 import type { ServerDb } from '../db/client.js';
-import { documents, users } from '../db/schema.js';
+import { documents } from '../db/schema.js';
+import {
+  allocateUserSyncSeq,
+  lockUserRow,
+  toBodySnapshot,
+  toCloudDocument,
+  toSyncAck,
+} from './pg-document-helpers.js';
+import {
+  patchDocumentMediaTx,
+  patchDocumentMetadataTx,
+  restoreDocumentsTx,
+  rollbackDocumentSnapshotTx,
+} from './pg-document-mutations.js';
 import type { DocumentRepository } from './types.js';
-
-type DbTransaction = Parameters<Parameters<ServerDb['transaction']>[0]>[0];
-
-function toDocumentKind(raw: string): DocumentKind {
-  const parsed = DocumentKindSchema.safeParse(raw);
-  return parsed.success ? parsed.data : 'article_clip';
-}
-
-function toCloudDocument(row: typeof documents.$inferSelect): CloudDocument {
-  return {
-    id: row.id,
-    userId: row.userId,
-    kind: toDocumentKind(row.kind),
-    title: row.title,
-    contentMd: row.contentMd,
-    tags: row.tags,
-    sourceUrl: row.sourceUrl,
-    author: row.author,
-    publishedAt: row.publishedAt,
-    clipRule: row.clipRule,
-    wordCount: row.wordCount,
-    assetHashes: row.assetHashes,
-    mediaManifest: row.mediaManifest ?? [],
-    version: row.version,
-    syncSeq: row.syncSeq,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-    deletedAt: row.deletedAt ? row.deletedAt.toISOString() : null,
-  };
-}
-
-function toSyncAck(row: typeof documents.$inferSelect): SyncPushAck {
-  return {
-    id: row.id,
-    version: row.version,
-    syncSeq: row.syncSeq,
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
-async function lockUserRow(tx: DbTransaction, userId: string): Promise<void> {
-  const rows = await tx
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.id, userId))
-    .for('update');
-  if (!rows[0]) {
-    throw new Error(`User ${userId} not found during sync operation`);
-  }
-}
-
-async function allocateUserSyncSeq(tx: DbTransaction, userId: string): Promise<number> {
-  const [row] = await tx
-    .update(users)
-    .set({ syncSeq: sql`${users.syncSeq} + 1` })
-    .where(eq(users.id, userId))
-    .returning({ syncSeq: users.syncSeq });
-  if (!row) {
-    throw new Error(`User ${userId} not found while allocating sync_seq`);
-  }
-  return row.syncSeq;
-}
 
 export class PgDocumentRepository implements DocumentRepository {
   constructor(private readonly db: ServerDb) {}
@@ -83,6 +34,7 @@ export class PgDocumentRepository implements DocumentRepository {
   async pushDoc(
     userId: string,
     doc: SyncPushDoc,
+    now = new Date(),
   ): Promise<
     | { readonly kind: 'synced'; readonly ack: SyncPushAck }
     | { readonly kind: 'conflict'; readonly conflict: SyncConflict }
@@ -91,22 +43,33 @@ export class PgDocumentRepository implements DocumentRepository {
     return this.db.transaction(async (tx) => {
       await lockUserRow(tx, userId);
 
-      const existingRows = await tx
-        .select()
-        .from(documents)
-        .where(and(eq(documents.id, doc.id), eq(documents.userId, userId)))
-        .limit(1);
-      const existing = existingRows[0];
+      const existing = (
+        await tx
+          .select()
+          .from(documents)
+          .where(and(eq(documents.id, doc.id), eq(documents.userId, userId)))
+          .limit(1)
+      )[0];
 
       if (existing && doc.clientMutationId && existing.lastMutationId === doc.clientMutationId) {
         return { kind: 'synced', ack: toSyncAck(existing) };
       }
 
-      const now = new Date();
+      if (existing && existing.deletedAt !== null) {
+        return {
+          kind: 'rejected',
+          rejected: {
+            id: doc.id,
+            reason: 'DOCUMENT_DELETED',
+            message: `Document ${doc.id} is deleted; restore explicitly before editing`,
+          },
+        };
+      }
+
       const deletedAt = doc.deleted ? now : null;
 
       if (doc.baseVersion === 0) {
-        if (existing) {
+        if (existing && !doc.forceOverwrite) {
           return {
             kind: 'conflict',
             conflict: {
@@ -116,35 +79,37 @@ export class PgDocumentRepository implements DocumentRepository {
             },
           };
         }
-        const nextSeq = await allocateUserSyncSeq(tx, userId);
-        const [inserted] = await tx
-          .insert(documents)
-          .values({
-            id: doc.id,
-            userId,
-            kind: doc.kind,
-            title: doc.title,
-            contentMd: doc.contentMd,
-            tags: doc.tags,
-            sourceUrl: doc.sourceUrl ?? null,
-            author: doc.author ?? null,
-            publishedAt: doc.publishedAt ?? null,
-            clipRule: doc.clipRule ?? null,
-            wordCount: doc.wordCount,
-            assetHashes: doc.assetHashes,
-            mediaManifest: doc.mediaManifest ?? [],
-            version: 1,
-            syncSeq: nextSeq,
-            lastMutationId: doc.clientMutationId ?? null,
-            createdAt: now,
-            updatedAt: now,
-            deletedAt,
-          })
-          .returning();
-        if (!inserted) {
-          throw new Error(`Failed to insert document ${doc.id}`);
+        if (!existing) {
+          const nextSeq = await allocateUserSyncSeq(tx, userId);
+          const [inserted] = await tx
+            .insert(documents)
+            .values({
+              id: doc.id,
+              userId,
+              kind: doc.kind,
+              title: doc.title,
+              contentMd: doc.contentMd,
+              folderPath: doc.folderPath ?? null,
+              tags: doc.tags,
+              sourceUrl: doc.sourceUrl ?? null,
+              author: doc.author ?? null,
+              publishedAt: doc.publishedAt ?? null,
+              clipRule: doc.clipRule ?? null,
+              wordCount: doc.wordCount,
+              assetHashes: doc.assetHashes,
+              mediaManifest: doc.mediaManifest ?? [],
+              previousSnapshot: null,
+              version: 1,
+              syncSeq: nextSeq,
+              lastMutationId: doc.clientMutationId ?? null,
+              createdAt: now,
+              updatedAt: now,
+              deletedAt,
+            })
+            .returning();
+          if (!inserted) throw new Error(`Failed to insert document ${doc.id}`);
+          return { kind: 'synced', ack: toSyncAck(inserted) };
         }
-        return { kind: 'synced', ack: toSyncAck(inserted) };
       }
 
       if (!existing) {
@@ -158,7 +123,8 @@ export class PgDocumentRepository implements DocumentRepository {
         };
       }
 
-      if (existing.version !== doc.baseVersion) {
+      const isStale = existing.version !== doc.baseVersion;
+      if (isStale && !doc.forceOverwrite) {
         return {
           kind: 'conflict',
           conflict: {
@@ -170,12 +136,15 @@ export class PgDocumentRepository implements DocumentRepository {
       }
 
       const nextSeq = await allocateUserSyncSeq(tx, userId);
+      const nextFolderPath = doc.folderPath === undefined ? existing.folderPath : doc.folderPath;
+      const nextSnapshot = isStale ? toBodySnapshot(existing, now) : existing.previousSnapshot;
       const [updated] = await tx
         .update(documents)
         .set({
           kind: doc.kind,
           title: doc.title,
           contentMd: doc.contentMd,
+          folderPath: nextFolderPath,
           tags: doc.tags,
           sourceUrl: doc.sourceUrl ?? null,
           author: doc.author ?? null,
@@ -183,48 +152,41 @@ export class PgDocumentRepository implements DocumentRepository {
           clipRule: doc.clipRule ?? null,
           wordCount: doc.wordCount,
           assetHashes: doc.assetHashes,
-          mediaManifest: doc.mediaManifest ?? [],
-          version: doc.baseVersion + 1,
+          mediaManifest: doc.mediaManifest ?? existing.mediaManifest,
+          previousSnapshot: nextSnapshot,
+          version: existing.version + 1,
           syncSeq: nextSeq,
           lastMutationId: doc.clientMutationId ?? null,
           updatedAt: now,
           deletedAt,
         })
-        .where(
-          and(
-            eq(documents.id, doc.id),
-            eq(documents.userId, userId),
-            eq(documents.version, doc.baseVersion),
-          ),
-        )
+        .where(and(eq(documents.id, doc.id), eq(documents.userId, userId)))
         .returning();
 
-      if (!updated) {
-        throw new Error(`Failed to update document ${doc.id}`);
-      }
+      if (!updated) throw new Error(`Failed to update document ${doc.id}`);
       return { kind: 'synced', ack: toSyncAck(updated) };
     });
   }
 
-  async revokeDoc(userId: string, item: SyncRevokeItem): Promise<SyncRevokeAck | null> {
+  async revokeDoc(
+    userId: string,
+    item: SyncRevokeItem,
+    now = new Date(),
+  ): Promise<SyncRevokeAck | null> {
     return this.db.transaction(async (tx) => {
       await lockUserRow(tx, userId);
 
-      const existingRows = await tx
-        .select()
-        .from(documents)
-        .where(and(eq(documents.id, item.id), eq(documents.userId, userId)))
-        .limit(1);
+      const existing = (
+        await tx
+          .select()
+          .from(documents)
+          .where(and(eq(documents.id, item.id), eq(documents.userId, userId)))
+          .limit(1)
+      )[0];
 
-      const existing = existingRows[0];
       if (!existing) {
-        return {
-          id: item.id,
-          syncSeq: 0,
-          deletedAt: new Date().toISOString(),
-        };
+        return { id: item.id, syncSeq: 0, deletedAt: now.toISOString() };
       }
-
       if (existing.deletedAt !== null) {
         return {
           id: existing.id,
@@ -233,9 +195,8 @@ export class PgDocumentRepository implements DocumentRepository {
         };
       }
 
-      const now = new Date();
       const nextSeq = await allocateUserSyncSeq(tx, userId);
-      const updated = await tx
+      const [row] = await tx
         .update(documents)
         .set({
           version: existing.version + 1,
@@ -247,36 +208,57 @@ export class PgDocumentRepository implements DocumentRepository {
         .where(and(eq(documents.id, item.id), eq(documents.userId, userId)))
         .returning();
 
-      const row = updated[0];
-      if (!row || !row.deletedAt) {
-        return null;
-      }
-
-      return {
-        id: row.id,
-        syncSeq: row.syncSeq,
-        deletedAt: row.deletedAt.toISOString(),
-      };
+      if (!row || !row.deletedAt) throw new Error(`Failed to revoke document ${item.id}`);
+      return { id: row.id, syncSeq: row.syncSeq, deletedAt: row.deletedAt.toISOString() };
     });
   }
 
   async pullSince(userId: string, cursor: number, limit: number): Promise<SyncPullResponse> {
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
     const rows = await this.db
       .select()
       .from(documents)
       .where(and(eq(documents.userId, userId), gt(documents.syncSeq, cursor)))
       .orderBy(asc(documents.syncSeq))
-      .limit(limit + 1);
+      .limit(safeLimit + 1);
 
-    const hasMore = rows.length > limit;
-    const sliced = hasMore ? rows.slice(0, limit) : rows;
-    const last = sliced[sliced.length - 1];
-    const nextCursor = last ? last.syncSeq : cursor;
-
+    const hasMore = rows.length > safeLimit;
+    const pageRows = hasMore ? rows.slice(0, safeLimit) : rows;
+    const lastRow = pageRows[pageRows.length - 1];
     return {
-      docs: sliced.map(toCloudDocument),
-      nextCursor,
+      docs: pageRows.map(toCloudDocument),
+      nextCursor: lastRow ? lastRow.syncSeq : cursor,
       hasMore,
     };
+  }
+
+  patchMetadata(
+    userId: string,
+    docId: string,
+    patch: PatchDocumentMetadataRequest,
+    now = new Date(),
+  ): Promise<SyncPushAck> {
+    return patchDocumentMetadataTx(this.db, userId, docId, patch, now);
+  }
+
+  patchMediaByIds(
+    userId: string,
+    docId: string,
+    items: readonly DocumentMediaItemPatch[],
+    now = new Date(),
+  ): Promise<SyncPushAck> {
+    return patchDocumentMediaTx(this.db, userId, docId, items, now);
+  }
+
+  restoreDocuments(
+    userId: string,
+    ids: readonly string[],
+    now = new Date(),
+  ): Promise<RestoreDocumentsResponse> {
+    return restoreDocumentsTx(this.db, userId, ids, now);
+  }
+
+  rollbackSnapshot(userId: string, docId: string, now = new Date()): Promise<SyncPushAck> {
+    return rollbackDocumentSnapshotTx(this.db, userId, docId, now);
   }
 }

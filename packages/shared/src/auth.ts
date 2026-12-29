@@ -11,6 +11,10 @@ export const DevicePlatformSchema = z.enum([
 
 export type DevicePlatform = z.infer<typeof DevicePlatformSchema>;
 
+export function isDesktopPlatform(platform: DevicePlatform): boolean {
+  return platform === 'desktop_win' || platform === 'desktop_mac' || platform === 'desktop_linux';
+}
+
 export const RegisterRequestSchema = z.object({
   email: z.email(),
   password: z.string().min(8).max(128),
@@ -44,11 +48,33 @@ export const DeviceInfoSchema = z.object({
   userId: z.string().min(1),
   name: z.string().min(1),
   platform: DevicePlatformSchema,
+  runnerEnabled: z.boolean().optional(),
+  runnerOrder: z.int().positive().nullable().optional(),
+  online: z.boolean().optional(),
   lastSeenAt: z.string().min(1),
   createdAt: z.string().min(1),
 });
 
 export type DeviceInfo = z.infer<typeof DeviceInfoSchema>;
+
+export const UpdateDeviceRequestSchema = z.strictObject({
+  name: z.string().trim().min(1).max(100).optional(),
+  runnerEnabled: z.boolean().optional(),
+});
+
+export type UpdateDeviceRequest = z.infer<typeof UpdateDeviceRequestSchema>;
+
+export const ReorderRunnerDevicesRequestSchema = z.strictObject({
+  orderedDeviceIds: z.array(z.string().min(1).max(128)).min(1).max(50),
+});
+
+export type ReorderRunnerDevicesRequest = z.infer<typeof ReorderRunnerDevicesRequestSchema>;
+
+export const DeviceListResponseSchema = z.object({
+  devices: z.array(DeviceInfoSchema),
+});
+
+export type DeviceListResponse = z.infer<typeof DeviceListResponseSchema>;
 
 export const AuthSessionResponseSchema = z.object({
   accessToken: z.string().min(1),

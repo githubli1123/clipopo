@@ -62,6 +62,8 @@ const ServerEnvSchema = z.object({
   COS_ENDPOINT: z.string().min(1).default('https://cos.ap-shanghai.myqcloud.com'),
   COS_RELEASE_PREFIX: z.string().min(1).default('releases/'),
   RELEASE_PRESIGN_EXPIRES_SEC: z.coerce.number().int().min(60).max(3600).default(900),
+  CLIP_RUNNER_TOKEN: z.string().min(16).optional(),
+  BLOB_PRESIGN_EXPIRES_SEC: z.coerce.number().int().min(60).max(3600).default(300),
 });
 
 export type BlobStorageDriver = 'local' | 's3';
@@ -97,6 +99,8 @@ export interface ServerEnv {
   readonly cosEndpoint: string;
   readonly cosReleasePrefix: string;
   readonly releasePresignExpiresSec: number;
+  readonly runnerToken: string | undefined;
+  readonly blobPresignExpiresSec: number;
 }
 
 export interface SafeTestDatabaseInfo {
@@ -189,6 +193,8 @@ export function loadServerEnv(
     COS_ENDPOINT: emptyToUndefined(rawEnv['COS_ENDPOINT']),
     COS_RELEASE_PREFIX: emptyToUndefined(rawEnv['COS_RELEASE_PREFIX']),
     RELEASE_PRESIGN_EXPIRES_SEC: emptyToUndefined(rawEnv['RELEASE_PRESIGN_EXPIRES_SEC']),
+    CLIP_RUNNER_TOKEN: emptyToUndefined(rawEnv['CLIP_RUNNER_TOKEN']),
+    BLOB_PRESIGN_EXPIRES_SEC: emptyToUndefined(rawEnv['BLOB_PRESIGN_EXPIRES_SEC']),
   });
 
   const corsAllowedOrigins = parsed.CORS_ALLOWED_ORIGINS
@@ -234,5 +240,7 @@ export function loadServerEnv(
     cosEndpoint: parsed.COS_ENDPOINT,
     cosReleasePrefix: parsed.COS_RELEASE_PREFIX,
     releasePresignExpiresSec: parsed.RELEASE_PRESIGN_EXPIRES_SEC,
+    runnerToken: parsed.CLIP_RUNNER_TOKEN,
+    blobPresignExpiresSec: parsed.BLOB_PRESIGN_EXPIRES_SEC,
   };
 }

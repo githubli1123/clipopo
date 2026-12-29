@@ -32,8 +32,10 @@ export function createAuthRoutes(deps: {
   readonly trustProxy?: boolean;
   readonly allowRegistration?: boolean;
   readonly registrationInviteCode?: string;
+  readonly clock?: () => Date;
 }): Hono<{ Variables: ServerAppVariables }> {
   const router = new Hono<{ Variables: ServerAppVariables }>();
+  const nowFn = deps.clock ?? (() => new Date());
   const windowMs = deps.rateLimit?.windowMs ?? DEFAULT_AUTH_WINDOW_MS;
   const registerLimiter = createRateLimitMiddleware({
     scope: 'auth-register',
@@ -89,6 +91,7 @@ export function createAuthRoutes(deps: {
       deviceId,
       deviceName: input.deviceName,
       platform: input.platform,
+      now: nowFn(),
     });
 
     const accessToken = signAccessToken(
@@ -119,6 +122,7 @@ export function createAuthRoutes(deps: {
       deviceId,
       deviceName: input.deviceName,
       platform: input.platform,
+      now: nowFn(),
     });
 
     const accessToken = signAccessToken(

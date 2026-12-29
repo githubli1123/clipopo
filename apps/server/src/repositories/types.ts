@@ -1,9 +1,21 @@
 import type {
+  AppErrorCode,
+  ClaimedClipJob,
+  ClipJobCheckpoint,
+  ClipJobDto,
+  ClipJobLease,
   ClipTraceRecord,
   CloudDiagnosticOutcome,
   CloudDiagnosticTaskKind,
+  CompleteClipJobRequest,
   DeviceInfo,
   DevicePlatform,
+  DocumentMediaItemPatch,
+  PatchDocumentMetadataRequest,
+  ReportClipJobGateRequest,
+  RestoreDocumentsResponse,
+  SubmitClipJob,
+  SubmitClipJobResult,
   SyncConflict,
   SyncPullResponse,
   SyncPushAck,
@@ -11,8 +23,11 @@ import type {
   SyncRejected,
   SyncRevokeAck,
   SyncRevokeItem,
+  UpdateDeviceRequest,
   UserProfile,
 } from '@clipopo/shared';
+import type { CleanResult } from '@clipopo/shared';
+import type { JobSchedulerConfig } from '../jobs/runner-scheduler.js';
 
 export interface StoredUser extends UserProfile {
   readonly passwordHash: string;
@@ -37,27 +52,64 @@ export interface AuthRepository {
     deviceId: string;
     deviceName: string;
     platform: DevicePlatform;
+    now?: Date;
   }): Promise<{ user: UserProfile; device: DeviceInfo }>;
   upsertDevice(input: {
     userId: string;
     deviceId: string;
     deviceName: string;
     platform: DevicePlatform;
+    now?: Date;
   }): Promise<DeviceInfo>;
-  touchDevice(userId: string, deviceId: string): Promise<void>;
+  touchDevice(userId: string, deviceId: string, now?: Date): Promise<DeviceInfo | null>;
+  isDeviceActive(userId: string, deviceId: string): Promise<boolean>;
+  listDevices(userId: string, now: Date, onlineTtlMs: number): Promise<DeviceInfo[]>;
+  updateDevice(
+    userId: string,
+    deviceId: string,
+    patch: UpdateDeviceRequest,
+    now: Date,
+    onlineTtlMs: number,
+  ): Promise<DeviceInfo | null>;
+  reorderRunnerDevices(
+    userId: string,
+    orderedDeviceIds: readonly string[],
+    now: Date,
+    onlineTtlMs: number,
+  ): Promise<DeviceInfo[]>;
+  revokeDevice(userId: string, deviceId: string): Promise<boolean>;
 }
 
 export interface DocumentRepository {
   pushDoc(
     userId: string,
     doc: SyncPushDoc,
+    now?: Date,
   ): Promise<
     | { readonly kind: 'synced'; readonly ack: SyncPushAck }
     | { readonly kind: 'conflict'; readonly conflict: SyncConflict }
     | { readonly kind: 'rejected'; readonly rejected: SyncRejected }
   >;
-  revokeDoc(userId: string, item: SyncRevokeItem): Promise<SyncRevokeAck | null>;
+  revokeDoc(userId: string, item: SyncRevokeItem, now?: Date): Promise<SyncRevokeAck | null>;
   pullSince(userId: string, cursor: number, limit: number): Promise<SyncPullResponse>;
+  patchMetadata(
+    userId: string,
+    docId: string,
+    patch: PatchDocumentMetadataRequest,
+    now?: Date,
+  ): Promise<SyncPushAck>;
+  patchMediaByIds(
+    userId: string,
+    docId: string,
+    items: readonly DocumentMediaItemPatch[],
+    now?: Date,
+  ): Promise<SyncPushAck>;
+  restoreDocuments(
+    userId: string,
+    ids: readonly string[],
+    now?: Date,
+  ): Promise<RestoreDocumentsResponse>;
+  rollbackSnapshot(userId: string, docId: string, now?: Date): Promise<SyncPushAck>;
 }
 
 export interface BlobRepository {
@@ -70,6 +122,79 @@ export interface BlobRepository {
     mimeType: string;
     storageKey: string;
   }): Promise<StoredBlobMeta>;
+}
+
+export type RunnerClaimCaller =
+  | { readonly kind: 'desktop'; readonly userId: string; readonly deviceId: string }
+  | { readonly kind: 'cloud'; readonly ownerId: string };
+
+export interface ClipJobRepository {
+  submitJob(userId: string, input: SubmitClipJob, now: Date): Promise<SubmitClipJobResult>;
+  getJobForUser(userId: string, jobId: string): Promise<ClipJobDto | null>;
+  getJobForRunner(
+    jobId: string,
+    caller: RunnerClaimCaller,
+  ): Promise<{ userId: string; job: ClipJobDto } | null>;
+  cancelJob(userId: string, jobId: string, now: Date): Promise<ClipJobDto>;
+  claimNextJob(
+    caller: RunnerClaimCaller,
+    pools: readonly ('article' | 'video')[],
+    config: JobSchedulerConfig,
+    now: Date,
+  ): Promise<ClaimedClipJob | null>;
+  renewLease(
+    jobId: string,
+    caller: RunnerClaimCaller,
+    leaseId: string,
+    leaseTtlMs: number,
+    now: Date,
+  ): Promise<ClipJobLease>;
+  recordSnapshotAndCleanResult(params: {
+    readonly jobId: string;
+    readonly caller: RunnerClaimCaller;
+    readonly leaseId: string;
+    readonly snapshotStorageKey: string;
+    readonly cleanResult: CleanResult;
+    readonly now: Date;
+  }): Promise<{ readonly job: ClipJobDto; readonly ok: boolean; readonly message?: string }>;
+  saveCheckpoint(params: {
+    readonly jobId: string;
+    readonly caller: RunnerClaimCaller;
+    readonly leaseId: string;
+    readonly checkpoint: ClipJobCheckpoint;
+    readonly storageKey?: string;
+    readonly now: Date;
+  }): Promise<void>;
+  completeArticleJob(
+    jobId: string,
+    caller: RunnerClaimCaller,
+    input: CompleteClipJobRequest,
+    now: Date,
+  ): Promise<ClipJobDto>;
+  reportGate(
+    jobId: string,
+    caller: RunnerClaimCaller,
+    input: ReportClipJobGateRequest,
+    onlineTtlMs: number,
+    now: Date,
+  ): Promise<ClipJobDto>;
+  takeoverWaitingJob(
+    userId: string,
+    jobId: string,
+    deviceId: string,
+    humanLeaseTtlMs: number,
+    now: Date,
+  ): Promise<ClaimedClipJob>;
+  failJob(params: {
+    readonly jobId: string;
+    readonly caller: RunnerClaimCaller;
+    readonly leaseId: string;
+    readonly errorCode: AppErrorCode;
+    readonly failedStage?: string;
+    readonly errorMessage?: string;
+    readonly now: Date;
+  }): Promise<ClipJobDto>;
+  releaseLeasesForRevokedDevice(userId: string, deviceId: string, now: Date): Promise<number>;
 }
 
 export interface StoredDiagnosticReport {
@@ -169,5 +294,6 @@ export interface ServerRepositories {
   readonly auth: AuthRepository;
   readonly documents: DocumentRepository;
   readonly blobs: BlobRepository;
+  readonly clipJobs: ClipJobRepository;
   readonly diagnostics: DiagnosticsRepository;
 }
