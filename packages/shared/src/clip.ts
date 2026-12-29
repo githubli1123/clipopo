@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BlobHashHexSchema } from './primitives.js';
+import { BlobHashHexSchema, HttpUrlSchema } from './primitives.js';
 
 export const CAPTURE_DOM_ATTRS = {
   hidden: 'data-clipopo-hidden',
@@ -112,7 +112,7 @@ export const RuleMetaSelectorsSchema = z.object({
 export type RuleMetaSelectors = z.infer<typeof RuleMetaSelectorsSchema>;
 
 export const CleanRequestSchema = z.object({
-  url: z.url({ protocol: /^https?$/, message: 'URL must use http or https scheme' }),
+  url: HttpUrlSchema,
   html: z.string().min(1).max(10_000_000),
   capturedAt: z.string().min(1).optional(),
   captureProfile: CaptureProfileSchema.optional(),
@@ -153,7 +153,6 @@ export const CleanResultSchema = z.discriminatedUnion('status', [
 
 export type CleanResult = z.infer<typeof CleanResultSchema>;
 
-const HttpUrlSchema = z.url({ protocol: /^https?$/ });
 const SHARE_URL_CANDIDATE_RE = /https?:\/\/[^\s"'<>«»「」『』【】（）()，。！？、；：]+/i;
 const SHARE_URL_WITH_PARENS_RE = /https?:\/\/[^\s"'<>«»「」『』【】（），。！？、；：]+/i;
 

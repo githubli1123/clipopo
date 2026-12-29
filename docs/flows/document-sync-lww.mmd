@@ -1,0 +1,28 @@
+sequenceDiagram
+    autonumber
+    participant A as Client A
+    participant Server
+    participant DB as PostgreSQL
+    participant B as Client B
+    Note over A,B: ADR-0012 target. Phase 1.1 defines fields only. Current push still checks baseVersion.
+    A->>Server: Edit document with optional folderPath
+    Server->>Server: Parse FolderPathSchema when assigned
+    Note over Server,DB: Omitted keeps folder, null unfiles, a path moves the document
+    Server->>DB: Commit under userId and document id, advance version and syncSeq
+    Server-->>A: SyncPushAck (id, version, syncSeq, updatedAt)
+    B->>Server: Pull since account cursor
+    Server-->>B: CloudDocument with folderPath, write stamp and deletedAt
+    opt Incoming syncSeq exceeds cached sequence for this document
+        B->>B: Update read cache and optional Markdown mirror
+    end
+    A->>Server: Delete document
+    Server->>DB: Mark deletedAt and assign next syncSeq
+    Note over Server,DB: Expiry is deletedAt plus 30 days
+    Note over Server,DB: Late edits and media backfill cannot clear deletedAt
+    alt User restores within retention period
+        A->>Server: Explicit restore
+        Server->>DB: Clear deletedAt and assign next syncSeq
+    else Retention period ends while still deleted
+        Server->>DB: Purge expired content and release asset references
+        Server->>Server: Collect only unreferenced blobs
+    end

@@ -1,9 +1,14 @@
-# Living Flows (`docs/flows/`)
+# 跨端流程
 
-Store Mermaid (`.mmd`) sequence and state diagrams here alongside the code they describe.
+新功能以 [ADR-0012](../adr/0012-server-cleaning-and-workspace-boundaries.md) 和[产品规范](../spec.md)为准。所有新网页任务都由服务端清洗。旧版图仅解释现存实现，退出条件见[迁移方案](../proposals/code-structure-migration.md#5-旧版桌面端的退出条件)。
 
-Rules:
+| 主题       | 新架构目标                                               | 当前桌面实现                                                                                |
+| ---------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| 网页与视频 | [任务、租约、服务端清洗及按需分析](./cloud-clip-job.mmd) | [旧版文章剪藏](./article-clip-two-phase.mmd)、[旧版本地视频](./video-note-local-runner.mmd) |
+| 文档同步   | [服务端提交顺序和回收站](./document-sync-lww.mmd)        | [旧版乐观锁和冲突副本](./multi-device-sync.mmd)                                             |
 
-1. Diagrams are text-only Mermaid files tracked in Git.
-2. Update the corresponding `.mmd` file whenever cross-layer or sync flow changes.
-3. During Step 1+, reverse-generate diagrams from actual code to verify implementation matches design.
+## 维护规则
+
+1. 用文本 Mermaid 文件（`.mmd`）记录跨层交互和状态变更，随相关契约一起更新。
+2. Phase 1.1 已完成消息结构。后续每次接入都从实际调用路径反查时序、失败出口和写入方。
+3. 切换后以通过测试的运行路径更新对应图，并删除已退役流程的入口。
