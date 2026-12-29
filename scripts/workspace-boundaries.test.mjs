@@ -71,11 +71,20 @@ test('shared contracts and pure domain code exclude platform and AI SDK imports'
   );
 });
 
+test('cloud runner can capture and access node builtins, but cannot import clip-engine, site-specs, or server internals', async () => {
+  const runner = 'apps/cloud-runner/src/index.ts';
+  await check(runner, "import '@clipopo/capture-engine';");
+  await check(runner, "import 'node:fs/promises';");
+  await check(runner, "import '@clipopo/clip-engine';", 'no-restricted-imports');
+  await check(runner, "await import('@clipopo/clip-engine');", 'no-restricted-syntax');
+  await check(runner, "import '@clipopo/site-specs';", 'no-restricted-imports');
+  await check(runner, "import '../../server/src/http.js';", 'boundaries/dependencies');
+});
+
 // Exercise the configured package rules for planned hosts before their tsconfigs exist.
-test('cloud runner, mobile and agent core have distinct dependency lists', async () => {
+test('mobile and agent core have distinct dependency lists', async () => {
   const linter = new Linter();
   for (const [file, allowed, forbidden] of [
-    ['apps/cloud-runner/src/index.ts', '@clipopo/capture-engine', '@clipopo/clip-engine'],
     ['apps/mobile/src/App.tsx', '@clipopo/shared', '@clipopo/clip-engine'],
     ['apps/mobile/src/App.tsx', 'react-native', 'electron'],
     ['packages/agent-core/src/index.ts', 'ai', '@clipopo/desktop'],

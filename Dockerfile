@@ -15,6 +15,7 @@ COPY packages/core/package.json packages/core/package.json
 COPY packages/capture-engine/package.json packages/capture-engine/package.json
 COPY packages/clip-engine/package.json packages/clip-engine/package.json
 COPY apps/server/package.json apps/server/package.json
+COPY apps/cloud-runner/package.json apps/cloud-runner/package.json
 COPY apps/desktop/package.json apps/desktop/package.json
 
 RUN pnpm install --frozen-lockfile --ignore-scripts --filter @clipopo/server...

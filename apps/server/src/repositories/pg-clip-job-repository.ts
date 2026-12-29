@@ -168,6 +168,17 @@ export class PgClipJobRepository implements ClipJobRepository {
     return row ? { userId: row.userId, job: toClipJobDto(row) } : null;
   }
 
+  async verifyActiveLeaseOwner(
+    jobId: string,
+    caller: RunnerClaimCaller,
+    leaseId: string,
+    now: Date,
+  ): Promise<{ readonly userId: string; readonly jobId: string }> {
+    const row = (await this.db.select().from(clipJobs).where(eq(clipJobs.id, jobId)).limit(1))[0];
+    const active = assertActiveLease(row, caller, leaseId, now);
+    return { userId: active.userId, jobId: active.id };
+  }
+
   async cancelJob(userId: string, jobId: string, now: Date): Promise<ClipJobDto> {
     return this.db.transaction(async (tx) => {
       const existing = (

@@ -36,6 +36,8 @@ openssl rand -hex 32
 
 - `POSTGRES_PASSWORD`：强密码（建议仅用字母与数字，避免 URI 特殊字符）
 - `JWT_SECRET`：上面生成的 64 位随机十六进制串
+- `CLIP_RUNNER_TOKEN`：同样用 `openssl rand -hex 32` 生成，供 `server` 与同机隔离容器 `cloud-runner` 互相鉴权
+- `CLOUD_RUNNER_PROXY_URL` / `CLOUD_RUNNER_PROXY_GROUPS_JSON`（可选）：静态住宅 IP 代理地址，仅对数据库 `site_egress_policies` 标记为 `residential_proxy` 的站点生效，未配置时默认直连抓取公开页
 - `REGISTRATION_INVITE_CODE`：推荐设置一个邀请码，防止域名上线后被公网恶意注册
 - `DIAGNOSTICS_ADMIN_EMAILS`（可选）：填写你自己的账号邮箱，允许在开发机通过 `pnpm diagnostics:pull` 拉取云端收集的剪藏失败/降级案例（默认受 `DIAGNOSTICS_RETENTION_DAYS=30` / `DIAGNOSTICS_MAX_REPORTS=1000` / `DIAGNOSTICS_MAX_TOTAL_MB=500` 三重磁盘保护，自动 GC 回收）
 
@@ -49,9 +51,10 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
 
 启动流程说明：
 
-1. `postgres`（`postgres:18-alpine`）仅绑定在 Docker 内网，不暴露 5432 端口给公网。
+1. `postgres`（`postgres:18-alpine`）位于内部网络 `db_net`（`internal: true`），不暴露 5432 端口给公网，也不与 `cloud-runner` 互通。
 2. `server` 在容器内设置 `AUTO_RUN_MIGRATIONS=true`，会在开启 HTTP 端口前自动执行 `apps/server/drizzle/` 下的正式 SQL 迁移。
-3. 后端仅绑定宿主机回环地址 `127.0.0.1:8788`。
+3. `cloud-runner`（`Dockerfile.cloud-runner`，Playwright Chromium 无头浏览器）仅挂载在 `app_net`，以非 root 用户、独立内存/CPU 上限、`/dev/shm` 与临时目录隔离运行，完成即删临时文件、失败短 TTL 清理。
+4. 后端仅绑定宿主机回环地址 `127.0.0.1:8788`。
 
 验证本机探针：
 

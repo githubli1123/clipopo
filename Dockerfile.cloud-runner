@@ -1,0 +1,53 @@
+FROM node:24-bookworm-slim AS base
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
+RUN npm install -g pnpm@12.29.0
+
+FROM base AS builder
+WORKDIR /app
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY scripts/check-pnpm.mjs scripts/check-pnpm.mjs
+COPY packages/shared/package.json packages/shared/package.json
+COPY packages/site-specs/package.json packages/site-specs/package.json
+COPY packages/core/package.json packages/core/package.json
+COPY packages/capture-engine/package.json packages/capture-engine/package.json
+COPY packages/clip-engine/package.json packages/clip-engine/package.json
+COPY apps/server/package.json apps/server/package.json
+COPY apps/cloud-runner/package.json apps/cloud-runner/package.json
+COPY apps/desktop/package.json apps/desktop/package.json
+
+RUN pnpm install --frozen-lockfile --ignore-scripts --filter @clipopo/cloud-runner...
+
+COPY packages/shared packages/shared
+COPY packages/site-specs packages/site-specs
+COPY packages/core packages/core
+COPY packages/capture-engine packages/capture-engine
+COPY apps/cloud-runner apps/cloud-runner
+
+RUN pnpm --filter @clipopo/cloud-runner... build
+RUN pnpm --filter @clipopo/cloud-runner deploy --prod --legacy /app/deploy \
+  && test -f /app/deploy/dist/index.js
+
+FROM node:24-bookworm-slim AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+ENV CLOUD_RUNNER_SCRATCH_DIR=/tmp/clipopo-cloud-runner
+ENV CLOUD_RUNNER_HEARTBEAT_FILE=/tmp/clipopo-cloud-runner/runner-heartbeat.json
+
+COPY --from=builder --chown=node:node /app/deploy /app
+
+RUN mkdir -p /ms-playwright /tmp/clipopo-cloud-runner \
+  && node /app/node_modules/playwright-core/cli.js install --with-deps chromium \
+  && chown -R node:node /app /ms-playwright /tmp/clipopo-cloud-runner \
+  && rm -rf /var/lib/apt/lists/*
+
+USER node
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "const fs=require('node:fs');const p=process.env.CLOUD_RUNNER_HEARTBEAT_FILE||'/tmp/clipopo-cloud-runner/runner-heartbeat.json';const raw=JSON.parse(fs.readFileSync(p,'utf8'));process.exit(Date.now()-Date.parse(raw.ts)<90000?0:1)"
+
+CMD ["node", "dist/index.js"]

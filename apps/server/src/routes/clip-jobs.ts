@@ -23,11 +23,13 @@ import type { ServerAppVariables } from '../http.js';
 import type { JobSchedulerConfig } from '../jobs/runner-scheduler.js';
 import type {
   AuthRepository,
+  BlobRepository,
   ClipJobRepository,
   RunnerClaimCaller,
 } from '../repositories/types.js';
 import { BODY_LIMITS, createBodyLimitMiddleware } from './body-limit.js';
 import { okEnvelope, parseJsonBody, requireAuthUser, type ServerContext } from './helpers.js';
+import { registerRunnerAuxRoutes } from './runner-job-blobs.js';
 
 function constantTimeEquals(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
@@ -127,12 +129,22 @@ export function createRunnerJobRoutes(deps: {
   readonly runnerToken?: string;
   readonly authRepo: AuthRepository;
   readonly clipJobRepo: ClipJobRepository;
+  readonly blobRepo: BlobRepository;
   readonly blobStorage: CloudBlobStoragePort;
   readonly siteSpecRegistry: SiteSpecRegistry;
   readonly schedulerConfig: JobSchedulerConfig;
   readonly clock: () => Date;
 }): Hono<{ Variables: ServerAppVariables }> {
   const router = new Hono<{ Variables: ServerAppVariables }>();
+
+  registerRunnerAuxRoutes(router, {
+    resolveCaller: (c) => resolveRunnerCaller(c, deps),
+    clipJobRepo: deps.clipJobRepo,
+    blobRepo: deps.blobRepo,
+    blobStorage: deps.blobStorage,
+    siteSpecRegistry: deps.siteSpecRegistry,
+    clock: deps.clock,
+  });
 
   router.post('/claim', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
     const input = await parseJsonBody(c, ClaimClipJobRequestSchema);

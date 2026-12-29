@@ -214,6 +214,7 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
         runnerToken: deps.runnerToken,
         authRepo: deps.repos.auth,
         clipJobRepo: deps.repos.clipJobs,
+        blobRepo: deps.repos.blobs,
         blobStorage: deps.blobStorage,
         siteSpecRegistry: deps.siteSpecRegistry,
         schedulerConfig,

@@ -67,11 +67,14 @@ DesktopRunner 或 CloudRunner 采集 → Server 验证并保存快照 → Server
 
 验收用 `apps/server/src/server.integration.test.ts` 覆盖两账号隔离、并发合并与 `DUPLICATE_BOOKMARK`/重抓、同账号多台电脑主力优先防抢单/离线与失败自动顺延/单机锁死/移除设备立即释放租约、过期租约拒绝旧 `leaseId` 与复用检查点、重复完成幂等、局部元数据与 `baseVersion` 正文校验、软删防复活与 30 天内恢复、共用附件过期 GC 安全，以及完成后 `/v1/sync/pull` 拉到同一文档。先跑通这一闭环，再接真实浏览器。
 
-### 1.4 云端抓取公开页面
+### 1.4 云端抓取公开页面（已实施）
 
-按现有 ESLint 边界新增 `apps/cloud-runner`，同步补齐独立容器构建和 `docker-compose.prod.yml`。进程通过服务端领取任务、提交快照和归档资源。浏览器按任务隔离，按站点选择出口，受限页面进入 `waiting_human` 并保留标题和来源。
+1. 将与浏览器宿主无关的 SPA 就绪、预算化懒滚动、网络活动追踪与 URL 安全判定统一提升至 `packages/capture-engine`，供桌面端与云端 Runner 共用，避免重复实现并保持 ESLint 依赖边界。
+2. 在 `apps/server/src/routes/runner-job-blobs.ts` 补齐面向 Runner 令牌与活跃 `leaseId` 的站点规则拉取（`GET /v1/runner/jobs/site-specs`）及 `<= 25 MiB` 媒体 Blob 查重/上传接口（`POST /:jobId/blobs/check`、`PUT /:jobId/blobs/:hash`），过期或错配租约一律返回 `409 CONFLICT`。
+3. 按现有 ESLint 边界新增独立应用 `apps/cloud-runner`（零导入 `@clipopo/clip-engine` 与 `@clipopo/site-specs`）：以 Playwright Chromium 按任务创建独立隔离上下文并限制资源、执行 DNS 解析级 SSRF 与单标签内网域名拦截、按服务端 `egress` 策略切换直连或静态住宅代理（缺配即快速失败不泄露直连）、周期续租并在受限/验证码/登录墙页面直接回报 `waiting_human`（保留标题与来源）、检测到已有已验证 `media_manifest` 检查点时跳过网页重抓直接续跑媒体归档，完成后即删临时目录、失败仅保留短 TTL 清理标记。
+4. 新增 `Dockerfile.cloud-runner` 并在 `docker-compose.prod.yml` 落地同机容器与网络隔离（`postgres` 置于 `db_net` 内部网，与 `cloud-runner` 零 L3 互通），同步更新 `deploy/prod.env.example`、`.env.example` 与 `docs/deploy-vps.md`。
 
-验收用一篇公开图文和一篇受限页面。关闭桌面端，确认前者有正文和可读取图片，后者可见受限原因。中断后重新派单能复用已验证快照。
+验收通过 `apps/cloud-runner` 真实无头 Playwright Chromium 集成测试（公开图文与封面上传并即删临时目录、挑战页/登录墙进入 `waiting_human` 保留标题与来源、携带已验证检查点续跑 0 次重开页面、SSRF 拦截）及 `apps/server` 真实 PostgreSQL 集成测试（离线桌面下 `CloudRunner` 查重上传 Blob、同事务入库并经短时签名链接回读）。
 
 ### 1.5 桌面切换到服务端写入
 

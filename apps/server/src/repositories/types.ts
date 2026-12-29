@@ -135,6 +135,12 @@ export interface ClipJobRepository {
     jobId: string,
     caller: RunnerClaimCaller,
   ): Promise<{ userId: string; job: ClipJobDto } | null>;
+  verifyActiveLeaseOwner(
+    jobId: string,
+    caller: RunnerClaimCaller,
+    leaseId: string,
+    now: Date,
+  ): Promise<{ readonly userId: string; readonly jobId: string }>;
   cancelJob(userId: string, jobId: string, now: Date): Promise<ClipJobDto>;
   claimNextJob(
     caller: RunnerClaimCaller,

@@ -1251,4 +1251,154 @@ describe('Phase 1.3 multi-device clip jobs, server cleaning, and cloud-authorita
       cleanup();
     }
   });
+
+  it('7. CloudRunner fetches site-specs, uploads lease-verified blobs for offline user, and rejects stale lease blob uploads', async () => {
+    const { app, cleanup } = await createTestContext();
+    try {
+      const mobile = await registerUser(app, 'cloud-e2e@example.com', 'iPhone 16', 'mobile');
+
+      // CloudRunner fetches live site specs with runner token
+      const specsRes = await app.request('/v1/runner/jobs/site-specs', {
+        headers: { authorization: `Bearer ${RUNNER_TOKEN}` },
+      });
+      expect(specsRes.status).toBe(200);
+      const specsEnv = await jsonEnv<{ count: number; specs: unknown[] }>(specsRes);
+      expect(specsEnv.ok && specsEnv.value.count > 0).toBe(true);
+
+      // Mobile submits a public article while no desktop is online
+      const sub = await jsonEnv<SubmitClipJobResult>(
+        await app.request('/v1/clip-jobs', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${mobile.accessToken}`,
+          },
+          body: JSON.stringify({
+            url: 'https://blog.example.org/cloud-blob-post',
+            targetRunner: 'auto',
+          }),
+        }),
+      );
+      expect(sub.ok && sub.value.code).toBe('ACCEPTED');
+      if (!sub.ok || sub.value.code !== 'ACCEPTED') return;
+      const jobId = sub.value.job.id;
+
+      const claimed = await jsonEnv<ClaimClipJobResponse>(
+        await app.request('/v1/runner/jobs/claim', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${RUNNER_TOKEN}`,
+            'x-runner-owner': 'cloud:worker-1',
+          },
+          body: JSON.stringify({ pools: ['article'], ownerId: 'cloud:worker-1' }),
+        }),
+      );
+      expect(claimed.ok && claimed.value.claimed?.job.id).toBe(jobId);
+      if (!claimed.ok || !claimed.value.claimed) return;
+      const leaseId = claimed.value.claimed.lease.leaseId;
+
+      const snapRes = await jsonEnv<SubmitHtmlSnapshotResponse>(
+        await app.request(`/v1/runner/jobs/${jobId}/snapshot`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${RUNNER_TOKEN}`,
+            'x-runner-owner': 'cloud:worker-1',
+          },
+          body: JSON.stringify({
+            leaseId,
+            snapshot: {
+              url: 'https://blog.example.org/cloud-blob-post',
+              html: '<html><head><title>Cloud Blob Post</title></head><body><article><p>CloudRunner fetched this article while desktop was offline with an illustration.</p><img src="https://cdn.example.org/cloud-pic.png" alt="pic" /></article></body></html>',
+            },
+          }),
+        }),
+      );
+      expect(snapRes.ok && snapRes.value.outcome).toBe('cleaned');
+      if (!snapRes.ok || snapRes.value.outcome !== 'cleaned') return;
+      const imgAsset = snapRes.value.mediaWorkList.find((m) => m.kind === 'image');
+      expect(imgAsset).toBeDefined();
+
+      const imgBytes = new TextEncoder().encode('cloud-runner-png-bytes');
+      const imgHash = createHash('sha256').update(imgBytes).digest('hex');
+
+      // Wrong/stale leaseId cannot check or upload blobs into user storage
+      const badLeaseUpload = await app.request(`/v1/runner/jobs/${jobId}/blobs/${imgHash}`, {
+        method: 'PUT',
+        headers: {
+          authorization: `Bearer ${RUNNER_TOKEN}`,
+          'x-runner-owner': 'cloud:worker-1',
+          'x-lease-id': 'wrong-lease-id',
+          'content-type': 'image/png',
+        },
+        body: imgBytes,
+      });
+      expect(badLeaseUpload.status).toBe(409);
+
+      // Active lease checks & uploads blob into job owner's storage
+      const checkRes = await app.request(`/v1/runner/jobs/${jobId}/blobs/check`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${RUNNER_TOKEN}`,
+          'x-runner-owner': 'cloud:worker-1',
+          'x-lease-id': leaseId,
+        },
+        body: JSON.stringify({ hashes: [imgHash] }),
+      });
+      expect(checkRes.status).toBe(200);
+      const checkEnv = await jsonEnv<{ existing: string[]; missing: string[] }>(checkRes);
+      expect(checkEnv.ok && checkEnv.value.missing).toEqual([imgHash]);
+
+      const putRes = await app.request(`/v1/runner/jobs/${jobId}/blobs/${imgHash}`, {
+        method: 'PUT',
+        headers: {
+          authorization: `Bearer ${RUNNER_TOKEN}`,
+          'x-runner-owner': 'cloud:worker-1',
+          'x-lease-id': leaseId,
+          'content-type': 'image/png',
+        },
+        body: imgBytes,
+      });
+      expect(putRes.status).toBe(200);
+
+      const done = await jsonEnv<{ job: ClipJobDto }>(
+        await app.request(`/v1/runner/jobs/${jobId}/complete`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${RUNNER_TOKEN}`,
+            'x-runner-owner': 'cloud:worker-1',
+          },
+          body: JSON.stringify({
+            leaseId,
+            mediaUpdates: [{ mediaId: imgAsset!.id, blobHash: imgHash, status: 'local' }],
+          }),
+        }),
+      );
+      expect(done.ok && done.value.job.status).toBe('completed');
+
+      // Mobile user pulls document and downloads the image via signed download URL
+      const pull = await jsonEnv<SyncPullResponse>(
+        await app.request('/v1/sync/pull?cursor=0', {
+          headers: { authorization: `Bearer ${mobile.accessToken}` },
+        }),
+      );
+      expect(pull.ok && pull.value.docs[0]?.contentMd).toContain(`blob://${imgHash}`);
+
+      const dlUrlEnv = await jsonEnv<BlobDownloadUrlResponse>(
+        await app.request(`/v1/blobs/${imgHash}/download-url`, {
+          headers: { authorization: `Bearer ${mobile.accessToken}` },
+        }),
+      );
+      expect(dlUrlEnv.ok).toBe(true);
+      if (!dlUrlEnv.ok) return;
+      const dlRes = await app.request(new URL(dlUrlEnv.value.url).pathname);
+      expect(dlRes.status).toBe(200);
+      expect(await dlRes.text()).toBe('cloud-runner-png-bytes');
+    } finally {
+      cleanup();
+    }
+  });
 });
