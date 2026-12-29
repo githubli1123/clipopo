@@ -30,7 +30,7 @@ sequenceDiagram
         VideoRunner->>Toolchain: yt-dlp (--ignore-config, --ffmpeg-location, --js-runtimes)
         Note over VideoRunner,Toolchain: lightweight: --dump-json --write-subs --skip-download
         opt archive or download_and_discard (confirmed)
-            VideoRunner->>Toolchain: Download video/audio (H.264, <=1080p, taskId temp file)
+            VideoRunner->>Toolchain: Download video/audio (H.264, <=720p default, taskId temp file)
         end
     end
 

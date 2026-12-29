@@ -80,7 +80,7 @@ export const VideoSafetyValvesSchema = z.object({
 export type VideoSafetyValves = z.infer<typeof VideoSafetyValvesSchema>;
 
 export const VideoClipSettingsSchema = z.object({
-  preset: VideoPresetSchema.default('lightweight'),
+  preset: VideoPresetSchema.default('full_archive'),
   noteStyle: VideoNoteStyleSchema.default('concise'),
   safetyValves: VideoSafetyValvesSchema.default(() => ({ ...DEFAULT_VIDEO_SAFETY_VALVES })),
 });

@@ -22,7 +22,7 @@ const PRESET_CARDS: readonly PresetCardMeta[] = [
   {
     id: 'lightweight',
     title: '轻量速存',
-    badge: '默认',
+    badge: '极速',
     desc: '秒存正文、封面、元数据与现成字幕，几乎不占本地空间。',
   },
   {
@@ -34,7 +34,7 @@ const PRESET_CARDS: readonly PresetCardMeta[] = [
   {
     id: 'full_archive',
     title: '完整归档',
-    badge: '防失效',
+    badge: '默认',
     desc: '原片完整存入本地并提取笔记与关键帧（超过 25MB 仅留本地）。',
   },
 ];
@@ -56,7 +56,7 @@ export function VideoSettingsSection(props: {
   const base = useMemo(
     () =>
       state.settings ?? {
-        preset: 'lightweight' as const,
+        preset: 'full_archive' as const,
         noteStyle: 'concise' as const,
         safetyValves: { ...DEFAULT_VIDEO_SAFETY_VALVES },
       },
@@ -171,8 +171,8 @@ export function VideoSettingsSection(props: {
                   markDirty();
                 }}
               >
-                <option value="720p">720p（省空间）</option>
-                <option value="1080p">1080p（推荐）</option>
+                <option value="720p">720p（推荐 · 省空间）</option>
+                <option value="1080p">1080p（高清）</option>
                 <option value="best">原画（不限分辨率）</option>
               </select>
             </label>
@@ -232,7 +232,7 @@ export function VideoSettingsSection(props: {
                 setDraftProxy(e.target.value);
                 markDirty();
               }}
-              placeholder="例如：http://127.0.0.1:7890"
+              placeholder="例如：http://127.0.0.1:8080"
             />
           </label>
         </div>

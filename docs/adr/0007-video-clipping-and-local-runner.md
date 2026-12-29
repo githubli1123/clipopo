@@ -31,8 +31,8 @@ Extending `ADR-0002`, `ADR-0003`, and `ADR-0005` for video clipping exposes five
    - **L4 (Automatic fallback)**: Gracefully fall back to a metadata card (`poster + title + sourceUrl`) with manual local video attachment.
 
 4. **User-intent presets, safety valves, and reversible archive state**:
-   - Expose three presets instead of low-level sniffer switches: `lightweight` (default: metadata + cover + existing subtitles), `notes_only` (transcript/ASR + keyframes, discard temp source video), and `full_archive` (source video in local CAS + notes/keyframes).
-   - Safety valves: quality cap (`1080p` default, H.264/AVC preferred), single-video auto-archive cap (`500MB` / `30 min` → `needs_confirm`), and multi-video page guard (`>= 3` content videos → metadata/subtitles auto, source download requires per-card or batch confirmation).
+   - Expose three presets instead of low-level sniffer switches: `full_archive` (default: source video in local CAS + notes/keyframes), `notes_only` (transcript/ASR + keyframes, discard temp source video), and `lightweight` (metadata + cover + existing subtitles).
+   - Safety valves: quality cap (`720p` default, H.264/AVC preferred), single-video auto-archive cap (`500MB` / `30 min` → `needs_confirm`), and multi-video page guard (`>= 3` content videos → metadata/subtitles auto, source download requires per-card or batch confirmation).
    - Reversible card actions: upgrade `metadata_only` → `archived`, or release a local source video blob (`blobHash = null`, reclaimed by existing local Blob GC) while preserving cover, keyframes, transcript, and source URL.
 
 5. **Storage, sync, and timestamp invariants (zero PostgreSQL migration)**:

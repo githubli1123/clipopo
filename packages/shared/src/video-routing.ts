@@ -11,7 +11,7 @@ export interface VideoSafetyValves {
 }
 
 export const DEFAULT_VIDEO_SAFETY_VALVES = {
-  qualityCap: '1080p' as const,
+  qualityCap: '720p' as const,
   maxAutoArchiveBytes: 500 * 1024 * 1024,
   maxAutoArchiveDurationSec: 30 * 60,
   multiVideoAutoArchiveThreshold: 3,

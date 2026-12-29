@@ -15,6 +15,11 @@
 
 ### 关键变更
 
+- **调整「视频与采集」默认配置并优化 YouTube 解析错误透传与 Cookie 导出（`packages/shared` · `apps/desktop` · `docs`）**：
+  - 将 `VideoClipSettingsSchema` 默认采集预设由 `lightweight` 调整为 `full_archive`（完整归档），`DEFAULT_VIDEO_SAFETY_VALVES.qualityCap` 默认画质上限由 `1080p` 调整为 `720p`（保留 `500 MB` / `30 分钟` / `3 个` 与空代理默认值）；同步更新 `VideoSettingsSection.tsx` 预设角标、画质选项与代理占位示例（`http://127.0.0.1:8080`），以及 `spec.md`、`ADR-0007`、`video-note-local-runner.mmd`。
+  - 在 `resolveVideoSourceWithFallback` 中记录主解析器失败日志与 `onTrace`（`<resolver>_error`），并针对 `youtube` 移除无效的 L2 浏览器流嗅探兜底，避免吞掉 `yt-dlp` 真实报错并写入空壳 `"- YouTube"` 卡片；更新 `formatYtDlpError` 为合规、中性的站点访问受限与登录提示并统一现用菜单名「设置 → 浏览器与站点登录」；清理 `proxy-load.ts` 非中性注释。
+  - 升级 `exportClipSessionNetscapeCookies` 按目标站点同源主域族筛选未过期 Cookie（`youtube.com` / `youtu.be` / `youtube-nocookie.com` 导出 `youtube.com` 与 `google.com`；`b23.tv` 兼容导出 `bilibili.com`），补齐 `clip-cookies.test.ts` 与相关主进程/渲染进程单测。
+
 - **新增多模态桌面智能体运行时与个人知识工作台架构设计（[ADR-0010](./adr/0010-multimodal-agent-runtime-and-knowledge-workspace.md) · [三阶段实施路线图](./proposals/multimodal-agent-roadmap.md)）**：明确采用 `Vercel AI SDK` 在 `apps/desktop/src/main/agent/` 构建隔离于 `@clipopo/core` 的单一多模态主模型智能体底座，完整规划「Stage 1：`CapturePageSession` 会话式抓取、0 Token 快筛 + 多模态图文/视频无损分流与云端版本绑定本地规则自进化 → Stage 2：`folderPath` 多级文件夹同步/镜像、自动归档与原稿快照保护整理 → Stage 3：SQLite 标题感知分块 FTS5 Agentic 检索与右侧栏并排全库个性化问答」三阶段实施蓝图（本次仅落盘架构设计与路线图文档，未改动业务代码）。
 
 - **桌面端内测版 v0.1.5** 将应用版本从 0.1.4 升至 0.1.5，面向 Apple 芯片 Mac、Intel Mac 和 Windows x64 分发，包含顶栏下载/校验/解压圆环进度、应用内同盘预暂存安装准备进度与瞬切重启。

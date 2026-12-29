@@ -102,11 +102,24 @@ describe('xiaoyuzhouResolver & ytdlp-progress', () => {
     expect(parseYtDlpProgressLine('[info] unrelated line')).toBeNull();
 
     expect(formatYtDlpError('HTTP Error 412: Precondition Failed', '视频下载')).toContain(
-      '内置浏览器与站点 Cookie',
+      '浏览器与站点登录',
     );
-    expect(formatYtDlpError('Sign in to confirm you are not a bot', '视频下载')).toContain(
-      '登录凭证',
+    const botMsg = formatYtDlpError('Sign in to confirm you’re not a bot', '视频下载');
+    expect(botMsg).toContain('当前网络环境');
+    expect(botMsg).toContain('浏览器与站点登录');
+    expect(botMsg).not.toMatch(/VPN|节点|翻墙/i);
+    expect(formatYtDlpError('Sign in to confirm you\ufffdre not a bot', '视频下载')).toContain(
+      '当前网络环境',
     );
+    expect(formatYtDlpError('Private video. Sign in if you have access', '视频下载')).toContain(
+      '视频下载失败',
+    );
+    const loginMsg = formatYtDlpError('ERROR: login required to view this video', '视频下载');
+    expect(loginMsg).toContain('登录凭证');
+    expect(loginMsg).toContain('浏览器与站点登录');
+    const geoMsg = formatYtDlpError('Video not available in your country', '视频下载');
+    expect(geoMsg).toContain('地区版权限制');
+    expect(geoMsg).not.toContain('配置代理');
     expect(formatYtDlpError('ProxyError: unable to connect', '视频下载')).toContain('网络代理');
   });
 });

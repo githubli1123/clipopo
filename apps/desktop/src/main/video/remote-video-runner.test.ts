@@ -1172,4 +1172,69 @@ describe('RemoteVideoRunner', () => {
     expect(res.ok).toBe(true);
     expect(downloadVideo).not.toHaveBeenCalled();
   });
+
+  it('surfaces YouTube yt-dlp errors via onTrace without running L2 browser fallback or saving empty cards', async () => {
+    const captureViaBrowser = vi.fn();
+    const errorMessage =
+      '视频元数据获取失败：当前网络环境触发了目标站点的安全验证或访问限制，请在「设置 → 浏览器与站点登录」登录该站点后重试，或检查当前网络连接配置';
+    const runner = new RemoteVideoRunner({
+      localStore,
+      casStore,
+      mdMirror,
+      ytDlp: {
+        dumpMetadata: vi
+          .fn()
+          .mockResolvedValue(err(createAppError('INTERNAL_ERROR', errorMessage))),
+        downloadSubtitles: vi.fn(),
+        downloadVideo: vi.fn(),
+        downloadAudio: vi.fn(),
+      },
+      ffmpegService: {
+        extractKeyframeAt: vi.fn(),
+        extractEmbeddedSubtitle: vi.fn(),
+        extractMonoAudio: vi.fn(),
+        splitAudioIntoChunks: vi.fn(),
+        probeMedia: vi.fn(),
+      },
+      imageFetcher: { fetchImage: vi.fn() },
+      transcriptCache,
+      settingsStore: {
+        getSettings: () => VideoClipSettingsSchema.parse({}),
+        getProxyUrl: () => '',
+        getResolvedLlmConfig: () => null,
+        getResolvedAsrConfig: () => null,
+      },
+      logger: createNoopLogger(),
+      tempDir: join(rootDir, 'tmp'),
+      exportNetscapeCookies: () => Promise.resolve(null),
+      getCookieHeader: () => Promise.resolve(''),
+      captureViaBrowser,
+    });
+
+    const traces: Array<{ stage: string; method: string; detail: string }> = [];
+    const res = await runner.clipVideoUrl(
+      {
+        taskId: 't-yt-fail',
+        url: 'https://www.youtube.com/watch?v=HOWjHEr3j_w',
+        syncPolicy: 'local_only',
+      },
+      {
+        onTrace: (stage, method, detail) => {
+          traces.push({ stage, method, detail });
+        },
+      },
+    );
+
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error.message).toBe(errorMessage);
+    }
+    expect(captureViaBrowser).not.toHaveBeenCalled();
+    expect(localStore.listDocuments()).toHaveLength(0);
+    expect(traces).toContainEqual({
+      stage: 'probing',
+      method: 'youtube_error',
+      detail: errorMessage,
+    });
+  });
 });

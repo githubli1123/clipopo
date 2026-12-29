@@ -56,11 +56,20 @@ export async function resolveVideoSourceWithFallback(
     signal,
     onTrace,
   });
-  if (!metaRes.ok && !signal.aborted && resolver.id !== 'douyin' && browserCaptureFn) {
-    onTrace?.('probing', 'l2_browser_fallback', '直连解析失败，尝试内置浏览器 L2 捕获');
-    const capRes = await browserCaptureFn(url);
-    if (capRes.ok) {
-      metaRes = ok(buildSourceFromBrowserCapture(capRes.value, route));
+  if (!metaRes.ok && !signal.aborted) {
+    rt.deps.logger.warn('primary video source resolver failed', {
+      resolver: resolver.id,
+      url,
+      code: metaRes.error.code,
+      message: metaRes.error.message,
+    });
+    onTrace?.('probing', `${resolver.id}_error`, metaRes.error.message);
+    if (resolver.id !== 'douyin' && resolver.id !== 'youtube' && browserCaptureFn) {
+      onTrace?.('probing', 'l2_browser_fallback', '直连解析失败，尝试内置浏览器 L2 捕获');
+      const capRes = await browserCaptureFn(url);
+      if (capRes.ok) {
+        metaRes = ok(buildSourceFromBrowserCapture(capRes.value, route));
+      }
     }
   }
   return metaRes;

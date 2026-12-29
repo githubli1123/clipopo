@@ -16,9 +16,8 @@ export function isAbortedNavigationError(error: unknown): boolean {
 }
 
 /**
- * 采集窗口加载：优先走系统代理（clash 等），失败再尝试直连。
- * 被墙站点（如 v2ex.com）直连必然超时，只有系统代理线路可达。
- * 若收到 ERR_ABORTED (-3)，通常意味着站点已返回并触发前端 JS 重定向，
+ * 采集窗口加载：优先使用系统代理配置，连接失败时回退直连。
+ * 若收到 ERR_ABORTED (-3)，通常意味着站点已响应并触发前端重定向，
  * 不视为代理不可达，直接等待当前跳转目标就绪，避免误把共享会话降级成直连。
  */
 export async function loadWithProxyFallback(

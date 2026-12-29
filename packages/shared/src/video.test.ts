@@ -53,9 +53,10 @@ describe('@clipopo/shared video contracts and helpers', () => {
 
   it('validates VideoClipSettingsSchema defaults and ToolchainStatusSchema', () => {
     const settings = VideoClipSettingsSchema.parse({});
-    expect(settings.preset).toBe('lightweight');
+    expect(settings.preset).toBe('full_archive');
     expect(settings.noteStyle).toBe('concise');
     expect(settings.safetyValves).toEqual(DEFAULT_VIDEO_SAFETY_VALVES);
+    expect(settings.safetyValves.qualityCap).toBe('720p');
 
     const status = ToolchainStatusSchema.parse({
       ffmpeg: { tool: 'ffmpeg', ready: true, source: 'bundled', path: '/bin/ffmpeg' },

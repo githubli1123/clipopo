@@ -1,8 +1,24 @@
 import { session } from 'electron';
+import { normalizeCookieDomain } from './browser-session-manager.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import { CLIP_PARTITION } from './clip-session.js';
 
 const CF_RISK_COOKIE_NAME_RE = /^(?:cf_|__cf|_cf)/i;
+const COOKIE_CONTROL_CHAR_RE = /[\t\r\n]/;
+
+export function resolveCookieExportDomains(hostname: string): ReadonlySet<string> {
+  const base = normalizeCookieDomain(hostname);
+  if (!base) {
+    return new Set();
+  }
+  if (base === 'youtube.com' || base === 'youtu.be' || base === 'youtube-nocookie.com') {
+    return new Set(['youtube.com', 'google.com']);
+  }
+  if (base === 'b23.tv') {
+    return new Set(['b23.tv', 'bilibili.com']);
+  }
+  return new Set([base]);
+}
 
 export async function getClipSessionCookieHeader(targetUrl: string): Promise<string> {
   if (!isSafeExternalUrl(targetUrl)) {
@@ -20,11 +36,40 @@ export async function exportClipSessionNetscapeCookies(targetUrl: string): Promi
   if (!isSafeExternalUrl(targetUrl)) {
     return null;
   }
+  let hostname: string;
+  try {
+    hostname = new URL(targetUrl).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  const allowedDomains = resolveCookieExportDomains(hostname);
+  if (allowedDomains.size === 0) {
+    return null;
+  }
   const clipSes = session.fromPartition(CLIP_PARTITION);
-  const cookies = await clipSes.cookies.get({ url: targetUrl }).catch(() => []);
+  const cookies = await clipSes.cookies.get({}).catch(() => []);
+  const nowMs = Date.now();
   const lines: string[] = ['# Netscape HTTP Cookie File'];
   for (const c of cookies) {
     if (!c.name || !c.domain) continue;
+    const cookiePath = c.path || '/';
+    if (
+      COOKIE_CONTROL_CHAR_RE.test(c.name) ||
+      COOKIE_CONTROL_CHAR_RE.test(c.value) ||
+      COOKIE_CONTROL_CHAR_RE.test(c.domain) ||
+      COOKIE_CONTROL_CHAR_RE.test(cookiePath)
+    ) {
+      continue;
+    }
+    if (!allowedDomains.has(normalizeCookieDomain(c.domain))) continue;
+    if (
+      typeof c.expirationDate === 'number' &&
+      Number.isFinite(c.expirationDate) &&
+      c.expirationDate > 0 &&
+      c.expirationDate * 1000 <= nowMs
+    ) {
+      continue;
+    }
     const includeSubdomains = c.domain.startsWith('.') ? 'TRUE' : 'FALSE';
     const secure = c.secure ? 'TRUE' : 'FALSE';
     const expiry =
@@ -32,7 +77,7 @@ export async function exportClipSessionNetscapeCookies(targetUrl: string): Promi
         ? String(Math.max(0, Math.floor(c.expirationDate)))
         : '0';
     lines.push(
-      `${c.domain}\t${includeSubdomains}\t${c.path || '/'}\t${secure}\t${expiry}\t${c.name}\t${c.value}`,
+      `${c.domain}\t${includeSubdomains}\t${cookiePath}\t${secure}\t${expiry}\t${c.name}\t${c.value}`,
     );
   }
   return lines.length > 1 ? `${lines.join('\n')}\n` : null;

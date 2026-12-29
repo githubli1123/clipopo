@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
+import { VideoClipSettingsSchema } from '@clipopo/shared';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultAppearance } from '../../appearance/preferences.js';
+import type { VideoSettingsState } from '../../hooks/useVideoSettings.js';
 import { SettingsPage } from './SettingsPage.js';
+import { VideoSettingsSection } from './VideoSettingsSection.js';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -154,5 +157,51 @@ describe('Phase 5 SettingsPage', () => {
     });
     expect(onSetMirrorConfig).toHaveBeenCalledTimes(2);
     expect(host.querySelector('h2')?.textContent).toBe('外观');
+  });
+
+  it('defaults VideoSettingsSection to full_archive, 720p, standard thresholds, and 8080 proxy placeholder', () => {
+    const baseState: VideoSettingsState = {
+      settings: VideoClipSettingsSchema.parse({}),
+      toolOverrides: {},
+      proxyUrl: '',
+      aiProviders: null,
+      toolchain: null,
+      transcriptCacheStats: null,
+      loading: false,
+      probing: false,
+      saving: false,
+      testingKind: null,
+      testResults: {},
+      error: null,
+      saveAllSettings: vi.fn(() => Promise.resolve(true)),
+      reprobeToolchain: vi.fn(() => Promise.resolve()),
+      testAiConnection: vi.fn(() => Promise.resolve()),
+      clearTranscriptCache: vi.fn(() => Promise.resolve(0)),
+    };
+
+    for (const settings of [null, baseState.settings]) {
+      act(() => root.render(<VideoSettingsSection state={{ ...baseState, settings }} />));
+
+      const buttons = Array.from(host.querySelectorAll('button'));
+      const fullArchiveBtn = buttons.find((b) => b.textContent?.includes('完整归档'));
+      const lightweightBtn = buttons.find((b) => b.textContent?.includes('轻量速存'));
+      expect(fullArchiveBtn?.getAttribute('aria-pressed')).toBe('true');
+      expect(fullArchiveBtn?.textContent).toContain('默认');
+      expect(lightweightBtn?.getAttribute('aria-pressed')).toBe('false');
+      expect(lightweightBtn?.textContent).toContain('极速');
+
+      const select = host.querySelector<HTMLSelectElement>('select');
+      expect(select?.value).toBe('720p');
+      expect(select?.textContent).toContain('720p（推荐 · 省空间）');
+      expect(select?.textContent).toContain('1080p（高清）');
+
+      const numberValues = Array.from(
+        host.querySelectorAll<HTMLInputElement>('input[type="number"]'),
+      ).map((input) => input.value);
+      expect(numberValues).toEqual(['500', '30', '3']);
+
+      const proxyInput = host.querySelector<HTMLInputElement>('input[type="text"]');
+      expect(proxyInput?.placeholder).toBe('例如：http://127.0.0.1:8080');
+    }
   });
 });
