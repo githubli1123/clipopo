@@ -15,6 +15,8 @@
 
 ### 关键变更
 
+- **统一网页清洗职责和工程边界**。[ADR-0012](./adr/0012-server-cleaning-and-workspace-boundaries.md) 确定新任务由 Runner 抓取、Server 清洗和提交。同步更新工程规则、[产品规范](./spec.md)、[迁移方案](./proposals/code-structure-migration.md)和流程图，单列旧版桌面退出条件。将 Markdown 图片链接替换移至共享包，桌面端仅保留 `article-reparse.ts` 的旧版清洗入口。ESLint 按宿主限定依赖，并将越界导入测试纳入 `pnpm check`。
+
 - **重写顶层架构决策与四阶段演进路线图（[ADR-0011](./adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md) · [云控双端/双 Runner/智能体总纲](./proposals/cloud-agent-mobile-roadmap.md)，取代 [ADR-0010](./adr/0010-multimodal-agent-runtime-and-knowledge-workspace.md)）**：基于 95 题产品决策记录与架构访谈，确立「服务端统一控制面（去仅本地模式与 BYOK、LWW 同步、30 天回收站、最多 3 层 `folderPath` + 标签）+ 桌面/云端双 Runner 租约与检查点跨机接力 + 平台托管 Flash/Pro 多模态网关与积分结算 + `clip-engine` 清洗前视频锚点保护与对账 + 共享 `packages/agent-core` 正交工具原语与 `ActionProposal` 安全写库 + React Native (Expo) 手机端系统分享与 WebView 阅读」完整 4 阶段蓝图（本次仅更新架构文档，未改动业务代码）。
 
 - **调整「视频与采集」默认配置并优化 YouTube 解析错误透传与 Cookie 导出（`packages/shared` · `apps/desktop` · `docs`）**：

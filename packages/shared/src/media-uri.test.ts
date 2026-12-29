@@ -9,9 +9,22 @@ import {
   parseBlobUriHash,
   parseMediaRefId,
   replaceMarkdownMediaRefs,
+  rewriteImageUrls,
 } from './index.js';
 
 describe('@clipopo/shared media-uri helpers', () => {
+  it('rewrites only mapped images for archival and export, leaving rich media intact', () => {
+    const md = '![图](https://example.com/p%281%29.png) ![视频](media://m2)';
+    const archived = rewriteImageUrls(
+      md,
+      new Map([['https://example.com/p(1).png', 'blob://image']]),
+    );
+    expect(archived).toBe('![图](blob://image) ![视频](media://m2)');
+    expect(rewriteImageUrls(archived, new Map([['blob://image', 'assets/p.png']]))).toBe(
+      '![图](assets/p.png) ![视频](media://m2)',
+    );
+  });
+
   it('exposes shared 25MB cloud blob limit and formats/parses blob URIs', () => {
     expect(MAX_CLOUD_BLOB_BYTES).toBe(25 * 1024 * 1024);
 

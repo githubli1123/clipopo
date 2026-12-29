@@ -2,6 +2,7 @@
 
 - **Date**: 2026-12-22
 - **Status**: Accepted
+- **Partially superseded by [ADR-0011](./0011-cloud-control-plane-dual-runner-agent-and-mobile.md) and [ADR-0012](./0012-server-cleaning-and-workspace-boundaries.md)**. Desktop BYOK and automatic embedded video notes are legacy behavior. New jobs use server AI/ASR, with embedded video analysis only on request.
 
 ## Context
 

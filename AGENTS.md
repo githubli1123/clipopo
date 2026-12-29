@@ -1,14 +1,42 @@
 # clipopo Engineering Rules
 
+## Architecture
+
+Read [ADR-0011](docs/adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md) and [ADR-0012](docs/adr/0012-server-cleaning-and-workspace-boundaries.md) for binding decisions. [Product behavior](docs/spec.md), [flows](docs/flows/README.md) and the [migration plan](docs/proposals/code-structure-migration.md) identify what is live and what remains to be built.
+
+- **All new article jobs are cleaned by `apps/server`.** Runners capture the page, fetch assets and run media tools. The server applies site rules, reconciles media and generates Markdown through `clipDocument`. The same boundary applies to previews and recapture. Never branch on sync settings or fall back to local cleaning on this path.
+- The server owns jobs, leases, verified checkpoints, committed documents, folders and threads. PostgreSQL assigns write order by user-scoped `syncSeq`. Desktop SQLite is the target read cache and Markdown Mirror is a one-way export. Never upload legacy private items implicitly.
+- The server owns provider credentials, AI/ASR calls and credit settlement. Article clipping and archival alone do not authorize embedded video analysis. Use the user's instruction and media ID. Capture tools cannot write to the library, export or pay. Keep bulk proposals separate from confirmed commands.
+- **Legacy exception through the desktop cutover in Phase 1.5**. Only `apps/desktop/src/main/clip/article-reparse.ts` may import `clipDocument` for the current desktop path. Remove this import, the desktop package dependency and the ESLint exception together at cutover. Do not add new callers of `cleanArticleWithPolicy`.
+
 ## Workspace Map
 
-- `packages/shared`: Pure cross-platform contracts (`ResultEnvelope`, `AppException`/`throwAppError`, error codes, health, auth, document, clip, site-spec, sync, blob, redact). Zero internal or runtime platform dependencies.
-- `packages/site-specs`: Declarative `SiteSpec` built-in site catalog, default gate patterns, URL/host matchers, and ID-keyed override merging. Depends ONLY on `@clipopo/shared`; forbidden in `core`, `desktop-preload`, and `desktop-renderer`.
-- `packages/capture-engine`: Clean-room browser snapshot & lazy-scroll script builder (`desktop` / `mobile` / `extension` profiles, hidden-element annotation, `currentSrc`/dimension freezing, open Shadow DOM flattening, `<video>` & whitelisted `<iframe>` preservation, ID-keyed state extractor registry). Depends on `@clipopo/shared` and `@clipopo/site-specs`.
-- `packages/clip-engine`: 4-stage DOM cleaner & Markdown renderer (`linkedom` + `defuddle` + `SiteSpec`-driven DOM hooks + media manifest extraction). Depends on `@clipopo/shared` and `@clipopo/site-specs`; importable only by `apps/server` and `apps/desktop/src/main`.
-- `packages/core`: Pure TypeScript domain logic (`CoreSyncEngine`) & port interfaces. Depends ONLY on `@clipopo/shared`. No React, Electron, Node (`node:*`), or DOM APIs.
-- `apps/desktop`: Electron (`main` / `preload` / `renderer` Vite+React / `shared` IPC contracts). `renderer` cannot import `@clipopo/core`, `@clipopo/clip-engine`, `electron`, `node:*`, or `main`.
-- `apps/server`: Hono + Drizzle/PostgreSQL backend (`DATABASE_URL` required) + `CloudBlobStoragePort` (local disk or S3/R2), providing `/v1/auth`, `/v1/clean`, `/v1/clip/site-specs`, `/v1/blobs`, `/v1/sync`, and configurable CORS.
+Allowed direct workspace imports, in addition to each layer's own source. Planned hosts have rules now and acquire code with their first implementation. Keep this table, `eslint.config.mjs` and `scripts/workspace-boundaries.test.mjs` aligned.
+
+| Layer                           | Allowed workspace imports                                            | Responsibility                                                                                              |
+| ------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `packages/shared`               | None                                                                 | Pure cross-platform contracts, schemas and media URI helpers                                                |
+| `packages/core`                 | shared                                                               | Pure TypeScript domain logic and ports, no DOM or AI SDK                                                    |
+| `packages/site-specs`           | shared                                                               | Declarative site catalog, matchers and override merging                                                     |
+| `packages/capture-engine`       | shared, site-specs                                                   | Browser scripts, lazy scrolling, DOM snapshots, media hints and state extractors                            |
+| `packages/clip-engine`          | shared, site-specs                                                   | DOM cleaning with linkedom and defuddle, media manifest and Markdown                                        |
+| `packages/agent-core` (planned) | shared                                                               | Portable orchestration, tool contracts and AI SDK adapter                                                   |
+| `apps/server`                   | shared, core, site-specs, clip-engine, agent-core                    | Hono, Drizzle/PostgreSQL, cloud storage, clean pipeline, scheduling and AI gateway                          |
+| `apps/cloud-runner` (planned)   | shared, core, capture-engine, agent-core                             | Public browser sessions and media processing                                                                |
+| `apps/mobile` (planned)         | shared                                                               | Native sharing, job status and reading                                                                      |
+| `apps/desktop/src/main`         | desktop shared, shared, core, site-specs, capture-engine, agent-core | Electron, browser and media tools, cache and export. Only the legacy exception above can import clip-engine |
+| `apps/desktop/src/shared`       | shared                                                               | Desktop-specific IPC payloads and channels                                                                  |
+| `apps/desktop/src/preload`      | desktop shared, shared                                               | Restricted Electron bridge                                                                                  |
+| `apps/desktop/src/renderer`     | desktop shared, shared                                               | Vite + React, no Electron, main process or Node access                                                      |
+
+Do not import application internals across hosts. Keep shared packages independent of Electron, Node built-ins and UI frameworks. Define new cross-host payloads in `packages/shared` and desktop IPC in `apps/desktop/src/shared`. Update the corresponding sequence and test the consuming boundary when a handoff changes.
+
+## Implementation discipline
+
+- Validate untrusted input at the boundary that accepts it. Pass typed values internally. Keep authorization, ownership, network isolation and lease checks where their decisions take effect.
+- Give each operation one owner. Reuse existing code and contracts. Add an abstraction only for a concrete caller.
+- Preserve the real failure and its stage. Handle errors where recovery is defined or return the existing typed error. Do not swallow failures, fabricate success, add speculative retries or silently switch execution hosts.
+- Remove obsolete branches with their last caller. Do not introduce compatibility modes, placeholder services or duplicate state machines for a hypothetical future release.
 
 ## Desktop UI and UX
 

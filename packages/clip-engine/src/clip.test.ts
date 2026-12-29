@@ -1,11 +1,7 @@
+import { rewriteImageUrls } from '@clipopo/shared';
 import { getDefaultSiteSpecs, matchSiteSpecForClean } from '@clipopo/site-specs';
 import { describe, expect, it } from 'vitest';
-import {
-  clipDocument,
-  isValidCssSelector,
-  parseSiteSpecOverridesWithDomCheck,
-  rewriteImageUrls,
-} from './index.js';
+import { clipDocument, isValidCssSelector, parseSiteSpecOverridesWithDomCheck } from './index.js';
 
 describe('@clipopo/clip-engine', () => {
   it('validates builtin site specs and rejects invalid overrides or CSS selectors', () => {

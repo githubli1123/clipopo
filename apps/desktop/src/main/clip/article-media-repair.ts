@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { rewriteImageUrls } from '@clipopo/clip-engine';
 import {
   buildDiagnosticFingerprint,
   createAppError,
@@ -8,6 +7,7 @@ import {
   formatBlobUri,
   ok,
   resolveEffectiveSyncPolicy,
+  rewriteImageUrls,
   sanitizeDiagnosticUrl,
   type AppError,
   type ClipTraceRecord,
@@ -279,10 +279,8 @@ export async function runArticleMediaRepair(
 
   const updated = deps.localStore.updateDocumentAtomic(doc.id, (latest) => {
     const nextManifest = latest.mediaManifest.map((m) => patchedById.get(m.id) ?? m);
-    const nextContentMd =
-      replacements.size > 0 ? rewriteImageUrls(latest.contentMd, replacements) : latest.contentMd;
     return {
-      contentMd: nextContentMd,
+      contentMd: rewriteImageUrls(latest.contentMd, replacements),
       mediaManifest: nextManifest,
     };
   });

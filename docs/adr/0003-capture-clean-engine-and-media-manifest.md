@@ -2,6 +2,7 @@
 
 - **Date**: 2026-12-15
 - **Status**: Accepted
+- **Amended by [ADR-0005](./0005-unified-site-spec-and-media-model.md) and [ADR-0012](./0012-server-cleaning-and-workspace-boundaries.md)**. Use the shared site catalog, pre-clean media slots and the single `media[]` output on the server. The old `usedImages[]` field has been retired.
 
 ## Context
 

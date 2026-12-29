@@ -1,4 +1,3 @@
-import { rewriteImageUrls } from '@clipopo/clip-engine';
 import type { LoggerPort } from '@clipopo/core';
 import {
   AppException,
@@ -7,6 +6,7 @@ import {
   isAppError,
   ok,
   resolveEffectiveSyncPolicy,
+  rewriteImageUrls,
   type AppError,
   type CleanRequest,
   type CleanResult,

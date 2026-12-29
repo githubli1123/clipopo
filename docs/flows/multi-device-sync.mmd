@@ -5,6 +5,7 @@ sequenceDiagram
     participant Postgres
     participant BlobStore
     participant DeviceB
+    Note over DeviceA,DeviceB: Legacy desktop behavior only. See ADR-0012 for new jobs.
 
     Note over DeviceA: Local document created/updated (cloud_sync, local_rev++)
     DeviceA->>DeviceA: Skip blobs > 25MB (remain local-only)

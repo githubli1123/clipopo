@@ -2,9 +2,8 @@ import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { workspaceKey } from '../db/workspace.js';
 import { openMirror } from './managed-files.js';
-import { rewriteImageUrls } from '@clipopo/clip-engine';
 import type { LoggerPort } from '@clipopo/core';
-import { replaceMarkdownMediaRefs, type MediaAsset } from '@clipopo/shared';
+import { replaceMarkdownMediaRefs, rewriteImageUrls, type MediaAsset } from '@clipopo/shared';
 import {
   extractBlobHashesFromMarkdown,
   extractBlobHashesFromMediaManifest,

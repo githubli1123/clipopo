@@ -1,7 +1,7 @@
 # 提案：手机-only 用户云端解析服务方案对比
 
 - **日期**: 2026-12-23
-- **状态**: 讨论稿（未决策，不改变任何现有契约）
+- **状态**: 历史方案对比。当前执行边界以 [ADR-0012](../adr/0012-server-cleaning-and-workspace-boundaries.md) 和[四阶段路线图](./cloud-agent-mobile-roadmap.md)为准
 - **关联**: ADR-0002（控制面 + 可插拔 runner）、ADR-0003（capture-engine 可移植性）、ADR-0007（视频本地 runner）
 
 ## 1. 背景与目标

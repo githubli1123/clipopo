@@ -9,6 +9,7 @@ sequenceDiagram
     participant LocalCAS
     participant LocalSQLite
     participant MDMirror
+    Note over Renderer,MDMirror: Legacy desktop behavior only. See ADR-0012 for new jobs.
 
     Renderer->>DesktopMain: Start article clip (URL or share text, syncPolicy)
     DesktopMain->>DesktopMain: Extract http(s) URL preserving query tokens
@@ -22,17 +23,25 @@ sequenceDiagram
         ClipWindow-->>Renderer: Emit clip:progress (waiting_user) & show window
         ClipWindow->>ClipWindow: Wait for login/verification & auto-return to target URL
     end
-    DesktopMain->>CaptureEngine: Extract page runtime state (__INITIAL_STATE__ mediaHints/metaHints)
+    DesktopMain->>CaptureEngine: Extract metadata and media hints from page state
     DesktopMain->>CaptureEngine: Build site-preset lazy-scroll + snapshot scripts
     ClipWindow-->>DesktopMain: Return CaptureSnapshot { html, finalUrl, metaHints, mediaHints }
-    alt syncPolicy == cloud_sync and online
+    alt Authenticated cloud_sync
         DesktopMain->>CloudServer: POST /v1/clean { url, html, captureProfile, metaHints, mediaHints, capturedAt }
-        CloudServer->>ClipEngine: await clipDocument(req, rules) + anti-junk guard
-        ClipEngine-->>CloudServer: { doc, markdown, usedImages[], media[], rule, diagnostics }
-        CloudServer-->>DesktopMain: ResultEnvelope<CleanResult>
-    else syncPolicy == local_only or offline
+        alt Cloud request succeeds
+            CloudServer->>ClipEngine: clipDocument(req, rules)
+            ClipEngine-->>CloudServer: CleanResult
+            CloudServer-->>DesktopMain: ResultEnvelope with CleanResult
+        else Cloud request fails
+            DesktopMain->>ClipEngine: Legacy local retry with cached rules
+            ClipEngine-->>DesktopMain: CleanResult
+        end
+    else local_only or no authenticated session
         DesktopMain->>ClipEngine: await clipDocument(req, localRules) + anti-junk guard
-        ClipEngine-->>DesktopMain: { doc, markdown, usedImages[], media[], rule, diagnostics }
+        ClipEngine-->>DesktopMain: CleanResult
+    end
+    break CleanResult is no_rule or error
+        DesktopMain-->>Renderer: Report failed capture
     end
     loop For each image / video poster / live_photo motion clip
         DesktopMain->>ClipWindow: session.fetch(url) with aligned UA & cookies

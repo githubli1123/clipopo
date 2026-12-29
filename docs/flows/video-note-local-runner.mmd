@@ -9,6 +9,7 @@ sequenceDiagram
     participant Providers as AsrPort / LlmPort (BYOK)
     participant LocalStore as LocalCAS + SQLite
     participant SyncMirror as MDMirror + CoreSyncEngine
+    Note over Renderer,SyncMirror: Legacy desktop behavior only. See ADR-0012 for new jobs.
 
     alt Standalone video URL or local video file
         Renderer->>VideoQueue: Submit URL/share text or local file + preset

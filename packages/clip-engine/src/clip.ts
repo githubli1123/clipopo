@@ -1,3 +1,4 @@
+import { rewriteImageUrls } from '@clipopo/shared';
 import {
   BUILTIN_SITE_SPECS,
   matchSiteSpecForCapture,
@@ -11,7 +12,7 @@ import { detectBlockedClipRequest } from './pipeline/blocked-guard.js';
 import { clampNestingDepth } from './pipeline/depth-guard.js';
 import { extractAndNormalizeMedia } from './pipeline/media-pass.js';
 import { preprocessDocument, type PreprocessedHints } from './pipeline/preprocess.js';
-import { frontmatter, rewriteImageUrls } from './render-md.js';
+import { frontmatter } from './render-md.js';
 import { defaultStandardizer } from './standardizer/defuddle-adapter.js';
 import type {
   CleanDiagnostics,

@@ -3,6 +3,7 @@
 - **Date**: 2026-12-29
 - **Status**: Accepted
 - **Supersedes**: [ADR-0010](./0010-multimodal-agent-runtime-and-knowledge-workspace.md)
+- **Execution boundary**: [ADR-0012](./0012-server-cleaning-and-workspace-boundaries.md). Both runners capture pages. The server alone cleans article HTML, including previews and recaptures.
 
 ## Context
 

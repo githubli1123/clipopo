@@ -3,6 +3,7 @@
 - **日期**: 2026-12-29
 - **状态**: 已拍板确认（基于 95 题产品决策记录与 `/grill-me` 架构访谈）
 - **关联文档**:
+  - [代码结构重构与迁移实施方案](./code-structure-migration.md)（文件分工、切换顺序和分步验收）
   - [ADR-0011: Server-Authoritative Control Plane, Dual-Runner Execution, Shared Agent Core, and Mobile App](../adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md)（取代 [ADR-0010](../adr/0010-multimodal-agent-runtime-and-knowledge-workspace.md)）
   - [ADR-0003](../adr/0003-capture-clean-engine-and-media-manifest.md) · [ADR-0005](../adr/0005-unified-site-spec-and-media-model.md) · [ADR-0007](../adr/0007-video-clipping-and-local-runner.md) · [ADR-0008](../adr/0008-clip-flight-recorder-and-failure-collection.md)
   - [Clipopo 桌面端全局视觉规范](../visual-spec.md) · [桌面端视觉与交互设计禁忌](../ui-anti-patterns.md) · [云服务器部署指南](../deploy-vps.md)
@@ -28,7 +29,7 @@
   - 放弃「仅本地隐私模式」与未登录使用，所有入口需登录，任务与文档由服务端权威管理（电脑仅留本地读缓存与 Markdown 镜像导出）。
   - 放弃 BYOK（自带 Key），移除桌面源码硬编码百炼密钥，统一走平台托管 **Flash / Pro** 多模态模型与积分制。
   - 首期不做云端第三方登录态（Cookie）托管、不做手机端 5 分钟远程云浏览器过滑块、不做 AI 改写正文，均留到 Phase 4 演进。
-  - 多端冲突采用 **Last-Write-Wins（谁最后改听谁的）**；知识库组织采用 **最多 3 层路径式文件夹 `folderPath` + 标签**；删除进 **30 天回收站** 后自动回收无引用 Blob。
+  - 多端冲突按服务端为同一用户分配的 `syncSeq` 执行 **Last-Write-Wins**，删除后只能显式恢复；知识库组织采用 **最多 3 层路径式文件夹 `folderPath` + 标签**；删除进 **30 天回收站** 后自动回收无引用 Blob。
 
 ### 1.2 Monorepo 新包布局与边界
 
@@ -38,8 +39,8 @@
 packages/
   shared/          # 跨端纯契约（新增 clip_jobs / folderPath / LWW / credits / agent-proposal 协议）
   site-specs/      # 声明式站点规则与公共审核合并
-  capture-engine/  # 浏览器快照、DOM 静默、媒体预扫描与锚点注入、编号 DOM 摘要（零 Node/Electron）
-  clip-engine/     # 锚点保护 → defuddle 清洗 → 媒体前后对账 → Markdown 渲染
+  capture-engine/  # 浏览器快照、DOM 静默、冻结媒体属性与采集提示、编号 DOM 摘要（零 Node/Electron）
+  clip-engine/     # Server 调用，媒体预扫描与锚点保护 → defuddle 清洗 → 媒体前后对账 → Markdown 渲染
   core/            # 纯 TS 领域逻辑与端口定义（零 Node/DOM/AI SDK）
   agent-core/      # 【新增】共享 TS 智能体编排层（内部封装 Vercel AI SDK 适配器 + 正交工具契约）
 
@@ -52,6 +53,8 @@ apps/
 
 ### 1.3 全局组件与数据流拓扑
 
+[ADR-0012](../adr/0012-server-cleaning-and-workspace-boundaries.md) 已明确清洗位置。两个 Runner 共享抓取脚本，所有新任务都由 `apps/server` 调用 `@clipopo/clip-engine` 清洗网页。首次、重抓和 AI 预览遵循同一分工。
+
 ```mermaid
 flowchart TD
   MOB["apps/mobile (Expo RN)\nAndroid 手机 + iPad\n系统分享 / WebView 阅读 / 推送"] --> API
@@ -62,8 +65,12 @@ flowchart TD
   API -->|"1. 电脑在线优先派租约"| DESK
   API -->|"2. 离线/超时/指定转云"| CR["apps/cloud-runner (独立进程)\nPlaywright Chromium 隔离上下文\n直连 / 静态住宅 IP 出口"]
 
-  DESK -->|"复用共享内核"| ENG["packages/capture-engine + clip-engine\npackages/agent-core (Vercel AI SDK 适配)"]
-  CR -->|"复用共享内核"| ENG
+  DESK --> ENG["packages/capture-engine"]
+  CR --> ENG
+  API -->|"清洗快照"| CLEAN["packages/clip-engine"]
+  API -->|"问答与整理"| AGENT["packages/agent-core (Vercel AI SDK 适配)"]
+  DESK -->|"按需解析"| AGENT
+  CR -->|"按需解析"| AGENT
 
   DESK -->|"回传快照/轻音频/关键帧检查点"| API
   CR -->|"回传快照/轻音频/关键帧检查点"| API
@@ -79,33 +86,33 @@ flowchart TD
 ### 2.1 服务端统一控制面与双 Runner 调度（`apps/server` + `apps/cloud-runner` + `DesktopRunner`）
 
 1. **核心表结构（PostgreSQL）**：
-   - `clip_jobs`：`id`, `user_id`, `url`, `canonical_url`, `custom_instruction`, `target_runner ('auto'|'desktop'|'cloud')`, `pool ('article'|'video')`, `status ('queued'|'leased'|'capturing'|'processing_ai'|'waiting_human'|'completed'|'failed'|'canceled')`, `lease_owner_id`, `lease_expires_at`, `doc_id`, `error_code`, `created_at`, `updated_at`。
-   - `job_checkpoints`：`(job_id, step_name)` 唯一键，保存已验证的昂贵步骤产物引用（`html_snapshot_key`、`media_manifest_json`、`audio_blob_key`、`transcript_json`、`ai_summary_md`），支持跨机器续跑与重试去重。
+   - `clip_jobs`：`id`, `user_id`, `url`, `canonical_url`, `custom_instruction`, `target_runner ('auto'|'desktop'|'cloud')`, `pool ('article'|'video')`, `status ('queued'|'leased'|'capturing'|'processing_ai'|'waiting_human'|'completed'|'failed'|'canceled')`, `lease_id`, `lease_owner_id`, `lease_expires_at`, `doc_id`, `error_code`, `created_at`, `updated_at`。
+   - `job_checkpoints`：`(job_id, step_name)` 唯一键，保存已验证的昂贵步骤产物引用（`html_snapshot_key`、`media_manifest_json`、`audio_blob_key`、`transcript_json`、`ai_summary_md`）。`step_name` 使用共享契约的 `checkpointStepKey`，整页快照用 `html_snapshot`，同一页的视频转写按 `transcript:m2`、`transcript:m5` 分开。换租约不改变步骤标识。
    - `runner_devices`：`device_id`, `user_id`, `kind ('desktop'|'cloud')`, `last_heartbeat_at`, `busy_slots`, `max_slots`, `capabilities_json`。
    - `egress_policies`：按站点域名/任务类型配置 `direct` 或 `residential_proxy`，统计成功率、人机验证率、耗时与流量成本（`C8`），Runner 无须感知代理供应商。
 2. **派单与跨机接力机制（`Q2 / B9 / B11 / L4`）**：
    - **双池公平排队**：图文池与视频池独立并发配额，按 `user_id` 轮转调度，防止单用户连发 50 条长视频阻塞全站图文解析。
    - **提交去重**：同一用户短时间重复提交同一规范化 URL 自动合并；已收藏过的 URL 再次提交时返回 `DUPLICATE_BOOKMARK` 供前端弹窗询问是否重新抓取。
-   - **分层接力（关键解耦）**：Runner 仅负责「网页抓取、视频下载、ffmpeg 抽轻音频与关键帧」并写入 `job_checkpoints`；**所有 Flash/Pro 大模型推理、视觉理解与 ASR 语音转写统一在 `apps/server` 网关执行**。电脑抓完或抽完音频后哪怕立即合盖休眠，服务端也能无缝完成转写与总结并推送给手机（桌面端同时提供可选「执行任务期间防休眠」开关）。
+   - **分层接力（关键解耦）**：Runner 仅负责「网页抓取、视频下载、ffmpeg 抽轻音频与关键帧」并写入 `job_checkpoints`；**网页清洗由 `apps/server` 从已验证的快照执行**。所有 Flash/Pro 大模型推理、视觉理解与 ASR 语音转写统一在 `apps/server` 网关执行。电脑抓完或抽完音频后哪怕立即合盖休眠，服务端也能无缝完成转写与总结并推送给手机（桌面端同时提供可选「执行任务期间防休眠」开关）。
    - **临时产物清理**：Runner 本地临时 HTML/原视频/音频在任务完成后立即删除，失败保留短 TTL 供排查后自动清理（`L6`）。
 
 ### 2.2 确定性媒体锚点保护与前后对账（解决 `openai.com/meet-skydive` 等富媒体长文）
 
 彻底修复当前 `packages/clip-engine/src/clip.ts` 中「先 `defuddle` 清洗、再扫媒体」导致播放器容器被误删的结构缺陷（`D4 / D6 / D7 / D10 / D11`）：
 
-1. **阶段 A（清洗前扫描与打锚点）**：在 `capture-engine` 冻结媒体属性后、运行 `defuddle` **之前**，扫描 DOM 中所有 `<video>`、白名单视频站 `<iframe>`（YouTube / Vimeo / Bilibili / Wistia / Loom）及常见播放器容器，提取 `poster`、宽高、时长、`autoplay/muted/loop/controls`、图注（`figcaption` / 紧邻说明文字）与入口地址，生成 `preCleanMediaManifest`，并将原节点原地替换为受保护的语义占位节点 `<figure data-clipopo-slot="m1"><img src="media://m1" alt="..." /></figure>`。
+1. **阶段 A（清洗前扫描与打锚点）**：Runner 用 `capture-engine` 冻结媒体属性。服务端使用 `clip-engine` 在运行 `defuddle` **之前**扫描 DOM 中所有 `<video>`、白名单视频站 `<iframe>`（YouTube / Vimeo / Bilibili / Wistia / Loom）及常见播放器容器，提取 `poster`、宽高、时长、`autoplay/muted/loop/controls`、图注（`figcaption` / 紧邻说明文字）与入口地址，生成 `preCleanMediaManifest`，并将原节点原地替换为受保护的语义占位节点 `<figure data-clipopo-slot="m1"><img src="media://m1" alt="..." /></figure>`。
 2. **阶段 B（正文清洗）**：运行 `defuddle` / 站点规则提取正文，同时保留所有 `data-clipopo-slot` 占位节点。
 3. **阶段 C（清洗后对账与缺失明示）**：将清洗后存活的 `media://mN` 集合与 `preCleanMediaManifest` 逐一核对：
    - 明显背景装饰动画过滤归档并记录原因；
    - 若清洗前有 6 个候选内容视频、洗后只剩 4 个，明确记录缺失的 2 项并在文档中/诊断区显式提示，绝不静默吞掉；
    - 无法直接解析播放地址的媒体保留原位封面卡片、原链接与重试按钮；
-   - **渐进展示**：主文档正文与图片立即落盘可读，内嵌视频在后台异步回填媒体或可折叠视频笔记；小红书 Live Photo 保持图文原始顺序并支持原位播放。
+   - **渐进展示**：主文档正文与图片立即落盘可读，内嵌视频保留原位卡片，媒体可异步回填。保存文章和归档视频默认不转写，按用户给 AI 的指令选择需要分析的视频。小红书 Live Photo 保持图文原始顺序并支持原位播放。
 
 ### 2.3 平台 AI/ASR 网关与积分结算体系（`K1–K4 / K7–K13`）
 
 - **零客户端密钥**：彻底删除桌面端 BYOK 界面及 `bailian-defaults.ts` 内置密钥；服务端管理上游供应商凭证，向外仅暴露用户可选的 `modelTier: 'flash' | 'pro'`（两档均至少具备文本 + 图像多模态能力）。
 - **两段式积分账本**：
-  - `credit_accounts`（内测免费发放体验包，后续支持 Pro 统一积分）+ `credit_ledger`（按 `idempotency_key = <jobId>:<stepName>` 强去重）。
+  - `credit_accounts`（内测免费发放体验包，后续支持 Pro 统一积分）+ `credit_ledger`（按任务 ID 和同一检查点步骤标识去重，例如 `job-1:transcript:m2`）。
   - 执行前预留（`reserve`）→ 每步成功后按实际用量结算（`settle`）→ 失败/中止退回未消耗预留（`release`），杜绝重试重复扣费。
   - 前端任务详情与 AI 面板实时展示已消耗/预估积分并提供随时中止按钮；额度用尽或过期后旧内容仍可完整阅读与导出，仅暂停新增云处理。
 
@@ -138,13 +145,15 @@ flowchart TD
 
 > **目标**：哪怕不装电脑端，手机分享 8 大必测公开站链接也能经云端稳定抓取（含富媒体视频锚点保护），在手机和瘦身后的桌面端同步阅读。
 
+**进度**　Phase 1.1 [共享契约与流程图](./code-structure-migration.md#2-phase-11-共享契约)与工程依赖边界已完成。下一步为 1.2 媒体锚点与对账。现有桌面端仍使用[旧流程](./code-structure-migration.md#5-旧版桌面端的退出条件)。
+
 | 序号    | 模块与主要工作                                      | 关键交付与验证标准                                                                                                                                                                                                                                        |
 | ------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **1.1** | **`@clipopo/shared` 契约升级**                      | 新增 `FolderPathSchema`（最多 3 层路径规范化与安全字符校验）、`ClipJobDto` / 租约 / 检查点契约、回收站 `deletedAt` 保留期契约、LWW 同步字段；同步更新 `docs/flows/`。                                                                                     |
 | **1.2** | **`capture-engine` + `clip-engine` 媒体锚点与对账** | 实现清洗前 `<video>` / 白名单 `<iframe>` / 播放器预扫描与 `<figure data-clipopo-slot>` 保护，修复 `clip.ts` 顺序，实现清洗前后候选视频对账与缺失项明示，补齐小红书 Live Photo 顺序保真与抖音/B站/知乎/微信/V2EX/Linux.do 公开页适配。                     |
 | **1.3** | **`apps/server` 云控制面与队列**                    | 新增 PostgreSQL `clip_jobs`、`job_checkpoints`、`egress_policies` 与 `documents.folder_path` 迁移；实现任务提交（含重复合并/再收藏询问）、双池公平排队、轮询 + 关键状态推送事件、鉴权后 COS 短时签名链接下载、30 天回收站与定时 Blob GC。                 |
 | **1.4** | **新增 `apps/cloud-runner` 独立进程**               | 搭建 Playwright Chromium 独立容器进程（纳入 `docker-compose.prod.yml` 同机隔离）；每任务独立上下文与资源限制；支持直连与静态住宅 IP 按站点配置出口；完成即删临时文件、失败短 TTL 清理；云端遇人机验证/登录墙暂停为 `waiting_human` 并保留标题与原链占位。 |
-| **1.5** | **`apps/desktop` 减法瘦身与文件夹升级**             | 移除未登录本地态、「仅本地隐私模式」开关、BYOK 密钥设置与 `bailian-defaults.ts` 硬编码密钥；对接服务端统一任务列表、LWW 同步、30 天回收站、侧边栏最多 3 层 `folderPath` 树与 `MdMirrorService` 物理子目录搬迁。                                           |
+| **1.5** | **`apps/desktop` 减法瘦身与文件夹升级**             | 移除本地清洗入口与清洗包依赖、未登录本地态、「仅本地隐私模式」开关、BYOK 密钥设置与 `bailian-defaults.ts` 硬编码密钥；对接服务端统一任务列表、LWW 同步、30 天回收站、侧边栏最多 3 层 `folderPath` 树与 `MdMirrorService` 物理子目录搬迁。                 |
 | **1.6** | **新增 `apps/mobile`（Expo Dev Build）**            | 跑通 Android 手机 + iPad 真机构建：登录、Android `ACTION_SEND` + iOS Share Extension 本地可靠入队秒返、多链接筛选、任务状态与完成推送、WebView 只读阅读器（含图片/Live Photo/视频占位卡片）、目录移动/标签/搜索/删除。                                    |
 
 **Phase 1 验收门禁**：

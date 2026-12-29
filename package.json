@@ -18,7 +18,7 @@
     "diagnostics:pull": "node scripts/pull-failure-cases.mjs",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "lint": "turbo run lint",
+    "lint": "turbo run lint && node --test scripts/workspace-boundaries.test.mjs",
     "test": "turbo run test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

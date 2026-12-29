@@ -1,48 +1,53 @@
-# clipopo MVP Spec (Aligned Architecture)
+# Clipopo 产品与执行规范
 
-> Living specification for `clipopo` across `packages/*` and `apps/*`.
+[ADR-0011](./adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md) 确立服务端权威架构。[ADR-0012](./adr/0012-server-cleaning-and-workspace-boundaries.md) 固定采集、清洗和写入的责任。本文第 1 至 5 节规定新架构的行为。第 6 节单独记录尚未切换的旧版桌面端。
 
-## 1. One-line Summary
+**当前进度**　Phase 1.1 已定义共享数据结构。新任务队列、双 Runner、移动端和服务端写入切换尚未上线。具体交付顺序见[迁移方案](./proposals/code-structure-migration.md)。
 
-Local-first + optional cloud-sync knowledge workbench covering web article clipping, video notes, and personal Markdown notes, powered by a cloud control plane (`apps/server`), shared core/cleaning packages (`packages/core`, `packages/clip-engine`), and pluggable execution runners (default local desktop runner + future cloud runner).
+## 1. 首发路径
 
-## 2. Core Entities & Fields
+用户登录后从系统分享链接。手机先记录待发项，多链接允许筛选。任务由服务端确认入队，手机和电脑按同一文档 ID 阅读。首期先跑通电脑关机时的公开页面剪藏。双 Runner 接入后，手机任务优先分配给在线电脑，桌面任务默认由本机采集，用户可指定云端。遇到验证时允许桌面人工接管。
 
-- **User**: `id`, `email`, `passwordHash` (`scrypt`, server-only), `createdAt`
-- **Device**: `id` (`deviceId`), `userId`, `name`, `platform`, `lastSeenAt`, `createdAt`
-- **Document**: `id` (UUID), `userId` (`ownerUserId` on desktop SQLite for local multi-account isolation; composite `(user_id, id)` primary key on server PostgreSQL), `kind` (`'article_clip' | 'note' | 'video_note'`), `title`, `contentMd` (Markdown with `blob://<sha256>` asset references), `tags[]`, `sourceUrl?`, `author?`, `publishedAt?`, `clipRule?`, `wordCount`, `assetHashes[]`, `syncPolicy` (`inherit | local_only | cloud_sync`), `syncStatus` (`local | pending_upload | synced | conflict | pending_cloud_revoke | deleted`), `version` (`baseVersion` + local `localRev` guard on desktop), `syncSeq` (cloud monotonic cursor), `createdAt`, `updatedAt`, `deletedAt?` (soft-delete tombstone)
-- **Blob**: `userId`, `hash` (`sha256`), `byteSize`, `mimeType`, `storageKey`, `createdAt` (deduplicated per user via `(userId, hash)`)
+**任何 Runner 抓到的网页都由 `apps/server` 清洗。** Runner 的选择只决定谁使用浏览器和媒体工具。桌面离线时可以读取已有缓存。新剪藏需要连接服务端。
 
-## 3. Data Ingestion & Media Paths
+## 2. 网页抓取与清洗
 
-- **Web Article Clipping (Two-Phase)**:
-  1. Electron `persist:webclip` isolated partition captures denoised DOM (with system/direct proxy fallback, popup/download blocking, SSRF external-URL checks, and human-in-the-loop challenge support).
-  2. Stateless clean via `POST /v1/clean` when `cloud_sync` and online (or embedded `@clipopo/clip-engine` for `local_only` / offline), returning `{ meta, markdown, usedImages[] }`.
-  3. Desktop client downloads only content-referenced `usedImages[]` with `session.fetch` (preserving anti-hotlink cookies) into local CAS (`sha256`), rewrites asset links to `blob://<sha256>`, and writes local SQLite (+ optional one-way Obsidian MD mirror).
-  4. For `cloud_sync`, `CoreSyncEngine` checks missing hashes (`POST /v1/blobs/check`), skips blobs larger than 25MB, uploads eligible missing blobs (`PUT /v1/blobs/:hash`), and pushes document deltas (`POST /v1/sync/push`).
-- **Video Notes (ADR-0007 Hybrid Local Runner)**:
-  - Unified dual-form pipeline supporting standalone `video_note` items (local video files + Bilibili/YouTube/Vimeo/future Douyin & Xiaohongshu) and embedded videos inside `article_clip` pages (article saved synchronously with `media://<id>` placeholders; decorative looping clips archived inline; content videos backfilled asynchronously per `mediaId` by a decoupled `VideoJobQueue`).
-  - Source-decoupled acquisition: L1 extracts `iframe[src]` + parent `Referer` + `persist:webclip` Cookie/UA and delegates to bundled `yt-dlp` (with explicit `--ffmpeg-location`, `--js-runtimes`, `--ignore-config`, and 4-tier `ToolchainResolver`); L2 clean manifest sniffing (Phase 3) filters out incomplete DASH fragments; L3 MSE capture is manual opt-in only (no 1:1 screen recording); L4 falls back to metadata cards.
-  - Three user-intent presets (`full_archive` default, `notes_only`, `lightweight`), three safety valves (`720p` H.264 default cap, `500MB` / `30 min` confirmation gate, `>= 3` multi-video page guard), reversible archive/release actions, and standard Markdown `[MM:SS](#t=<sec>)` timestamp links.
-  - Local `clipopo-blob://` protocol supports HTTP `Range` (`206 Partial Content`) streaming playback; V1 keeps `> 25MB` video blobs local-only while syncing note Markdown, transcripts, covers, and keyframes (`<= 25MB`). Desktop SQLite `v3` (Phase 2) adds local-only `video_transcript_cache`.
-- **Personal Notes**:
-  - Direct Markdown editing in desktop client backed by local SQLite, optional cloud sync, and optional one-way MD mirror.
+| 阶段     | 唯一责任方        | 输入、输出与失败处理                                                                                                                                                           |
+| -------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 提交     | Server            | 校验登录身份和 `SubmitClipJob`。同一用户短时重复提交复用任务，已收藏时返回 `DUPLICATE_BOOKMARK` 和已有文档 ID，等待用户选择是否重抓                                            |
+| 采集     | 获得租约的 Runner | 使用 `capture-engine` 执行浏览器脚本，提交最终 URL、HTML、时间、采集配置及可用的元数据和媒体提示。云端只抓公开页面。受限时进入 `waiting_human`，保留标题和来源供稍后接管       |
+| 清洗     | Server            | 从已验证快照还原 `CleanRequest`，用当前站点规则调用 `clipDocument`。先记录媒体候选和锚点，再执行站点提取与 defuddle，随后对账并生成 Markdown。首次、重抓和 AI 预览共用同一管线 |
+| 归档     | Runner            | 依据清洗结果及媒体 ID 获取所需图片、封面和媒体。站点会话留在浏览器环境，回传资源引用。单项无法播放时保留原位来源卡片和原因                                                     |
+| 提交文档 | Server            | 以 `CleanResult` 的 `doc`、`markdown` 和 `media` 生成文档。正文与可用资源先提交，稍后的媒体更新按 ID 合并，不改写用户编辑过的正文。预览无写库权限                              |
 
-## 4. Implemented Capabilities & Non-Goals
+`POST /v1/clean` 是现有的无状态清洗接口。服务端队列在进程内直接调用同一清洗函数。成功返回 `status: ok`、`doc`、`markdown`、`media`、`rule`、`wordCount` 和可选 `diagnostics`。结果为 `no_rule` 或 `error` 时明确显示原因，禁止转到客户端再次清洗或按成功入库。能提取正文但缺少媒体时列出缺失项。
 
-- **Implemented Foundation & MVP Actions**:
-  - Email/password register & login (rate-limited, HS256 JWT `alg`-verified, desktop token encrypted via Electron `safeStorage`) + device registration (`deviceId`).
-  - Web article clipping with site JSON rules (hot-reloadable) + Readability fallback.
-  - Anti-hotlink image archival into local CAS (`sha256`), deduplicated cloud blob sync (`sha256`-verified downloads), and cross-account local orphan Blob GC (delayed startup + manual UI trigger).
-  - Lightweight `DesktopDocSummaryDto` list + SQLite `FTS5` (`trigram`) / `LIKE` full-text search + on-demand `getDoc` body loading, Markdown reading/editing, tag editing, and per-item `cloud_sync` <-> `local_only` policy switching.
-  - Multi-device HTTP incremental sync (`/v1/sync/push` & `/v1/sync/pull`) orchestrated in `@clipopo/core` (`CoreSyncEngine`) with optimistic version locking, `localRev` in-flight edit protection, conflict copy preservation, idempotent `local_only` cloud revoke, and `401` session-expiry handling.
-  - PostgreSQL-backed control plane (`apps/server`, Drizzle ORM, configurable CORS) and optional one-way Obsidian Markdown mirror (Scheme A+).
-  - Video clipping Step 0 foundation: `ADR-0007`, `@clipopo/shared` video contracts/URL routing/timestamps/safety valves, and `@clipopo/core` `AsrPort` + pure transcript/summary/marker helpers.
-- **Deferred / Next Phase**:
-  - Desktop `LocalVideoRunner` execution (`apps/desktop` Phase 1–3: bundled `yt-dlp`/`ffmpeg`/`js-runtime`, `VideoJobQueue`, local file import, L1 embedded backfill, BYOK ASR/LLM, SQLite `v3` transcript cache, and L2 manifest sniffing), server S3/R2 multipart direct upload for `> 25MB` videos, cloud Blob GC, refresh-token rotation, RAG Q&A, PDF/DOCX export, P2P file transfer, L3 third-party runtime code plugins, and bidirectional external Obsidian `fs.watch` editing.
+## 3. 任务、租约和检查点
 
-## 5. Privacy, Sync Policy & Compliance Boundaries
+- [任务契约](../packages/shared/src/clip-job.ts)定义 `article`、`video` 两个调度池。按用户公平分配。任务从 `queued` 进入 `leased`、`capturing`，需要时进入 `processing_ai` 或 `waiting_human`。终态为 `completed`、`failed` 或 `canceled`。
+- 服务端核对当前 `jobId`、`leaseId`、执行者和到期时间。续租保留租约 ID，重新派单换新 ID。只让当前执行者提交产物。已完成、已取消和过期的写入不覆盖新结果。
+- `html_snapshot` 和 `media_manifest` 属于整页。音频、转写和视频摘要按 `mediaId` 定位。检查点与计费共用任务 ID 和 `checkpointStepKey`，例如 `job-1:transcript:m2`。接力复用已验证的产物，部分视频文件重新下载。正文清洗不依赖原电脑继续在线。
 
-- **Sync Policy**: Per-type default + per-item override (`inherit | local_only | cloud_sync`). `local_only` items never upload raw DOM, Markdown, or blobs to cloud; switching `cloud_sync` -> `local_only` enters `pending_cloud_revoke` and idempotently revokes the cloud copy.
-- **Cloud Storage Boundary**: Multi-tenant PostgreSQL (`user_id` isolation across all tables) stores metadata, Markdown, and sync cursor; S3/R2 (or local dev adapter behind `CloudBlobStoragePort`) stores deduplicated CAS images/screenshots (`<= 25MB`); raw HTML and raw `> 25MB` media remain local-only in V1. Exception (ADR-0008): when a logged-in user keeps opt-in failure diagnostics enabled and a `cloud_sync` remote clip task fails or silently degrades, deeply sanitized trace summaries (`<= 32KB`) and compressed crime-scene bundles (`<= 1.5MB` gzip) may be uploaded to `/v1/diagnostics/reports` (`clip_failure_reports` + `_diagnostics/` under strict 500MB/30-day/1000-report GC caps); `local_only`, personal `note`, and `local_file` imports are never uploaded.
-- **Desktop Local Storage (Scheme A+)**: Local SQLite + streaming CAS (`sha256`) is the Source of Truth (`blob://<sha256>`), paired with an optional one-way auto-mirror writing human-readable `.md` + relative `assets/` for Obsidian/AI consumption, plus a bounded `<userData>/clip-traces/` flight recorder (`<= 25MB`, 50 records, 15 heavy bundles, 14-day TTL).
+## 4. 文档、附件与同步
+
+- **权威记录**　PostgreSQL 按 `(user_id, id)` 隔离文档，按 `(user_id, hash)` 隔离附件。文档包含类型、标题、正文、标签、目录、来源、媒体清单和版本信息。以[文档契约](../packages/shared/src/document.ts)为准。`folderPath` 用相对路径，最多三层。推送省略表示保持原值，显式 `null` 表示移出目录。
+- **写入顺序**　同一用户同一文档按服务端提交顺序执行 LWW。`syncSeq` 是账号内的增量游标，`version` 是单篇版本，`updatedAt` 用于展示。重复或旧序号不覆盖新记录。客户端只有在服务端提交成功后才确认写入。
+- **删除与恢复**　服务端设置 `deletedAt`，保留 30 天。普通编辑、重试和迟到的媒体回填不能使已删除文档重新出现。只有显式恢复能清除删除标记。期满后只回收没有存活文档、保留版本、回收站或有效检查点引用的对象。
+- **资源**　普通图片在 Markdown 中用 `blob://<sha256>`，富媒体用 `media://<id>` 引用 `mediaManifest`。不超过 25 MiB 的合格附件可同步。超限时同步笔记、封面和来源指针。私有 COS 在鉴权后返回短期地址，本地磁盘存储适配器继续可用。
+- **缓存和导出**　桌面 SQLite、FTS 与本地 CAS 服务于读取和播放。`clipopo-blob://` 支持 Range 播放。可选 Markdown 镜像按目录单向导出正文及相对资源，导出目录不作为同步写入源。
+
+## 5. 视频与 AI
+
+文章内的媒体先按原顺序保留。剪藏、归档或只总结正文都不自动转写。用户要求 AI 解释某个视频时，按对应媒体 ID 复用可用字幕，必要时才提取音频或关键帧。独立视频链接可生成带来源和时间轴的 `video_note`。超过 120 分钟需要明确确认。
+
+只有服务端访问模型供应商、执行 ASR、预留和结算积分。抓取 Agent 仅在明确请求或附带自然语言指令时运行，限制在 6 步、时间与积分预算内。网页内容按不可信输入处理。抓取工具无写库、导出和交易权限。回答需要来源或说明证据不足。摘要经用户选择另存为笔记。批量移动和新建目录先提交 `ActionProposal`，确认后才执行。
+
+## 6. 旧版桌面运行现状及退出条件
+
+以下行为用于维护现有安装，禁止新任务沿用。对照[当前与目标流程](./flows/README.md)阅读。
+
+- 现有桌面支持未登录工作区和 `inherit | local_only | cloud_sync`。旧版 `cleanArticleWithPolicy` 在已登录且开启云同步时先请求服务端。请求失败、未登录或仅本地时使用内置引擎。已承诺仅本地保存的内容不能自动上传。
+- 当前 SQLite 和 CAS 仍是桌面写入起点。`CoreSyncEngine` 经 `/v1/blobs/check`、附件上传和 `/v1/sync/push`、`pull` 同步。当前服务端执行 `baseVersion` 乐观锁，桌面以 `localRev` 防止覆盖在途编辑，保留冲突副本和 `pending_cloud_revoke`。移除旧客户端前需确定已归属账号的私有记录如何保留。
+- 现有 `VideoJobQueue`、本机工具链、BYOK 和字幕缓存仍在运行。当前默认 `full_archive`、720p，现有确认条件包含 500 MB、30 分钟和多视频数量。当前预设可能触发文章内视频转写。Phase 1.2 将分离归档和转写。
+- 会话凭据由桌面 `safeStorage` 保管。诊断继续遵循 [ADR-0008](./adr/0008-clip-flight-recorder-and-failure-collection.md) 的用户控制、脱敏、上传资格和容量期限。供任务接力的快照与故障诊断分开，不能用任务授权替代诊断上传授权。
+- Phase 1.5 桌面切换到服务端任务时，删除本地清洗入口、桌面清洗包依赖和唯一的 ESLint 例外。旧版行为的删除与新链路验收同步进行。

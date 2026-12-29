@@ -2,6 +2,7 @@
 
 - **Date**: 2026-12-09
 - **Status**: Accepted
+- **Partially superseded by [ADR-0011](./0011-cloud-control-plane-dual-runner-agent-and-mobile.md) and [ADR-0012](./0012-server-cleaning-and-workspace-boundaries.md)**. Local-only cleaning, SQLite authority and conflict copies describe the legacy desktop. New jobs use server-side cleaning and server commit order.
 
 ## Context
 

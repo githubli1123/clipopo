@@ -2,6 +2,7 @@
 
 - **Date**: 2026-12-09
 - **Status**: Accepted
+- **Amended by [ADR-0012](./0012-server-cleaning-and-workspace-boundaries.md)**. Use the per-host import list in AGENTS.md in place of decision 3's generic app list.
 
 ## Context
 

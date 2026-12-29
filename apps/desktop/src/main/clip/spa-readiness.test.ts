@@ -1,4 +1,6 @@
 import vm from 'node:vm';
+import { getDefaultSiteSpecs, matchSiteSpecForCapture } from '@clipopo/site-specs';
+import { DOMParser } from 'linkedom';
 import {
   buildDomActivityScript,
   buildLightNudgeScript,
@@ -10,8 +12,6 @@ import {
   type TrafficScrollStepConfig,
   type TrafficScrollStepResult,
 } from '@clipopo/capture-engine';
-import { parseDoc } from '@clipopo/clip-engine';
-import { getDefaultSiteSpecs, matchSiteSpecForCapture } from '@clipopo/site-specs';
 import { describe, expect, it, vi } from 'vitest';
 import { createNetworkActivityTracker } from './network-activity-tracker.js';
 import {
@@ -398,14 +398,15 @@ describe('SPA Readiness 8-Archetype Golden Benchmark Suite', () => {
   });
 
   it('executes every serialized capture-engine browser script inside an isolated Node VM without ReferenceError', () => {
-    const document = parseDoc(
+    const parser = new DOMParser();
+    const document = parser.parseFromString(
       '<!doctype html><html><head><title>Article</title></head><body><article><h1>Hello World</h1><p>' +
         'Meaningful rendered paragraph text for isolated script check. '.repeat(4) +
         '</p><img loading="lazy" src="https://cdn.example.com/p.png" /></article></body></html>',
+      'text/html',
     );
     Object.defineProperty(document, 'readyState', { value: 'complete', configurable: true });
-    const docBody = (document as unknown as { readonly body: object }).body;
-    Object.defineProperty(docBody, 'scrollHeight', { value: 2400, configurable: true });
+    Object.defineProperty(document.body, 'scrollHeight', { value: 2400, configurable: true });
     const sandboxWin = {
       location: { href: 'https://blog.example.com/p/1', pathname: '/p/1' },
       innerHeight: 900,
@@ -435,7 +436,10 @@ describe('SPA Readiness 8-Archetype Golden Benchmark Suite', () => {
     const probeRes = vm.runInNewContext(buildProbeScript(spec), ctx) as PageProbeResult;
     expect(probeRes.contentReady).toBe(true);
 
-    const loginDoc = parseDoc('<!doctype html><html><body></body></html>');
+    const loginDoc = parser.parseFromString(
+      '<!doctype html><html><body></body></html>',
+      'text/html',
+    );
     const loginSpec = matchSiteSpecForCapture('https://x.com/i/flow/login');
     const loginRes = vm.runInNewContext(buildProbeScript(loginSpec), {
       ...ctx,
