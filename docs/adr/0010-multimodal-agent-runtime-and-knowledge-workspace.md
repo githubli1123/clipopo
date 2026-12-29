@@ -1,7 +1,10 @@
 # 0010: Multimodal Desktop Agent Runtime, Session-Based Capture Triage, and Personal Knowledge Workspace
 
 - **Date**: 2026-12-29
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-0011](./0011-cloud-control-plane-dual-runner-agent-and-mobile.md)
+
+> [!NOTE]
+> Superseded on 2026-12-29 following the product pivot from a local-first/BYOK desktop clipper to a server-authoritative, dual-runner (`DesktopRunner` + `CloudRunner`), credit-metered multimodal AI, and React Native mobile + desktop architecture. See [ADR-0011](./0011-cloud-control-plane-dual-runner-agent-and-mobile.md) and [docs/proposals/cloud-agent-mobile-roadmap.md](../proposals/cloud-agent-mobile-roadmap.md).
 
 ## Context
 

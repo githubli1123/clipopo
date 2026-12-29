@@ -15,6 +15,8 @@
 
 ### 关键变更
 
+- **重写顶层架构决策与四阶段演进路线图（[ADR-0011](./adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md) · [云控双端/双 Runner/智能体总纲](./proposals/cloud-agent-mobile-roadmap.md)，取代 [ADR-0010](./adr/0010-multimodal-agent-runtime-and-knowledge-workspace.md)）**：基于 95 题产品决策记录与架构访谈，确立「服务端统一控制面（去仅本地模式与 BYOK、LWW 同步、30 天回收站、最多 3 层 `folderPath` + 标签）+ 桌面/云端双 Runner 租约与检查点跨机接力 + 平台托管 Flash/Pro 多模态网关与积分结算 + `clip-engine` 清洗前视频锚点保护与对账 + 共享 `packages/agent-core` 正交工具原语与 `ActionProposal` 安全写库 + React Native (Expo) 手机端系统分享与 WebView 阅读」完整 4 阶段蓝图（本次仅更新架构文档，未改动业务代码）。
+
 - **调整「视频与采集」默认配置并优化 YouTube 解析错误透传与 Cookie 导出（`packages/shared` · `apps/desktop` · `docs`）**：
   - 将 `VideoClipSettingsSchema` 默认采集预设由 `lightweight` 调整为 `full_archive`（完整归档），`DEFAULT_VIDEO_SAFETY_VALVES.qualityCap` 默认画质上限由 `1080p` 调整为 `720p`（保留 `500 MB` / `30 分钟` / `3 个` 与空代理默认值）；同步更新 `VideoSettingsSection.tsx` 预设角标、画质选项与代理占位示例（`http://127.0.0.1:8080`），以及 `spec.md`、`ADR-0007`、`video-note-local-runner.mmd`。
   - 在 `resolveVideoSourceWithFallback` 中记录主解析器失败日志与 `onTrace`（`<resolver>_error`），并针对 `youtube` 移除无效的 L2 浏览器流嗅探兜底，避免吞掉 `yt-dlp` 真实报错并写入空壳 `"- YouTube"` 卡片；更新 `formatYtDlpError` 为合规、中性的站点访问受限与登录提示并统一现用菜单名「设置 → 浏览器与站点登录」；清理 `proxy-load.ts` 非中性注释。

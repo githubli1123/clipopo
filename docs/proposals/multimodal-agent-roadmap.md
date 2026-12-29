@@ -1,7 +1,11 @@
 # 提案与实施路线图：多模态智能体底座、会话式抓取分流与个人知识工作台
 
 - **日期**: 2026-12-29
-- **状态**: 已评审通过，待接入新多模态大模型后分阶段编码实施
+- **状态**: 已由 [云控双端、双 Runner 与多模态智能体架构总纲](./cloud-agent-mobile-roadmap.md)（[ADR-0011](../adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md)）取代
+
+> [!NOTE]
+> 本提案基于早期「桌面本地优先 + BYOK 自带密钥」前提编写。现产品已正式转向「服务端统一控制面 + 桌面/云端双 Runner 协同 + 平台托管 Flash/Pro 模型与积分制 + React Native 手机端」架构，请以新总纲 [cloud-agent-mobile-roadmap.md](./cloud-agent-mobile-roadmap.md) 与 [ADR-0011](../adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md) 为准。
+
 - **关联文档**:
   - [ADR-0003: Capture/Clean Engine & Media Manifest](../adr/0003-capture-clean-engine-and-media-manifest.md)
   - [ADR-0005: Unified SiteSpec & Media Model](../adr/0005-unified-site-spec-and-media-model.md)
