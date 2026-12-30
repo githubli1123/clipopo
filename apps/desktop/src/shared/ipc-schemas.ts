@@ -5,6 +5,7 @@ import {
   DeviceInfoSchema,
   DocumentKindSchema,
   extractHttpUrlFromInput,
+  FolderPathSchema,
   MAX_CLOUD_BLOB_BYTES,
   MediaAssetSchema,
   type ResultEnvelope,
@@ -34,6 +35,7 @@ export const DesktopDocDtoSchema = z.object({
   kind: DocumentKindSchema,
   title: z.string(),
   contentMd: z.string(),
+  folderPath: FolderPathSchema.nullable().optional(),
   tags: z.array(z.string()),
   sourceUrl: z.string().nullable(),
   author: z.string().nullable(),
@@ -70,6 +72,7 @@ export const DocsGetInputSchema = z.object({
 export const DocsCreateNoteInputSchema = z.object({
   title: z.string().min(1).max(500),
   contentMd: z.string().max(5_000_000).default(''),
+  folderPath: FolderPathSchema.nullable().optional(),
   tags: z.array(z.string().min(1).max(64)).max(50).default([]),
   syncPolicy: DesktopSyncPolicySchema.default('inherit'),
 });
@@ -80,6 +83,7 @@ export const DocsUpdateInputSchema = z.object({
   id: z.string().min(1).max(128),
   title: z.string().min(1).max(500).optional(),
   contentMd: z.string().max(5_000_000).optional(),
+  folderPath: FolderPathSchema.nullable().optional(),
   tags: z.array(z.string().min(1).max(64)).max(50).optional(),
 });
 

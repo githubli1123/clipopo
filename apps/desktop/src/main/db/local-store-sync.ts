@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import {
   DocumentKindSchema,
+  FolderPathSchema,
   type CloudDocument,
   type DocumentKind,
   type SyncPolicy,
@@ -37,6 +38,13 @@ export function toSyncStatus(raw: string): SyncStatus {
   }
 }
 
+export function normalizeOptionalFolderPath(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return FolderPathSchema.parse(trimmed);
+}
+
 export function mapDocumentRow(row: Record<string, SQLOutputValue>): LocalDocument {
   return {
     id: asString(row['id']),
@@ -44,6 +52,7 @@ export function mapDocumentRow(row: Record<string, SQLOutputValue>): LocalDocume
     kind: toDocumentKind(asString(row['kind'])),
     title: asString(row['title']),
     contentMd: asString(row['content_md']),
+    folderPath: asNullableString(row['folder_path']),
     tags: asStringArray(row['tags_json']),
     sourceUrl: asNullableString(row['source_url']),
     author: asNullableString(row['author']),
@@ -173,10 +182,10 @@ export class LocalStoreSyncOps {
     this.db
       .prepare(
         `INSERT INTO documents (
-          id, owner_user_id, kind, title, content_md, tags_json, source_url, author, published_at,
+          id, owner_user_id, kind, title, content_md, folder_path, tags_json, source_url, author, published_at,
           clip_rule, word_count, asset_hashes_json, media_manifest_json, sync_policy, sync_status,
           base_version, local_rev, conflict_of, created_at, updated_at, deleted_at
-        ) SELECT ?, ?, kind, title, content_md, tags_json, source_url, author, published_at,
+        ) SELECT ?, ?, kind, title, content_md, folder_path, tags_json, source_url, author, published_at,
           clip_rule, word_count, asset_hashes_json, media_manifest_json, 'local_only', 'conflict',
           0, 1, id, ?, ?, NULL FROM documents WHERE id = ?`,
       )
@@ -233,10 +242,10 @@ export class LocalStoreSyncOps {
     this.db
       .prepare(
         `INSERT INTO documents (
-          id, owner_user_id, kind, title, content_md, tags_json, source_url, author, published_at,
+          id, owner_user_id, kind, title, content_md, folder_path, tags_json, source_url, author, published_at,
           clip_rule, word_count, asset_hashes_json, media_manifest_json, sync_policy, sync_status,
           base_version, local_rev, conflict_of, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cloud_sync', ?, ?, 1, NULL, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cloud_sync', ?, ?, 1, NULL, ?, ?, ?)`,
       )
       .run(
         remote.id,
@@ -244,6 +253,7 @@ export class LocalStoreSyncOps {
         remote.kind,
         remote.title,
         remote.contentMd,
+        remote.folderPath ?? null,
         JSON.stringify(remote.tags),
         remote.sourceUrl,
         remote.author,
@@ -265,7 +275,7 @@ export class LocalStoreSyncOps {
     this.db
       .prepare(
         `UPDATE documents
-         SET owner_user_id = ?, kind = ?, title = ?, content_md = ?, tags_json = ?,
+         SET owner_user_id = ?, kind = ?, title = ?, content_md = ?, folder_path = ?, tags_json = ?,
              source_url = ?, author = ?, published_at = ?, clip_rule = ?, word_count = ?,
              asset_hashes_json = ?, media_manifest_json = ?, sync_policy = 'cloud_sync', sync_status = ?,
              base_version = ?, local_rev = local_rev + 1, updated_at = ?, deleted_at = ?
@@ -276,6 +286,7 @@ export class LocalStoreSyncOps {
         remote.kind,
         remote.title,
         remote.contentMd,
+        remote.folderPath ?? null,
         JSON.stringify(remote.tags),
         remote.sourceUrl,
         remote.author,

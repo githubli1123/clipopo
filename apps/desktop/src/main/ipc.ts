@@ -13,6 +13,7 @@ import { registerBrowserHandlers } from './ipc-browser.js';
 import { registerDiagnosticsHandlers } from './ipc-diagnostics.js';
 import { registerDocAndClipHandlers } from './ipc-docs.js';
 import { registerAuthSyncAndSettingsHandlers } from './ipc-sync.js';
+import { registerTransferHandlers } from './ipc-transfer.js';
 import { registerUpdaterHandlers } from './ipc-updater.js';
 import { registerVideoHandlers } from './ipc-video.js';
 import type { UpdateService } from './updater/update-service.js';
@@ -96,6 +97,14 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
     authProfileStore: services.authProfileStore,
     defaultServerUrl: services.defaultServerUrl,
     instanceName: services.instanceName,
+  });
+
+  registerTransferHandlers({
+    logger,
+    localStore: services.localStore,
+    casStore: services.casStore,
+    mdMirror: services.mdMirror,
+    syncEngine: services.syncEngine,
   });
 
   registerVideoHandlers({

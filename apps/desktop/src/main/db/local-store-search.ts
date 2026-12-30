@@ -11,7 +11,7 @@ export interface DocumentSearchFilter {
 }
 
 const SUMMARY_COLUMNS = `
-  d.id, d.owner_user_id, d.kind, d.title, d.tags_json, d.source_url, d.author,
+  d.id, d.owner_user_id, d.kind, d.title, d.folder_path, d.tags_json, d.source_url, d.author,
   d.published_at, d.clip_rule, d.word_count, d.asset_hashes_json, d.sync_policy,
   d.sync_status, d.base_version, d.local_rev, d.conflict_of, d.created_at,
   d.updated_at, d.deleted_at
@@ -23,6 +23,7 @@ export function mapDocumentSummaryRow(row: Record<string, SQLOutputValue>): Loca
     ownerUserId: asNullableString(row['owner_user_id']),
     kind: toDocumentKind(asString(row['kind'])),
     title: asString(row['title']),
+    folderPath: asNullableString(row['folder_path']),
     tags: asStringArray(row['tags_json']),
     sourceUrl: asNullableString(row['source_url']),
     author: asNullableString(row['author']),

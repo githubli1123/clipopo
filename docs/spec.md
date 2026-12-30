@@ -2,7 +2,7 @@
 
 [ADR-0011](./adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md) 确立服务端权威架构。[ADR-0012](./adr/0012-server-cleaning-and-workspace-boundaries.md) 固定采集、清洗和写入的责任。[ADR-0013](./adr/0013-multi-device-scheduling-and-cloud-authoritative-writes.md) 补充单用户多主机顺位派单、受限顺延与云端权威写入规则。本文第 1 至 5 节规定新架构的行为。第 6 节单独记录尚未切换的旧版桌面端。
 
-**当前进度**　Phase 1.1 已定义共享数据结构。Phase 1.2 已接入媒体对账，并分开处理桌面文章归档和视频笔记。Phase 1.3 已落地服务端多主机顺位队列、租约接力、服务端 `clipDocument` 同事务入库、局部元数据/媒体更新、正文 `baseVersion` 保护与 1 版回退快照、短时 Blob 下载地址及 30 天安全回收。Phase 1.4 已落地独立进程 `apps/cloud-runner`（Playwright Chromium 每任务隔离、DNS/SSRF 拦截、按站点直连/住宅代理出口、租约校验资源上传、检查点接力续跑与受限页静默 `waiting_human`）及生产 Docker Compose 隔离部署。桌面切换和移动端尚未上线。具体交付顺序见[迁移方案](./proposals/code-structure-migration.md)。
+**当前进度**　Phase 1.1 已定义共享数据结构。Phase 1.2 已接入媒体对账，并分开处理桌面文章归档和视频笔记。Phase 1.3 已落地服务端多主机顺位队列、租约接力、服务端 `clipDocument` 同事务入库、局部元数据/媒体更新、正文 `baseVersion` 保护与 1 版回退快照、短时 Blob 下载地址及 30 天安全回收。Phase 1.4 已落地独立进程 `apps/cloud-runner`（Playwright Chromium 每任务隔离、DNS/SSRF 拦截、按站点直连/住宅代理出口、租约校验资源上传、检查点接力续跑与受限页静默 `waiting_human`）及生产 Docker Compose 隔离部署。Phase 1.5.1 已落地桌面三层 `folderPath` 目录、可移植 Markdown 导出/导入（超 3 层目录自动归入第 3 层、兼容 Obsidian/Notion 资源导入）与旧版私有数据「先导出校验、再二次确认清空」机制。桌面服务端切换（1.5.2–1.5.4）和移动端尚未上线。具体交付顺序见[迁移方案](./proposals/code-structure-migration.md)。
 
 ## 1. 首发路径
 

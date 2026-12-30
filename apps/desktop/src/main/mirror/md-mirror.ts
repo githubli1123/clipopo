@@ -37,6 +37,9 @@ function buildMirrorFrontmatter(doc: LocalDocument): string {
     `title: "${escapeYaml(doc.title)}"`,
     `kind: "${doc.kind}"`,
   ];
+  if (doc.folderPath) {
+    lines.push(`folder: "${escapeYaml(doc.folderPath)}"`);
+  }
   if (doc.sourceUrl) {
     lines.push(`source: "${escapeYaml(doc.sourceUrl)}"`);
   }
@@ -132,6 +135,7 @@ export class MdMirrorService {
     const absRoot = resolve(config.targetDir);
     const shortId = doc.id.slice(0, 8).replace(/[^a-zA-Z0-9_-]/g, '_');
     const folderName = `${safeSlug(doc.title)}-${shortId}`;
+    const desiredRelPath = doc.folderPath ? `${doc.folderPath}/${folderName}` : folderName;
     const key = workspaceKey(
       JSON.stringify(['mirror', absRoot, doc.id]),
       this.localStore.getAuthSession(),
@@ -141,7 +145,7 @@ export class MdMirrorService {
       this.localStore,
       absRoot,
       key,
-      folderName,
+      desiredRelPath,
       doc.deletedAt !== null,
     );
     if (!mirror) return;

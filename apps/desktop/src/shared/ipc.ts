@@ -65,6 +65,15 @@ import type {
   SyncRunSummaryDto,
   SyncStatusDto,
 } from './ipc-schemas.js';
+import type {
+  ClearLegacyLocalInput,
+  ExportMarkdownInput,
+  ImportMarkdownInput,
+  LegacyLocalClearResultDto,
+  LegacyLocalDataSummaryDto,
+  MarkdownExportResultDto,
+  MarkdownImportResultDto,
+} from './transfer-ipc-schemas.js';
 import type { ApplyUpdateResult, AppUpdateStatusDto } from './updater-ipc-schemas.js';
 import type {
   AiTestConnectionInput,
@@ -89,6 +98,7 @@ export * from './clip-queue-schemas.js';
 export * from './clip-urls.js';
 export * from './diagnostics-ipc-schemas.js';
 export * from './ipc-schemas.js';
+export * from './transfer-ipc-schemas.js';
 export * from './updater-ipc-schemas.js';
 export * from './video-ipc-schemas.js';
 
@@ -162,6 +172,10 @@ export const IPC_CHANNELS = {
   UPDATER_GET_STATUS: 'clipopo:updater:get-status',
   UPDATER_APPLY: 'clipopo:updater:apply',
   UPDATER_STATUS_PUSH: 'clipopo:updater:status-push',
+  TRANSFER_GET_LEGACY_SUMMARY: 'clipopo:transfer:get-legacy-summary',
+  TRANSFER_EXPORT_MARKDOWN: 'clipopo:transfer:export-markdown',
+  TRANSFER_CLEAR_LEGACY_LOCAL: 'clipopo:transfer:clear-legacy-local',
+  TRANSFER_IMPORT_MARKDOWN: 'clipopo:transfer:import-markdown',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -270,4 +284,10 @@ export interface ClipopoDesktopBridge {
   getAppUpdateStatus?(): Promise<ResultEnvelope<AppUpdateStatusDto>>;
   applyAppUpdate?(): Promise<ResultEnvelope<ApplyUpdateResult>>;
   onAppUpdateStatus?(listener: (status: AppUpdateStatusDto) => void): () => void;
+  getLegacyLocalDataSummary?(): Promise<ResultEnvelope<LegacyLocalDataSummaryDto>>;
+  exportMarkdown?(input: ExportMarkdownInput): Promise<ResultEnvelope<MarkdownExportResultDto>>;
+  clearLegacyLocalData?(
+    input: ClearLegacyLocalInput,
+  ): Promise<ResultEnvelope<LegacyLocalClearResultDto>>;
+  importMarkdown?(input: ImportMarkdownInput): Promise<ResultEnvelope<MarkdownImportResultDto>>;
 }

@@ -58,6 +58,7 @@ export function toSyncPushDocs(
     kind: d.kind,
     title: d.title,
     contentMd: d.contentMd,
+    ...(d.folderPath !== undefined ? { folderPath: d.folderPath } : {}),
     tags: [...d.tags],
     sourceUrl: d.sourceUrl,
     author: d.author,

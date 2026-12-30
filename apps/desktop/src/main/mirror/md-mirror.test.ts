@@ -221,4 +221,60 @@ describe('MdMirrorService (Scheme A+)', () => {
       store.close();
     }
   });
+
+  it('places mirrored documents in up to 3-level folderPath subdirectories and preserves relative assets across moves', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clipopo-mirror-folders-'));
+    tempDirs.push(dir);
+    const mirrorDir = join(dir, 'vault');
+    const store = new LocalStore(join(dir, 'clipopo.db'));
+    const cas = new CasBlobStore(join(dir, 'blobs'), store);
+    const mirror = new MdMirrorService(store, cas, createNoopLogger());
+
+    try {
+      store.setMirrorConfig({ enabled: true, targetDir: mirrorDir });
+      const ingested = await cas.ingest({
+        kind: 'byte_stream',
+        mimeType: 'image/png',
+        stream: toByteStream(new Uint8Array([137, 80, 78, 71, 13, 10])),
+      });
+      if (!ingested.ok) throw new Error('ingest failed');
+      const hash = ingested.value.hash;
+
+      const doc = store.createDocument({
+        id: '11223344-aaaa-bbbb-cccc-111122223333',
+        kind: 'note',
+        title: 'Deep Paper',
+        folderPath: '研究/AI/论文',
+        contentMd: `See ![fig](blob://${hash})`,
+        assetHashes: [hash],
+      });
+      await mirror.syncDocument(doc);
+
+      const nestedDir = join(mirrorDir, '研究', 'AI', '论文', 'Deep-Paper-11223344');
+      expect(existsSync(join(nestedDir, 'index.md'))).toBe(true);
+      expect(readFileSync(join(nestedDir, 'index.md'), 'utf8')).toContain('folder: "研究/AI/论文"');
+      expect(readFileSync(join(nestedDir, 'index.md'), 'utf8')).toContain(
+        `![fig](assets/${hash.slice(0, 12)}.png)`,
+      );
+      expect(existsSync(join(nestedDir, 'assets', `${hash.slice(0, 12)}.png`))).toBe(true);
+
+      // Move to 1-level folder -> old 3-level empty folders pruned, relative assets still intact
+      const moved = store.updateDocument(doc.id, { folderPath: '归档' });
+      if (!moved) throw new Error('move failed');
+      await mirror.syncDocument(moved);
+      const archiveDir = join(mirrorDir, '归档', 'Deep-Paper-11223344');
+      expect(existsSync(join(archiveDir, 'index.md'))).toBe(true);
+      expect(existsSync(join(archiveDir, 'assets', `${hash.slice(0, 12)}.png`))).toBe(true);
+      expect(existsSync(join(mirrorDir, '研究'))).toBe(false);
+
+      // Move to root (null) -> empty 归档 folder pruned
+      const rooted = store.updateDocument(doc.id, { folderPath: null });
+      if (!rooted) throw new Error('root move failed');
+      await mirror.syncDocument(rooted);
+      expect(existsSync(join(mirrorDir, 'Deep-Paper-11223344', 'index.md'))).toBe(true);
+      expect(existsSync(join(mirrorDir, '归档'))).toBe(false);
+    } finally {
+      store.close();
+    }
+  });
 });

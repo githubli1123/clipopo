@@ -43,6 +43,7 @@ export interface SettingsPageProps extends AppearanceProps {
   readonly onPickMirrorDir: () => Promise<string | null>;
   readonly onMirrorAll: () => Promise<void>;
   readonly onCleanupOrphanBlobs: () => Promise<void>;
+  readonly onDocumentsChanged?: () => void;
 }
 
 export function SettingsPage(props: SettingsPageProps): JSX.Element {
@@ -236,6 +237,7 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
                   onPickMirrorDir={props.onPickMirrorDir}
                   onMirrorAll={props.onMirrorAll}
                   onCleanupOrphanBlobs={props.onCleanupOrphanBlobs}
+                  onDocumentsChanged={props.onDocumentsChanged}
                 />
               )}
               {section === 'browser' && <BrowserSettingsSection />}

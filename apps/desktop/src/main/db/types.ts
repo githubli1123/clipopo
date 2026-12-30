@@ -15,6 +15,7 @@ export interface LocalDocument {
   readonly kind: DocumentKind;
   readonly title: string;
   readonly contentMd: string;
+  readonly folderPath: string | null;
   readonly tags: readonly string[];
   readonly sourceUrl: string | null;
   readonly author: string | null;
@@ -40,6 +41,7 @@ export interface CreateLocalDocumentInput {
   readonly kind: DocumentKind;
   readonly title: string;
   readonly contentMd: string;
+  readonly folderPath?: string | null;
   readonly tags?: readonly string[];
   readonly sourceUrl?: string | null;
   readonly author?: string | null;
@@ -54,6 +56,7 @@ export interface CreateLocalDocumentInput {
 export interface UpdateLocalDocumentPatch {
   readonly title?: string;
   readonly contentMd?: string;
+  readonly folderPath?: string | null;
   readonly tags?: readonly string[];
   readonly sourceUrl?: string | null;
   readonly author?: string | null;

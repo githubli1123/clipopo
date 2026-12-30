@@ -22,7 +22,11 @@ import {
   reconcileInheritSyncPoliciesInDb,
 } from './local-store-policy.js';
 import { listDocumentSummariesInDb, type DocumentSearchFilter } from './local-store-search.js';
-import { LocalStoreSyncOps, mapDocumentRow } from './local-store-sync.js';
+import {
+  LocalStoreSyncOps,
+  mapDocumentRow,
+  normalizeOptionalFolderPath,
+} from './local-store-sync.js';
 import { runLocalStoreMigrations } from './migrations.js';
 import type { SecretCodec } from './secret-codec.js';
 import type {
@@ -136,14 +140,15 @@ export class LocalStore {
     const wordCount = input.wordCount ?? input.contentMd.replace(/\s+/g, '').length;
     const mediaManifest = input.mediaManifest ?? [];
     const assetHashes = buildCreateAssets(input);
+    const folderPath = normalizeOptionalFolderPath(input.folderPath);
 
     this.db
       .prepare(
         `INSERT INTO documents (
-          id, owner_user_id, kind, title, content_md, tags_json, source_url, author, published_at,
+          id, owner_user_id, kind, title, content_md, folder_path, tags_json, source_url, author, published_at,
           clip_rule, word_count, asset_hashes_json, media_manifest_json, sync_policy, sync_status,
           base_version, local_rev, conflict_of, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, NULL, ?, ?, NULL)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, NULL, ?, ?, NULL)`,
       )
       .run(
         id,
@@ -151,6 +156,7 @@ export class LocalStore {
         input.kind,
         input.title,
         input.contentMd,
+        folderPath,
         JSON.stringify(input.tags ?? []),
         input.sourceUrl ?? null,
         input.author ?? null,

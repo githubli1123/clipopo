@@ -32,6 +32,7 @@ function makeDoc(id: string, title: string): LocalDocument {
     kind: 'video_note',
     title,
     contentMd: '',
+    folderPath: null,
     tags: [],
     sourceUrl: null,
     author: null,

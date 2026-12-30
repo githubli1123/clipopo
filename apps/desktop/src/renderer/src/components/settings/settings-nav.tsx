@@ -58,8 +58,8 @@ export const NAV_ITEMS: readonly NavItemMeta[] = [
     id: 'sync',
     group: 'capture',
     label: '同步与镜像',
-    description: '本地 Markdown 副本、媒体缓存清理与诊断上报。',
-    keywords: 'obsidian markdown 镜像 缓存 清理 诊断 黑匣子 上报',
+    description: '本地 Markdown 镜像、导入导出、媒体缓存清理与诊断上报。',
+    keywords: 'obsidian notion markdown 镜像 导入 导出 备份 迁移 缓存 清理 诊断 黑匣子 上报',
     icon: <FoldersIcon size={16} aria-hidden="true" />,
   },
   {

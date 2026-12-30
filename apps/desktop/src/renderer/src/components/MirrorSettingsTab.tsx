@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState, type JSX, type RefObject } from 'react'
 import type { DesktopSettingsDto, SettingsSetMirrorConfigInput } from '../../../shared/ipc.js';
 import { useDiagnosticsSettings } from '../hooks/useDiagnostics.js';
 import { useRegisterSettingsGuard } from '../hooks/useRegisterSettingsGuard.js';
+import { MarkdownTransferSection } from './MarkdownTransferSection.js';
 import type { SettingsDirtyGuard } from './settings/settings-draft.js';
 import styles from './settings/SettingsShared.module.css';
 import { Button, Switch } from './ui/index.js';
@@ -14,6 +15,7 @@ interface MirrorSettingsTabProps {
   readonly onPickMirrorDir: () => Promise<string | null>;
   readonly onMirrorAll: () => Promise<void>;
   readonly onCleanupOrphanBlobs: () => Promise<void>;
+  readonly onDocumentsChanged?: () => void;
 }
 
 export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
@@ -24,6 +26,7 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
     onPickMirrorDir,
     onMirrorAll,
     onCleanupOrphanBlobs,
+    onDocumentsChanged,
   } = props;
 
   const baseEnabled = settings?.mirrorEnabled ?? false;
@@ -79,7 +82,7 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
             <div className={styles.rowText}>
               <div className={styles.rowTitle}>在本地文件夹保留 Markdown 副本</div>
               <div className={styles.rowHint}>
-                副本会跟随应用内的更新和删除。需要永久保留时，请另存到其他目录。
+                单机本地配置，不会跨设备同步目录路径，请勿将多台电脑指向同一第三方网盘同步目录。副本按文档目录结构跟随应用内更新与删除。
               </div>
             </div>
             <Switch
@@ -131,6 +134,8 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
           </div>
         </div>
       </section>
+
+      <MarkdownTransferSection onDocumentsChanged={onDocumentsChanged} />
 
       <section className={styles.groupSection}>
         <h3 className={styles.groupTitle}>存储与缓存</h3>

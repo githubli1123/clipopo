@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 function readUserVersion(db: DatabaseSync): number {
   const row = db.prepare('PRAGMA user_version').get();
@@ -114,6 +114,19 @@ function applyV3(db: DatabaseSync): void {
   `);
 }
 
+function applyV4(db: DatabaseSync): void {
+  const columns = db.prepare('PRAGMA table_info(documents)').all() as Array<{
+    readonly name?: unknown;
+  }>;
+  const hasFolderPath = columns.some((c) => c.name === 'folder_path');
+  if (!hasFolderPath) {
+    db.exec('ALTER TABLE documents ADD COLUMN folder_path TEXT');
+  }
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS idx_documents_owner_folder ON documents(owner_user_id, folder_path)',
+  );
+}
+
 export function runLocalStoreMigrations(db: DatabaseSync): void {
   const version = readUserVersion(db);
   if (version < 1) {
@@ -122,7 +135,10 @@ export function runLocalStoreMigrations(db: DatabaseSync): void {
   if (version < 2) {
     runMigration(db, 2, () => applyV2(db));
   }
+  if (version < 3) {
+    runMigration(db, 3, () => applyV3(db));
+  }
   if (version < CURRENT_SCHEMA_VERSION) {
-    runMigration(db, CURRENT_SCHEMA_VERSION, () => applyV3(db));
+    runMigration(db, CURRENT_SCHEMA_VERSION, () => applyV4(db));
   }
 }

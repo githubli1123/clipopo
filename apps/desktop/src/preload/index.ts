@@ -31,6 +31,7 @@ import {
   type ClipopoDesktopBridge,
 } from '../shared/ipc.js';
 import { browserAndDiagnosticsBridgeMethods } from './browser-bridge.js';
+import { transferBridgeMethods } from './transfer-bridge.js';
 import { updaterBridgeMethods } from './updater-bridge.js';
 
 const bridge: ClipopoDesktopBridge = {
@@ -280,6 +281,7 @@ const bridge: ClipopoDesktopBridge = {
       await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_CLEAR_TRANSCRIPT_CACHE),
     ),
   ...browserAndDiagnosticsBridgeMethods,
+  ...transferBridgeMethods,
   ...updaterBridgeMethods,
 };
 

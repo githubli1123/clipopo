@@ -12,7 +12,7 @@ import {
   parseMediaManifestJson,
 } from './blob-refs.js';
 import { asString, asStringArray } from './local-store-kv.js';
-import { mapDocumentRow } from './local-store-sync.js';
+import { mapDocumentRow, normalizeOptionalFolderPath } from './local-store-sync.js';
 import type { LocalDocument, UpdateLocalDocumentPatch } from './types.js';
 
 export function claimUnownedDocumentsInDb(
@@ -192,6 +192,10 @@ export function applyDocumentUpdateInDb(
   const now = new Date().toISOString();
   const nextTitle = patch.title ?? existing.title;
   const nextContent = patch.contentMd ?? existing.contentMd;
+  const nextFolderPath =
+    patch.folderPath !== undefined
+      ? normalizeOptionalFolderPath(patch.folderPath)
+      : existing.folderPath;
   const nextTags = patch.tags ?? existing.tags;
   const nextSourceUrl = patch.sourceUrl !== undefined ? patch.sourceUrl : existing.sourceUrl;
   const nextAuthor = patch.author !== undefined ? patch.author : existing.author;
@@ -212,7 +216,7 @@ export function applyDocumentUpdateInDb(
 
   db.prepare(
     `UPDATE documents
-     SET title = ?, content_md = ?, tags_json = ?, source_url = ?, author = ?,
+     SET title = ?, content_md = ?, folder_path = ?, tags_json = ?, source_url = ?, author = ?,
          published_at = ?, clip_rule = ?, word_count = ?,
          asset_hashes_json = ?, media_manifest_json = ?, sync_status = ?,
          local_rev = local_rev + 1, updated_at = ?
@@ -220,6 +224,7 @@ export function applyDocumentUpdateInDb(
   ).run(
     nextTitle,
     nextContent,
+    nextFolderPath,
     JSON.stringify(nextTags),
     nextSourceUrl,
     nextAuthor,

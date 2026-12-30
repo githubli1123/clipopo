@@ -36,6 +36,7 @@ export interface SyncLocalDocument {
   readonly kind: DocumentKind;
   readonly title: string;
   readonly contentMd: string;
+  readonly folderPath?: string | null;
   readonly tags: readonly string[];
   readonly sourceUrl: string | null;
   readonly author: string | null;

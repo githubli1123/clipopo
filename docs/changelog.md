@@ -15,6 +15,8 @@
 
 ### 关键变更
 
+- **Phase 1.5.1 桌面端标准 Markdown 导入导出（超 3 层目录归并）、多级 `folderPath` 镜像与旧本地数据「先导出再清空」安全阀（`packages/core` · `apps/desktop`）**。新增桌面 SQLite V4 `folder_path` 迁移并透传至同步推送；升级 `MdMirrorService` 按最多 3 层 `folderPath` 组织物理子目录，移动目录时保持相对 `assets/` 有效并自动清理空父目录；新增标准可往返 Markdown 导出（标准 YAML Frontmatter + 相对附件 + 落盘校验）、Markdown 文件夹/单文件导入（兼容本应用导出、Obsidian 双链图片与 Notion 相对图片，超过 3 层的子目录全部自动迁移归入第 3 层，并拦截越界路径遍历）以及旧版本地数据（未归属账号、`local_only`、冲突副本与待撤云）先导出校验再二次确认清空的保护流程。
+
 - **Phase 1.4 云端 Playwright 抓取进程、服务端租约级资源上传与容器隔离栈（`packages/capture-engine` · `apps/server` · `apps/cloud-runner`）**。将纯浏览器宿主无关的 SPA 就绪、预算化懒滚动、网络追踪与 URL 安全判定提升至 `@clipopo/capture-engine` 供桌面与云端共享；在服务端补齐 `/v1/runner/jobs/site-specs` 与活跃租约校验的 `/v1/runner/jobs/:jobId/blobs/{check,:hash}` 接口；新增独立进程 `apps/cloud-runner`（Playwright Chromium 每任务隔离上下文、DNS 级 SSRF 与内网单标签域名拦截、按站点直连/住宅代理出口与缺配快速失败、租约自动续租、受限页转入 `waiting_human` 保留标题与来源、基于已验证 `media_manifest` 检查点免重抓续跑、完成即删临时文件与失败短 TTL 清理）；新增 `Dockerfile.cloud-runner` 并在 `docker-compose.prod.yml` 通过 `db_net` / `app_net` 隔离数据库与抓取容器，补齐真实无头 Chromium、PostgreSQL 及工程边界测试。
 
 - **Phase 1.3 服务端多主机顺位队列、唯一清洗入库与云端权威同步闭环（`packages/shared` · `apps/server`）**。新增 PostgreSQL `0003_multi_device_clip_jobs_and_folders.sql` 迁移（扩展 `devices` 顺位/接单开关与 `documents` 目录/1 版回退快照，新增 `clip_jobs`、`clip_job_checkpoints` 与 `site_egress_policies`）；落地 `/v1/devices` 设备管理、心跳、顺位重排与移除即刻吊销鉴权并释放活跃租约；落地 `/v1/clip-jobs` 与 `/v1/runner/jobs` 双通道调度（主力 `#1` → 备用 `#2` `15s` 保护窗、离线/失败跳过、`targetDeviceId` 锁死单机、门禁先顺延后静默 `waiting_human` 接管）、服务端调用 `clipDocument` 清洗及 `<= 25 MiB` 云端资源核验同事务入库；在 `/v1/sync` 补充局部元数据/按 `mediaId` 媒体回填、正文 `baseVersion` 防覆写与 1 版快照回退、软删防复活与 30 天显式恢复；在 `/v1/blobs` 补充短时签发下载地址与四源引用安全孤儿 Blob 回收，并在真实 PostgreSQL 集成测试中全量验证。

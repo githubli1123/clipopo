@@ -204,4 +204,155 @@ describe('Phase 5 SettingsPage', () => {
       expect(proxyInput?.placeholder).toBe('例如：http://127.0.0.1:8080');
     }
   });
+
+  it('handles Markdown export, >3-level folder import feedback, and legacy export-then-clear confirmation in MirrorSettingsTab', async () => {
+    const legacyThree = {
+      ok: true,
+      traceId: 't1',
+      value: {
+        unownedCount: 1,
+        localOnlyCount: 2,
+        conflictCount: 0,
+        pendingRevokeCount: 0,
+        totalCount: 3,
+      },
+    };
+    const getLegacyLocalDataSummary = vi
+      .fn()
+      .mockResolvedValueOnce(legacyThree)
+      .mockResolvedValueOnce(legacyThree)
+      .mockResolvedValue({
+        ok: true,
+        traceId: 't2',
+        value: {
+          unownedCount: 0,
+          localOnlyCount: 0,
+          conflictCount: 0,
+          pendingRevokeCount: 0,
+          totalCount: 0,
+        },
+      });
+    const exportMarkdown = vi.fn().mockResolvedValue({
+      ok: true,
+      traceId: 't3',
+      value: {
+        canceled: false,
+        targetDir: '/Users/demo/legacy-backup',
+        exportedCount: 3,
+        assetCount: 4,
+        exportedDocIds: ['d1', 'd2', 'd3'],
+      },
+    });
+    const clearLegacyLocalData = vi.fn().mockResolvedValue({
+      ok: true,
+      traceId: 't4',
+      value: {
+        deletedDocCount: 3,
+        freedBlobCount: 4,
+        freedBytes: 1024 * 1024,
+      },
+    });
+    const importMarkdown = vi.fn().mockResolvedValue({
+      ok: true,
+      traceId: 't5',
+      value: {
+        canceled: false,
+        importedCount: 5,
+        flattenedFolderCount: 2,
+        assetCount: 3,
+        skippedCount: 0,
+        errors: [],
+      },
+    });
+    const unusedBridgeResult = vi.fn().mockResolvedValue({
+      ok: false,
+      traceId: 't0',
+      error: { code: 'NOT_FOUND', message: 'unused in test', retryable: false },
+    });
+    vi.stubGlobal('clipopoBridge', {
+      getVideoSettings: unusedBridgeResult,
+      probeVideoToolchain: unusedBridgeResult,
+      getTranscriptCacheStats: unusedBridgeResult,
+      getLegacyLocalDataSummary,
+      exportMarkdown,
+      clearLegacyLocalData,
+      importMarkdown,
+    });
+    const onDocumentsChanged = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <SettingsPage
+          toast={null}
+          initialSection="sync"
+          appearance={defaultAppearance}
+          onAppearanceChange={vi.fn()}
+          authState={null}
+          settings={{
+            defaultSyncPolicy: 'cloud_sync',
+            mirrorEnabled: false,
+            mirrorTargetDir: '',
+            serverUrl: 'https://api.example.com',
+            instanceName: null,
+          }}
+          authProfiles={[]}
+          onClose={vi.fn()}
+          onRegister={vi.fn(() => Promise.resolve(true))}
+          onLogin={vi.fn(() => Promise.resolve(true))}
+          onLoginWithProfile={vi.fn(() => Promise.resolve(true))}
+          onDeleteAuthProfile={vi.fn(() => Promise.resolve())}
+          onLogout={vi.fn(() => Promise.resolve())}
+          onSyncNow={vi.fn(() => Promise.resolve())}
+          onSetMirrorConfig={vi.fn(() => Promise.resolve(true))}
+          onPickMirrorDir={vi.fn(() => Promise.resolve(null))}
+          onMirrorAll={vi.fn(() => Promise.resolve())}
+          onCleanupOrphanBlobs={vi.fn(() => Promise.resolve())}
+          onDocumentsChanged={onDocumentsChanged}
+        />,
+      );
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain('检测到 3 篇旧版本地文档');
+
+    // Trigger folder import -> shows flattened 3-level summary
+    const importDirBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('导入文件夹...'),
+    );
+    await act(async () => {
+      importDirBtn?.click();
+      await Promise.resolve();
+    });
+    expect(importMarkdown).toHaveBeenCalledWith({ mode: 'directory' });
+    expect(host.textContent).toContain('其中 2 篇超过 3 层目录已自动归入第 3 层');
+    expect(onDocumentsChanged).toHaveBeenCalledTimes(1);
+
+    // Trigger legacy export -> opens confirmation Dialog -> confirm clear
+    const legacyBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('导出备份并清理...'),
+    );
+    await act(async () => {
+      legacyBtn?.click();
+      await Promise.resolve();
+    });
+    expect(exportMarkdown).toHaveBeenCalledWith({ scope: 'legacy_local' });
+    const confirmDialog = Array.from(host.querySelectorAll('dialog')).find(
+      (d) => d.getAttribute('aria-label') === '确认清空旧本地记录',
+    );
+    expect(confirmDialog).toBeDefined();
+    expect(confirmDialog?.textContent).toContain('/Users/demo/legacy-backup');
+
+    const confirmClearBtn = Array.from(confirmDialog!.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('确认清空旧本地记录'),
+    );
+    await act(async () => {
+      confirmClearBtn?.click();
+      await Promise.resolve();
+    });
+    expect(clearLegacyLocalData).toHaveBeenCalledWith({
+      exportedDocIds: ['d1', 'd2', 'd3'],
+      verifiedTargetDir: '/Users/demo/legacy-backup',
+    });
+    expect(host.textContent).toContain('已清空 3 篇旧本地记录');
+  });
 });

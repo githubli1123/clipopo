@@ -25,6 +25,7 @@ function makeDoc(id: string, title: string, url: string): LocalDocument {
     kind: 'article_clip',
     title,
     contentMd: `# ${title}`,
+    folderPath: null,
     tags: [],
     sourceUrl: url,
     author: null,

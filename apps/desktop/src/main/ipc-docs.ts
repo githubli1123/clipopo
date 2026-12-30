@@ -33,6 +33,7 @@ function toDocSummaryDto(doc: LocalDocumentSummary): DesktopDocSummaryDto {
     id: doc.id,
     kind: doc.kind,
     title: doc.title,
+    folderPath: doc.folderPath,
     tags: [...doc.tags],
     sourceUrl: doc.sourceUrl,
     author: doc.author,
@@ -104,6 +105,7 @@ export function registerDocAndClipHandlers(deps: {
         kind: 'note',
         title: input.title,
         contentMd: input.contentMd,
+        folderPath: input.folderPath,
         tags: input.tags,
         syncPolicy: input.syncPolicy,
       });
@@ -120,6 +122,7 @@ export function registerDocAndClipHandlers(deps: {
       const updated = localStore.updateDocument(input.id, {
         title: input.title,
         contentMd: input.contentMd,
+        folderPath: input.folderPath,
         tags: input.tags,
       });
       if (!updated) {

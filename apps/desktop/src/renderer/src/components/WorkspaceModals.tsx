@@ -103,6 +103,9 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
           onPickMirrorDir={app.pickMirrorDir}
           onMirrorAll={app.mirrorAll}
           onCleanupOrphanBlobs={app.cleanupOrphanBlobs}
+          onDocumentsChanged={() => {
+            void app.refreshAll();
+          }}
         />
       )}
       {reparse.modalTarget && (

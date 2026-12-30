@@ -225,6 +225,7 @@ describe('Article re-parse & media repair', () => {
         kind: 'article_clip' as const,
         title: 'Reparsed Title',
         contentMd: 'ok',
+        folderPath: null,
         tags: [],
         sourceUrl: 'https://example.com/q1',
         author: null,
