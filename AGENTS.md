@@ -22,7 +22,7 @@ Allowed direct workspace imports, in addition to each layer's own source. Planne
 | `packages/agent-core` (planned) | shared                                                               | Portable orchestration, tool contracts and AI SDK adapter                              |
 | `apps/server`                   | shared, core, site-specs, clip-engine, agent-core                    | Hono, Drizzle/PostgreSQL, cloud storage, clean pipeline, scheduling and AI gateway     |
 | `apps/cloud-runner` (planned)   | shared, core, capture-engine, agent-core                             | Public browser sessions and media processing                                           |
-| `apps/mobile` (planned)         | shared                                                               | Native sharing, job status and reading                                                 |
+| `apps/mobile`                   | shared                                                               | Native sharing, job status and reading                                                 |
 | `apps/desktop/src/main`         | desktop shared, shared, core, site-specs, capture-engine, agent-core | Electron, browser and media tools, cache and export. No desktop imports of clip-engine |
 | `apps/desktop/src/shared`       | shared                                                               | Desktop-specific IPC payloads and channels                                             |
 | `apps/desktop/src/preload`      | desktop shared, shared                                               | Restricted Electron bridge                                                             |

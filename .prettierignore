@@ -5,3 +5,6 @@ coverage
 .turbo
 pnpm-lock.yaml
 apps/server/drizzle
+apps/mobile/android
+apps/mobile/ios
+apps/mobile/.expo

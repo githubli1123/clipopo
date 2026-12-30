@@ -1,0 +1,173 @@
+import {
+  parseBlobUriHash,
+  parseMediaRefId,
+  type CloudDocument,
+  type MediaAsset,
+} from '@clipopo/shared';
+import hljs from 'highlight.js/lib/core';
+import javascript from 'highlight.js/lib/languages/javascript';
+import typescript from 'highlight.js/lib/languages/typescript';
+import python from 'highlight.js/lib/languages/python';
+import json from 'highlight.js/lib/languages/json';
+import bash from 'highlight.js/lib/languages/bash';
+import sql from 'highlight.js/lib/languages/sql';
+import { Marked } from 'marked';
+import katex from 'marked-katex-extension';
+
+for (const [name, grammar] of Object.entries({ javascript, typescript, python, json, bash, sql })) {
+  hljs.registerLanguage(name, grammar);
+}
+
+function escape(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+export function webLink(input?: string | null): string | null {
+  if (!input || !/^https?:\/\//i.test(input)) return null;
+  try {
+    const url = new URL(input);
+    return url.username || url.password ? null : url.href;
+  } catch {
+    return null;
+  }
+}
+
+type Addresses = ReadonlyMap<string, string>;
+
+function source(hash: string | null | undefined, urls: Addresses): string | null {
+  return hash ? webLink(urls.get(hash.toLowerCase())) : null;
+}
+
+function image(url: string | null, alt: string): string {
+  if (!url) return '<span class="missing">' + escape(alt || '图片暂不可用') + '</span>';
+  return '<img src="' + escape(url) + '" alt="' + escape(alt) + '">';
+}
+
+function media(item: MediaAsset, alt: string, urls: Addresses) {
+  const main = source(item.blobHash, urls);
+  const live = item.kind === 'live_photo';
+  const title = escape(item.title || item.caption || alt || (live ? '实况照片' : '媒体'));
+  if (item.kind === 'image') return image(main, item.alt || alt);
+  const poster = source(item.posterBlobHash, urls) ?? (live ? main : null);
+  const file = live ? source(item.motionBlobHash, urls) : main;
+  const original = webLink(item.sourceUrl);
+  const link = original ? '<a href="' + escape(original) + '">打开来源 ↗</a>' : '';
+  const cover = poster ? ' poster="' + escape(poster) + '"' : '';
+  const player = item.kind === 'audio' ? 'audio' : 'video';
+  const body = file
+    ? '<' +
+      player +
+      ' controls playsinline preload="metadata"' +
+      cover +
+      ' src="' +
+      escape(file) +
+      '"></' +
+      player +
+      '>'
+    : (poster ? image(poster, alt) : '') +
+      '<span class="missing">' +
+      (live ? '实况视频' : '媒体文件') +
+      '未上云</span>';
+  return (
+    '<span class="media">' + body + '<span class="caption">' + title + ' ' + link + '</span></span>'
+  );
+}
+
+export function readingHtml(doc: CloudDocument, urls: Addresses): string {
+  const items = new Map(doc.mediaManifest?.map((item) => [item.id, item]));
+  const markdown = new Marked(
+    katex({
+      output: 'mathml',
+      throwOnError: false,
+      trust: false,
+      maxExpand: 500,
+      maxSize: 20,
+      nonStandard: true,
+    }),
+    {
+      gfm: true,
+      renderer: {
+        html: ({ text }) => escape(text),
+        image({ href, text }) {
+          const id = parseMediaRefId(href);
+          const item = id && items.get(id);
+          if (item) return media(item, text, urls);
+          if (id) return '<span class="missing">媒体暂不可用 · ' + escape(text || id) + '</span>';
+          return image(source(parseBlobUriHash(href), urls), text);
+        },
+        link({ href, tokens }) {
+          const label = this.parser.parseInline(tokens);
+          if (/^#t=\d{1,7}(?:\.\d+)?$/.test(href))
+            return '<button data-time="' + href.slice(3) + '">' + label + '</button>';
+          const url = webLink(href);
+          return url ? '<a href="' + escape(url) + '">' + label + '</a>' : label;
+        },
+        code({ text, lang }) {
+          const language = lang?.split(/\s/)[0];
+          const inner =
+            language && hljs.getLanguage(language) && text.length <= 50000
+              ? hljs.highlight(text, { language }).value
+              : escape(text);
+          return '<pre><code>' + inner + '</code></pre>';
+        },
+      },
+    },
+  );
+  const body = markdown.parse(doc.contentMd, { async: false });
+  const original = webLink(doc.sourceUrl);
+  return `<!DOCTYPE html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: http:; media-src https: http:; base-uri 'none'; form-action 'none'">
+<style>
+:root{color-scheme:light dark;--ink:#20262d;--quiet:#526171;--line:#dce2e6;--sheet:#fff;--panel:#f3f6f8;--link:#075c92;--token:#9b364c}
+@media(prefers-color-scheme:dark){:root{--ink:#edf1f4;--quiet:#b0baca;--line:#3d464e;--sheet:#171b20;--panel:#242b32;--link:#8bcaff;--token:#f3a6b9}}
+body{margin:0 auto;max-width:720px;padding:18px 22px 80px;background:var(--sheet);color:var(--ink);font:17px/1.8 system-ui;overflow-wrap:anywhere}
+h1,h2,h3{line-height:1.35}h1{font-size:1.65em}h2{font-size:1.35em}h3{font-size:1.12em}
+small,.caption,.missing{font-size:14px;color:var(--quiet)}a,button,.hljs-string,.hljs-attr{color:var(--link)}
+button{background:var(--panel);border:none;border-radius:6px;padding:7px 8px;font-size:15px}
+pre,code{background:var(--panel);border-radius:6px;font-size:15px}pre{padding:16px;overflow:auto}
+.hljs-keyword,.hljs-number,.hljs-literal{color:var(--token)}.hljs-comment{color:var(--quiet)}
+table,math[display=block]{display:block;overflow:auto}table{border-collapse:collapse;font-size:15px}
+td,th{border:1px solid var(--line);padding:7px 12px}th{background:var(--panel)}
+blockquote{margin:18px 0;border-left:3px solid var(--line);padding-left:16px;color:var(--quiet)}
+img,video,audio{display:block;max-width:100%;margin:12px auto;border-radius:8px}video,audio{width:100%}
+.media,.missing,.caption{display:block}.media{background:var(--panel);border-radius:12px;margin:18px 0;padding:1px 12px 10px}
+</style></head><body><h1>${escape(doc.title)}</h1><small>${escape(doc.author ?? '')}
+${original ? '<a href="' + escape(original) + '">查看原文 ↗</a>' : ''}</small>${body}</body></html>`;
+}
+
+// Executed by the native WebView. No document data is interpolated into the script.
+export const playerControls = `
+function mediaError(element) {
+  if (!element.matches('video,audio,img') || element.dataset.failed) return;
+  element.dataset.failed = 'true';
+  const failure = document.createElement('span');
+  failure.className = 'missing';
+  failure.textContent = '附件加载失败，请刷新阅读页';
+  element.after(failure);
+}
+document.addEventListener('error', function(event) {
+  if (event.target instanceof Element) mediaError(event.target);
+}, true);
+document.querySelectorAll('img,video,audio').forEach(function(element) {
+  if (element.error || (element.complete && !element.naturalWidth)) mediaError(element);
+});
+document.addEventListener('click', function(event) {
+  const button = event.target.closest('button[data-time]');
+  if (!button) return;
+  const player = document.querySelector('video,audio');
+  if (!player) {
+    button.textContent = '视频未上云，请在下载设备播放';
+    return;
+  }
+  player.currentTime = Number(button.dataset.time);
+  player.scrollIntoView({block:'center'});
+  player.play().catch(function(){ player.controls = true; });
+});
+true;`;
