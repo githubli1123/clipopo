@@ -13,6 +13,7 @@ import type {
   DocumentMediaItemPatch,
   ListClipJobsQuery,
   ListClipJobsResponse,
+  MobilePushPreference,
   PatchDocumentMetadataRequest,
   ReportClipJobGateRequest,
   RestoreDocumentsResponse,
@@ -296,7 +297,18 @@ export interface DiagnosticsRepository {
   pruneReports(policy: DiagnosticsPrunePolicy): Promise<DiagnosticsPruneResult>;
 }
 
+export interface MobilePushRepository {
+  enabled(userId: string, deviceId: string): Promise<boolean>;
+  setPreference(
+    userId: string,
+    deviceId: string,
+    expiresAt: Date,
+    input: MobilePushPreference,
+  ): Promise<void>;
+}
+
 export interface ServerRepositories {
+  readonly mobilePush: MobilePushRepository;
   readonly auth: AuthRepository;
   readonly documents: DocumentRepository;
   readonly blobs: BlobRepository;

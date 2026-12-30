@@ -1,6 +1,10 @@
 import {
   AuthSessionResponseSchema,
   BlobDownloadUrlResponseSchema,
+  ClipJobDtoSchema,
+  MobilePushPreferenceSchema,
+  MobilePushStateSchema,
+  type MobilePushPreference,
   createResultEnvelopeSchema,
   isNewerDocumentWrite,
   ListClipJobsResponseSchema,
@@ -136,6 +140,29 @@ export function mobileClient(session: Session) {
         if (!page.hasMore) return { docs, cursor: page.nextCursor };
         cursor = page.nextCursor;
       }
+    },
+    async pushState() {
+      return (await request(session, 'devices/mobile-push', MobilePushStateSchema)).enabled;
+    },
+    async setPush(input: MobilePushPreference) {
+      const result = await request(
+        session,
+        'devices/mobile-push',
+        MobilePushStateSchema,
+        MobilePushPreferenceSchema.parse(input),
+        'PUT',
+      );
+      if (result.enabled !== input.enabled) throw new Error('服务器未确认通知设置');
+    },
+    async job(id: string) {
+      const { job } = await request(
+        session,
+        'clip-jobs/' + encodeURIComponent(id),
+        z.object({ job: ClipJobDtoSchema }),
+      );
+      assertOwner(job);
+      if (job.id !== id) throw new Error('服务器返回的任务与通知不符');
+      return job;
     },
     async jobs(cursor?: string) {
       const path = 'clip-jobs?limit=50' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');

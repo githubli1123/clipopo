@@ -5,6 +5,7 @@ import { runServerMigrations } from './db/migrate.js';
 import { createDiagnosticsJanitor } from './diagnostics/diagnostics-janitor.js';
 import { loadDotEnvFiles, loadServerEnv } from './env.js';
 import { createServerApp } from './http.js';
+import { startMobilePush } from './jobs/mobile-push.js';
 import { createServerLogger } from './logger.js';
 import { createPgRepositories } from './repositories/pg-repositories.js';
 import { CosReleaseStore } from './releases/cos-release-store.js';
@@ -58,6 +59,7 @@ async function main(): Promise<void> {
     },
   });
   diagnosticsJanitor.startPeriodic();
+  const stopPush = startMobilePush(pgConn.db, logger, env.expoAccessToken);
 
   const s3PresignConfig =
     env.blobStorageDriver === 's3' &&
@@ -127,6 +129,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logger.info('server shutting down', { reason, exitCode });
     diagnosticsJanitor.stop();
+    const pushStopped = stopPush();
     siteSpecRegistry.close();
 
     const forceTimer = setTimeout(() => {
@@ -137,6 +140,7 @@ async function main(): Promise<void> {
 
     server.close((closeError) => {
       void (async () => {
+        await pushStopped;
         await pgConn.close().catch((pgErr: unknown) => {
           logger.error('error closing postgres pool', { error: pgErr });
         });

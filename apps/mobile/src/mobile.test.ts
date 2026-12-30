@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { CloudDocument } from '@clipopo/shared';
+import { ClipJobNotificationSchema, type CloudDocument } from '@clipopo/shared';
 import {
   emptyLibrary,
   mobileClient,
@@ -291,5 +291,48 @@ describe('system shares', () => {
     await submitShare({ ...row, state: 'duplicate', docId: 'd1' }, api, resolve);
     expect(network.mock.lastCall?.[1].body).toContain('"overwriteDocId":"d1"');
     expect(resolve).toHaveBeenLastCalledWith(row.id, null);
+  });
+});
+
+describe('task notifications', () => {
+  it('allows only job ID and status and keeps the device implicit', async () => {
+    const data = { jobId: 'j1', status: 'waiting_human' };
+    expect(ClipJobNotificationSchema.parse(data)).toEqual(data);
+    expect(
+      ClipJobNotificationSchema.safeParse({ ...data, url: 'https://example.org' }).success,
+    ).toBe(false);
+    expect(ClipJobNotificationSchema.safeParse({ ...data, status: 'queued' }).success).toBe(false);
+    const token = 'ExpoPushToken[mobile_unittest]';
+    reply({ enabled: true });
+    await api.setPush({ enabled: true, token });
+    expect(network.mock.lastCall?.[1].body).toBe(JSON.stringify({ enabled: true, token }));
+    reply({ enabled: false });
+    await api.setPush({ enabled: false });
+    expect(network.mock.lastCall?.[1].body).toBe('{"enabled":false}');
+  });
+
+  it('rejects stale acknowledgments and refuses a different task or account on tap', async () => {
+    reply({ enabled: false });
+    await expect(
+      api.setPush({ enabled: true, token: 'ExpoPushToken[mobile_unittest]' }),
+    ).rejects.toThrow('未确认');
+    const url = 'https://example.org/a';
+    const job = {
+      id: 'j',
+      userId: 'u',
+      url,
+      canonicalUrl: url,
+      customInstruction: null,
+      targetRunner: 'auto',
+      pool: 'article',
+      status: 'completed',
+      docId: 'd',
+      createdAt: now,
+      updatedAt: now,
+    };
+    reply({ job });
+    await expect(api.job('k')).rejects.toThrow('通知不符');
+    reply({ job: { ...job, userId: 'other' } });
+    await expect(api.job('j')).rejects.toThrow('其他账号');
   });
 });

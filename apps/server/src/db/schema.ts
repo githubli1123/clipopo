@@ -204,3 +204,31 @@ export const clipFailureReports = pgTable(
     index('clip_failure_reports_last_seen_idx').on(table.lastSeenAt),
   ],
 );
+
+export const mobilePushSubscriptions = pgTable('mobile_push_subscriptions', {
+  deviceId: text('device_id')
+    .primaryKey()
+    .references(() => devices.id, { onDelete: 'cascade' }),
+  token: text('token').notNull().unique(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+});
+
+export const mobilePushQueue = pgTable(
+  'mobile_push_queue',
+  {
+    deviceId: text('device_id')
+      .notNull()
+      .references(() => mobilePushSubscriptions.deviceId, { onDelete: 'cascade' }),
+    jobId: text('job_id')
+      .notNull()
+      .references(() => clipJobs.id, { onDelete: 'cascade' }),
+    status: text('status').notNull(),
+    ticketId: text('ticket_id'),
+    dueAt: timestamp('due_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.deviceId, table.jobId] }),
+    index('mobile_push_due_idx').on(table.dueAt),
+    index('mobile_push_job_idx').on(table.jobId),
+  ],
+);

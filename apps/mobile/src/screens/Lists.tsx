@@ -25,11 +25,13 @@ const labels: Record<ClipJobStatus, string> = {
 };
 
 export function Tasks({
+  notified,
   session,
   client,
   open,
   report,
 }: {
+  notified?: string;
   session: Session;
   client: MobileClient;
   open: Common['open'];
@@ -48,7 +50,22 @@ export function Tasks({
       running = true;
       void client
         .jobs(cursor)
-        .then((value) => {
+        .then(async (value) => {
+          if (!active) return;
+          if (!cursor && notified) {
+            try {
+              const job =
+                value.jobs.find((item) => item.id === notified) ?? (await client.job(notified));
+              if (active)
+                setPage({
+                  ...value,
+                  jobs: [job, ...value.jobs.filter((item) => item.id !== notified)],
+                });
+              return;
+            } catch (error) {
+              if (active) report(error);
+            }
+          }
           if (active) setPage(value);
         })
         .catch((e: unknown) => {
@@ -69,7 +86,7 @@ export function Tasks({
       event.remove();
       clearInterval(timer);
     };
-  }, [client, cursor, revision, report]);
+  }, [client, cursor, revision, report, notified]);
   function refresh() {
     setRefreshing(true);
     setRevision((n) => n + 1);
@@ -124,6 +141,7 @@ export function Tasks({
           >
             <View style={s.row}>
               <Text style={[s.item, s.flex, { color: warning ? c.danger : c.accent }]}>
+                {item.id === notified ? '通知 · ' : ''}
                 {labels[item.status]}
               </Text>
               {completed ? <ArrowSquareOutIcon color={c.muted} size={20} /> : null}

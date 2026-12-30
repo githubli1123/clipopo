@@ -1,8 +1,17 @@
 import type { CloudDocument } from '@clipopo/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, BackHandler, Text, View } from 'react-native';
-import { BooksIcon, ListChecksIcon, PlusIcon, SignOutIcon, TrashIcon } from 'phosphor-react-native';
+import {
+  BellIcon,
+  BellSlashIcon,
+  BooksIcon,
+  ListChecksIcon,
+  PlusIcon,
+  SignOutIcon,
+  TrashIcon,
+} from 'phosphor-react-native';
 import { emptyLibrary, mobileClient, SessionExpired, type Session } from './api';
+import { useTaskNotifications } from './notifications';
 import { Capture } from './screens/Capture';
 import { Documents, Tasks } from './screens/Lists';
 import { Organize } from './screens/Organize';
@@ -31,6 +40,7 @@ export function Workspace({
   const latest = useRef(library);
   const [reading, setReading] = useState<string>();
   const [editing, setEditing] = useState<CloudDocument>();
+  const [notified, setNotified] = useState<string>();
   const [capture, setCapture] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -55,6 +65,16 @@ export function Workspace({
     },
     [onLogout],
   );
+
+  const showTask = useCallback(
+    (id: string) => {
+      setTab('任务');
+      setNotified(id);
+      if (!editing) setReading(undefined);
+    },
+    [editing],
+  );
+  const push = useTaskNotifications(client, showTask, report);
 
   const refresh = useCallback(
     (silent = false) => {
@@ -215,7 +235,30 @@ export function Workspace({
               {session.user.email}
             </Text>
           </View>
+          {tab === '任务' ? (
+            <Button
+              title={
+                push.enabled === undefined ? '刷新通知设置' : push.enabled ? '关闭通知' : '开启通知'
+              }
+              icon={push.enabled ? BellIcon : BellSlashIcon}
+              iconOnly
+              selected={push.enabled}
+              disabled={push.saving || busy}
+              onPress={() => {
+                if (push.enabled !== false) return run(push.toggle);
+                Alert.alert(
+                  '开启任务通知？',
+                  '剪藏完成、失败或需要电脑验证时提醒你。通过 Expo 发送任务编号和状态，不发送原文和网址。',
+                  [
+                    { text: '取消', style: 'cancel' },
+                    { text: '开启通知', onPress: () => run(push.toggle) },
+                  ],
+                );
+              }}
+            />
+          ) : null}
           <Button
+            disabled={push.saving || busy}
             title="退出登录"
             icon={SignOutIcon}
             iconOnly
@@ -225,10 +268,12 @@ export function Workspace({
                 {
                   text: '退出登录',
                   style: 'destructive',
-                  onPress: () => {
-                    active.current = false;
-                    onLogout();
-                  },
+                  onPress: () =>
+                    run(async () => {
+                      await push.disconnect();
+                      active.current = false;
+                      onLogout();
+                    }),
                 },
               ])
             }
@@ -242,7 +287,14 @@ export function Workspace({
           />
         </View>
         {tab === '任务' ? (
-          <Tasks session={session} client={client} open={open} report={report} />
+          <Tasks
+            key={notified}
+            notified={notified}
+            session={session}
+            client={client}
+            open={open}
+            report={report}
+          />
         ) : (
           <Documents
             docs={library.docs}
@@ -270,6 +322,7 @@ export function Workspace({
               icon={item.icon}
               selected={tab === item.name}
               onPress={() => {
+                setNotified(undefined);
                 if (item.name !== '任务') void refresh().catch(report);
                 setQuery('');
                 setTab(item.name);

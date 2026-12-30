@@ -32,6 +32,7 @@ export function createAuthMiddleware(
       userId: payload.sub,
       email: payload.email,
       deviceId: payload.did,
+      expiresAt: new Date(payload.exp * 1000),
     });
     await next();
   };

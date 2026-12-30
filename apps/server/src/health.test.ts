@@ -332,6 +332,7 @@ describe('@clipopo/server', () => {
         documents: {} as never,
         blobs: {} as never,
         clipJobs: {} as never,
+        mobilePush: {} as never,
         diagnostics: {} as never,
       },
       blobStorage: {} as never,

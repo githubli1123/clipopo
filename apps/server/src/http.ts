@@ -36,6 +36,7 @@ export interface AuthUserContext {
   readonly userId: string;
   readonly email: string;
   readonly deviceId: string;
+  readonly expiresAt: Date;
 }
 
 export interface ServerAppVariables {
@@ -191,6 +192,7 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
     app.route(
       '/v1/devices',
       createDeviceRoutes({
+        mobilePush: deps.repos.mobilePush,
         authRepo: deps.repos.auth,
         clipJobRepo: deps.repos.clipJobs,
         authMiddleware,

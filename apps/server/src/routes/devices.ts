@@ -1,4 +1,5 @@
 import {
+  MobilePushPreferenceSchema,
   ReorderRunnerDevicesRequestSchema,
   throwAppError,
   UpdateDeviceRequestSchema,
@@ -6,11 +7,16 @@ import {
 } from '@clipopo/shared';
 import { Hono, type MiddlewareHandler } from 'hono';
 import type { ServerAppVariables } from '../http.js';
-import type { AuthRepository, ClipJobRepository } from '../repositories/types.js';
+import type {
+  AuthRepository,
+  ClipJobRepository,
+  MobilePushRepository,
+} from '../repositories/types.js';
 import { BODY_LIMITS, createBodyLimitMiddleware } from './body-limit.js';
 import { okEnvelope, parseJsonBody, requireAuthUser } from './helpers.js';
 
 export function createDeviceRoutes(deps: {
+  readonly mobilePush: MobilePushRepository;
   readonly authRepo: AuthRepository;
   readonly clipJobRepo: ClipJobRepository;
   readonly authMiddleware: MiddlewareHandler<{ Variables: ServerAppVariables }>;
@@ -30,6 +36,19 @@ export function createDeviceRoutes(deps: {
     );
     const payload: DeviceListResponse = { devices };
     return okEnvelope(c, payload, 200);
+  });
+
+  router.get('/mobile-push', async (c) => {
+    const { userId, deviceId } = requireAuthUser(c);
+    const enabled = await deps.mobilePush.enabled(userId, deviceId);
+    return okEnvelope(c, { enabled });
+  });
+
+  router.put('/mobile-push', createBodyLimitMiddleware(1024), async (c) => {
+    const { userId, deviceId, expiresAt } = requireAuthUser(c);
+    const input = await parseJsonBody(c, MobilePushPreferenceSchema);
+    await deps.mobilePush.setPreference(userId, deviceId, expiresAt, input);
+    return okEnvelope(c, { enabled: input.enabled });
   });
 
   router.post('/heartbeat', async (c) => {

@@ -29,6 +29,13 @@
       "when": 1798555910792,
       "tag": "0003_multi_device_clip_jobs_and_folders",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798634602968,
+      "tag": "0004_mobile_push",
+      "breakpoints": true
     }
   ]
 }

@@ -6,6 +6,8 @@ sequenceDiagram
   participant OS as WorkManager / 后台 URLSession
   participant API as 服务端
   participant Tasks as 手机任务页
+  participant Push as 服务端推送队列
+  participant Expo as Expo 推送服务
 
   App->>Share: 分享网址或文本
   Share->>Share: 读取系统安全存储，提取链接并去重
@@ -40,3 +42,31 @@ sequenceDiagram
       Tasks->>Queue: 接受后清除，重复或失败保留
     end
   end
+
+  Tasks->>API: GET /v1/devices/mobile-push 查询本机订阅
+  opt 用户点铃铛并同意通知，系统授予权限
+    Tasks->>Expo: 申请当前安装的推送令牌
+    Expo-->>Tasks: ExpoPushToken
+    Tasks->>API: PUT /v1/devices/mobile-push 开启
+    API->>API: 核对当前手机和会话有效期，拒绝占用其他会话的令牌
+  end
+  API->>Push: 任务状态变更时在同一事务中清理过时消息
+  opt 完成、失败或需要人工验证
+    API->>Push: 仅为同一账号已授权且未过期的手机入队
+    Push->>Push: 领取后核对任务状态与设备，仅投递一次
+    Push->>Expo: 固定提示、任务 ID 和状态
+    opt 已获受理编号
+      Push->>Expo: 15 分钟后查回执
+      Expo-->>Push: 设备已失效时清除对应订阅
+    end
+    opt 用户点开通知
+      User->>Tasks: 打开任务页
+      Tasks->>API: 用当前登录账号按 ID 查任务
+      API-->>Tasks: 返回最新任务或拒绝访问
+    end
+  end
+  opt 用户关闭、退出登录或前台检测到权限撤销
+    Tasks->>API: PUT /v1/devices/mobile-push 关闭
+    API->>Push: 清除本机订阅及待发消息
+  end
+  Note over API,Push: 设备被移除或登录过期也停止推送。投递结果不明时仍可查询云端任务。

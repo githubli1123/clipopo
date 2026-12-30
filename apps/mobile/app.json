@@ -13,6 +13,6 @@
     "android": {
       "package": "com.clipopo.mobile"
     },
-    "plugins": ["expo-dev-client", "./plugins/share.cjs"]
+    "plugins": ["expo-dev-client", "expo-notifications", "./plugins/share.cjs"]
   }
 }
