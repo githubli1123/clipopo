@@ -99,7 +99,9 @@ DesktopRunner 或 CloudRunner 采集 → Server 验证并保存快照 → Server
 
 ### 1.6 手机分享与两端阅读
 
-把 `apps/desktop/src/shared/clip-urls.ts` 中的多链接提取函数和对应测试移到 `packages/shared`，展示标题留在桌面。新增 `apps/mobile` 的 Android 分享入口和 iOS Share Extension。单链接落本地待发队列后返回，多链接先选取，再提交所选项。以服务端任务和文档 ID 追踪结果。
+1.6.1 已将多链接提取函数和对应测试移到 `packages/shared/src/clip-urls.ts` 与 `clip-urls.test.ts`。桌面剪藏弹窗使用同一入口，展示标题留在桌面。
+
+新增 `apps/mobile` 的 Android 分享入口和 iOS Share Extension。单链接落本地待发队列后返回，多链接先选取，再提交所选项。以服务端任务和文档 ID 追踪结果。
 
 Android 手机和 iPad 各跑一轮分享、回到原应用、任务完成通知、阅读与目录移动。按站点记录样本数、正文和媒体完整数、受限数、失败数。电脑上线后核对文档 ID 和媒体顺序。八类站点的通过阈值在真机验收前确定。
 

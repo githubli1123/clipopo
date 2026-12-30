@@ -1,6 +1,7 @@
 export * from './auth.js';
 export * from './blob.js';
 export * from './clip.js';
+export * from './clip-urls.js';
 export * from './clip-job.js';
 export * from './diagnostics.js';
 export * from './document.js';

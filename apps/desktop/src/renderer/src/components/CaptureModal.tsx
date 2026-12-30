@@ -1,11 +1,7 @@
-import { classifyClipUrl } from '@clipopo/shared';
+import { classifyClipUrl, extractHttpUrlsFromBatchInput } from '@clipopo/shared';
 import { VideoIcon, XIcon } from '@phosphor-icons/react';
 import { useState, type FormEvent, type JSX, type ReactNode } from 'react';
-import {
-  extractHttpUrlsFromBatchInput,
-  type ClipEnqueueResult,
-  type DocsCreateNoteInput,
-} from '../../../shared/ipc.js';
+import type { ClipEnqueueResult, DocsCreateNoteInput } from '../../../shared/ipc.js';
 import { toErrorMessage } from '../hooks/clipopoAppActions.js';
 import { DuplicateBookmarkDialog, type ResolveDuplicate } from './DuplicateBookmarkDialog.js';
 import { Button, Dialog, IconButton, Input, SegmentedControl, TextArea } from './ui/index.js';
