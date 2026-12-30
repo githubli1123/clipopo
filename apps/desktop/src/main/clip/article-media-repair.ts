@@ -18,7 +18,6 @@ import {
 } from '@clipopo/shared';
 import type { ClipProgressEvent } from '../../shared/ipc.js';
 import type { LocalDocument } from '../db/types.js';
-import { publishDocument } from '../document-mutations.js';
 import { toByteStream } from '../storage/cas-blob-store.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import type { MediaFetchFailureDetail } from './clip-session.js';
@@ -277,7 +276,7 @@ export async function runArticleMediaRepair(
     return err(createAppError('INTERNAL_ERROR', errorMsg, { retryable: true }));
   }
 
-  const updated = deps.localStore.updateDocumentAtomic(doc.id, (latest) => {
+  const updated = await deps.documents.update(doc.id, (latest) => {
     const nextManifest = latest.mediaManifest.map((m) => patchedById.get(m.id) ?? m);
     return {
       contentMd: rewriteImageUrls(latest.contentMd, replacements),
@@ -289,7 +288,6 @@ export async function runArticleMediaRepair(
     return err(createAppError('NOT_FOUND', '原文档已删除', { retryable: false }));
   }
 
-  await publishDocument(deps, updated);
   await recordMediaRepairTrace(deps, {
     doc: updated,
     taskId,

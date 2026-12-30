@@ -1,4 +1,4 @@
-import type { DocumentKind, EffectiveSyncPolicy, ResultEnvelope } from '@clipopo/shared';
+import type { DocumentKind, ResultEnvelope } from '@clipopo/shared';
 import type {
   AuthLoginInput,
   AuthRegisterInput,
@@ -10,7 +10,7 @@ import type {
   DesktopDocSummaryDto,
   DesktopSettingsDto,
   DocsCreateNoteInput,
-  DocsUpdateInput,
+  DocsUpdateResult,
   SavedAuthProfileDto,
   SettingsSetMirrorConfigInput,
   SyncRunSummaryDto,
@@ -36,6 +36,17 @@ export function preserveIfUnchanged<T>(prev: T, next: T): T {
   return next;
 }
 
+export type DraftWrite = {
+  readonly id: string;
+  readonly title: string;
+  readonly contentMd: string;
+  readonly baseVersion: number;
+  readonly forceOverwrite?: boolean;
+  readonly copy?: boolean;
+};
+
+export type SaveDraft = (input: DraftWrite) => Promise<DocsUpdateResult>;
+
 export interface ClipopoAppState {
   readonly docs: DesktopDocSummaryDto[];
   readonly activeDoc: DesktopDocDto | null;
@@ -57,7 +68,14 @@ export interface ClipopoAppState {
   refreshAll: () => Promise<void>;
   clipUrl: (input: ClipStartInput) => Promise<boolean>;
   createNote: (input: DocsCreateNoteInput) => Promise<boolean>;
-  updateDoc: (input: DocsUpdateInput, options?: { readonly silent?: boolean }) => Promise<boolean>;
+  readonly readOnly: boolean;
+  readonly saveDraft: SaveDraft;
+  updateMetadata: (input: {
+    id: string;
+    folderPath?: string | null;
+    tags?: string[];
+  }) => Promise<boolean>;
+  rollbackDoc: (id: string) => Promise<boolean>;
   deleteDoc: (id: string) => Promise<boolean>;
   register: (input: AuthRegisterInput) => Promise<boolean>;
   login: (input: AuthLoginInput) => Promise<boolean>;
@@ -111,29 +129,6 @@ export function runEnvelopeBoolAction<T>(
   );
 }
 
-export async function executeSetDefaultSyncPolicy(deps: {
-  readonly bridge: ClipopoDesktopBridge;
-  readonly policy: EffectiveSyncPolicy;
-  readonly setSettings: (settings: DesktopSettingsDto) => void;
-  readonly refreshAll: () => Promise<void>;
-  readonly showToast: (message: string) => void;
-}): Promise<void> {
-  await runGuarded(
-    async () => {
-      const res = await deps.bridge.setDefaultSyncPolicy(deps.policy);
-      if (!res.ok) {
-        deps.showToast(res.error.message);
-        return;
-      }
-      deps.setSettings(res.value);
-      await deps.refreshAll();
-      deps.showToast(`默认同步策略已更新为 ${deps.policy}`);
-    },
-    deps.showToast,
-    undefined,
-  );
-}
-
 export async function executeLogout(deps: {
   readonly bridge: ClipopoDesktopBridge;
   readonly refreshAll: () => Promise<void>;
@@ -164,8 +159,7 @@ export function formatSyncSummaryToast(summary: SyncRunSummaryDto): string {
   if (summary.status === 'error') {
     return `同步失败：${summary.error ?? '未知错误'}`;
   }
-  const rejectedNote = (summary.rejected ?? 0) > 0 ? `，跳过 ${summary.rejected}` : '';
-  return `同步完成：上传 ${summary.synced}，拉取 ${summary.pulled}，冲突 ${summary.conflicts}${rejectedNote}`;
+  return summary.pulled ? `同步完成，更新了 ${summary.pulled} 篇文档` : '已是最新版本';
 }
 
 export function formatCleanupBlobsToast(result: CleanupBlobsResult): string {
@@ -218,23 +212,14 @@ export function runDocEnvelopeAction(deps: {
   readonly refreshAll: () => Promise<void>;
   readonly showToast: (message: string) => void;
   readonly formatMessage: (doc: DesktopDocDto) => string;
-  readonly silent?: boolean;
-  /** 静默保存（自动保存）时的轻量刷新：仅拉取列表，不再并发 6 路 IPC。 */
-  readonly refreshDocList?: () => Promise<void>;
 }): Promise<boolean> {
   return runEnvelopeBoolAction(
     deps.action,
     async (doc) => {
       deps.setActiveDoc(doc);
       deps.setActiveId?.(doc.id);
-      if (deps.silent && deps.refreshDocList) {
-        await deps.refreshDocList();
-      } else {
-        await deps.refreshAll();
-      }
-      if (!deps.silent) {
-        deps.showToast(deps.formatMessage(doc));
-      }
+      await deps.refreshAll();
+      deps.showToast(deps.formatMessage(doc));
     },
     deps.showToast,
   );
@@ -280,6 +265,7 @@ export async function executeDeleteAuthProfile(deps: {
 }
 
 export async function executeRefreshWorkspace(deps: {
+  readonly isCurrent?: () => boolean;
   readonly bridge: ClipopoDesktopBridge;
   readonly query: string;
   readonly activeId: string | null;
@@ -299,6 +285,7 @@ export async function executeRefreshWorkspace(deps: {
     deps.bridge.getSettings(),
     deps.bridge.listAuthProfiles(),
   ]);
+  if (deps.isCurrent && !deps.isCurrent()) return;
   if (docsEnv.ok) {
     deps.setDocs(docsEnv.value);
     const prevId = deps.activeId;
@@ -309,6 +296,7 @@ export async function executeRefreshWorkspace(deps: {
     deps.setActiveId(nextId);
     if (nextId === prevId && nextId !== null) {
       const docEnv = await deps.bridge.getDoc(nextId);
+      if (deps.isCurrent && !deps.isCurrent()) return;
       if (docEnv.ok) deps.setActiveDoc(docEnv.value);
     } else if (nextId === null) {
       deps.setActiveDoc(null);

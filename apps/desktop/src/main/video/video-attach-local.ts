@@ -9,10 +9,10 @@ import {
   type MediaAsset,
   type Result,
 } from '@clipopo/shared';
-import { mutationSignal, publishDocument } from '../document-mutations.js';
+import { mutationSignal } from '../document-mutations.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
-import type { MdMirrorService } from '../mirror/md-mirror.js';
+import type { DocumentWriter } from '../document-mutations.js';
 import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import { guessMimeFromPath } from '../storage/mime.js';
@@ -27,12 +27,11 @@ export interface AttachLocalMediaInput {
 export interface AttachLocalMediaDeps {
   readonly localStore: LocalStore;
   readonly casStore: Pick<CasBlobStore, 'ingest'>;
-  readonly mdMirror: Pick<MdMirrorService, 'syncDocument'>;
+  readonly documents: DocumentWriter;
   readonly ffmpegService: Pick<FfmpegService, 'probeMedia'> &
     Partial<Pick<FfmpegService, 'extractCoverFrame'>>;
   readonly logger: LoggerPort;
   readonly tempDir: string;
-  readonly onDocumentChanged?: () => void;
 }
 
 /**
@@ -119,7 +118,7 @@ export async function attachLocalMediaToDocument(
   }
 
   if (signal.aborted) return err(createAppError('FORBIDDEN', '账号已切换', { retryable: false }));
-  const updated = deps.localStore.updateDocumentAtomic(doc.id, (latest) => {
+  const updated = await deps.documents.update(doc.id, (latest) => {
     const latestIdx = latest.mediaManifest.findIndex((m) => m.id === input.mediaId);
     const latestAsset = latestIdx >= 0 ? latest.mediaManifest[latestIdx] : undefined;
     if (!latestAsset) {
@@ -150,7 +149,6 @@ export async function attachLocalMediaToDocument(
     byteSize: fileSize,
     mimeType,
   });
-  await publishDocument(deps, updated);
   return ok(updated);
 }
 
@@ -158,9 +156,8 @@ export async function releaseArchivedVideoFromDocument(
   deps: {
     readonly localStore: LocalStore;
     readonly casStore: Pick<CasBlobStore, 'remove'>;
-    readonly mdMirror: Pick<MdMirrorService, 'syncDocument'>;
+    readonly documents: DocumentWriter;
     readonly logger: LoggerPort;
-    readonly onDocumentChanged?: () => void;
   },
   input: { readonly docId: string; readonly mediaId: string },
 ): Promise<Result<LocalDocument, AppError>> {
@@ -181,7 +178,7 @@ export async function releaseArchivedVideoFromDocument(
     );
   }
   let oldBlobHash: string | null = asset.blobHash ?? null;
-  const updated = deps.localStore.updateDocumentAtomic(doc.id, (latest) => {
+  const updated = await deps.documents.update(doc.id, (latest) => {
     const latestIdx = latest.mediaManifest.findIndex((m) => m.id === input.mediaId);
     const latestAsset = latestIdx >= 0 ? latest.mediaManifest[latestIdx] : undefined;
     if (!latestAsset) {
@@ -204,7 +201,6 @@ export async function releaseArchivedVideoFromDocument(
   if (!updated) {
     return err(createAppError('NOT_FOUND', '文档已删除', { retryable: false }));
   }
-  await publishDocument(deps, updated);
   if (oldBlobHash) {
     await reclaimUnreferencedBlobsNow({
       localStore: deps.localStore,

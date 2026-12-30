@@ -27,6 +27,8 @@ export interface LocalDocument {
   readonly syncPolicy: SyncPolicy;
   readonly syncStatus: SyncStatus;
   readonly baseVersion: number;
+  readonly syncSeq?: number;
+  readonly hasPreviousSnapshot?: boolean;
   readonly localRev: number;
   readonly conflictOf: string | null;
   readonly createdAt: string;

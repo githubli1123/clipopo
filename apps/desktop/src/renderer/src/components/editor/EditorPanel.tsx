@@ -12,6 +12,9 @@ import {
   useMarkdownDocumentEditor,
   type EditorSaveStatus,
 } from '../../hooks/useMarkdownDocumentEditor.js';
+import type { SaveDraft } from '../../hooks/clipopoAppActions.js';
+import { useVersionedDraft } from '../../hooks/useVersionedDraft.js';
+import { DraftConflictDialog } from './DraftConflictDialog.js';
 import { useAutoGrowTextarea } from '../../hooks/useReadingContinuity.js';
 import type { MarkdownHeading } from '../../markdown-codec/index.js';
 import { formatShortcut } from '../../utils/platform.js';
@@ -27,7 +30,8 @@ export interface EditorPanelProps {
   readonly metaSlot?: ReactNode;
   readonly sourceView: boolean;
   readonly onToggleSourceView: () => void;
-  readonly onAutoSave: (docId: string, title: string, contentMd: string) => Promise<boolean>;
+  readonly onAutoSave: SaveDraft;
+  readonly readOnly: boolean;
   readonly onExitEdit: () => void;
   readonly onError?: (message: string) => void;
   readonly flushRef?: RefObject<(() => Promise<boolean>) | null>;
@@ -41,17 +45,18 @@ function saveStatusLabel(status: EditorSaveStatus): string {
     case 'dirty':
       return '有未保存更改';
     case 'saved':
-      return '已保存到本机';
+      return '已保存到云端';
     case 'error':
       return '保存失败';
     case 'idle':
-      return '已保存到本机';
+      return '已保存到云端';
   }
 }
 
 export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
   const { doc, mediaById, metaSlot, sourceView, onToggleSourceView, onExitEdit, onHeadingsChange } =
     props;
+  const draft = useVersionedDraft(doc, props.readOnly, props.onAutoSave);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -71,7 +76,8 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
     docTitle: doc.title,
     docContentMd: doc.contentMd,
     sourceView,
-    onSave: props.onAutoSave,
+    readOnly: props.readOnly,
+    onSave: draft.save,
     onPickImages: () => imageInputRef.current?.click(),
     onError: props.onError,
     onHeadingsChange,
@@ -90,6 +96,7 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
       <textarea
         ref={titleRef}
         rows={1}
+        readOnly={props.readOnly}
         value={draftTitle}
         onChange={(e) => setDraftTitle(e.target.value)}
         onKeyDown={(e) => {
@@ -124,6 +131,7 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
             variant="secondary"
             icon={FloppyDiskIcon}
             busy={saveStatus === 'saving'}
+            disabled={props.readOnly}
             onClick={() => void flushSave()}
             title={`立即保存 (${formatShortcut('⌘S', 'Ctrl+S')})`}
           >
@@ -135,14 +143,16 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
         </div>
       </div>
 
-      {saveStatus === 'error' && (
+      <DraftConflictDialog draft={draft} readOnly={props.readOnly} flush={flushSave} />
+      {saveStatus === 'error' && !draft.conflict && (
         <div className={styles.errorBanner} role="alert">
           <span className={styles.errorText}>
             <WarningIcon size={14} aria-hidden="true" />
-            <span>保存失败，已保留当前草稿。</span>
+            <span>保存失败，已保留当前草稿。{draft.error}</span>
           </span>
           <Button
             variant="secondary"
+            disabled={props.readOnly}
             icon={ArrowCounterClockwiseIcon}
             onClick={() => void flushSave()}
           >
@@ -155,6 +165,7 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
         <div className="editor-source-shell">
           <textarea
             className="editor-source-textarea"
+            readOnly={props.readOnly}
             value={draftContent}
             onChange={(e) => setDraftContentFromSource(e.target.value)}
             rows={24}
@@ -167,6 +178,7 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
         <DocumentErrorBoundary contentMd={doc.contentMd}>
           <MarkdownDocumentEditor
             editor={editor}
+            readOnly={props.readOnly}
             mediaById={mediaById}
             slashState={slashState}
             slashItems={slashItems}
@@ -176,13 +188,6 @@ export function EditorPanel(props: EditorPanelProps): JSX.Element | null {
           />
         </DocumentErrorBoundary>
       </div>
-
-      {doc.syncStatus === 'conflict' && (
-        <div className={styles.conflictBanner} role="alert">
-          <WarningIcon size={16} aria-hidden="true" />
-          <span>这是一份多端同步冲突保留副本（仅保存在本机），请人工比对后决定保留或删除。</span>
-        </div>
-      )}
     </>
   );
 }

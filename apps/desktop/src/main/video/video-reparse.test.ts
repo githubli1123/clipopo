@@ -1,11 +1,11 @@
+import { testDocumentWriter } from '../test-document-writer.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LlmPort, LoggerPort } from '@clipopo/core';
 import { createAppError, err, ok, VideoClipSettingsSchema } from '@clipopo/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LocalStore } from '../db/local-store.js';
-import { MdMirrorService } from '../mirror/md-mirror.js';
+import { TestLocalStore } from '../db/test-local-store.js';
 import { CasBlobStore } from '../storage/cas-blob-store.js';
 import { RemoteVideoRunner } from './remote-video-runner.js';
 import { VideoJobQueue } from './video-job-queue.js';
@@ -26,16 +26,14 @@ function createNoopLogger(): LoggerPort {
 
 describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
   let rootDir: string;
-  let localStore: LocalStore;
+  let localStore: TestLocalStore;
   let casStore: CasBlobStore;
-  let mdMirror: MdMirrorService;
   let transcriptCache: VideoTranscriptCache;
 
   beforeEach(async () => {
     rootDir = await mkdtemp(join(tmpdir(), 'clipopo-video-reparse-'));
-    localStore = new LocalStore(join(rootDir, 'test.db'));
+    localStore = new TestLocalStore(join(rootDir, 'test.db'));
     casStore = new CasBlobStore(join(rootDir, 'blobs'), localStore);
-    mdMirror = new MdMirrorService(localStore, casStore, createNoopLogger());
     transcriptCache = new VideoTranscriptCache(localStore.getDatabase());
   });
 
@@ -94,7 +92,7 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn(),
         downloadSubtitles: vi.fn(),
@@ -192,7 +190,7 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn().mockResolvedValue(
           ok({
@@ -315,7 +313,7 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn(),
         downloadSubtitles: vi.fn(),

@@ -1,5 +1,6 @@
 import {
   recycleBinExpiresAt,
+  extractBlobHashesFromMediaManifest,
   throwAppError,
   type DocumentMediaItemPatch,
   type PatchDocumentMetadataRequest,
@@ -93,8 +94,9 @@ export async function patchDocumentMediaTx(
       const patch = patchById.get(asset.id);
       return patch ? mergeMediaItemWithCloudVerification(asset, patch, verified) : asset;
     });
+    const priorMedia = new Set(extractBlobHashesFromMediaManifest(existing.mediaManifest ?? []));
     const nextAssetHashes = collectVerifiedDocumentHashes(
-      existing.assetHashes,
+      existing.assetHashes.filter((hash) => !priorMedia.has(hash)),
       existing.contentMd,
       nextManifest,
     );

@@ -2,7 +2,7 @@
 
 [ADR-0011](./adr/0011-cloud-control-plane-dual-runner-agent-and-mobile.md) 确立服务端权威架构。[ADR-0012](./adr/0012-server-cleaning-and-workspace-boundaries.md) 固定采集、清洗和写入的责任。[ADR-0013](./adr/0013-multi-device-scheduling-and-cloud-authoritative-writes.md) 补充单用户多主机顺位派单、受限顺延与云端权威写入规则。本文第 1 至 5 节规定新架构的行为。第 6 节单独记录尚未切换的旧版桌面端。
 
-**当前进度**　Phase 1.1 已定义共享数据结构。Phase 1.2 已接入媒体对账，并分开处理桌面文章归档和视频笔记。Phase 1.3 已落地服务端多主机顺位队列、租约接力、服务端 `clipDocument` 同事务入库、局部元数据/媒体更新、正文 `baseVersion` 保护与 1 版回退快照、短时 Blob 下载地址及 30 天安全回收。Phase 1.4 已落地独立进程 `apps/cloud-runner`（Playwright Chromium 每任务隔离、DNS/SSRF 拦截、按站点直连/住宅代理出口、租约校验资源上传、检查点接力续跑与受限页静默 `waiting_human`）及生产 Docker Compose 隔离部署。Phase 1.5.1 已落地桌面三层 `folderPath` 目录、可移植 Markdown 导出/导入（超 3 层目录自动归入第 3 层、兼容 Obsidian/Notion 资源导入）与旧版私有数据「先导出校验、再二次确认清空」机制。桌面服务端切换（1.5.2–1.5.4）和移动端尚未上线。具体交付顺序见[迁移方案](./proposals/code-structure-migration.md)。
+**当前进度**　Phase 1.1 已定义共享数据结构。Phase 1.2 已接入媒体对账，并分开处理桌面文章归档和视频笔记。Phase 1.3 已落地服务端多主机顺位队列、租约接力、服务端 `clipDocument` 同事务入库、局部元数据/媒体更新、正文 `baseVersion` 保护与 1 版回退快照、短时 Blob 下载地址及 30 天安全回收。Phase 1.4 已落地独立进程 `apps/cloud-runner`（Playwright Chromium 每任务隔离、DNS/SSRF 拦截、按站点直连/住宅代理出口、租约校验资源上传、检查点接力续跑与受限页静默 `waiting_human`）及生产 Docker Compose 隔离部署。Phase 1.5.1 已落地桌面三层 `folderPath` 目录、可移植 Markdown 导出/导入（超 3 层目录自动归入第 3 层、兼容 Obsidian/Notion 资源导入）与旧版私有数据「先导出校验、再二次确认清空」机制。Phase 1.5.2 已接入桌面联机写入、离线只读、目录树与回收站。桌面任务切换、旧设置清理和移动端仍待实施。具体交付顺序见[迁移方案](./proposals/code-structure-migration.md)。
 
 ## 1. 首发路径
 
@@ -52,8 +52,8 @@
 
 以下行为用于维护现有安装，禁止新任务沿用。对照[当前与目标流程](./flows/README.md)阅读。
 
-- 现有桌面支持未登录工作区和 `inherit | local_only | cloud_sync`。旧版 `cleanArticleWithPolicy` 在已登录且开启云同步时先请求服务端。请求失败、未登录或仅本地时使用内置引擎。已承诺仅本地保存的内容不能自动上传。
-- 当前 SQLite 和 CAS 仍是桌面写入起点。`CoreSyncEngine` 经 `/v1/blobs/check`、附件上传和 `/v1/sync/push`、`pull` 同步。当前服务端执行 `baseVersion` 乐观锁，桌面以 `localRev` 防止覆盖在途编辑，保留冲突副本和 `pending_cloud_revoke`。移除旧客户端前需确定已归属账号的私有记录如何保留。
+- 旧版未登录工作区可读取、导出历史记录。新建和编辑需要登录。旧剪藏服务仍含本机清洗分支，1.5.3 将它和桌面清洗依赖一并移除。
+- 桌面由 `DocumentMutations` 提交变更，`CoreSyncEngine` 只按账号拉取。单篇保存的确认不能跳过其他文档的更新。SQLite V5 按服务器与账号隔离缓存，旧私有记录、历史冲突副本和未上传草稿保留给显式备份。清理时仅移除已验证备份的旧记录和不再被引用的对应附件。
 - 现有 `VideoJobQueue`、本机工具链、BYOK 和字幕缓存仍在运行。当前默认 `full_archive`、720p，现有确认条件包含 500 MB、30 分钟和多视频数量。文章内嵌视频的预设和手动归档只控制媒体下载。回填仅更新媒体清单和资产引用，不获取字幕、调用 ASR、生成摘要或改动正文。独立视频笔记继续支持生成、补全初始占位笔记和用户主动重新生成。
 - 会话凭据由桌面 `safeStorage` 保管。诊断继续遵循 [ADR-0008](./adr/0008-clip-flight-recorder-and-failure-collection.md) 的用户控制、脱敏、上传资格和容量期限。供任务接力的快照与故障诊断分开，不能用任务授权替代诊断上传授权。
 - Phase 1.5 桌面切换到服务端任务时，删除本地清洗入口、桌面清洗包依赖和唯一的 ESLint 例外。旧版行为的删除与新链路验收同步进行。

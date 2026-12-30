@@ -5,6 +5,7 @@ import styles from './settings/SettingsShared.module.css';
 import { Button, Dialog } from './ui/index.js';
 
 interface MarkdownTransferSectionProps {
+  readonly readOnly?: boolean;
   readonly onDocumentsChanged?: () => void;
 }
 
@@ -56,13 +57,14 @@ export function MarkdownTransferSection(props: MarkdownTransferSectionProps): JS
               <div className={styles.rowHint}>
                 兼容本应用导出目录、Obsidian 与 Notion 导出的 Markdown 及相对图片；超过 3
                 层的子文件夹会自动迁移归入第 3 层目录。
+                {props.readOnly ? '联网并登录后可导入。' : '导入会将文档及图片上传到当前账号。'}
               </div>
             </div>
             <div className={styles.inlineRow}>
               <Button
                 icon={FolderOpenIcon}
                 busy={transfer.busyAction === 'import_dir'}
-                disabled={busy}
+                disabled={busy || props.readOnly}
                 onClick={() => void transfer.importFromDirectory()}
               >
                 导入文件夹...
@@ -70,7 +72,7 @@ export function MarkdownTransferSection(props: MarkdownTransferSectionProps): JS
               <Button
                 icon={FileTextIcon}
                 busy={transfer.busyAction === 'import_files'}
-                disabled={busy}
+                disabled={busy || props.readOnly}
                 onClick={() => void transfer.importFromFiles()}
               >
                 导入文件...

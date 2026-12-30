@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { createAppError, err, ok, type BlobHash } from '@clipopo/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LocalStore } from '../db/local-store.js';
+import { TestLocalStore } from '../db/test-local-store.js';
 import type { DesktopAuthSession } from '../db/types.js';
 import type { CloudApiClient } from '../sync/cloud-client.js';
 import { CasBlobStore } from './cas-blob-store.js';
@@ -39,6 +39,29 @@ function createSession(userId: string, serverUrl = 'http://127.0.0.1:8788'): Des
   };
 }
 
+function seedCloudDocument(store: TestLocalStore, id: string, hashes: string[]) {
+  const now = '2026-12-14T00:00:00.000Z';
+  store.applyRemoteDocument({
+    id,
+    userId: store.getAuthSession()!.user.id,
+    kind: 'article_clip',
+    title: 'Cloud',
+    contentMd: hashes.map((hash) => `![img](blob://${hash})`).join(' '),
+    tags: [],
+    sourceUrl: null,
+    author: null,
+    publishedAt: null,
+    clipRule: null,
+    wordCount: 0,
+    assetHashes: hashes,
+    version: 1,
+    syncSeq: 1,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+  });
+}
+
 function sha256(bytes: Uint8Array): BlobHash {
   return createHash('sha256').update(bytes).digest('hex') as BlobHash;
 }
@@ -57,7 +80,7 @@ afterEach(() => {
 function setupResolver(downloadBlobImpl: CloudApiClient['downloadBlob'], nowFn?: () => number) {
   const dir = mkdtempSync(join(tmpdir(), 'clipopo-resolver-'));
   tempDirs.push(dir);
-  const localStore = new LocalStore(join(dir, 'clipopo.db'));
+  const localStore = new TestLocalStore(join(dir, 'clipopo.db'));
   const casStore = new CasBlobStore(join(dir, 'blobs'), localStore);
   const logger = createNoopLogger();
   const downloadBlob = vi.fn(downloadBlobImpl);
@@ -138,19 +161,13 @@ describe('CloudBlobResolver', () => {
 
     try {
       localStore.setAuthSession(createSession('u1'));
-      localStore.createDocument({
-        id: 'cloud-doc',
-        kind: 'article_clip',
-        title: 'Cloud Doc',
-        contentMd: `![img](blob://${hash})`,
-        assetHashes: [hash],
-        syncPolicy: 'cloud_sync',
-      });
+      seedCloudDocument(localStore, 'cloud-doc', [hash]);
 
+      // Both lookups miss before the network response. Filesystem completion order is arbitrary.
+      vi.spyOn(casStore, 'getBlobStat').mockResolvedValueOnce(null).mockResolvedValueOnce(null);
       const p1 = resolver.ensureLocal(hash, { source: 'protocol' });
       const p2 = resolver.ensureLocal(hash, { source: 'backfill' });
-      await new Promise((r) => setTimeout(r, 10));
-      expect(downloadBlob).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(downloadBlob).toHaveBeenCalledTimes(1));
 
       resolveDownload(ok({ data: payload, mimeType: 'image/png' }));
       const [r1, r2] = await Promise.all([p1, p2]);
@@ -180,14 +197,7 @@ describe('CloudBlobResolver', () => {
 
     try {
       localStore.setAuthSession(createSession('u1'));
-      localStore.createDocument({
-        id: 'cloud-doc-1',
-        kind: 'article_clip',
-        title: 'Cloud Doc 1',
-        contentMd: `![img](blob://${hash})`,
-        assetHashes: [hash],
-        syncPolicy: 'cloud_sync',
-      });
+      seedCloudDocument(localStore, 'cloud-doc-1', [hash]);
 
       const first = await resolver.ensureLocal(hash);
       expect(first.ok).toBe(false);
@@ -207,14 +217,7 @@ describe('CloudBlobResolver', () => {
 
       // Account switch clears cooldown immediately
       localStore.setAuthSession(createSession('u2'));
-      localStore.createDocument({
-        id: 'cloud-doc-2',
-        kind: 'article_clip',
-        title: 'Cloud Doc 2',
-        contentMd: `![img](blob://${hash})`,
-        assetHashes: [hash],
-        syncPolicy: 'cloud_sync',
-      });
+      seedCloudDocument(localStore, 'cloud-doc-2', [hash]);
       const switched = await resolver.ensureLocal(hash);
       expect(switched.ok).toBe(false);
       expect(downloadBlob).toHaveBeenCalledTimes(2);
@@ -245,14 +248,7 @@ describe('CloudBlobResolver', () => {
 
     try {
       localStore.setAuthSession(createSession('u1'));
-      localStore.createDocument({
-        id: 'doc-c1',
-        kind: 'article_clip',
-        title: 'Cloud 1',
-        contentMd: `![one](blob://${h1}) ![two](blob://${h2})`,
-        assetHashes: [h1, h2],
-        syncPolicy: 'cloud_sync',
-      });
+      seedCloudDocument(localStore, 'doc-c1', [h1, h2]);
       localStore.createDocument({
         id: 'doc-l1',
         kind: 'note',

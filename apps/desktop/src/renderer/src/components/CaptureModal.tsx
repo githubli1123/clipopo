@@ -7,7 +7,7 @@ import styles from './CaptureModal.module.css';
 
 interface CaptureModalProps {
   readonly activeTaskCount: number;
-  readonly localOnly: boolean;
+  readonly readOnly?: boolean;
   readonly toast?: ReactNode;
   readonly onClose: () => void;
   readonly onEnqueueClips: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
@@ -46,7 +46,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
 
   async function handleClipSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || props.readOnly) return;
     if (!detectedUrls.length) {
       setUrlError('未识别到有效链接。请粘贴以 http 或 https 开头的网址。');
       return;
@@ -59,7 +59,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
         { urls: videoUrls, enqueue: onEnqueueVideoUrls },
       ].filter(({ urls }) => urls.length);
       const results = await Promise.allSettled(
-        batches.map(async ({ urls, enqueue }) => enqueue(urls, 'inherit')),
+        batches.map(async ({ urls, enqueue }) => enqueue(urls, 'cloud_sync')),
       );
       const failed = batches.flatMap(({ urls }, index) => {
         const result = results[index];
@@ -79,7 +79,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
   }
 
   async function submit(action: () => Promise<boolean>): Promise<void> {
-    if (submitting) return;
+    if (submitting || props.readOnly) return;
     setSubmitting(true);
     try {
       if (await action()) onClose();
@@ -97,7 +97,6 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
           title,
           contentMd: `# ${title}\n\n在此开始记录你的想法...`,
           tags: [],
-          syncPolicy: 'inherit',
         }),
       );
   }
@@ -128,9 +127,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
           value={tab}
           onChange={setTab}
         />
-        {props.localOnly && (
-          <div className={styles.hint}>沿用此设备的旧设置，新内容仅保存在本机。</div>
-        )}
+        {props.readOnly && <p role="status">已离线，联网后可继续提交。</p>}
         {tab === 'clip' ? (
           <form onSubmit={(e) => void handleClipSubmit(e)}>
             <TextArea
@@ -154,7 +151,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
             />
             <div className={styles.actions}>
               {cancel}
-              <Button type="submit" variant="primary" busy={submitting}>
+              <Button type="submit" variant="primary" busy={submitting} disabled={props.readOnly}>
                 {detectedUrls.length > 1 ? `加入队列（${detectedUrls.length}）` : '开始后台采集'}
               </Button>
             </div>
@@ -162,16 +159,17 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
         ) : tab === 'video' ? (
           <div className={styles.section}>
             <p>
-              选择本地视频或音频文件，保存到本机并生成笔记。
-              {!props.localOnly && '登录后笔记、封面和不超过 25 MB 的媒体文件会同步到云端。'}
+              选择本地视频或音频文件，保存到本机并生成笔记。 笔记、封面和不超过 25 MiB
+              的媒体文件会同步到云端。
             </p>
             <div className={styles.actions}>
               {cancel}
               <Button
                 variant="primary"
                 icon={VideoIcon}
+                disabled={props.readOnly}
                 busy={submitting}
-                onClick={() => void submit(() => onPickAndImportLocalVideos('inherit'))}
+                onClick={() => void submit(() => onPickAndImportLocalVideos('cloud_sync'))}
               >
                 选择视频或音频
               </Button>
@@ -193,7 +191,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
               <Button
                 type="submit"
                 variant="primary"
-                disabled={!noteTitle.trim()}
+                disabled={props.readOnly || !noteTitle.trim()}
                 busy={submitting}
               >
                 创建笔记

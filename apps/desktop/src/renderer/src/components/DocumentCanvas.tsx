@@ -7,6 +7,7 @@ import type {
   DesktopSettingsDto,
   VideoReparseMode,
 } from '../../../shared/ipc.js';
+import type { SaveDraft } from '../hooks/clipopoAppActions.js';
 import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
 import { useReadingContinuity, useSyncedActiveHeading } from '../hooks/useReadingContinuity.js';
 import { extractHeadingsFromMarkdown, type MarkdownHeading } from '../markdown-codec/index.js';
@@ -27,7 +28,8 @@ export interface DocumentCanvasProps {
   readonly showMiniToc?: boolean;
   readonly editMode: boolean;
   readonly activeReparse?: ActiveReparseStatus | null;
-  readonly onAutoSave: (docId: string, title: string, contentMd: string) => Promise<boolean>;
+  readonly onAutoSave: SaveDraft;
+  readonly readOnly?: boolean;
   readonly onExitEdit: () => void;
   readonly onUpdateTags: (tags: string[]) => void;
   readonly onOpenCapture: () => void;
@@ -65,6 +67,7 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
     editMode,
     activeReparse = null,
     onAutoSave,
+    readOnly = false,
     onExitEdit,
     onUpdateTags,
     onOpenCapture,
@@ -148,7 +151,7 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
         <div className={`canvas-inner ${styles.empty}`}>
           <h2 className={styles.emptyTitle}>还没有剪藏或笔记</h2>
           <p className={styles.emptyDesc}>保存网页、导入视频，或写下第一篇笔记。</p>
-          <Button variant="primary" icon={PlusIcon} onClick={onOpenCapture}>
+          <Button variant="primary" icon={PlusIcon} disabled={readOnly} onClick={onOpenCapture}>
             开始第一篇采集
           </Button>
         </div>
@@ -157,7 +160,12 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
   }
 
   const metaSlot = (
-    <DocumentPropertiesCard doc={doc} settings={settings} onUpdateTags={onUpdateTags} />
+    <DocumentPropertiesCard
+      readOnly={readOnly}
+      doc={doc}
+      settings={settings}
+      onUpdateTags={onUpdateTags}
+    />
   );
 
   const reparseBanner = (
@@ -195,6 +203,7 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
               metaSlot={metaSlot}
               sourceView={sourceView}
               onToggleSourceView={() => setSourceView((prev) => !prev)}
+              readOnly={readOnly}
               onAutoSave={onAutoSave}
               onExitEdit={onExitEdit}
               onError={onError}

@@ -206,7 +206,7 @@ export async function commitArticleCaptureResult(
   } = params;
 
   if (!reparseTarget) {
-    const created = deps.localStore.createDocument({
+    const created = await deps.documents.create({
       kind: 'article_clip',
       title: cleanResult.doc.title || parsedUrl.hostname,
       contentMd,
@@ -227,7 +227,7 @@ export async function commitArticleCaptureResult(
   if (targetMode === 'copy') {
     const latest = deps.localStore.getDocument(doc.id);
     const baseTitle = cleanResult.doc.title || latest?.title || doc.title || parsedUrl.hostname;
-    const copy = deps.localStore.createDocument({
+    const copy = await deps.documents.create({
       kind: 'article_clip',
       title: `${baseTitle}（重新解析）`,
       contentMd,
@@ -246,7 +246,7 @@ export async function commitArticleCaptureResult(
 
   let conflictError: AppError | null = null;
   const previousAssetHashes = [...doc.assetHashes];
-  const updated = deps.localStore.updateDocumentAtomic(doc.id, (latest) => {
+  const updated = await deps.documents.update(doc.id, (latest) => {
     if (latest.contentMd !== doc.contentMd) {
       conflictError = createAppError(
         'CONFLICT',

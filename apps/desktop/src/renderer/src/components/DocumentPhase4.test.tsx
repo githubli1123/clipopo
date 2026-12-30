@@ -61,7 +61,7 @@ describe('Phase 4 reading & editing experience', () => {
           settings={null}
           wideMode={false}
           editMode={false}
-          onAutoSave={vi.fn(() => Promise.resolve(true))}
+          onAutoSave={vi.fn()}
           onExitEdit={vi.fn()}
           onUpdateTags={vi.fn()}
           onOpenCapture={vi.fn()}
@@ -132,7 +132,7 @@ describe('Phase 4 reading & editing experience', () => {
           settings={null}
           wideMode={false}
           editMode={false}
-          onAutoSave={vi.fn(() => Promise.resolve(true))}
+          onAutoSave={vi.fn()}
           onExitEdit={vi.fn()}
           onUpdateTags={vi.fn()}
           onOpenCapture={vi.fn()}
@@ -156,7 +156,7 @@ describe('Phase 4 reading & editing experience', () => {
           settings={null}
           wideMode={false}
           editMode={true}
-          onAutoSave={vi.fn(() => Promise.resolve(true))}
+          onAutoSave={vi.fn()}
           onExitEdit={vi.fn()}
           onUpdateTags={vi.fn()}
           onOpenCapture={vi.fn()}

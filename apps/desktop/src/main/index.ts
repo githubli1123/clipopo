@@ -33,6 +33,7 @@ import { DEFAULT_BLOB_GC_GRACE_MS, runLocalBlobGc } from './storage/blob-gc.js';
 import { AuthProfileStore } from './storage/auth-profile-store.js';
 import { CasBlobStore } from './storage/cas-blob-store.js';
 import { CloudBlobResolver } from './storage/cloud-blob-resolver.js';
+import { DocumentMutations } from './document-mutations.js';
 import { CloudApiClient } from './sync/cloud-client.js';
 import { SyncEngine } from './sync/sync-engine.js';
 import { createVideoSubsystem } from './video/video-subsystem.js';
@@ -178,6 +179,14 @@ void app
     const syncEngine = new SyncEngine(localStore, casStore, mdMirror, cloudClient, logger, {
       blobResolver: cloudBlobResolver,
     });
+    const documents = new DocumentMutations(
+      localStore,
+      cloudClient,
+      casStore,
+      syncEngine,
+      mdMirror,
+      logger,
+    );
     const getActiveSiteSpecs = (): readonly SiteSpec[] => {
       const cached = localStore.getCachedSiteSpecsList();
       return cached.length > 0 ? cached : getDefaultSiteSpecs();
@@ -203,7 +212,7 @@ void app
     const clipService = new ClipService({
       localStore,
       casStore,
-      mdMirror,
+      documents,
       cloudClient,
       capturer,
       imageFetcher,
@@ -211,7 +220,6 @@ void app
       debugDumper,
       traceRecorder: diagnostics.recorder,
       onTraceRecorded: (record) => diagnostics.handleArticleTraceRecorded(record),
-      onDocumentChanged: () => syncEngine.schedulePush(),
       onEmbeddedVideosDiscovered: (doc, mediaIds) => {
         for (const mediaId of mediaIds) {
           activeVideoQueue?.enqueueEmbeddedBackfill({
@@ -252,10 +260,9 @@ void app
       localStore,
       secretCodec,
       casStore,
-      mdMirror,
+      documents,
       imageFetcher,
       logger,
-      onDocumentChanged: () => syncEngine.schedulePush(),
       onQueueUpdate: (event) => {
         if (activeMainWindow && !activeMainWindow.isDestroyed()) {
           activeMainWindow.webContents.send(IPC_CHANNELS.VIDEO_QUEUE_UPDATE, event);
@@ -287,6 +294,7 @@ void app
     browserTabService.setSiteSpecsProvider(getActiveSiteSpecs);
     registerBrowserTabHandlers({ logger, service: browserTabService });
     registerIpcHandlers(logger, {
+      documents,
       localStore,
       casStore,
       mdMirror,

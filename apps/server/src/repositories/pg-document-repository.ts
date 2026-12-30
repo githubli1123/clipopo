@@ -69,7 +69,7 @@ export class PgDocumentRepository implements DocumentRepository {
       const deletedAt = doc.deleted ? now : null;
 
       if (doc.baseVersion === 0) {
-        if (existing && !doc.forceOverwrite) {
+        if (existing) {
           return {
             kind: 'conflict',
             conflict: {
@@ -124,7 +124,7 @@ export class PgDocumentRepository implements DocumentRepository {
       }
 
       const isStale = existing.version !== doc.baseVersion;
-      if (isStale && !doc.forceOverwrite) {
+      if (isStale) {
         return {
           kind: 'conflict',
           conflict: {
@@ -137,7 +137,9 @@ export class PgDocumentRepository implements DocumentRepository {
 
       const nextSeq = await allocateUserSyncSeq(tx, userId);
       const nextFolderPath = doc.folderPath === undefined ? existing.folderPath : doc.folderPath;
-      const nextSnapshot = isStale ? toBodySnapshot(existing, now) : existing.previousSnapshot;
+      const nextSnapshot = doc.forceOverwrite
+        ? toBodySnapshot(existing, now)
+        : existing.previousSnapshot;
       const [updated] = await tx
         .update(documents)
         .set({

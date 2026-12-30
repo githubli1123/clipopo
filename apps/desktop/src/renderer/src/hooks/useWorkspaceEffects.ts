@@ -226,3 +226,15 @@ export function useQuickSearch(
 
   return { results, loading, activeIndex, setActiveIndex, listRef };
 }
+
+export function useCopyText(showToast: (message: string) => void) {
+  return useCallback(
+    (text: string, label: string): void => {
+      void navigator.clipboard
+        ?.writeText(text)
+        .then(() => showToast(`已复制${label}`))
+        .catch(() => showToast(`复制${label}失败`));
+    },
+    [showToast],
+  );
+}

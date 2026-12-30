@@ -17,13 +17,13 @@ import {
   type Result,
   type SyncPolicy,
 } from '@clipopo/shared';
-import { mutationSignal, publishDocument } from '../document-mutations.js';
+import { mutationSignal } from '../document-mutations.js';
 import type { ClipProgressEvent } from '../../shared/ipc.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
 import type { ClipTraceRecorder } from '../diagnostics/trace-recorder.js';
 import type { FailureSceneSnapshot } from '../diagnostics/trace-types.js';
-import type { MdMirrorService } from '../mirror/md-mirror.js';
+import type { DocumentWriter } from '../document-mutations.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { CloudApiClient } from '../sync/cloud-client.js';
 import { runArticleMediaRepair } from './article-media-repair.js';
@@ -49,7 +49,7 @@ export interface ClipUrlInput {
 export interface ClipServiceDeps {
   readonly localStore: LocalStore;
   readonly casStore: CasBlobStore;
-  readonly mdMirror: MdMirrorService;
+  readonly documents: DocumentWriter;
   readonly cloudClient: CloudApiClient;
   readonly capturer: PageCapturer;
   readonly imageFetcher: ImageFetcher;
@@ -57,7 +57,6 @@ export interface ClipServiceDeps {
   readonly debugDumper?: ClipDebugDumper;
   readonly traceRecorder?: ClipTraceRecorder;
   readonly onTraceRecorded?: (record: ClipTraceRecord) => void;
-  readonly onDocumentChanged?: () => void;
   readonly onEmbeddedVideosDiscovered?: (doc: LocalDocument, mediaIds: readonly string[]) => void;
   readonly onProgress?: (event: ClipProgressEvent) => void;
 }
@@ -310,7 +309,6 @@ export class ClipService {
       }
       const doc = committedRes.value;
 
-      await publishDocument(this.deps, doc);
       signal.throwIfAborted();
       notifyDiscoveredEmbeddedVideos(this.deps, doc);
       await dumpArticleCaptureDebug(this.deps, {

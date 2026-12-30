@@ -872,27 +872,34 @@ describe('Phase 1.3 multi-device clip jobs, server cleaning, and cloud-authorita
       );
       expect(staleBody.ok && staleBody.value.conflicts).toHaveLength(1);
 
-      const forced = await jsonEnv<SyncPushResponse>(
-        await app.request('/v1/sync/push', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-          body: JSON.stringify({
-            docs: [
-              {
-                id: 'doc-keep',
-                kind: 'article_clip',
-                title: 'Draft Title',
-                contentMd: 'Forced body v4',
-                tags: ['ai', 'keep'],
-                wordCount: 14,
-                assetHashes: [sharedBlob, posterBlob],
-                baseVersion: 1,
-                forceOverwrite: true,
-              },
-            ],
+      // The confirmation applies only to the version displayed in the conflict dialog.
+      const overwrite = async (baseVersion: number) =>
+        jsonEnv<SyncPushResponse>(
+          await app.request('/v1/sync/push', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+            body: JSON.stringify({
+              docs: [
+                {
+                  id: 'doc-keep',
+                  kind: 'article_clip',
+                  title: 'Draft Title',
+                  contentMd: 'Forced body v4',
+                  tags: ['ai', 'keep'],
+                  wordCount: 14,
+                  assetHashes: [sharedBlob, posterBlob],
+                  baseVersion,
+                  forceOverwrite: true,
+                },
+              ],
+            }),
           }),
-        }),
+        );
+      const staleConfirmation = await overwrite(1);
+      expect(staleConfirmation.ok && staleConfirmation.value.conflicts[0]?.serverDoc.version).toBe(
+        3,
       );
+      const forced = await overwrite(3);
       expect(forced.ok && forced.value.synced[0]?.version).toBe(4);
 
       // Rollback restores previous body v1 while preserving folderPath

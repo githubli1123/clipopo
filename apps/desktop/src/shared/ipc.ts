@@ -1,9 +1,7 @@
 import {
   createResultEnvelopeSchema,
   type ClipTraceRecord,
-  type EffectiveSyncPolicy,
   type ResultEnvelope,
-  type SyncPolicy,
   type SystemHealth,
   type ToolchainStatus,
 } from '@clipopo/shared';
@@ -56,8 +54,8 @@ import type {
   DesktopSettingsDto,
   DocsCreateNoteInput,
   DocsListInput,
-  DocsSetSyncPolicyInput,
   DocsUpdateInput,
+  DocsUpdateResult,
   MirrorAllResult,
   PickMirrorDirResult,
   SavedAuthProfileDto,
@@ -109,8 +107,9 @@ export const IPC_CHANNELS = {
   DOCS_GET: 'clipopo:docs:get',
   DOCS_CREATE_NOTE: 'clipopo:docs:create-note',
   DOCS_UPDATE: 'clipopo:docs:update',
-  DOCS_SET_SYNC_POLICY: 'clipopo:docs:set-sync-policy',
   DOCS_DELETE: 'clipopo:docs:delete',
+  DOCS_RESTORE: 'clipopo:docs:restore',
+  DOCS_ROLLBACK: 'clipopo:docs:rollback',
   CLIP_START: 'clipopo:clip:start',
   CLIP_CANCEL: 'clipopo:clip:cancel',
   CLIP_PROGRESS: 'clipopo:clip:progress',
@@ -131,7 +130,6 @@ export const IPC_CHANNELS = {
   SYNC_NOW: 'clipopo:sync:now',
   SYNC_GET_STATUS: 'clipopo:sync:get-status',
   SETTINGS_GET: 'clipopo:settings:get',
-  SETTINGS_SET_DEFAULT_SYNC_POLICY: 'clipopo:settings:set-default-sync-policy',
   SETTINGS_SET_MIRROR_CONFIG: 'clipopo:settings:set-mirror-config',
   SETTINGS_PICK_MIRROR_DIR: 'clipopo:settings:pick-mirror-dir',
   SETTINGS_MIRROR_ALL: 'clipopo:settings:mirror-all',
@@ -209,10 +207,9 @@ export interface ClipopoDesktopBridge {
   listDocs(input?: DocsListInput): Promise<ResultEnvelope<DesktopDocSummaryDto[]>>;
   getDoc(id: string): Promise<ResultEnvelope<DesktopDocDto | null>>;
   createNote(input: DocsCreateNoteInput): Promise<ResultEnvelope<DesktopDocDto>>;
-  updateDoc(input: DocsUpdateInput): Promise<ResultEnvelope<DesktopDocDto>>;
-  setDocSyncPolicy(
-    input: DocsSetSyncPolicyInput & { syncPolicy: SyncPolicy },
-  ): Promise<ResultEnvelope<DesktopDocDto>>;
+  updateDoc(input: DocsUpdateInput): Promise<ResultEnvelope<DocsUpdateResult>>;
+  restoreDoc(id: string): Promise<ResultEnvelope<DesktopDocDto>>;
+  rollbackDoc(id: string): Promise<ResultEnvelope<DesktopDocDto>>;
   deleteDoc(id: string): Promise<ResultEnvelope<Ack>>;
   clipUrl(input: ClipStartInput): Promise<ResultEnvelope<DesktopDocDto>>;
   cancelClip?(): Promise<ResultEnvelope<Ack>>;
@@ -234,7 +231,6 @@ export interface ClipopoDesktopBridge {
   syncNow(): Promise<ResultEnvelope<SyncRunSummaryDto>>;
   getSyncStatus(): Promise<ResultEnvelope<SyncStatusDto>>;
   getSettings(): Promise<ResultEnvelope<DesktopSettingsDto>>;
-  setDefaultSyncPolicy(policy: EffectiveSyncPolicy): Promise<ResultEnvelope<DesktopSettingsDto>>;
   setMirrorConfig(input: SettingsSetMirrorConfigInput): Promise<ResultEnvelope<DesktopSettingsDto>>;
   pickMirrorDir(): Promise<ResultEnvelope<PickMirrorDirResult>>;
   mirrorAll(): Promise<ResultEnvelope<MirrorAllResult>>;

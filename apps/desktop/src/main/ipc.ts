@@ -8,6 +8,7 @@ import {
 import type { ClipQueueService } from './clip/clip-queue-service.js';
 import type { ClipService } from './clip/clip-service.js';
 import type { LocalStore } from './db/local-store.js';
+import type { DocumentMutations } from './document-mutations.js';
 import type { DiagnosticsSubsystem } from './diagnostics/diagnostics-subsystem.js';
 import { registerBrowserHandlers } from './ipc-browser.js';
 import { registerDiagnosticsHandlers } from './ipc-diagnostics.js';
@@ -38,6 +39,7 @@ export interface DesktopIpcServices {
   readonly localStore: LocalStore;
   readonly casStore: CasBlobStore;
   readonly mdMirror: MdMirrorService;
+  readonly documents: DocumentMutations;
   readonly clipService: ClipService;
   readonly clipQueue: ClipQueueService;
   readonly videoQueue: VideoJobQueue;
@@ -81,10 +83,9 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
     logger,
     localStore: services.localStore,
     casStore: services.casStore,
-    mdMirror: services.mdMirror,
+    documents: services.documents,
     clipService: services.clipService,
     clipQueue: services.clipQueue,
-    syncEngine: services.syncEngine,
   });
 
   registerAuthSyncAndSettingsHandlers({
@@ -103,8 +104,7 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
     logger,
     localStore: services.localStore,
     casStore: services.casStore,
-    mdMirror: services.mdMirror,
-    syncEngine: services.syncEngine,
+    documents: services.documents,
   });
 
   registerVideoHandlers({

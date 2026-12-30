@@ -26,6 +26,7 @@ export type EditorSaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 export interface UseMarkdownDocumentEditorParams {
   /** 仅编辑态挂载本 hook；挂载期间视为同一编辑会话（docId 不变）。 */
   readonly docId: string;
+  readonly readOnly?: boolean;
   readonly docTitle: string;
   readonly docContentMd: string;
   readonly sourceView: boolean;
@@ -54,7 +55,6 @@ const AUTOSAVE_DELAY_MS = 1500;
 
 /**
  * 编辑态文档编辑器 hook（读写解耦后仅编辑态挂载）：
- * - 编辑器恒 `editable = true`，杜绝 setEditable 双态同步泥潭；
  * - onUpdate 只做 O(1) 判脏与 slash 检测，不做按键级 Markdown 序列化；
  * - 序列化只发生在保存/源码切换等边界（markdown-codec，remark 底座）；
  * - flushSave 经单文档 Promise 链串行化，保存期间的新编辑由 editGen 守护不丢。
@@ -65,6 +65,7 @@ export function useMarkdownDocumentEditor(
   const {
     docId,
     docTitle,
+    readOnly = false,
     docContentMd,
     sourceView,
     onSave,
@@ -194,7 +195,7 @@ export function useMarkdownDocumentEditor(
     {
       extensions,
       content: initialContentRef.current,
-      editable: true,
+      editable: !readOnly,
       immediatelyRender: typeof document !== 'undefined',
       editorProps: {
         handlePaste: (_view, event) => {
@@ -253,6 +254,11 @@ export function useMarkdownDocumentEditor(
   );
 
   editorRef.current = editor;
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    editor.setEditable(!readOnly, false);
+    if (readOnly) setSlashState(INITIAL_SLASH_STATE);
+  }, [editor, readOnly]);
 
   useEffect(() => {
     if (!flushRef) {

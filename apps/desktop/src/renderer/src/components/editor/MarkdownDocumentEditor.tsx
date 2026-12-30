@@ -9,6 +9,7 @@ import { EditorMediaContext } from './editor-media-context.js';
 import { insertUploadedImages } from './image-upload.js';
 
 interface MarkdownDocumentEditorProps {
+  readonly readOnly: boolean;
   readonly editor: Editor | null;
   readonly mediaById: ReadonlyMap<string, MediaAsset>;
   readonly slashState: SlashMenuState;
@@ -36,10 +37,12 @@ export function MarkdownDocumentEditor(props: MarkdownDocumentEditorProps): JSX.
   return (
     <EditorMediaContext.Provider value={mediaById}>
       <div className="prose prose-editor-host">
-        <EditorBubbleMenu editor={editor} />
-        <TableControlsBar editor={editor} />
+        {!props.readOnly && <EditorBubbleMenu editor={editor} />}
+        {!props.readOnly && <TableControlsBar editor={editor} />}
         <EditorContent editor={editor} />
-        <EditorSlashMenu state={slashState} items={slashItems} onSelect={onExecuteSlashCommand} />
+        {!props.readOnly && (
+          <EditorSlashMenu state={slashState} items={slashItems} onSelect={onExecuteSlashCommand} />
+        )}
         <input
           ref={fileInputRef}
           type="file"

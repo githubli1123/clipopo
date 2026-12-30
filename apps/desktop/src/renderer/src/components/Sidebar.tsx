@@ -1,12 +1,5 @@
-import {
-  ArrowsClockwiseIcon,
-  CloudIcon,
-  GearIcon,
-  PlusIcon,
-  TrayIcon,
-  WarningCircleIcon,
-} from '@phosphor-icons/react';
-import { useMemo, type JSX } from 'react';
+import { PlusIcon, TrayIcon, TrashIcon } from '@phosphor-icons/react';
+import { useMemo, useState, type JSX } from 'react';
 import type {
   ClipTaskDto,
   DesktopAuthState,
@@ -21,6 +14,14 @@ import { groupDocsByTime } from '../utils/doc-time.js';
 import { documentKinds } from './document-kind.js';
 import { formatShortcut } from '../utils/platform.js';
 import type { SettingsSectionId } from './settings/SettingsPage.js';
+import {
+  folderTree,
+  FolderNavigation,
+  MoveDocumentDialog,
+  type MoveDoc,
+} from './FolderNavigation.js';
+import { RecycleBin } from './RecycleBin.js';
+import { SidebarFooter } from './SidebarFooter.js';
 import { SidebarDocRow } from './SidebarDocRow.js';
 import { SidebarTaskRow } from './SidebarTaskRow.js';
 import styles from './Sidebar.module.css';
@@ -41,10 +42,14 @@ interface SidebarProps {
   readonly settings: DesktopSettingsDto | null;
   readonly syncing: boolean;
   readonly width?: number;
+  readonly visible?: boolean;
   readonly overlay?: boolean;
   readonly hoverPreview?: boolean;
   readonly onCloseOverlay?: () => void;
   readonly onSelectDoc: (id: string) => void;
+  readonly readOnly?: boolean;
+  readonly onMoveDoc?: MoveDoc;
+  readonly onRestored?: () => Promise<void>;
   readonly onDeleteDoc?: (id: string) => void;
   readonly onCopyText?: (text: string, label: string) => void;
   readonly onReparseDoc?: (id: string) => void;
@@ -84,6 +89,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     settings,
     syncing,
     width = 240,
+    visible = true,
     overlay = false,
     hoverPreview = true,
     onCloseOverlay,
@@ -102,7 +108,14 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     onSyncNow,
   } = props;
 
-  useEscapeKey(overlay, onCloseOverlay);
+  const [recycleOpen, setRecycleOpen] = useState(false);
+  const [moving, setMoving] = useState<DesktopDocSummaryDto | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
+  const folders = useMemo(() => folderTree(docs), [docs]);
+  const selectedFolder = folders.some((f) => f.path === folder) ? folder : null;
+  const currentDoc = docs.find((doc) => doc.id === activeDocId);
+  const canMove = !props.readOnly && props.onMoveDoc;
+  useEscapeKey(visible && overlay && !recycleOpen && !moving, onCloseOverlay);
 
   const counts = useMemo(() => {
     let articleClip = 0;
@@ -125,200 +138,188 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   }, [docs]);
 
   const filtered = useMemo(
-    () => docs.filter((doc) => filterKind === 'all' || doc.kind === filterKind),
-    [docs, filterKind],
+    () =>
+      docs.filter((doc) =>
+        selectedFolder
+          ? doc.folderPath === selectedFolder || doc.folderPath?.startsWith(selectedFolder + '/')
+          : filterKind === 'all' || doc.kind === filterKind,
+      ),
+    [docs, filterKind, selectedFolder],
   );
   const groupedDocs = useMemo(() => groupDocsByTime(filtered), [filtered]);
 
-  const visibleTasks = filterKind === 'all' || filterKind === 'article_clip' ? clipTasks : [];
-  const visibleVideoJobs = filterKind === 'all' || filterKind === 'video_note' ? videoJobs : [];
+  const visibleTasks =
+    !selectedFolder && (filterKind === 'all' || filterKind === 'article_clip') ? clipTasks : [];
+  const visibleVideoJobs =
+    !selectedFolder && (filterKind === 'all' || filterKind === 'video_note') ? videoJobs : [];
   const activeQueueCount =
     clipTasks.filter((t) => t.status === 'running' || t.status === 'queued').length +
     videoJobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
 
-  const isLocalOnly = !authState?.authenticated || settings?.defaultSyncPolicy === 'local_only';
-  const busySync = syncing || syncStatus?.state === 'syncing';
-  const hasSyncError = !isLocalOnly && !busySync && syncStatus?.state === 'error';
-  const pendingCount = syncStatus?.pendingCount ?? 0;
-
-  let syncLabel = '仅本地';
-  let syncTone: 'muted' | 'accent' = 'muted';
-  let syncAction: () => void = () => onOpenSettings('account');
-
-  if (busySync) {
-    syncLabel = '同步中';
-    syncTone = 'accent';
-    syncAction = onSyncNow;
-  } else if (!isLocalOnly) {
-    syncAction = onSyncNow;
-    if (pendingCount > 0) {
-      syncLabel = `待上传 ${pendingCount}`;
-      syncTone = 'accent';
-    } else {
-      syncLabel = syncStatus?.lastSyncedAt ? '已同步' : '立即同步';
-      syncTone = 'muted';
-    }
-  }
-
+  const signedOut = !authState?.authenticated;
   return (
-    <aside
-      className={styles.sidebar}
-      data-overlay={overlay || undefined}
-      style={{ width }}
-      aria-label="导航与文档列表"
-    >
-      <button type="button" className={styles.captureBtn} onClick={onOpenCapture}>
-        <span className={styles.captureLeft}>
-          <PlusIcon size={16} aria-hidden="true" />
-          <span>{activeQueueCount > 0 ? `采集 / 新建 · ${activeQueueCount}` : '采集 / 新建'}</span>
-        </span>
-        <span className={styles.shortcut}>{formatShortcut('⇧⌘N', 'Ctrl+Shift+N')}</span>
-      </button>
-
-      <nav className={styles.categories} aria-label="文档分类">
-        {CATEGORIES.map(({ id, label, icon: Icon }) => {
-          const active = filterKind === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              className={styles.catRow}
-              data-active={active || undefined}
-              aria-current={active ? 'page' : undefined}
-              onClick={() => onFilterChange(id)}
-            >
-              <span className={styles.catLeft}>
-                <Icon size={16} className={styles.catIcon} aria-hidden="true" />
-                <span>{label}</span>
+    <>
+      {visible && (
+        <aside
+          className={styles.sidebar}
+          data-overlay={overlay || undefined}
+          style={{ width }}
+          aria-label="导航与文档列表"
+        >
+          <button
+            type="button"
+            className={styles.captureBtn}
+            disabled={props.readOnly}
+            onClick={onOpenCapture}
+          >
+            <span className={styles.captureLeft}>
+              <PlusIcon size={16} aria-hidden="true" />
+              <span>
+                {activeQueueCount > 0 ? `采集 / 新建 · ${activeQueueCount}` : '采集 / 新建'}
               </span>
-              <span className={styles.catCount}>{counts[id]}</span>
-            </button>
-          );
-        })}
-      </nav>
+            </span>
+            <span className={styles.shortcut}>{formatShortcut('⇧⌘N', 'Ctrl+Shift+N')}</span>
+          </button>
 
-      <div className={styles.list}>
-        {(visibleTasks.length > 0 || visibleVideoJobs.length > 0) && (
-          <div className={styles.taskList}>
-            <div className={styles.groupHeader}>处理中</div>
-            {visibleTasks.map((task) => (
-              <SidebarTaskRow
-                key={'clip-' + task.id}
-                task={task}
-                active={activeTaskId === task.id}
-                hoverPreview={hoverPreview}
-                onSelect={onSelectTask}
-                onCancel={props.onCancelTask}
-                onRetry={props.onRetryTask}
-                onDismiss={props.onDismissTask}
-              />
-            ))}
-            {visibleVideoJobs.map((job) => (
-              <SidebarTaskRow
-                key={'video-' + job.id}
-                task={job}
-                active={activeVideoJobId === job.id}
-                hoverPreview={hoverPreview}
-                onSelect={onSelectVideoJob}
-                onCancel={onCancelVideoJob}
-                onRetry={onRetryVideoJob}
-                onDismiss={onDismissVideoJob}
-              />
-            ))}
-          </div>
-        )}
-
-        {filtered.length === 0 ? (
-          <div className={styles.empty}>
-            {docs.length === 0 ? '保存网页、导入视频，或写下第一篇笔记' : '当前分类暂无文档'}
-          </div>
-        ) : (
-          groupedDocs.map((group) => (
-            <section key={group.key} aria-label={group.label}>
-              <div className={styles.groupHeader}>{group.label}</div>
-              {group.items.map((doc) => {
-                const isActive = !activeTaskId && !activeVideoJobId && doc.id === activeDocId;
+          <div className={styles.list}>
+            <nav className={styles.categories} aria-label="文档分类">
+              {CATEGORIES.map(({ id, label, icon: Icon }) => {
+                const active = !selectedFolder && filterKind === id;
                 return (
-                  <SidebarDocRow
-                    key={doc.id}
-                    doc={doc}
-                    isActive={isActive}
-                    hoverPreview={hoverPreview}
-                    onSelect={onSelectDoc}
-                    onDelete={onDeleteDoc}
-                    onCopyText={onCopyText}
-                    onReparse={onReparseDoc}
-                  />
+                  <button
+                    key={id}
+                    type="button"
+                    className={styles.catRow}
+                    data-active={active || undefined}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => {
+                      setFolder(null);
+                      onFilterChange(id);
+                    }}
+                  >
+                    <span className={styles.catLeft}>
+                      <Icon size={16} className={styles.catIcon} aria-hidden="true" />
+                      <span>{label}</span>
+                    </span>
+                    <span className={styles.catCount}>{counts[id]}</span>
+                  </button>
                 );
               })}
-            </section>
-          ))
-        )}
-      </div>
-
-      <div className={styles.footerWrap}>
-        {(hasSyncError || counts.conflicts > 0) && (
-          <button
-            type="button"
-            className={styles.syncAlert}
-            onClick={() => (hasSyncError ? onSyncNow() : onOpenSettings('sync'))}
-            title={
-              hasSyncError
-                ? (syncStatus?.lastError ?? '同步失败，点击重试')
-                : `存在 ${counts.conflicts} 个冲突副本`
-            }
-          >
-            <WarningCircleIcon
-              size={14}
-              style={{ flexShrink: 0, marginTop: 1 }}
-              aria-hidden="true"
-            />
-            <span className={styles.syncAlertText}>
-              {hasSyncError
-                ? `同步失败，点击重试${syncStatus?.lastError ? ` · ${syncStatus.lastError}` : ''}`
-                : `存在 ${counts.conflicts} 个冲突副本 · 查看详情`}
-            </span>
-          </button>
-        )}
-
-        <div className={styles.footer}>
-          <button
-            type="button"
-            className={styles.footerBtn}
-            onClick={() => onOpenSettings('appearance')}
-          >
-            <GearIcon size={14} aria-hidden="true" />
-            <span>设置</span>
-            {settings?.instanceName && (
-              <span className={styles.instanceBadge}>{settings.instanceName}</span>
-            )}
-          </button>
-
-          {!hasSyncError && (
-            <button
-              type="button"
-              className={styles.footerBtn}
-              data-tone={syncTone}
-              disabled={busySync}
-              onClick={syncAction}
-              title={
-                isLocalOnly
-                  ? '仅保存在本机，点击登录云同步'
-                  : pendingCount > 0
-                    ? `${pendingCount} 项待上传，点击立即同步`
-                    : '点击立即同步'
-              }
-            >
-              {busySync ? (
-                <ArrowsClockwiseIcon size={14} className={styles.spin} aria-hidden="true" />
-              ) : (
-                <CloudIcon size={14} aria-hidden="true" />
+              {props.onRestored && !signedOut && (
+                <button
+                  className={styles.catRow}
+                  type="button"
+                  onClick={() => setRecycleOpen(true)}
+                >
+                  <span className={styles.catLeft}>
+                    <TrashIcon size={16} className={styles.catIcon} aria-hidden="true" />
+                    回收站
+                  </span>
+                </button>
               )}
-              <span>{syncLabel}</span>
-            </button>
-          )}
-        </div>
-      </div>
-    </aside>
+            </nav>
+            <FolderNavigation
+              folders={folders}
+              filter={selectedFolder}
+              onFilter={(path) => {
+                setFolder(path);
+                onFilterChange('all');
+              }}
+              onOrganize={
+                canMove && currentDoc?.syncStatus === 'synced'
+                  ? () => setMoving(currentDoc)
+                  : undefined
+              }
+            />
+            {(visibleTasks.length > 0 || visibleVideoJobs.length > 0) && (
+              <div className={styles.taskList}>
+                <div className={styles.groupHeader}>处理中</div>
+                {visibleTasks.map((task) => (
+                  <SidebarTaskRow
+                    key={'clip-' + task.id}
+                    task={task}
+                    active={activeTaskId === task.id}
+                    hoverPreview={hoverPreview}
+                    onSelect={onSelectTask}
+                    onCancel={props.onCancelTask}
+                    onRetry={props.onRetryTask}
+                    onDismiss={props.onDismissTask}
+                  />
+                ))}
+                {visibleVideoJobs.map((job) => (
+                  <SidebarTaskRow
+                    key={'video-' + job.id}
+                    task={job}
+                    active={activeVideoJobId === job.id}
+                    hoverPreview={hoverPreview}
+                    onSelect={onSelectVideoJob}
+                    onCancel={onCancelVideoJob}
+                    onRetry={onRetryVideoJob}
+                    onDismiss={onDismissVideoJob}
+                  />
+                ))}
+              </div>
+            )}
+
+            {filtered.length === 0 ? (
+              <div className={styles.empty}>
+                {docs.length === 0 ? '保存网页、导入视频，或写下第一篇笔记' : '当前分类暂无文档'}
+              </div>
+            ) : (
+              groupedDocs.map((group) => (
+                <section key={group.key} aria-label={group.label}>
+                  <div className={styles.groupHeader}>{group.label}</div>
+                  {group.items.map((doc) => {
+                    const isActive = !activeTaskId && !activeVideoJobId && doc.id === activeDocId;
+                    return (
+                      <SidebarDocRow
+                        key={doc.id}
+                        doc={doc}
+                        isActive={isActive}
+                        hoverPreview={hoverPreview}
+                        onSelect={onSelectDoc}
+                        onMove={canMove && doc.syncStatus === 'synced' ? setMoving : undefined}
+                        onDelete={
+                          !props.readOnly && doc.syncStatus === 'synced' ? onDeleteDoc : undefined
+                        }
+                        onCopyText={onCopyText}
+                        onReparse={
+                          !props.readOnly && doc.syncStatus === 'synced' ? onReparseDoc : undefined
+                        }
+                      />
+                    );
+                  })}
+                </section>
+              ))
+            )}
+          </div>
+
+          <SidebarFooter
+            signedOut={signedOut}
+            syncStatus={syncStatus}
+            instanceName={settings?.instanceName}
+            syncing={syncing}
+            onOpenSettings={onOpenSettings}
+            onSyncNow={onSyncNow}
+            conflicts={counts.conflicts}
+          />
+        </aside>
+      )}
+      {moving && canMove && (
+        <MoveDocumentDialog
+          doc={moving}
+          folders={folders}
+          onMove={canMove}
+          onClose={() => setMoving(null)}
+        />
+      )}
+      {recycleOpen && props.onRestored && (
+        <RecycleBin
+          readOnly={Boolean(props.readOnly)}
+          onRestored={props.onRestored}
+          onClose={() => setRecycleOpen(false)}
+        />
+      )}
+    </>
   );
 }

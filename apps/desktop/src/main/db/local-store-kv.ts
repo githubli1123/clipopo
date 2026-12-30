@@ -35,7 +35,7 @@ export function asStringArray(val: SQLOutputValue | undefined): string[] {
   return [];
 }
 
-function normalizeServerScope(serverUrl?: string): string | null {
+export function normalizeServerScope(serverUrl?: string): string | null {
   if (!serverUrl) {
     return null;
   }
@@ -139,27 +139,6 @@ export class LocalStoreKvAndBlobs {
   setSyncCursor(cursor: number, userId?: string, serverUrl?: string): void {
     const key = buildSyncCursorKey(userId, serverUrl);
     this.setKv(key, String(Math.max(0, Math.floor(cursor))));
-  }
-
-  claimLegacySyncCursor(userId: string, serverUrl?: string): void {
-    const targetKey = buildSyncCursorKey(userId, serverUrl);
-    const legacyKeys = normalizeServerScope(serverUrl)
-      ? [`sync_cursor:${userId}`, 'sync_cursor']
-      : ['sync_cursor'];
-
-    for (const legacyKey of legacyKeys) {
-      if (legacyKey === targetKey) {
-        continue;
-      }
-      const legacyVal = this.getKv(legacyKey);
-      if (legacyVal === null) {
-        continue;
-      }
-      if (this.getKv(targetKey) === null) {
-        this.setKv(targetKey, legacyVal);
-      }
-      this.deleteKv(legacyKey);
-    }
   }
 
   getDeviceIdForEmail(email: string, serverUrl?: string): string | null {

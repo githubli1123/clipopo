@@ -7,7 +7,7 @@ import {
   type VideoNoteStyle,
 } from '@clipopo/shared';
 import type { ReparseTargetMode, VideoReparseMode } from '../../shared/ipc.js';
-import { mutationSignal, publishDocument } from '../document-mutations.js';
+import { mutationSignal } from '../document-mutations.js';
 import type { LocalDocument } from '../db/types.js';
 import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
 import type { ProbedMediaInfo } from './ffmpeg-service.js';
@@ -190,7 +190,7 @@ export async function runRegenerateVideoNote(
     if (targetMode === 'overwrite') {
       const previousAssetHashes = [...doc.assetHashes];
       let conflictError: AppError | null = null;
-      const updated = rt.deps.localStore.updateDocumentAtomic(doc.id, (current) => {
+      const updated = await rt.deps.documents.update(doc.id, (current) => {
         if (current.contentMd !== doc.contentMd) {
           conflictError = createAppError('CONFLICT', '原笔记正文已变更，为保护修改已停止覆盖', {
             retryable: true,
@@ -213,7 +213,6 @@ export async function runRegenerateVideoNote(
         return err(createAppError('NOT_FOUND', '原文档已删除', { retryable: false }));
       }
       committed = true;
-      await publishDocument(rt.deps, updated);
       if (previousAssetHashes.length > 0) {
         await reclaimUnreferencedBlobsNow({
           localStore: rt.deps.localStore,
@@ -225,7 +224,7 @@ export async function runRegenerateVideoNote(
       return ok(updated);
     }
 
-    const copy = rt.deps.localStore.createDocument({
+    const copy = await rt.deps.documents.create({
       kind: 'video_note',
       title: doc.title + '（重新生成）',
       contentMd: built.contentMd,
@@ -239,7 +238,6 @@ export async function runRegenerateVideoNote(
       assetHashes: extraAssetHashes,
     });
     committed = true;
-    await publishDocument(rt.deps, copy);
     return ok(copy);
   } catch (error: unknown) {
     if (signal.aborted) {

@@ -55,6 +55,7 @@
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -80,15 +81,35 @@
   gap: 6px;
 }
 
-.conflictBanner {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  border-radius: var(--radius-card);
-  background: var(--danger-soft);
+.conflict {
+  display: grid;
+  gap: var(--space-3);
+  font-size: var(--font-label);
+  line-height: 1.55;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+.conflict h2,
+.conflict p {
+  margin: 0;
+}
+.conflict h2 {
+  font-size: var(--font-body);
+  color: var(--text);
+}
+.conflict summary {
+  cursor: pointer;
+}
+.conflict pre {
+  max-height: 35vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--subtle);
+  padding: var(--space-3);
+}
+.conflict .actions {
+  justify-content: flex-end;
+}
+.conflict [role='alert'] {
   color: var(--danger);
-  margin-top: var(--space-4);
-  font-size: var(--font-caption);
-  line-height: 18px;
 }

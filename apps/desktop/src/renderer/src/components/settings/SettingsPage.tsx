@@ -28,6 +28,7 @@ type PendingAction =
 
 export interface SettingsPageProps extends AppearanceProps {
   readonly toast: ReactNode;
+  readonly readOnly?: boolean;
   readonly initialSection: SettingsSectionId;
   readonly authState: DesktopAuthState | null;
   readonly settings: DesktopSettingsDto | null;
@@ -231,6 +232,7 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
               )}
               {section === 'sync' && (
                 <MirrorSettingsTab
+                  readOnly={props.readOnly}
                   settings={props.settings}
                   dirtyGuardRef={dirtyGuardRef}
                   onSetMirrorConfig={props.onSetMirrorConfig}

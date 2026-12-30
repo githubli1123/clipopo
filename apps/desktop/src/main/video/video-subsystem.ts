@@ -3,7 +3,7 @@ import type { LoggerPort } from '@clipopo/core';
 import type { ImageFetcher } from '../clip/clip-session.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { SecretCodec } from '../db/secret-codec.js';
-import type { MdMirrorService } from '../mirror/md-mirror.js';
+import type { DocumentWriter } from '../document-mutations.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import { FfmpegService } from './ffmpeg-service.js';
 import { LocalVideoImporter } from './local-video-importer.js';
@@ -25,10 +25,9 @@ export interface VideoSubsystemDeps {
   readonly localStore: LocalStore;
   readonly secretCodec: SecretCodec;
   readonly casStore: CasBlobStore;
-  readonly mdMirror: MdMirrorService;
+  readonly documents: DocumentWriter;
   readonly imageFetcher: ImageFetcher;
   readonly logger: LoggerPort;
-  readonly onDocumentChanged: () => void;
   readonly onQueueUpdate: (event: VideoQueueUpdateEvent) => void;
   readonly onJobFinished?: (event: VideoJobFinishedEvent) => void;
 }
@@ -64,18 +63,17 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
   const localVideoImporter = new LocalVideoImporter({
     localStore: deps.localStore,
     casStore: deps.casStore,
-    mdMirror: deps.mdMirror,
+    documents: deps.documents,
     ffmpegService,
     logger: deps.logger,
     tempDir: tmpVideoDir,
     transcriptCache,
     settingsStore: videoSettingsStore,
-    onDocumentChanged: deps.onDocumentChanged,
   });
   const remoteVideoRunner = new RemoteVideoRunner({
     localStore: deps.localStore,
     casStore: deps.casStore,
-    mdMirror: deps.mdMirror,
+    documents: deps.documents,
     ytDlp,
     ffmpegService,
     toolchain: toolchainResolver,
@@ -84,7 +82,6 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
     settingsStore: videoSettingsStore,
     logger: deps.logger,
     tempDir: tmpVideoDir,
-    onDocumentChanged: deps.onDocumentChanged,
   });
   const videoQueue = new VideoJobQueue({
     localImporter: localVideoImporter,

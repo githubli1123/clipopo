@@ -10,7 +10,6 @@ import {
 } from '@clipopo/shared';
 import type { ReparseTargetMode } from '../../shared/ipc.js';
 import type { LocalDocument } from '../db/types.js';
-import { publishDocument } from '../document-mutations.js';
 import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
 import type { RemoteVideoRuntime } from './remote-video-types.js';
 import { buildSourceFromBrowserCapture } from './remote-media-materializer.js';
@@ -142,7 +141,7 @@ export async function commitClippedVideoDocument(
     params;
 
   if (!commitTarget) {
-    const doc = rt.deps.localStore.createDocument({
+    const doc = await rt.deps.documents.create({
       kind: 'video_note',
       title: meta.title,
       contentMd,
@@ -154,7 +153,6 @@ export async function commitClippedVideoDocument(
       mediaManifest: [asset],
       syncPolicy: requestedPolicy,
     });
-    await publishDocument(rt.deps, doc);
     return ok(doc);
   }
 
@@ -171,7 +169,7 @@ export async function commitClippedVideoDocument(
   }
 
   if (commitTarget.targetMode === 'copy') {
-    const copy = rt.deps.localStore.createDocument({
+    const copy = await rt.deps.documents.create({
       kind: 'video_note',
       title: `${meta.title || existing.title}（重新解析）`,
       contentMd,
@@ -184,7 +182,6 @@ export async function commitClippedVideoDocument(
       mediaManifest: [asset],
       syncPolicy: existing.syncPolicy,
     });
-    await publishDocument(rt.deps, copy);
     return ok(copy);
   }
 
@@ -210,7 +207,7 @@ export async function commitClippedVideoDocument(
 
   const previousAssetHashes = [...existing.assetHashes];
   let conflictError: AppError | null = null;
-  const updated = rt.deps.localStore.updateDocumentAtomic(commitTarget.docId, (latest) => {
+  const updated = await rt.deps.documents.update(commitTarget.docId, (latest) => {
     if (latest.contentMd !== commitTarget.baselineContentMd) {
       conflictError = createAppError(
         'CONFLICT',
@@ -237,7 +234,6 @@ export async function commitClippedVideoDocument(
     return err(createAppError('NOT_FOUND', '原视频笔记已删除', { retryable: false }));
   }
 
-  await publishDocument(rt.deps, updated);
   if (previousAssetHashes.length > 0) {
     await reclaimUnreferencedBlobsNow({
       localStore: rt.deps.localStore,

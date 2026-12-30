@@ -68,6 +68,7 @@ export function WorkspaceMain(props: WorkspaceMainProps): JSX.Element {
       />
     );
   }
+  const readOnly = app.readOnly || Boolean(app.activeDoc && app.activeDoc.syncStatus !== 'synced');
   return (
     <DocumentCanvas
       showMiniToc={preferences.miniToc}
@@ -77,27 +78,34 @@ export function WorkspaceMain(props: WorkspaceMainProps): JSX.Element {
       wideMode={preferences.wide}
       editMode={editMode}
       activeReparse={reparse.activeDocReparse}
-      onAutoSave={(docId, title, contentMd) =>
-        app.updateDoc({ id: docId, title, contentMd }, { silent: true })
-      }
+      readOnly={readOnly}
+      onAutoSave={app.saveDraft}
       onExitEdit={onExitEdit}
       onUpdateTags={(tags) => {
-        if (app.activeDoc) void app.updateDoc({ id: app.activeDoc.id, tags });
+        if (app.activeDoc) void app.updateMetadata({ id: app.activeDoc.id, tags });
       }}
       onOpenCapture={onOpenCapture}
-      onArchiveMedia={(docId, mediaId) => void videoQueue.archiveVideoMedia(docId, mediaId)}
-      onReleaseMedia={(docId, mediaId) =>
-        void videoQueue.releaseVideoMedia(docId, mediaId).then((updated) => {
-          if (updated) void app.refreshAll();
-        })
+      onArchiveMedia={
+        readOnly ? undefined : (docId, mediaId) => void videoQueue.archiveVideoMedia(docId, mediaId)
       }
-      onAttachLocalMedia={(docId, mediaId) =>
-        void videoQueue.attachLocalVideoMedia(docId, mediaId).then((updated) => {
-          if (updated) void app.refreshAll();
-        })
+      onReleaseMedia={
+        readOnly
+          ? undefined
+          : (docId, mediaId) =>
+              void videoQueue.releaseVideoMedia(docId, mediaId).then((updated) => {
+                if (updated) void app.refreshAll();
+              })
       }
-      onOpenReparse={reparse.openReparseForDoc}
-      onQuickRepairMedia={reparse.quickRepairArticleMedia}
+      onAttachLocalMedia={
+        readOnly
+          ? undefined
+          : (docId, mediaId) =>
+              void videoQueue.attachLocalVideoMedia(docId, mediaId).then((updated) => {
+                if (updated) void app.refreshAll();
+              })
+      }
+      onOpenReparse={readOnly ? undefined : reparse.openReparseForDoc}
+      onQuickRepairMedia={readOnly ? undefined : reparse.quickRepairArticleMedia}
       onInspectReparse={reparse.inspectActiveReparse}
       onCancelReparse={reparse.cancelActiveReparse}
       onOpenBrowser={reparse.openSourceBrowser}

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LocalStore } from '../db/local-store.js';
+import { TestLocalStore } from '../db/test-local-store.js';
 import type { DesktopAuthSession } from '../db/types.js';
 import {
   DEFAULT_BLOB_GC_GRACE_MS,
@@ -55,7 +55,7 @@ describe('runLocalBlobGc', () => {
   it('protects blobs referenced by another account while removing soft-deleted and orphan blobs past grace period', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-gc-'));
     tempDirs.push(dir);
-    const store = new LocalStore(join(dir, 'clipopo.db'));
+    const store = new TestLocalStore(join(dir, 'clipopo.db'));
     const cas = new CasBlobStore(join(dir, 'blobs'), store);
     const logger = createNoopLogger();
 
@@ -137,7 +137,7 @@ describe('runLocalBlobGc', () => {
   it('reclaims unreferenced blobs immediately while protecting active references', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-reclaim-'));
     tempDirs.push(dir);
-    const store = new LocalStore(join(dir, 'clipopo.db'));
+    const store = new TestLocalStore(join(dir, 'clipopo.db'));
     const cas = new CasBlobStore(join(dir, 'blobs'), store);
     const logger = createNoopLogger();
     try {
@@ -179,7 +179,7 @@ describe('runLocalBlobGc', () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-tmp-gc-'));
     tempDirs.push(dir);
     const blobsDir = join(dir, 'blobs');
-    const store = new LocalStore(join(dir, 'clipopo.db'));
+    const store = new TestLocalStore(join(dir, 'clipopo.db'));
     const cas = new CasBlobStore(blobsDir, store);
     const logger = createNoopLogger();
     try {

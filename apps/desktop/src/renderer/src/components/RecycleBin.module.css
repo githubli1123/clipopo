@@ -1,0 +1,46 @@
+.header,
+.items li,
+.error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.header h2 {
+  font-size: var(--font-dialog);
+  font-weight: 600;
+  margin: 0;
+}
+.hint,
+.items li span,
+.empty,
+.error {
+  color: var(--muted);
+  font-size: var(--font-caption);
+  line-height: 1.5;
+}
+.empty {
+  margin-block: var(--space-6);
+  text-align: center;
+}
+.error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+.items {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.items li {
+  padding-block: var(--space-3);
+  font-size: var(--font-label);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.items li + li {
+  border-top: 1px solid var(--line);
+}
+.items li button {
+  flex-shrink: 0;
+}

@@ -1,53 +1,40 @@
-import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  resolveEffectiveSyncPolicy,
   type CloudDocument,
   type DocumentKind,
   type EffectiveSyncPolicy,
   type SiteSpec,
-  type SyncPolicy,
-  type SyncStatus,
 } from '@clipopo/shared';
-import { mergeDocumentAssetHashes } from './blob-refs.js';
+import { rememberLocalMediaInDb, withLocalMedia } from './local-media.js';
+import { documentScope } from './workspace.js';
 import { LocalStoreKvAndBlobs } from './local-store-kv.js';
 import {
-  applyDocumentUpdateInDb,
-  claimUnownedDocumentsInDb,
   getReferencedBlobHashesAllAccountsInDb,
   isBlobReferencedByCloudSyncDocInDb,
   listCloudSyncDocsWithAssetsInDb,
-  reconcileInheritSyncPoliciesInDb,
 } from './local-store-policy.js';
-import { listDocumentSummariesInDb, type DocumentSearchFilter } from './local-store-search.js';
 import {
-  LocalStoreSyncOps,
-  mapDocumentRow,
-  normalizeOptionalFolderPath,
-} from './local-store-sync.js';
+  VISIBLE_DOCUMENT,
+  listDocumentSummariesInDb,
+  type DocumentSearchFilter,
+} from './local-store-search.js';
+import { applyRemoteDocumentInDb, getStoredDocument, mapDocumentRow } from './local-store-sync.js';
 import { runLocalStoreMigrations } from './migrations.js';
 import type { SecretCodec } from './secret-codec.js';
 import type {
   CachedSiteSpecsState,
-  CreateLocalDocumentInput,
   DesktopAuthSession,
   LocalBlobMeta,
   LocalDocument,
   LocalDocumentSummary,
   MirrorConfig,
-  UpdateLocalDocumentPatch,
 } from './types.js';
-
-function buildCreateAssets(input: CreateLocalDocumentInput): readonly string[] {
-  return mergeDocumentAssetHashes(input.assetHashes, input.contentMd, input.mediaManifest);
-}
 
 export class LocalStore {
   private readonly db: DatabaseSync;
   private readonly kv: LocalStoreKvAndBlobs;
-  private readonly syncOps: LocalStoreSyncOps;
 
   private workspace = new AbortController();
   private readonly onWorkspaceChange?: () => void;
@@ -68,19 +55,18 @@ export class LocalStore {
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     runLocalStoreMigrations(this.db);
     this.kv = new LocalStoreKvAndBlobs(this.db, options?.secretCodec);
-    this.syncOps = new LocalStoreSyncOps(this.db);
   }
 
   close(): void {
     this.db.close();
   }
 
-  private getActiveUserId(): string | null {
-    return this.kv.getAuthSession()?.user.id ?? null;
+  private get scope(): string {
+    return documentScope(this.getAuthSession());
   }
 
   listDocumentSummaries(filter?: DocumentSearchFilter): LocalDocumentSummary[] {
-    return listDocumentSummariesInDb(this.db, this.getActiveUserId(), filter);
+    return listDocumentSummariesInDb(this.db, this.scope, filter);
   }
 
   listDocuments(filter?: {
@@ -88,16 +74,11 @@ export class LocalStore {
     readonly query?: string;
     readonly includeDeleted?: boolean;
   }): LocalDocument[] {
-    const ownerId = this.getActiveUserId();
-    const rows = (
-      ownerId === null
-        ? this.db
-            .prepare('SELECT * FROM documents WHERE owner_user_id IS NULL ORDER BY updated_at DESC')
-            .all()
-        : this.db
-            .prepare('SELECT * FROM documents WHERE owner_user_id = ? ORDER BY updated_at DESC')
-            .all(ownerId)
-    ).map(mapDocumentRow);
+    const scope = this.scope;
+    const rows = this.db
+      .prepare(`SELECT d.* FROM documents d WHERE ${VISIBLE_DOCUMENT} ORDER BY d.updated_at DESC`)
+      .all(scope)
+      .map((row) => withLocalMedia(this.db, scope, mapDocumentRow(row)));
 
     const q = filter?.query?.trim().toLowerCase() ?? '';
     return rows.filter((doc) => {
@@ -120,71 +101,17 @@ export class LocalStore {
   }
 
   getDocument(id: string): LocalDocument | null {
-    const ownerId = this.getActiveUserId();
-    const row =
-      ownerId === null
-        ? this.db.prepare('SELECT * FROM documents WHERE id = ? AND owner_user_id IS NULL').get(id)
-        : this.db
-            .prepare('SELECT * FROM documents WHERE id = ? AND owner_user_id = ?')
-            .get(id, ownerId);
-    return row ? mapDocumentRow(row) : null;
+    const scope = this.scope;
+    const doc = getStoredDocument(this.db, scope, id, false);
+    return doc ? withLocalMedia(this.db, scope, doc) : null;
   }
 
-  createDocument(input: CreateLocalDocumentInput): LocalDocument {
-    const now = new Date().toISOString();
-    const id = input.id ?? randomUUID();
-    const ownerId = this.getActiveUserId();
-    const policy: SyncPolicy = input.syncPolicy ?? 'inherit';
-    const effective = resolveEffectiveSyncPolicy(policy, this.getDefaultSyncPolicy());
-    const syncStatus: SyncStatus = effective === 'cloud_sync' ? 'pending_upload' : 'local';
-    const wordCount = input.wordCount ?? input.contentMd.replace(/\s+/g, '').length;
-    const mediaManifest = input.mediaManifest ?? [];
-    const assetHashes = buildCreateAssets(input);
-    const folderPath = normalizeOptionalFolderPath(input.folderPath);
-
-    this.db
-      .prepare(
-        `INSERT INTO documents (
-          id, owner_user_id, kind, title, content_md, folder_path, tags_json, source_url, author, published_at,
-          clip_rule, word_count, asset_hashes_json, media_manifest_json, sync_policy, sync_status,
-          base_version, local_rev, conflict_of, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, NULL, ?, ?, NULL)`,
-      )
-      .run(
-        id,
-        ownerId,
-        input.kind,
-        input.title,
-        input.contentMd,
-        folderPath,
-        JSON.stringify(input.tags ?? []),
-        input.sourceUrl ?? null,
-        input.author ?? null,
-        input.publishedAt ?? null,
-        input.clipRule ?? null,
-        wordCount,
-        JSON.stringify(assetHashes),
-        JSON.stringify(mediaManifest),
-        policy,
-        syncStatus,
-        now,
-        now,
-      );
-
-    const created = this.getDocument(id);
-    if (!created) {
-      throw new Error(`Failed to read created document ${id}`);
-    }
-    return created;
+  getCloudDocument(id: string): LocalDocument | null {
+    return getStoredDocument(this.db, this.scope, id, true);
   }
 
-  updateDocument(id: string, patch: UpdateLocalDocumentPatch): LocalDocument | null {
-    const existing = this.getDocument(id);
-    if (!existing) {
-      return null;
-    }
-    applyDocumentUpdateInDb(this.db, existing, this.getDefaultSyncPolicy(), patch);
-    return this.getDocument(id);
+  rememberLocalMedia(docId: string, mediaId: string, sourceUrl: string, hash: string | null): void {
+    rememberLocalMediaInDb(this.db, this.scope, docId, mediaId, sourceUrl, hash);
   }
 
   private writeTransaction<T>(write: () => T): T {
@@ -199,83 +126,21 @@ export class LocalStore {
     }
   }
 
-  updateDocumentAtomic(
-    id: string,
-    updater: (latest: LocalDocument) => UpdateLocalDocumentPatch | null,
-  ): LocalDocument | null {
-    return this.writeTransaction(() => {
-      const latest = this.getDocument(id);
-      if (!latest || latest.deletedAt) return null;
-      const patch = updater(latest);
-      return patch ? this.updateDocument(id, patch) : latest;
-    });
-  }
-
-  setDocumentSyncPolicy(id: string, policy: SyncPolicy): LocalDocument | null {
-    const existing = this.getDocument(id);
-    if (!existing) {
-      return null;
-    }
-    const effective = resolveEffectiveSyncPolicy(policy, this.getDefaultSyncPolicy());
-    const nextStatus: SyncStatus =
-      effective === 'local_only'
-        ? existing.baseVersion > 0
-          ? 'pending_cloud_revoke'
-          : 'local'
-        : 'pending_upload';
-
-    this.db
-      .prepare(
-        'UPDATE documents SET sync_policy = ?, sync_status = ?, local_rev = local_rev + 1, updated_at = ? WHERE id = ?',
-      )
-      .run(policy, nextStatus, new Date().toISOString(), id);
-    return this.getDocument(id);
-  }
-
-  softDeleteDocument(id: string): LocalDocument | null {
-    const existing = this.getDocument(id);
-    if (!existing) {
-      return null;
-    }
-    const now = new Date().toISOString();
-    const effective = resolveEffectiveSyncPolicy(existing.syncPolicy, this.getDefaultSyncPolicy());
-    const nextStatus: SyncStatus =
-      effective === 'cloud_sync' && existing.baseVersion > 0 ? 'pending_upload' : 'deleted';
-
-    this.db
-      .prepare(
-        'UPDATE documents SET deleted_at = ?, sync_status = ?, local_rev = local_rev + 1, updated_at = ? WHERE id = ?',
-      )
-      .run(now, nextStatus, now, id);
-    return this.getDocument(id);
-  }
-
-  claimUnownedDocuments(userId: string): number {
-    const session = this.kv.getAuthSession();
-    this.kv.claimLegacySyncCursor(userId, session?.serverUrl);
-    return claimUnownedDocumentsInDb(this.db, userId, this.getDefaultSyncPolicy());
-  }
-
-  getPendingUploadDocs(): LocalDocument[] {
-    return this.syncOps.getPendingUploadDocs(this.getActiveUserId());
-  }
-  getPendingRevokeDocs(): LocalDocument[] {
-    return this.syncOps.getPendingRevokeDocs(this.getActiveUserId());
-  }
-  markDocSynced(
-    id: string,
-    version: number,
-    updatedAt: string,
-    expectedLocalRev?: number,
-  ): boolean {
-    return this.syncOps.markDocSynced(id, version, updatedAt, expectedLocalRev);
-  }
-  markDocRevoked(id: string, expectedLocalRev?: number): boolean {
-    return this.syncOps.markDocRevoked(id, expectedLocalRev);
-  }
   applyRemoteDocument(remote: CloudDocument, ownerUserId?: string) {
-    const owner = ownerUserId ?? this.getActiveUserId() ?? remote.userId;
-    return this.writeTransaction(() => this.syncOps.applyRemoteDocument(remote, owner));
+    const session = this.getAuthSession();
+    if (
+      !session ||
+      session.user.id !== remote.userId ||
+      (ownerUserId !== undefined && ownerUserId !== remote.userId)
+    ) {
+      throw new Error('Remote document belongs to a different workspace');
+    }
+    const scope = documentScope(session);
+    return this.writeTransaction(() => {
+      const applied = applyRemoteDocumentInDb(this.db, scope, remote);
+      const doc = getStoredDocument(this.db, scope, remote.id, true)!;
+      return { doc: withLocalMedia(this.db, scope, doc), applied };
+    });
   }
 
   recordBlob(meta: LocalBlobMeta): void {
@@ -294,19 +159,10 @@ export class LocalStore {
     return getReferencedBlobHashesAllAccountsInDb(this.db);
   }
   isBlobReferencedByCloudSyncDoc(hash: string): boolean {
-    return isBlobReferencedByCloudSyncDocInDb(
-      this.db,
-      this.getActiveUserId(),
-      this.getDefaultSyncPolicy(),
-      hash,
-    );
+    return isBlobReferencedByCloudSyncDocInDb(this.db, this.scope, hash);
   }
   listCloudSyncDocsWithAssets(): LocalDocument[] {
-    return listCloudSyncDocsWithAssetsInDb(
-      this.db,
-      this.getActiveUserId(),
-      this.getDefaultSyncPolicy(),
-    );
+    return listCloudSyncDocsWithAssetsInDb(this.db, this.scope);
   }
   getAuthSession(): DesktopAuthSession | null {
     return this.kv.getAuthSession();
@@ -339,9 +195,8 @@ export class LocalStore {
     return this.kv.getDefaultSyncPolicy();
   }
 
-  setDefaultSyncPolicy(policy: EffectiveSyncPolicy): number {
+  setDefaultSyncPolicy(policy: EffectiveSyncPolicy): void {
     this.kv.setDefaultSyncPolicy(policy);
-    return reconcileInheritSyncPoliciesInDb(this.db, this.getActiveUserId(), policy);
   }
 
   getMirrorConfig(): MirrorConfig {

@@ -1,6 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-export const CURRENT_SCHEMA_VERSION = 4;
+import { migrateLocalMedia } from './local-media.js';
+import { accountScope } from './workspace.js';
+
+export const CURRENT_SCHEMA_VERSION = 5;
 
 function readUserVersion(db: DatabaseSync): number {
   const row = db.prepare('PRAGMA user_version').get();
@@ -127,6 +130,72 @@ function applyV4(db: DatabaseSync): void {
   );
 }
 
+// V4 keyed rows by document ID alone. Retain that key for the local row, while
+// separating confirmed cache entries from old unsubmitted drafts with the same ID.
+function applyV5(db: DatabaseSync): void {
+  db.exec(`
+    ALTER TABLE documents RENAME COLUMN id TO cache_key;
+    ALTER TABLE documents ADD COLUMN id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE documents ADD COLUMN workspace TEXT NOT NULL DEFAULT '';
+    ALTER TABLE documents ADD COLUMN sync_seq INTEGER;
+    ALTER TABLE documents ADD COLUMN has_previous_snapshot INTEGER NOT NULL DEFAULT 0;
+    UPDATE documents SET id = cache_key;
+    UPDATE documents SET workspace = 'guest' WHERE owner_user_id IS NULL;
+
+    CREATE TABLE local_media (
+      cache_key TEXT NOT NULL REFERENCES documents(cache_key) ON DELETE CASCADE,
+      media_id TEXT NOT NULL,
+      source_url TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      PRIMARY KEY (cache_key, media_id)
+    );
+  `);
+
+  const account = db
+    .prepare(
+      `
+    SELECT json_extract(value, '$.user.id') AS user_id, json_extract(value, '$.serverUrl') AS url
+      FROM kv_state WHERE key = 'auth_session' AND json_valid(value)
+  `,
+    )
+    .get();
+  const keys = db.prepare("SELECT key FROM kv_state WHERE key GLOB 'sync_cursor:*'").all();
+  const owners = db
+    .prepare('SELECT DISTINCT owner_user_id FROM documents WHERE owner_user_id IS NOT NULL')
+    .all();
+  const setScope = db.prepare('UPDATE documents SET workspace = ? WHERE owner_user_id = ?');
+  for (const row of owners) {
+    const id = String(row['owner_user_id']);
+    const servers = new Set<string>();
+    if (account?.['user_id'] === id && typeof account['url'] === 'string') {
+      servers.add(accountScope(account['url'], id));
+    }
+    for (const key of keys) {
+      const name = String(key['key']);
+      if (name.startsWith('sync_cursor:http') && name.endsWith(':' + id)) {
+        servers.add(accountScope(name.slice('sync_cursor:'.length, -id.length - 1), id));
+      }
+    }
+    if (servers.size === 1) setScope.run([...servers][0]!, id);
+  }
+
+  db.exec(`
+    UPDATE documents SET sync_seq = 0, sync_policy = 'cloud_sync'
+      WHERE owner_user_id IS NOT NULL AND base_version > 0
+        AND sync_status IN ('synced','deleted') AND conflict_of IS NULL
+        AND (sync_policy = 'cloud_sync' OR (sync_policy = 'inherit' AND NOT EXISTS (
+          SELECT 1 FROM kv_state WHERE key = 'default_sync_policy' AND value = 'local_only'
+        )));
+    CREATE UNIQUE INDEX idx_documents_cache ON documents(workspace, id) WHERE sync_seq IS NOT NULL;
+    CREATE UNIQUE INDEX idx_documents_legacy ON documents(workspace, id) WHERE sync_seq IS NULL;
+    CREATE INDEX idx_documents_workspace_updated ON documents(workspace, updated_at DESC);
+
+    -- The old cursor can skip rows lacking sync_seq and snapshot availability.
+    DELETE FROM kv_state WHERE key = 'sync_cursor' OR key GLOB 'sync_cursor:*';
+  `);
+  migrateLocalMedia(db);
+}
+
 export function runLocalStoreMigrations(db: DatabaseSync): void {
   const version = readUserVersion(db);
   if (version < 1) {
@@ -138,7 +207,10 @@ export function runLocalStoreMigrations(db: DatabaseSync): void {
   if (version < 3) {
     runMigration(db, 3, () => applyV3(db));
   }
+  if (version < 4) {
+    runMigration(db, 4, () => applyV4(db));
+  }
   if (version < CURRENT_SCHEMA_VERSION) {
-    runMigration(db, CURRENT_SCHEMA_VERSION, () => applyV4(db));
+    runMigration(db, CURRENT_SCHEMA_VERSION, () => applyV5(db));
   }
 }

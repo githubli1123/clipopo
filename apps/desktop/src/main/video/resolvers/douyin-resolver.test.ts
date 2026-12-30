@@ -1,10 +1,11 @@
+import { testDocumentWriter } from '../../test-document-writer.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { ok } from '@clipopo/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LocalStore } from '../../db/local-store.js';
+import { TestLocalStore } from '../../db/test-local-store.js';
 import { CasBlobStore } from '../../storage/cas-blob-store.js';
 import { attachLocalMediaToDocument } from '../video-attach-local.js';
 import { douyinResolver } from './douyin-resolver.js';
@@ -94,11 +95,12 @@ describe('douyinResolver & lean L4 attachLocalMediaToDocument', () => {
   });
 
   it('attaches a local mp4 directly into CAS and updates mediaManifest without running AI', async () => {
-    const store = new LocalStore(join(rootDir, 'clipopo.db'));
+    const store = new TestLocalStore(join(rootDir, 'clipopo.db'));
     const cas = new CasBlobStore(join(rootDir, 'blobs'), store);
     const mp4Path = join(rootDir, 'manual.mp4');
     await writeFile(mp4Path, Buffer.from('fake-mp4-video-bytes'));
-    const syncDocument = vi.fn(() => Promise.resolve());
+    const documents = testDocumentWriter(store);
+    const update = vi.spyOn(documents, 'update');
 
     try {
       const doc = store.createDocument({
@@ -121,7 +123,7 @@ describe('douyinResolver & lean L4 attachLocalMediaToDocument', () => {
         {
           localStore: store,
           casStore: cas,
-          mdMirror: { syncDocument },
+          documents,
           ffmpegService: {
             probeMedia: () =>
               Promise.resolve(
@@ -143,7 +145,7 @@ describe('douyinResolver & lean L4 attachLocalMediaToDocument', () => {
       expect(updatedAsset?.durationSec).toBe(42);
       expect(updatedAsset?.blobHash).toBeTruthy();
       expect(res.value.contentMd).toBe('![DRM Card](media://v1)');
-      expect(syncDocument).toHaveBeenCalledTimes(1);
+      expect(update).toHaveBeenCalledTimes(1);
     } finally {
       store.close();
     }

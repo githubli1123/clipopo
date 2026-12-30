@@ -9,6 +9,7 @@ import styles from './settings/SettingsShared.module.css';
 import { Button, Switch } from './ui/index.js';
 
 interface MirrorSettingsTabProps {
+  readonly readOnly?: boolean;
   readonly settings: DesktopSettingsDto | null;
   readonly dirtyGuardRef?: RefObject<SettingsDirtyGuard | null>;
   readonly onSetMirrorConfig: (input: SettingsSetMirrorConfigInput) => Promise<boolean>;
@@ -71,10 +72,6 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
 
   return (
     <div className={styles.stack}>
-      {settings?.defaultSyncPolicy === 'local_only' && (
-        <div className={styles.notice}>此设备沿用旧设置，新内容仅保存在本机。</div>
-      )}
-
       <section className={styles.groupSection}>
         <h3 className={styles.groupTitle}>Markdown 单向镜像</h3>
         <div className={styles.card}>
@@ -135,7 +132,7 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
         </div>
       </section>
 
-      <MarkdownTransferSection onDocumentsChanged={onDocumentsChanged} />
+      <MarkdownTransferSection readOnly={props.readOnly} onDocumentsChanged={onDocumentsChanged} />
 
       <section className={styles.groupSection}>
         <h3 className={styles.groupTitle}>存储与缓存</h3>

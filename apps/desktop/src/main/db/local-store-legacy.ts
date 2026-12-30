@@ -1,7 +1,7 @@
-import type { EffectiveSyncPolicy } from '@clipopo/shared';
 import type { LocalStore } from './local-store.js';
 import { mapDocumentRow } from './local-store-sync.js';
 import type { LocalDocument } from './types.js';
+import { documentScope } from './workspace.js';
 
 export interface LegacyLocalDataSummary {
   readonly unownedCount: number;
@@ -11,46 +11,37 @@ export interface LegacyLocalDataSummary {
   readonly totalCount: number;
 }
 
-type LegacyCategory = 'unowned' | 'conflict' | 'pending_revoke' | 'local_only' | null;
+type LegacyCategory = 'unowned' | 'conflict' | 'pending_revoke' | 'local_only';
 
-function classifyLegacyDoc(doc: LocalDocument, defaultPolicy: EffectiveSyncPolicy): LegacyCategory {
-  if (doc.deletedAt !== null) {
-    return null;
-  }
-  if (doc.ownerUserId === null) {
-    return 'unowned';
-  }
-  if (doc.syncStatus === 'conflict' || doc.conflictOf !== null) {
-    return 'conflict';
-  }
-  if (doc.syncStatus === 'pending_cloud_revoke') {
-    return 'pending_revoke';
-  }
-  const effectiveLocal =
-    doc.syncPolicy === 'local_only' ||
-    (doc.syncPolicy === 'inherit' && defaultPolicy === 'local_only') ||
-    (doc.syncStatus === 'local' && doc.baseVersion === 0);
-  return effectiveLocal ? 'local_only' : null;
+function classifyLegacyDoc(doc: LocalDocument): LegacyCategory {
+  if (doc.ownerUserId === null) return 'unowned';
+  if (doc.syncStatus === 'conflict' || doc.conflictOf !== null) return 'conflict';
+  if (doc.syncStatus === 'pending_cloud_revoke') return 'pending_revoke';
+  // Pre-upgrade drafts still waiting for upload must be kept for explicit export.
+  return 'local_only';
 }
 
-function queryAllLiveDocuments(localStore: LocalStore): LocalDocument[] {
+const LEGACY_ROWS = `sync_seq IS NULL AND deleted_at IS NULL
+  AND (owner_user_id IS NULL OR workspace = ? OR (workspace = '' AND owner_user_id = ?))`;
+
+export function listLegacyLocalDocuments(localStore: LocalStore): LocalDocument[] {
+  const session = localStore.getAuthSession();
   return localStore
     .getDatabase()
-    .prepare('SELECT * FROM documents WHERE deleted_at IS NULL ORDER BY updated_at DESC')
-    .all()
+    .prepare(`SELECT * FROM documents WHERE ${LEGACY_ROWS} ORDER BY updated_at DESC`)
+    .all(documentScope(session), session?.user.id ?? null)
     .map(mapDocumentRow);
 }
 
 export function getLegacyLocalDataSummary(localStore: LocalStore): LegacyLocalDataSummary {
-  const defaultPolicy = localStore.getDefaultSyncPolicy();
-  const docs = queryAllLiveDocuments(localStore);
+  const docs = listLegacyLocalDocuments(localStore);
   let unownedCount = 0;
   let localOnlyCount = 0;
   let conflictCount = 0;
   let pendingRevokeCount = 0;
 
   for (const doc of docs) {
-    const kind = classifyLegacyDoc(doc, defaultPolicy);
+    const kind = classifyLegacyDoc(doc);
     if (kind === 'unowned') unownedCount += 1;
     else if (kind === 'local_only') localOnlyCount += 1;
     else if (kind === 'conflict') conflictCount += 1;
@@ -66,13 +57,6 @@ export function getLegacyLocalDataSummary(localStore: LocalStore): LegacyLocalDa
   };
 }
 
-export function listLegacyLocalDocuments(localStore: LocalStore): LocalDocument[] {
-  const defaultPolicy = localStore.getDefaultSyncPolicy();
-  return queryAllLiveDocuments(localStore).filter(
-    (doc) => classifyLegacyDoc(doc, defaultPolicy) !== null,
-  );
-}
-
 export function deleteLegacyLocalDocumentsByIds(
   localStore: LocalStore,
   ids: readonly string[],
@@ -80,19 +64,15 @@ export function deleteLegacyLocalDocumentsByIds(
   if (ids.length === 0) {
     return 0;
   }
-  const allowedIds = new Set(listLegacyLocalDocuments(localStore).map((d) => d.id));
-  const targetIds = [...new Set(ids)].filter((id) => allowedIds.has(id));
-  if (targetIds.length === 0) {
-    return 0;
-  }
-
+  const session = localStore.getAuthSession();
+  const workspace = documentScope(session);
   const db = localStore.getDatabase();
   db.exec('BEGIN IMMEDIATE');
   try {
-    const stmt = db.prepare('DELETE FROM documents WHERE id = ?');
+    const stmt = db.prepare(`DELETE FROM documents WHERE id = ? AND ${LEGACY_ROWS}`);
     let deleted = 0;
-    for (const id of targetIds) {
-      const res = stmt.run(id);
+    for (const id of new Set(ids)) {
+      const res = stmt.run(id, workspace, session?.user.id ?? null);
       if (Number(res.changes) > 0) {
         deleted += 1;
       }

@@ -37,11 +37,16 @@
   transition: background-color var(--motion-hover) ease;
 }
 
-.captureBtn:hover {
+.captureBtn:disabled {
+  color: var(--disabled);
+  cursor: not-allowed;
+}
+
+.captureBtn:enabled:hover {
   background: var(--hover);
 }
 
-.captureBtn:active {
+.captureBtn:enabled:active {
   background: var(--pressed);
   transition-duration: var(--motion-press);
 }
@@ -130,6 +135,10 @@
   gap: 2px;
   padding-inline: 0;
   margin-inline: 0;
+}
+
+.list > * {
+  flex-shrink: 0;
 }
 
 .groupHeader {

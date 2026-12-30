@@ -9,6 +9,7 @@ import {
   SIDEBAR_MIN,
 } from './appearance/workspace-layout.js';
 import { HeaderBar } from './components/HeaderBar.js';
+import { ReadOnlyNotice } from './components/ReadOnlyNotice.js';
 import { ResizeHandle } from './components/ResizeHandle.js';
 import { RightOutlinePanel } from './components/RightOutlinePanel.js';
 import type { SettingsSectionId } from './components/settings/SettingsPage.js';
@@ -22,17 +23,19 @@ import { useDocHistory } from './hooks/useDocHistory.js';
 import { useGlobalErrorReporter } from './hooks/useGlobalErrorReporter.js';
 import { useReparseActions } from './hooks/useReparseActions.js';
 import { useVideoQueue } from './hooks/useVideoQueue.js';
-import { useWorkspaceShortcuts } from './hooks/useWorkspaceEffects.js';
+import { useCopyText, useWorkspaceShortcuts } from './hooks/useWorkspaceEffects.js';
 import { useWorkspaceLayout } from './hooks/useWorkspaceLayout.js';
 
 export function App(): JSX.Element {
   useGlobalErrorReporter();
-  const app = useClipopoApp();
+  const [editMode, setEditMode] = useState(false);
+  const app = useClipopoApp(editMode);
+  const readOnly = app.readOnly || Boolean(app.activeDoc && app.activeDoc.syncStatus !== 'synced');
   const appUpdate = useAppUpdate(app.showToast);
   const clipQueue = useClipQueue({
     hasActiveDoc: app.activeDoc !== null,
     onTaskCompleted: (docId, title, shouldSelect) => {
-      if (shouldSelect) app.setActiveId(docId);
+      if (shouldSelect && !editMode) app.setActiveId(docId);
       void app.refreshAll();
       app.showToast(`剪藏完成：「${title}」`);
     },
@@ -41,7 +44,7 @@ export function App(): JSX.Element {
   const videoQueue = useVideoQueue({
     hasActiveDoc: app.activeDoc !== null,
     onJobCompleted: (docId, title, shouldSelect) => {
-      if (shouldSelect) {
+      if (shouldSelect && !editMode) {
         clipQueue.setActiveTaskId(null);
         app.setActiveId(docId);
       }
@@ -53,7 +56,6 @@ export function App(): JSX.Element {
   const ws = useWorkspaceLayout();
   const inspectorToggle = useRef<HTMLButtonElement>(null);
   const { theme, preferences } = useSyncExternalStore(appearance.subscribe, appearance.getSnapshot);
-  const [editMode, setEditMode] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
@@ -104,7 +106,9 @@ export function App(): JSX.Element {
     searchOpen,
     settingsOpen: Boolean(settingsSection),
     onToggleSearch: useCallback(() => setSearchOpen((prev) => !prev), []),
-    onOpenCapture: useCallback(() => setCaptureOpen(true), []),
+    onOpenCapture: useCallback(() => {
+      if (!app.readOnly) setCaptureOpen(true);
+    }, [app.readOnly]),
     onOpenSettings: useCallback(() => setSettingsSection('appearance'), []),
     onGoBack: handleGoBack,
     onGoForward: handleGoForward,
@@ -116,17 +120,18 @@ export function App(): JSX.Element {
     }
   }
 
-  const handleCopyText = useCallback(
-    (text: string, label: string): void => {
-      void navigator.clipboard
-        ?.writeText(text)
-        .then(() => app.showToast(`已复制${label}`))
-        .catch(() => app.showToast(`复制${label}失败`));
-    },
-    [app],
-  );
+  const handleCopyText = useCopyText(app.showToast);
 
-  const handleDeleteDocById = useCallback((id: string) => void app.deleteDoc(id), [app]);
+  const handleDeleteDocById = (id: string) => {
+    if (id !== app.activeDoc?.id) {
+      void app.deleteDoc(id);
+      return;
+    }
+    guardEditExit(() => {
+      setEditMode(false);
+      void app.deleteDoc(id);
+    }, '草稿还未保存，请重试后再删除。');
+  };
 
   const handleSelectClipTask = useCallback(
     (taskId: string) =>
@@ -174,7 +179,11 @@ export function App(): JSX.Element {
   const hasDockedSidebar = ws.layout.sidebarVisible && !ws.layout.sidebarOverlay;
   const sidebarNode = (
     <Sidebar
+      key={app.authState?.user?.id}
       docs={app.docs}
+      readOnly={app.readOnly}
+      onMoveDoc={(id, folderPath) => app.updateMetadata({ id, folderPath })}
+      onRestored={app.refreshAll}
       clipTasks={clipQueue.tasks}
       videoJobs={videoQueue.jobs}
       activeDocId={app.activeDoc?.id ?? null}
@@ -186,6 +195,7 @@ export function App(): JSX.Element {
       settings={app.settings}
       syncing={app.syncing}
       width={ws.prefs.sidebarWidth}
+      visible={ws.layout.sidebarVisible}
       overlay={ws.layout.sidebarOverlay}
       hoverPreview={preferences.hoverPreview}
       onCloseOverlay={ws.closeOverlaySidebar}
@@ -212,6 +222,8 @@ export function App(): JSX.Element {
     <div className="app-shell">
       <HeaderBar
         compact={ws.compactHeader}
+        readOnly={readOnly}
+        onRollback={app.rollbackDoc}
         doc={showingTaskView ? null : app.activeDoc}
         sidebarCollapsed={!ws.layout.sidebarVisible}
         sidebarOverlay={ws.layout.sidebarOverlay}
@@ -252,31 +264,27 @@ export function App(): JSX.Element {
         onApplyUpdate={() => void appUpdate.applyUpdate()}
       />
 
+      <ReadOnlyNotice app={app} onLogin={() => setSettingsSection('account')} />
       <div className="workspace-row">
         {ws.layout.sidebarVisible && ws.layout.sidebarOverlay && (
-          <>
-            <button
-              type="button"
-              className="sidebar-overlay-scrim"
-              aria-label="关闭侧边栏"
-              onClick={ws.closeOverlaySidebar}
-            />
-            {sidebarNode}
-          </>
+          <button
+            type="button"
+            className="sidebar-overlay-scrim"
+            aria-label="关闭侧边栏"
+            onClick={ws.closeOverlaySidebar}
+          />
         )}
+        {sidebarNode}
         {hasDockedSidebar && (
-          <>
-            {sidebarNode}
-            <ResizeHandle
-              label="调整侧边栏宽度"
-              side="left"
-              value={ws.prefs.sidebarWidth}
-              min={SIDEBAR_MIN}
-              max={SIDEBAR_MAX}
-              defaultValue={SIDEBAR_DEFAULT}
-              onChange={ws.setSidebarWidth}
-            />
-          </>
+          <ResizeHandle
+            label="调整侧边栏宽度"
+            side="left"
+            value={ws.prefs.sidebarWidth}
+            min={SIDEBAR_MIN}
+            max={SIDEBAR_MAX}
+            defaultValue={SIDEBAR_DEFAULT}
+            onChange={ws.setSidebarWidth}
+          />
         )}
         <div className="workspace-body" data-left-gap={!hasDockedSidebar || undefined}>
           <WorkspaceMain
@@ -314,9 +322,13 @@ export function App(): JSX.Element {
             overlay={ws.layout.inspectorOverlay}
             isReparsing={Boolean(reparse.activeDocReparse)}
             onCopyText={handleCopyText}
-            onOpenReparse={() => {
-              if (app.activeDoc) reparse.openReparseForDoc(app.activeDoc);
-            }}
+            onOpenReparse={
+              readOnly
+                ? undefined
+                : () => {
+                    if (app.activeDoc) reparse.openReparseForDoc(app.activeDoc);
+                  }
+            }
             onClose={() => {
               ws.setInspectorOpen(false);
               inspectorToggle.current?.focus({ preventScroll: true });
@@ -343,6 +355,7 @@ export function App(): JSX.Element {
         onCloseSettings={() => setSettingsSection(null)}
         onSelectDoc={handleSelectDoc}
         onEnterEdit={() => setEditMode(true)}
+        onExitEdit={() => setEditMode(false)}
       />
     </div>
   );

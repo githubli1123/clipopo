@@ -2,9 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { CloudDocument } from '@clipopo/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LocalStore } from './local-store.js';
+import { TestLocalStore } from './test-local-store.js';
 import type { DesktopAuthSession } from './types.js';
 
 function makeSession(
@@ -29,10 +28,10 @@ function makeSession(
 
 const tempDirs: string[] = [];
 
-function createTestStore(): LocalStore {
+function createTestStore(): TestLocalStore {
   const dir = mkdtempSync(join(tmpdir(), 'clipopo-localstore-'));
   tempDirs.push(dir);
-  return new LocalStore(join(dir, 'clipopo.db'));
+  return new TestLocalStore(join(dir, 'clipopo.db'));
 }
 
 afterEach(() => {
@@ -44,99 +43,19 @@ afterEach(() => {
   }
 });
 
-describe('LocalStore (node:sqlite)', () => {
-  it('performs CRUD, search filtering, and sync policy transitions', () => {
-    const store = createTestStore();
-    try {
-      const doc = store.createDocument({
-        id: 'doc-1',
-        kind: 'article_clip',
-        title: 'WebRTC Architecture',
-        contentMd: 'Hello WebRTC world',
-        tags: ['network', 'webrtc'],
-        sourceUrl: 'https://example.com/webrtc',
-      });
-
-      expect(doc.syncPolicy).toBe('inherit');
-      expect(doc.syncStatus).toBe('pending_upload');
-      expect(store.getPendingUploadDocs()).toHaveLength(1);
-
-      store.markDocSynced('doc-1', 1, '2026-12-09T10:00:00.000Z');
-      expect(store.getPendingUploadDocs()).toHaveLength(0);
-
-      const filtered = store.listDocuments({ kind: 'article_clip', query: 'webrtc' });
-      expect(filtered).toHaveLength(1);
-
-      const revokedPending = store.setDocumentSyncPolicy('doc-1', 'local_only');
-      expect(revokedPending?.syncStatus).toBe('pending_cloud_revoke');
-      expect(store.getPendingRevokeDocs()).toHaveLength(1);
-
-      store.markDocRevoked('doc-1');
-      const afterRevoke = store.getDocument('doc-1');
-      expect(afterRevoke?.syncStatus).toBe('local');
-      expect(afterRevoke?.baseVersion).toBe(0);
-    } finally {
-      store.close();
-    }
-  });
-
-  it('preserves local edits as conflict copy when remote has newer version', () => {
-    const store = createTestStore();
-    try {
-      store.createDocument({
-        id: 'doc-c',
-        kind: 'note',
-        title: 'My Note',
-        contentMd: 'v1 content',
-      });
-      store.markDocSynced('doc-c', 1, '2026-12-09T10:00:00.000Z');
-
-      store.updateDocument('doc-c', { contentMd: 'local offline edit' });
-
-      const remoteDoc: CloudDocument = {
-        id: 'doc-c',
-        userId: 'u1',
-        kind: 'note',
-        title: 'My Note (Remote)',
-        contentMd: 'remote edit v2',
-        tags: ['synced'],
-        sourceUrl: null,
-        author: null,
-        publishedAt: null,
-        clipRule: null,
-        wordCount: 14,
-        assetHashes: [],
-        version: 2,
-        syncSeq: 9,
-        createdAt: '2026-12-09T09:00:00.000Z',
-        updatedAt: '2026-12-09T10:05:00.000Z',
-        deletedAt: null,
-      };
-
-      const applied = store.applyRemoteDocument(remoteDoc);
-      expect(applied.doc.contentMd).toBe('remote edit v2');
-      expect(applied.doc.baseVersion).toBe(2);
-      expect(applied.conflictDoc?.title).toBe('My Note');
-      expect(applied.conflictDoc?.syncPolicy).toBe('local_only');
-      expect(applied.conflictDoc?.syncStatus).toBe('conflict');
-      expect(applied.conflictDoc?.conflictOf).toBe('doc-c');
-    } finally {
-      store.close();
-    }
-  });
-
+describe('TestLocalStore (node:sqlite)', () => {
   it('persists KV settings across re-open', () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-kv-'));
     tempDirs.push(dir);
     const dbPath = join(dir, 'clipopo.db');
 
-    const store1 = new LocalStore(dbPath);
+    const store1 = new TestLocalStore(dbPath);
     store1.setSyncCursor(42);
     store1.setDefaultSyncPolicy('local_only');
     store1.setMirrorConfig({ enabled: true, targetDir: 'D:\\Obsidian\\Clipopo' });
     store1.close();
 
-    const store2 = new LocalStore(dbPath);
+    const store2 = new TestLocalStore(dbPath);
     try {
       expect(store2.getSyncCursor()).toBe(42);
       expect(store2.getDefaultSyncPolicy()).toBe('local_only');
@@ -149,12 +68,12 @@ describe('LocalStore (node:sqlite)', () => {
     }
   });
 
-  it('initializes clean v1 baseline schema idempotently with FTS5 triggers and claiming', () => {
+  it('retains unowned data without attaching it to the next signed-in workspace', () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-v1-schema-'));
     tempDirs.push(dir);
     const dbPath = join(dir, 'clipopo-v1.db');
 
-    const store1 = new LocalStore(dbPath);
+    const store1 = new TestLocalStore(dbPath);
     try {
       const created = store1.createDocument({
         id: 'anon-before-login',
@@ -167,22 +86,19 @@ describe('LocalStore (node:sqlite)', () => {
 
       store1.setSyncCursor(17);
       store1.setAuthSession(makeSession('u-a', 'a@example.com'));
-      const claimed = store1.claimUnownedDocuments('u-a');
-      expect(claimed).toBe(1);
+      expect(store1.getSyncCursor()).toBe(0);
+      expect(store1.getDocument('anon-before-login')).toBeNull();
+      expect(store1.listDocumentSummaries({ query: 'offline' })).toHaveLength(0);
+      store1.setAuthSession(null);
       expect(store1.getSyncCursor()).toBe(17);
-      expect(store1.getDocument('anon-before-login')?.syncStatus).toBe('pending_upload');
-
       const ftsHits = store1.listDocumentSummaries({ query: 'offline' });
-      expect(ftsHits).toHaveLength(1);
       expect(ftsHits[0]?.id).toBe('anon-before-login');
     } finally {
       store1.close();
     }
 
-    // Re-opening must be idempotent and keep PRAGMA user_version = 4 (with folder_path)
-    const store2 = new LocalStore(dbPath);
+    const store2 = new TestLocalStore(dbPath);
     try {
-      store2.setAuthSession(makeSession('u-a', 'a@example.com'));
       const reloaded = store2.getDocument('anon-before-login');
       expect(reloaded?.title).toBe('Offline Note');
       expect(reloaded?.folderPath).toBeNull();
@@ -193,65 +109,30 @@ describe('LocalStore (node:sqlite)', () => {
     const checkDb = new DatabaseSync(dbPath);
     const uv = checkDb.prepare('PRAGMA user_version').get();
     checkDb.close();
-    expect(uv?.['user_version']).toBe(4);
+    expect(uv?.['user_version']).toBe(5);
   });
 
-  it('isolates documents and cursors across accounts and reconciles inherit policies', () => {
+  it('isolates old records, cursors and device IDs by server and account', () => {
     const store = createTestStore();
     try {
-      // Anonymous draft before login
-      store.createDocument({ id: 'anon-doc', kind: 'note', title: 'Draft', contentMd: 'body' });
-
-      // User A logs in and claims anonymous doc
       store.setAuthSession(makeSession('user-a', 'a@example.com'));
-      store.claimUnownedDocuments('user-a');
       store.setSyncCursor(15);
-
-      const explicitCloud = store.createDocument({
-        id: 'a-explicit-cloud',
-        kind: 'note',
-        title: 'Always Cloud',
-        contentMd: 'body',
-        syncPolicy: 'cloud_sync',
-      });
-      const inheritSynced = store.createDocument({
-        id: 'a-inherit-synced',
-        kind: 'note',
-        title: 'Inherit Synced',
-        contentMd: 'body',
-        syncPolicy: 'inherit',
-      });
-      store.markDocSynced(inheritSynced.id, 3, '2026-12-09T10:00:00.000Z');
-
-      // Switching default policy to local_only reconciles inherit docs only
-      const changed = store.setDefaultSyncPolicy('local_only');
-      expect(changed).toBe(2); // anon-doc (pending_upload->local) + a-inherit-synced (synced->pending_cloud_revoke)
-      expect(store.getDocument('anon-doc')?.syncStatus).toBe('local');
-      expect(store.getDocument('a-inherit-synced')?.syncStatus).toBe('pending_cloud_revoke');
-      expect(store.getDocument(explicitCloud.id)?.syncStatus).toBe('pending_upload');
-
-      // Switching back to cloud_sync moves local inherit docs to pending_upload
+      store.createDocument({ id: 'a', kind: 'note', title: 'A', contentMd: 'body' });
+      store.setDefaultSyncPolicy('local_only');
+      expect(store.getDocument('a')?.syncStatus).toBe('local');
       store.setDefaultSyncPolicy('cloud_sync');
-      expect(store.getDocument('anon-doc')?.syncStatus).toBe('pending_upload');
-
-      // Logout hides User A docs
-      store.setAuthSession(null);
-      expect(store.listDocuments()).toHaveLength(0);
-
-      // Login as User B sees clean workspace and cursor 0
+      expect(store.getDocument('a')?.syncStatus).toBe('local');
       store.setAuthSession(makeSession('user-b', 'b@example.com'));
       expect(store.listDocuments()).toHaveLength(0);
       expect(store.getSyncCursor()).toBe(0);
-      expect(store.getPendingUploadDocs()).toHaveLength(0);
-
-      // Re-login as User A restores docs and cursor
       store.setAuthSession(makeSession('user-a', 'a@example.com'));
-      expect(store.listDocuments()).toHaveLength(3);
+      expect(store.listDocuments()).toHaveLength(1);
       expect(store.getSyncCursor()).toBe(15);
 
       // Switching serverUrl for the same user isolates cursor and deviceId
       store.setAuthSession(makeSession('user-a', 'a@example.com', 'https://other.clipopo.app/'));
       expect(store.getSyncCursor()).toBe(0);
+      expect(store.listDocuments()).toHaveLength(0);
       store.setSyncCursor(99);
       expect(store.getSyncCursor()).toBe(99);
 
@@ -389,7 +270,7 @@ describe('LocalStore (node:sqlite)', () => {
     `);
     legacyDb.close();
 
-    const store = new LocalStore(dbPath);
+    const store = new TestLocalStore(dbPath);
     try {
       const legacy = store.getDocument('legacy-1');
       expect(legacy?.mediaManifest).toEqual([]);
@@ -424,7 +305,7 @@ describe('LocalStore (node:sqlite)', () => {
   });
 
   it('updateDocumentAtomic merges against latest state without losing concurrent edits', () => {
-    const store = new LocalStore(':memory:');
+    const store = new TestLocalStore(':memory:');
     try {
       const doc = store.createDocument({
         id: 'atomic-1',
@@ -497,7 +378,7 @@ describe('LocalStore (node:sqlite)', () => {
       expect(updated?.publishedAt).toBe('2026-12-20T00:00:00.000Z');
       expect(updated?.clipRule).toBe('zhihu');
       expect(updated?.localRev).toBe(2);
-      expect(updated?.syncStatus).toBe('pending_upload');
+      expect(updated?.syncStatus).toBe('local');
     } finally {
       store.close();
     }

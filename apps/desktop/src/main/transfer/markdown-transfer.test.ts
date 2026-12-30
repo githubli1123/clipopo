@@ -1,15 +1,13 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { LoggerPort } from '@clipopo/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LocalStore } from '../db/local-store.js';
+import { TestLocalStore } from '../db/test-local-store.js';
 import {
   deleteLegacyLocalDocumentsByIds,
   getLegacyLocalDataSummary,
   listLegacyLocalDocuments,
 } from '../db/local-store-legacy.js';
-import { MdMirrorService } from '../mirror/md-mirror.js';
 import { CasBlobStore, toByteStream } from '../storage/cas-blob-store.js';
 import { exportDocumentsToMarkdownDir } from './markdown-export.js';
 import { normalizeImportedFolderSegments } from './markdown-frontmatter.js';
@@ -19,18 +17,6 @@ const TINY_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK4cAAAAASUVORK5CYII=',
   'base64',
 );
-
-function createNoopLogger(): LoggerPort {
-  const noop = (): void => {};
-  return {
-    debug: noop,
-    info: noop,
-    warn: noop,
-    error: noop,
-    fatal: noop,
-    child: () => createNoopLogger(),
-  };
-}
 
 const tempDirs: string[] = [];
 
@@ -45,9 +31,8 @@ describe('Markdown portable export, >3-level folder flattening import, and legac
   it('exports legacy local docs to standard Markdown, clears only legacy rows safely, and round-trip re-imports with assets', async () => {
     const workDir = mkdtempSync(join(tmpdir(), 'clipopo-transfer-rt-'));
     tempDirs.push(workDir);
-    const store = new LocalStore(join(workDir, 'clipopo.db'));
+    const store = new TestLocalStore(join(workDir, 'clipopo.db'));
     const cas = new CasBlobStore(join(workDir, 'blobs'), store);
-    const mirror = new MdMirrorService(store, cas, createNoopLogger());
 
     try {
       const imgIngest = await cas.ingest({
@@ -95,15 +80,26 @@ describe('Markdown portable export, >3-level folder flattening import, and legac
         tags: ['private'],
         syncPolicy: 'local_only',
       });
-      const cloudSynced = store.createDocument({
+      const cloudSynced = store.applyRemoteDocument({
         id: '33333333-0000-0000-0000-000000000003',
         kind: 'note',
         title: 'Synced Cloud Note',
         folderPath: '工作',
         contentMd: 'Already safely on server.',
-        syncPolicy: 'cloud_sync',
-      });
-      store.markDocSynced(cloudSynced.id, 1, '2026-12-02T00:00:00.000Z');
+        userId: 'user-1',
+        tags: [],
+        wordCount: 4,
+        assetHashes: [],
+        sourceUrl: null,
+        author: null,
+        publishedAt: null,
+        clipRule: null,
+        version: 1,
+        syncSeq: 1,
+        createdAt: '2026-12-02T00:00:00.000Z',
+        updatedAt: '2026-12-02T00:00:00.000Z',
+        deletedAt: null,
+      }).doc;
 
       const summaryBefore = getLegacyLocalDataSummary(store);
       expect(summaryBefore).toEqual({
@@ -151,10 +147,8 @@ describe('Markdown portable export, >3-level folder flattening import, and legac
       // Re-import the exported Markdown folder into the logged-in user's workspace
       const reimported = await importMarkdownDirectory({
         rootDir: exportDir,
-        localStore: store,
+        createDocument: (input) => Promise.resolve(store.createDocument(input)),
         casStore: cas,
-        mdMirror: mirror,
-        logger: createNoopLogger(),
       });
       expect(reimported.importedCount).toBe(2);
       expect(reimported.flattenedFolderCount).toBe(0);
@@ -258,17 +252,14 @@ describe('Markdown portable export, >3-level folder flattening import, and legac
     // 2-level note (not flattened)
     writeFileSync(join(externalVault, '技术', '前端', 'css.md'), '# CSS Tips\n\nGrid and Flexbox.');
 
-    const store = new LocalStore(join(workDir, 'clipopo.db'));
+    const store = new TestLocalStore(join(workDir, 'clipopo.db'));
     const cas = new CasBlobStore(join(workDir, 'blobs'), store);
-    const mirror = new MdMirrorService(store, cas, createNoopLogger());
 
     try {
       const res = await importMarkdownDirectory({
         rootDir: externalVault,
-        localStore: store,
+        createDocument: (input) => Promise.resolve(store.createDocument(input)),
         casStore: cas,
-        mdMirror: mirror,
-        logger: createNoopLogger(),
       });
 
       expect(res.importedCount).toBe(4);
@@ -320,16 +311,13 @@ describe('Markdown portable export, >3-level folder flattening import, and legac
       ].join('\n'),
     );
 
-    const store = new LocalStore(join(workDir, 'clipopo.db'));
+    const store = new TestLocalStore(join(workDir, 'clipopo.db'));
     const cas = new CasBlobStore(join(workDir, 'blobs'), store);
-    const mirror = new MdMirrorService(store, cas, createNoopLogger());
     try {
       const res = await importMarkdownFiles({
         filePaths: [singleFile],
-        localStore: store,
+        createDocument: (input) => Promise.resolve(store.createDocument(input)),
         casStore: cas,
-        mdMirror: mirror,
-        logger: createNoopLogger(),
       });
       expect(res.importedCount).toBe(1);
       expect(res.flattenedFolderCount).toBe(1);

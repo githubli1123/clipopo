@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LocalStore } from '../db/local-store.js';
+import { TestLocalStore } from '../db/test-local-store.js';
 import { CasBlobStore, toByteStream } from '../storage/cas-blob-store.js';
 import { MdMirrorService } from './md-mirror.js';
 
@@ -34,7 +34,7 @@ describe('MdMirrorService (Scheme A+)', () => {
   it('leaves suffix collisions, unowned folders, edited files and extra user files alone', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-vault-'));
     tempDirs.push(dir);
-    const store = new LocalStore(':memory:');
+    const store = new TestLocalStore(':memory:');
     const mirror = new MdMirrorService(
       store,
       new CasBlobStore(join(dir, 'blobs'), store),
@@ -79,7 +79,7 @@ describe('MdMirrorService (Scheme A+)', () => {
     tempDirs.push(dir);
     const mirrorDir = join(dir, 'obsidian-vault');
 
-    const store = new LocalStore(join(dir, 'clipopo.db'));
+    const store = new TestLocalStore(join(dir, 'clipopo.db'));
     const cas = new CasBlobStore(join(dir, 'blobs'), store);
     const mirror = new MdMirrorService(store, cas, createNoopLogger());
 
@@ -226,7 +226,7 @@ describe('MdMirrorService (Scheme A+)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-mirror-folders-'));
     tempDirs.push(dir);
     const mirrorDir = join(dir, 'vault');
-    const store = new LocalStore(join(dir, 'clipopo.db'));
+    const store = new TestLocalStore(join(dir, 'clipopo.db'));
     const cas = new CasBlobStore(join(dir, 'blobs'), store);
     const mirror = new MdMirrorService(store, cas, createNoopLogger());
 

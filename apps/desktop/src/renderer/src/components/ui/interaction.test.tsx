@@ -242,7 +242,6 @@ function submitCapture() {
 
 function capture() {
   const props = {
-    localOnly: false,
     activeTaskCount: 0,
     onClose: vi.fn(),
     onEnqueueClips: vi.fn(() => Promise.resolve(true)),
@@ -261,8 +260,8 @@ it('keeps the failed group of a mixed submission and retries only those links', 
   expect(document.activeElement).toBe(input);
   fill(input, 'https://example.com/page\n' + video);
   await submitCapture();
-  expect(props.onEnqueueClips).toHaveBeenCalledWith(['https://example.com/page'], 'inherit');
-  expect(props.onEnqueueVideoUrls).toHaveBeenCalledWith([video], 'inherit');
+  expect(props.onEnqueueClips).toHaveBeenCalledWith(['https://example.com/page'], 'cloud_sync');
+  expect(props.onEnqueueVideoUrls).toHaveBeenCalledWith([video], 'cloud_sync');
   expect(props.onClose).not.toHaveBeenCalled();
   expect(input.value).toBe(video);
   expect(input.getAttribute('aria-invalid')).toBe('true');

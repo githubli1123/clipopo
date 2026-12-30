@@ -176,7 +176,7 @@ describe('MarkdownMedia & DocumentCanvas', () => {
         settings={null}
         wideMode={false}
         editMode={false}
-        onAutoSave={vi.fn(() => Promise.resolve(true))}
+        onAutoSave={vi.fn()}
         onExitEdit={vi.fn()}
         onUpdateTags={vi.fn()}
         onOpenCapture={vi.fn()}
@@ -190,7 +190,7 @@ describe('MarkdownMedia & DocumentCanvas', () => {
         settings={null}
         wideMode={false}
         editMode={false}
-        onAutoSave={vi.fn(() => Promise.resolve(true))}
+        onAutoSave={vi.fn()}
         onExitEdit={vi.fn()}
         onUpdateTags={vi.fn()}
         onOpenCapture={vi.fn()}
@@ -205,7 +205,7 @@ describe('MarkdownMedia & DocumentCanvas', () => {
         settings={null}
         wideMode={true}
         editMode={true}
-        onAutoSave={vi.fn(() => Promise.resolve(true))}
+        onAutoSave={vi.fn()}
         onExitEdit={vi.fn()}
         onUpdateTags={vi.fn()}
         onOpenCapture={vi.fn()}
@@ -274,7 +274,7 @@ describe('MarkdownMedia & DocumentCanvas', () => {
         settings={null}
         wideMode={false}
         editMode={false}
-        onAutoSave={vi.fn(() => Promise.resolve(true))}
+        onAutoSave={vi.fn()}
         onExitEdit={vi.fn()}
         onUpdateTags={vi.fn()}
         onOpenCapture={vi.fn()}
@@ -298,7 +298,7 @@ describe('MarkdownMedia & DocumentCanvas', () => {
         settings={null}
         wideMode={false}
         editMode={false}
-        onAutoSave={vi.fn(() => Promise.resolve(true))}
+        onAutoSave={vi.fn()}
         onExitEdit={vi.fn()}
         onUpdateTags={vi.fn()}
         onOpenCapture={vi.fn()}

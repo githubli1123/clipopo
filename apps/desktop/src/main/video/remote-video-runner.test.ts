@@ -1,11 +1,11 @@
+import { testDocumentWriter } from '../test-document-writer.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LlmPort, LoggerPort } from '@clipopo/core';
 import { createAppError, err, ok, VideoClipSettingsSchema, type MediaAsset } from '@clipopo/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LocalStore } from '../db/local-store.js';
-import type { MdMirrorService } from '../mirror/md-mirror.js';
+import { TestLocalStore } from '../db/test-local-store.js';
 import { CasBlobStore } from '../storage/cas-blob-store.js';
 import { RemoteVideoRunner } from './remote-video-runner.js';
 import { VideoTranscriptCache } from './video-transcript-cache.js';
@@ -24,16 +24,14 @@ function createNoopLogger(): LoggerPort {
 
 describe('RemoteVideoRunner', () => {
   let rootDir = '';
-  let localStore: LocalStore;
+  let localStore: TestLocalStore;
   let casStore: CasBlobStore;
-  let mdMirror: MdMirrorService;
   let transcriptCache: VideoTranscriptCache;
 
   beforeEach(async () => {
     rootDir = await mkdtemp(join(tmpdir(), 'clipopo-remote-video-'));
-    localStore = new LocalStore(':memory:');
+    localStore = new TestLocalStore(':memory:');
     casStore = new CasBlobStore(join(rootDir, 'blobs'), localStore);
-    mdMirror = { syncDocument: vi.fn().mockResolvedValue(undefined) } as unknown as MdMirrorService;
     transcriptCache = new VideoTranscriptCache(localStore.getDatabase());
   });
 
@@ -47,7 +45,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn().mockResolvedValue(
           ok({
@@ -126,7 +124,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn().mockResolvedValue(
           ok({
@@ -196,7 +194,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn().mockResolvedValue(
           ok({
@@ -281,7 +279,7 @@ describe('RemoteVideoRunner', () => {
       const runner = new RemoteVideoRunner({
         localStore,
         casStore,
-        mdMirror,
+        documents: testDocumentWriter(localStore),
         transcriptCache,
         createAsr,
         createLlm,
@@ -384,7 +382,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata,
         downloadSubtitles: vi
@@ -499,7 +497,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn(),
         downloadSubtitles: vi.fn(),
@@ -598,7 +596,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn(),
         downloadSubtitles: vi.fn(),
@@ -705,7 +703,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn(),
         downloadSubtitles: vi.fn(),
@@ -777,7 +775,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn(),
         downloadSubtitles: vi.fn().mockResolvedValue(ok(null)),
@@ -857,7 +855,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi
           .fn()
@@ -952,7 +950,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi
           .fn()
@@ -1006,7 +1004,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn().mockResolvedValue(
           ok({
@@ -1063,7 +1061,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata,
         downloadSubtitles: vi.fn(),
@@ -1151,7 +1149,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn().mockImplementation(() => {
           // Simulate concurrent user edit + local attach while metadata probe is running
@@ -1220,7 +1218,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn().mockResolvedValue(
           ok({
@@ -1282,7 +1280,7 @@ describe('RemoteVideoRunner', () => {
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi
           .fn()

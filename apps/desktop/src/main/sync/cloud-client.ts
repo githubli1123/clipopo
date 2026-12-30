@@ -11,6 +11,10 @@ import {
   SiteSpecsResponseSchema,
   SyncPullResponseSchema,
   SyncPushResponseSchema,
+  SyncPushAckSchema,
+  RestoreDocumentsResponseSchema,
+  type PatchDocumentMediaRequest,
+  type PatchDocumentMetadataRequest,
   type AppError,
   type AuthSessionResponse,
   type BlobCheckResponse,
@@ -26,7 +30,7 @@ import {
   type SyncPushRequest,
   type SyncPushResponse,
 } from '@clipopo/shared';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { DesktopAuthSession } from '../db/types.js';
 
 function normalizeBaseUrl(serverUrl: string): string {
@@ -295,6 +299,55 @@ export class CloudApiClient {
         },
       },
       SyncPullResponseSchema,
+    );
+  }
+
+  private documentAction(
+    session: DesktopAuthSession,
+    id: string,
+    action: 'metadata' | 'media' | 'rollback',
+    body?: PatchDocumentMetadataRequest | PatchDocumentMediaRequest,
+  ) {
+    return requestEnvelope(
+      this.fetchImpl,
+      `${normalizeBaseUrl(session.serverUrl)}/v1/sync/documents/${encodeURIComponent(id)}/${action}`,
+      {
+        method: action === 'rollback' ? 'POST' : 'PATCH',
+        headers: {
+          authorization: `Bearer ${session.accessToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      },
+      z.object({ ack: SyncPushAckSchema }),
+    );
+  }
+
+  patchMetadata(session: DesktopAuthSession, id: string, patch: PatchDocumentMetadataRequest) {
+    return this.documentAction(session, id, 'metadata', patch);
+  }
+
+  patchMedia(session: DesktopAuthSession, id: string, patch: PatchDocumentMediaRequest) {
+    return this.documentAction(session, id, 'media', patch);
+  }
+
+  rollback(session: DesktopAuthSession, id: string) {
+    return this.documentAction(session, id, 'rollback');
+  }
+
+  restore(session: DesktopAuthSession, id: string) {
+    return requestEnvelope(
+      this.fetchImpl,
+      `${normalizeBaseUrl(session.serverUrl)}/v1/sync/restore`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${session.accessToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ ids: [id] }),
+      },
+      RestoreDocumentsResponseSchema,
     );
   }
 

@@ -1,10 +1,10 @@
 import {
-  BLOB_CHECK_MAX_HASHES,
   createAppError,
   err,
   ok,
+  type BlobHash,
   type CloudDocument,
-  type SyncPushRequest,
+  type SyncPullResponse,
 } from '@clipopo/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { LoggerPort } from './ports.js';
@@ -12,44 +12,30 @@ import { CoreSyncEngine } from './sync-engine.js';
 import type {
   SyncBlobStorePort,
   SyncCloudClientPort,
-  SyncLocalDocument,
   SyncLocalStorePort,
   SyncSession,
 } from './sync-ports.js';
 
-function createNoopLogger(): LoggerPort {
-  const noop = (): void => {};
-  return {
-    debug: noop,
-    info: noop,
-    warn: noop,
-    error: noop,
-    fatal: noop,
-    child: () => createNoopLogger(),
-  };
-}
+const date = '2026-12-10T00:00:00.000Z';
+const session: SyncSession = {
+  serverUrl: 'https://example.org',
+  accessToken: 'token',
+  user: { id: 'u1', email: 'u1@example.com', createdAt: date },
+  device: {
+    id: 'device',
+    userId: 'u1',
+    name: 'Laptop',
+    platform: 'desktop_mac',
+    lastSeenAt: date,
+    createdAt: date,
+  },
+};
 
-function createSampleSession(): SyncSession {
+function doc(syncSeq: number, overrides: Partial<CloudDocument> = {}): CloudDocument {
   return {
-    serverUrl: 'http://127.0.0.1:8787',
-    accessToken: 'jwt-1',
-    user: { id: 'u1', email: 'u1@example.com', createdAt: '2026-12-10T00:00:00.000Z' },
-    device: {
-      id: 'd1',
-      userId: 'u1',
-      name: 'Win',
-      platform: 'desktop_win',
-      lastSeenAt: '2026-12-10T00:00:00.000Z',
-      createdAt: '2026-12-10T00:00:00.000Z',
-    },
-  };
-}
-
-function createPendingDoc(id = 'doc-1'): SyncLocalDocument {
-  return {
-    id,
-    ownerUserId: 'u1',
+    id: `note-${syncSeq}`,
     kind: 'note',
+    userId: session.user.id,
     title: 'Note',
     contentMd: 'hello',
     tags: [],
@@ -59,446 +45,223 @@ function createPendingDoc(id = 'doc-1'): SyncLocalDocument {
     clipRule: null,
     wordCount: 5,
     assetHashes: [],
-    syncPolicy: 'cloud_sync',
-    syncStatus: 'pending_upload',
-    baseVersion: 0,
-    localRev: 1,
-    conflictOf: null,
-    createdAt: '2026-12-10T00:00:00.000Z',
-    updatedAt: '2026-12-10T00:00:00.000Z',
+    version: 1,
+    syncSeq,
+    createdAt: date,
+    updatedAt: date,
     deletedAt: null,
+    ...overrides,
   };
 }
 
-describe('CoreSyncEngine', () => {
-  it('pushes pending documents, pulls updates, and updates status snapshot', async () => {
-    let session: SyncSession | null = createSampleSession();
-    let pending = [createPendingDoc()];
-    let cursor = 0;
+function page(docs: CloudDocument[], nextCursor: number, hasMore = false) {
+  return ok<SyncPullResponse>({ docs, nextCursor, hasMore });
+}
 
-    const localStore: SyncLocalStorePort = {
-      getAuthSession: () => session,
-      setAuthSession: (next) => {
-        session = next;
-      },
-      getCachedSiteSpecs: () => ({ version: 'v1', specs: [] }),
-      setCachedSiteSpecs: vi.fn(),
-      getPendingUploadDocs: () => pending,
-      getPendingRevokeDocs: () => [],
-      markDocSynced: vi.fn((id) => {
-        pending = pending.filter((d) => d.id !== id);
-        return true;
-      }),
-      markDocRevoked: vi.fn(() => true),
-      applyRemoteDocument: vi.fn((remote: CloudDocument) => ({
-        doc: {
-          ...createPendingDoc(remote.id),
-          syncStatus: 'synced' as const,
-          baseVersion: remote.version,
-        },
-      })),
-      getSyncCursor: () => cursor,
-      setSyncCursor: (next) => {
-        cursor = next;
-      },
-    };
-
-    const blobStore: SyncBlobStorePort = {
-      has: vi.fn(() => Promise.resolve(ok(true))),
-      getBlobSize: vi.fn(() => Promise.resolve(null)),
-      readBytes: vi.fn(() => Promise.resolve(null)),
-      ingestBytes: vi.fn(),
-    };
-
-    const cloudClient: SyncCloudClientPort = {
-      getSiteSpecs: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, specs: [] }))),
-      checkBlobs: vi.fn(() => Promise.resolve(ok({ existing: [], missing: [] }))),
-      uploadBlob: vi.fn(() => Promise.resolve(ok(undefined))),
-      downloadBlob: vi.fn(),
-      pushSync: vi.fn(() =>
-        Promise.resolve(
-          ok({
-            synced: [
-              { id: 'doc-1', version: 1, syncSeq: 1, updatedAt: '2026-12-10T00:00:01.000Z' },
-            ],
-            conflicts: [],
-            revoked: [],
-            rejected: [],
-          }),
-        ),
+function setup() {
+  const signal = { aborted: false };
+  let cursor = 0;
+  let current: SyncSession | null = session;
+  const setAuthSession = vi.fn((next: SyncSession | null) => {
+    current = next;
+  });
+  const applyRemoteDocument = vi.fn((remote: CloudDocument) => ({ doc: remote, applied: true }));
+  const store = {
+    workspaceSignal: signal,
+    getAuthSession: () => current,
+    setAuthSession,
+    getCachedSiteSpecs: () => ({ version: 'v1', specs: [] }),
+    setCachedSiteSpecs: vi.fn(),
+    applyRemoteDocument,
+    getSyncCursor: () => cursor,
+    setSyncCursor: vi.fn((value: number) => {
+      cursor = value;
+    }),
+  } satisfies SyncLocalStorePort<CloudDocument>;
+  const blobs = {
+    has: vi.fn<SyncBlobStorePort['has']>().mockResolvedValue(ok(false)),
+    ingestBytes: vi
+      .fn<SyncBlobStorePort['ingestBytes']>()
+      .mockResolvedValue(
+        ok({ hash: 'a'.repeat(64) as BlobHash, byteSize: 2, mimeType: 'image/png' }),
       ),
-      pullSync: vi.fn(() =>
-        Promise.resolve(
-          ok({
-            docs: [],
-            nextCursor: 1,
-            hasMore: false,
-          }),
-        ),
-      ),
-    };
+  } satisfies SyncBlobStorePort;
+  const pull = vi.fn<SyncCloudClientPort['pullSync']>().mockResolvedValue(page([], 0));
+  const cloud = {
+    getSiteSpecs: vi
+      .fn<SyncCloudClientPort['getSiteSpecs']>()
+      .mockResolvedValue(ok({ version: 'v1', count: 0, specs: [] })),
+    downloadBlob: vi
+      .fn<SyncCloudClientPort['downloadBlob']>()
+      .mockResolvedValue(ok({ data: new Uint8Array([1, 2]), mimeType: 'image/png' })),
+    pullSync: pull,
+  } satisfies SyncCloudClientPort;
+  const mirror = { syncDocument: vi.fn().mockResolvedValue(undefined) };
+  const logger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    fatal: vi.fn(),
+    child: (): LoggerPort => logger,
+  } satisfies LoggerPort;
+  const clock = { nowIso: () => date, nowMs: vi.fn(() => 0) };
+  const engine = new CoreSyncEngine({
+    localStore: store,
+    cloudClient: cloud,
+    blobStore: blobs,
+    mirror,
+    logger,
+    clock,
+  });
+  return { engine, store, applyRemoteDocument, signal, cloud, pull, blobs, mirror, logger, clock };
+}
 
-    const engine = new CoreSyncEngine({
-      localStore,
-      blobStore,
-      cloudClient,
-      logger: createNoopLogger(),
-      clock: { nowIso: () => '2026-12-10T00:00:02.000Z', nowMs: () => 1000 },
-    });
-
-    const summary = await engine.syncNow('manual');
-    expect(summary).toEqual({
-      status: 'ok',
-      synced: 1,
-      pulled: 0,
-      conflicts: 0,
-      revoked: 0,
-      rejected: 0,
-    });
+describe('CoreSyncEngine pulls the server’s committed documents', () => {
+  it('advances only complete pages, skips stale writes and exports soft deletions without downloading deleted assets', async () => {
+    const { engine, store, applyRemoteDocument, cloud, pull, blobs, mirror } = setup();
+    const hash = 'a'.repeat(64);
+    const deleted = doc(4, { deletedAt: date, assetHashes: [hash] });
+    applyRemoteDocument.mockReturnValueOnce({ doc: doc(3), applied: false });
+    pull
+      .mockResolvedValueOnce(page([doc(1), doc(3, { assetHashes: [hash] })], 3, true))
+      .mockResolvedValueOnce(page([deleted], 4));
+    expect(await engine.syncNow('manual')).toEqual({ status: 'ok', pulled: 2 });
+    expect(pull.mock.calls).toEqual([
+      [session, 0, 100],
+      [session, 3, 100],
+    ]);
+    expect(store.setSyncCursor).toHaveBeenNthCalledWith(1, 3);
+    expect(store.getSyncCursor()).toBe(4);
+    expect(mirror.syncDocument).toHaveBeenCalledTimes(2);
+    expect(mirror.syncDocument).toHaveBeenLastCalledWith(deleted);
+    expect(cloud.downloadBlob).toHaveBeenCalledExactlyOnceWith(session, hash);
+    expect(blobs.ingestBytes).toHaveBeenCalledWith(new Uint8Array([1, 2]), 'image/png');
     expect(engine.getStatus()).toEqual({
       state: 'idle',
-      lastSyncedAt: '2026-12-10T00:00:02.000Z',
+      lastSyncedAt: date,
       lastError: null,
       lastErrorCode: null,
-      pendingCount: 0,
     });
   });
 
-  it('clears expired auth session on UNAUTHORIZED', async () => {
-    let session: SyncSession | null = createSampleSession();
-    const setAuthSession = vi.fn((next: SyncSession | null) => {
-      session = next;
+  it('starts a fresh read after a write, coalescing only reads that have not yet begun', async () => {
+    const { engine, pull, store } = setup();
+    const started = Promise.withResolvers<void>();
+    const first = Promise.withResolvers<ReturnType<typeof page>>();
+    pull
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return first.promise;
+      })
+      .mockResolvedValueOnce(page([doc(2), doc(3)], 3));
+    const inFlight = engine.syncNow('poll');
+    await started.promise;
+    expect(engine.getStatus().state).toBe('syncing');
+    const afterWrite = engine.syncNow('write');
+    const afterSecondWrite = engine.syncNow('write');
+    expect(pull).toHaveBeenCalledOnce();
+    first.resolve(page([doc(1)], 1));
+    await expect(inFlight).resolves.toEqual({ status: 'ok', pulled: 1 });
+    await expect(afterWrite).resolves.toEqual({ status: 'ok', pulled: 2 });
+    await expect(afterSecondWrite).resolves.toEqual({ status: 'ok', pulled: 2 });
+    expect(pull).toHaveBeenCalledTimes(2);
+    expect(pull).toHaveBeenLastCalledWith(session, 1, 100);
+    expect(store.getSyncCursor()).toBe(3);
+  });
+
+  it('resumes at the last successful page after a failed cache write', async () => {
+    const { engine, pull, applyRemoteDocument, store } = setup();
+    pull.mockResolvedValueOnce(page([doc(1)], 1, true)).mockResolvedValue(page([doc(2)], 2));
+    applyRemoteDocument
+      .mockReturnValueOnce({ doc: doc(1), applied: true })
+      .mockImplementationOnce(() => {
+        throw new Error('Disk full');
+      });
+    expect(await engine.syncNow('manual')).toMatchObject({
+      status: 'error',
+      pulled: 1,
+      error: 'Disk full',
     });
+    expect(store.getSyncCursor()).toBe(1);
+    expect(await engine.syncNow('manual')).toEqual({ status: 'ok', pulled: 1 });
+    expect(pull).toHaveBeenLastCalledWith(session, 1, 100);
+    expect(store.getSyncCursor()).toBe(2);
+  });
 
-    const localStore: SyncLocalStorePort = {
-      getAuthSession: () => session,
-      setAuthSession,
-      getCachedSiteSpecs: () => null,
-      setCachedSiteSpecs: vi.fn(),
-      getPendingUploadDocs: () => [],
-      getPendingRevokeDocs: () => [],
-      markDocSynced: () => true,
-      markDocRevoked: () => true,
-      applyRemoteDocument: vi.fn(),
-      getSyncCursor: () => 0,
-      setSyncCursor: vi.fn(),
-    };
+  it('isolates an export failure and records that an unavailable asset needs backfill', async () => {
+    const { engine, pull, store, cloud, logger, mirror } = setup();
+    const hash = 'a'.repeat(64);
+    pull.mockResolvedValue(page([doc(1, { assetHashes: [hash] })], 1));
+    cloud.downloadBlob.mockResolvedValue(err(createAppError('NOT_FOUND', 'missing')));
+    mirror.syncDocument.mockRejectedValueOnce(new Error('Read only'));
+    expect(await engine.syncNow('manual')).toEqual({ status: 'ok', pulled: 1 });
+    expect(store.getSyncCursor()).toBe(1);
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+  });
 
-    const blobStore: SyncBlobStorePort = {
-      has: vi.fn(() => Promise.resolve(ok(true))),
-      getBlobSize: vi.fn(() => Promise.resolve(null)),
-      readBytes: vi.fn(() => Promise.resolve(null)),
-      ingestBytes: vi.fn(),
-    };
-
-    const cloudClient: SyncCloudClientPort = {
-      getSiteSpecs: vi.fn(() =>
-        Promise.resolve(err(createAppError('UNAUTHORIZED', 'Token expired', { retryable: false }))),
-      ),
-      checkBlobs: vi.fn(),
-      uploadBlob: vi.fn(),
-      downloadBlob: vi.fn(),
-      pushSync: vi.fn(),
-      pullSync: vi.fn(),
-    };
-
-    const engine = new CoreSyncEngine({
-      localStore,
-      blobStore,
-      cloudClient,
-      logger: createNoopLogger(),
+  it('checks ownership before downloading assets or applying any document', async () => {
+    const { engine, store, pull, cloud } = setup();
+    pull.mockResolvedValue(page([doc(1, { userId: 'other', assetHashes: ['a'.repeat(64)] })], 1));
+    expect(await engine.syncNow('manual')).toMatchObject({
+      status: 'error',
+      errorCode: 'FORBIDDEN',
     });
+    expect(store.getSyncCursor()).toBe(0);
+    expect(store.applyRemoteDocument).not.toHaveBeenCalled();
+    expect(cloud.downloadBlob).not.toHaveBeenCalled();
+  });
 
-    const res = await engine.syncNow('poll');
-    expect(res.status).toBe('unauthenticated');
-    expect(res.errorCode).toBe('UNAUTHORIZED');
-    expect(res.error).toBe('Token expired');
+  it('clears an expired credential and stops polling it', async () => {
+    const { engine, store, pull } = setup();
+    pull.mockResolvedValue(err(createAppError('UNAUTHORIZED', 'Token expired')));
+    expect(await engine.syncNow('poll')).toMatchObject({
+      status: 'unauthenticated',
+      errorCode: 'UNAUTHORIZED',
+    });
     expect(engine.getStatus().lastErrorCode).toBe('UNAUTHORIZED');
-    expect(setAuthSession).toHaveBeenCalledWith(null);
-    expect(session).toBeNull();
+    expect(store.getAuthSession()).toBeNull();
+    expect(await engine.syncNow('poll')).toEqual({ status: 'unauthenticated', pulled: 0 });
+    expect(pull).toHaveBeenCalledOnce();
   });
 
-  it('skips blobs exceeding maxCloudBlobBytes while still syncing document metadata and smaller assets', async () => {
-    const session = createSampleSession();
-    const smallHash = 'a'.repeat(64);
-    const largeVideoHash = 'b'.repeat(64);
-    let pending: SyncLocalDocument[] = [
-      {
-        ...createPendingDoc('doc-video'),
-        kind: 'video_note',
-        assetHashes: [smallHash, largeVideoHash],
-        contentMd: `![thumb](clipopo-blob://${smallHash})\n\n[video](clipopo-blob://${largeVideoHash})`,
-      },
-    ];
-
-    const localStore: SyncLocalStorePort = {
-      getAuthSession: () => session,
-      setAuthSession: vi.fn(),
-      getCachedSiteSpecs: () => ({ version: 'v1', specs: [] }),
-      setCachedSiteSpecs: vi.fn(),
-      getPendingUploadDocs: () => pending,
-      getPendingRevokeDocs: () => [],
-      markDocSynced: vi.fn((id) => {
-        pending = pending.filter((d) => d.id !== id);
-        return true;
-      }),
-      markDocRevoked: vi.fn(() => true),
-      applyRemoteDocument: vi.fn(),
-      getSyncCursor: () => 0,
-      setSyncCursor: vi.fn(),
-    };
-
-    const readBytes = vi.fn((hash: string) =>
-      Promise.resolve(
-        hash === smallHash ? { data: new Uint8Array([1, 2, 3]), mimeType: 'image/png' } : null,
-      ),
-    );
-    const blobStore: SyncBlobStorePort = {
-      has: vi.fn(() => Promise.resolve(ok(true))),
-      getBlobSize: vi.fn((hash) => Promise.resolve(hash === largeVideoHash ? 100 : 3)),
-      readBytes,
-      ingestBytes: vi.fn(),
-    };
-
-    const checkBlobs = vi.fn((_s: SyncSession, hashes: readonly string[]) =>
-      Promise.resolve(ok({ existing: [], missing: [...hashes] })),
-    );
-    const uploadBlob = vi.fn(() => Promise.resolve(ok(undefined)));
-    const cloudClient: SyncCloudClientPort = {
-      getSiteSpecs: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, specs: [] }))),
-      checkBlobs,
-      uploadBlob,
-      downloadBlob: vi.fn(),
-      pushSync: vi.fn(() =>
-        Promise.resolve(
-          ok({
-            synced: [
-              { id: 'doc-video', version: 1, syncSeq: 1, updatedAt: '2026-12-10T00:00:01Z' },
-            ],
-            conflicts: [],
-            revoked: [],
-            rejected: [],
-          }),
-        ),
-      ),
-      pullSync: vi.fn(() => Promise.resolve(ok({ docs: [], nextCursor: 1, hasMore: false }))),
-    };
-
-    const engine = new CoreSyncEngine({
-      localStore,
-      blobStore,
-      cloudClient,
-      logger: createNoopLogger(),
-      maxCloudBlobBytes: 16,
+  it('does not clear a replacement credential on a late 401', async () => {
+    const { engine, store, pull } = setup();
+    const next = { ...session, accessToken: 'new-token' };
+    pull.mockImplementationOnce(() => {
+      store.setAuthSession(next);
+      return Promise.resolve(err(createAppError('UNAUTHORIZED', 'Old token expired')));
     });
-
-    const summary = await engine.syncNow('test');
-    expect(summary.status).toBe('ok');
-    expect(summary.synced).toBe(1);
-    expect(checkBlobs).toHaveBeenCalledWith(session, [smallHash]);
-    expect(readBytes).toHaveBeenCalledTimes(1);
-    expect(readBytes).toHaveBeenCalledWith(smallHash);
-    expect(uploadBlob).toHaveBeenCalledTimes(1);
-    expect(uploadBlob).toHaveBeenCalledWith(
-      session,
-      smallHash,
-      new Uint8Array([1, 2, 3]),
-      'image/png',
-    );
+    expect(await engine.syncNow('poll')).toEqual({ status: 'unauthenticated', pulled: 0 });
+    expect(store.getAuthSession()).toEqual(next);
+    expect(store.setSyncCursor).not.toHaveBeenCalled();
   });
 
-  it('chunks large pending docs/blobs into bounded batches and records rejected docs', async () => {
-    const session = createSampleSession();
-    const totalDocs = 105;
-    const totalHashes = 205;
-    const allHashes = Array.from({ length: totalHashes }, (_, i) =>
-      i.toString(16).padStart(64, '0'),
-    );
-    let pending: SyncLocalDocument[] = Array.from({ length: totalDocs }, (_, idx) => {
-      const slice = idx === 0 ? allHashes : [allHashes[idx]!];
-      return {
-        ...createPendingDoc(`doc-${idx}`),
-        assetHashes: slice,
-      };
+  it('does not apply or mirror an attachment after leaving and returning to the same account', async () => {
+    const { engine, pull, store, signal, cloud, blobs, mirror } = setup();
+    pull.mockResolvedValue(page([doc(1, { assetHashes: ['a'.repeat(64)] })], 1));
+    cloud.downloadBlob.mockImplementationOnce(() => {
+      signal.aborted = true;
+      return Promise.resolve(ok({ data: new Uint8Array([3]), mimeType: 'image/png' }));
     });
-
-    const localStore: SyncLocalStorePort = {
-      getAuthSession: () => session,
-      setAuthSession: vi.fn(),
-      getCachedSiteSpecs: () => ({ version: 'v1', specs: [] }),
-      setCachedSiteSpecs: vi.fn(),
-      getPendingUploadDocs: () => pending,
-      getPendingRevokeDocs: () => [],
-      markDocSynced: vi.fn((id) => {
-        pending = pending.filter((d) => d.id !== id);
-        return true;
-      }),
-      markDocRevoked: vi.fn(() => true),
-      applyRemoteDocument: vi.fn(),
-      getSyncCursor: () => 0,
-      setSyncCursor: vi.fn(),
-    };
-
-    const blobStore: SyncBlobStorePort = {
-      has: vi.fn(() => Promise.resolve(ok(true))),
-      getBlobSize: vi.fn(() => Promise.resolve(10)),
-      readBytes: vi.fn(() => Promise.resolve(null)),
-      ingestBytes: vi.fn(),
-    };
-
-    const checkBatchSizes: number[] = [];
-    const pushBatchSizes: number[] = [];
-    const mutationIds: string[] = [];
-
-    const cloudClient: SyncCloudClientPort = {
-      getSiteSpecs: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, specs: [] }))),
-      checkBlobs: vi.fn((_s: SyncSession, hashes: readonly string[]) => {
-        checkBatchSizes.push(hashes.length);
-        return Promise.resolve(ok({ existing: [...hashes], missing: [] }));
-      }),
-      uploadBlob: vi.fn(() => Promise.resolve(ok(undefined))),
-      downloadBlob: vi.fn(),
-      pushSync: vi.fn((_s: SyncSession, body: SyncPushRequest) => {
-        pushBatchSizes.push(body.docs.length);
-        for (const d of body.docs) {
-          if (d.clientMutationId) {
-            mutationIds.push(d.clientMutationId);
-          }
-        }
-        const isFirstBatch = pushBatchSizes.length === 1;
-        const rejectedDoc = isFirstBatch ? body.docs[body.docs.length - 1] : undefined;
-        const syncedDocs = isFirstBatch ? body.docs.slice(0, -1) : body.docs;
-        return Promise.resolve(
-          ok({
-            synced: syncedDocs.map((d, i) => ({
-              id: d.id,
-              version: 1,
-              syncSeq: i + 1,
-              updatedAt: '2026-12-10T00:00:01Z',
-            })),
-            conflicts: [],
-            revoked: [],
-            rejected: rejectedDoc
-              ? [
-                  {
-                    id: rejectedDoc.id,
-                    reason: 'INVALID_BASE_VERSION' as const,
-                    message: 'missing doc',
-                  },
-                ]
-              : [],
-          }),
-        );
-      }),
-      pullSync: vi.fn(() => Promise.resolve(ok({ docs: [], nextCursor: 1, hasMore: false }))),
-    };
-
-    const engine = new CoreSyncEngine({
-      localStore,
-      blobStore,
-      cloudClient,
-      logger: createNoopLogger(),
-    });
-
-    const summary = await engine.syncNow('bulk');
-    expect(summary.status).toBe('ok');
-    expect(summary.synced).toBe(totalDocs - 1);
-    expect(summary.rejected).toBe(1);
-    expect(pushBatchSizes).toEqual([50, 50, 5]);
-    expect(Math.max(...checkBatchSizes)).toBeLessThanOrEqual(BLOB_CHECK_MAX_HASHES);
-    expect(mutationIds).toHaveLength(totalDocs);
-    expect(mutationIds[0]).toBe('d1:doc-0:1');
+    expect(await engine.syncNow('poll')).toEqual({ status: 'unauthenticated', pulled: 0 });
+    expect(blobs.ingestBytes).not.toHaveBeenCalled();
+    expect(store.applyRemoteDocument).not.toHaveBeenCalled();
+    expect(store.setSyncCursor).not.toHaveBeenCalled();
+    expect(mirror.syncDocument).not.toHaveBeenCalled();
   });
 
-  it('pushes mediaManifest and includes manifest blob hashes in blob check/upload', async () => {
-    const session = createSampleSession();
-    const posterHash = 'c'.repeat(64);
-    let pending: SyncLocalDocument[] = [
-      {
-        ...createPendingDoc('doc-rich'),
-        kind: 'article_clip',
-        assetHashes: [],
-        mediaManifest: [
-          {
-            id: 'm1',
-            kind: 'video',
-            sourceUrl: 'https://cdn.example.com/demo.mp4',
-            posterUrl: 'https://cdn.example.com/poster.jpg',
-            posterBlobHash: posterHash,
-            blobHash: null,
-            status: 'remote_only',
-          },
-        ],
-        contentMd: '![Demo](media://m1)',
-      },
-    ];
-
-    const localStore: SyncLocalStorePort = {
-      getAuthSession: () => session,
-      setAuthSession: vi.fn(),
-      getCachedSiteSpecs: () => ({ version: 'v1', specs: [] }),
-      setCachedSiteSpecs: vi.fn(),
-      getPendingUploadDocs: () => pending,
-      getPendingRevokeDocs: () => [],
-      markDocSynced: vi.fn((id) => {
-        pending = pending.filter((d) => d.id !== id);
-        return true;
-      }),
-      markDocRevoked: vi.fn(() => true),
-      applyRemoteDocument: vi.fn(),
-      getSyncCursor: () => 0,
-      setSyncCursor: vi.fn(),
-    };
-
-    const blobStore: SyncBlobStorePort = {
-      has: vi.fn(() => Promise.resolve(ok(true))),
-      getBlobSize: vi.fn(() => Promise.resolve(4)),
-      readBytes: vi.fn(() =>
-        Promise.resolve({ data: new Uint8Array([1, 2, 3, 4]), mimeType: 'image/jpeg' }),
-      ),
-      ingestBytes: vi.fn(),
-    };
-
-    const checkBlobs = vi.fn((_s: SyncSession, hashes: readonly string[]) =>
-      Promise.resolve(ok({ existing: [], missing: [...hashes] })),
-    );
-    const uploadBlob = vi.fn(() => Promise.resolve(ok(undefined)));
-    const pushedPayloads: SyncPushRequest[] = [];
-    const cloudClient: SyncCloudClientPort = {
-      getSiteSpecs: vi.fn(() => Promise.resolve(ok({ version: 'v1', count: 0, specs: [] }))),
-      checkBlobs,
-      uploadBlob,
-      downloadBlob: vi.fn(),
-      pushSync: vi.fn((_s: SyncSession, body: SyncPushRequest) => {
-        pushedPayloads.push(body);
-        return Promise.resolve(
-          ok({
-            synced: [{ id: 'doc-rich', version: 1, syncSeq: 1, updatedAt: '2026-12-15T00:00:01Z' }],
-            conflicts: [],
-            revoked: [],
-            rejected: [],
-          }),
-        );
-      }),
-      pullSync: vi.fn(() => Promise.resolve(ok({ docs: [], nextCursor: 1, hasMore: false }))),
-    };
-
-    const engine = new CoreSyncEngine({
-      localStore,
-      blobStore,
-      cloudClient,
-      logger: createNoopLogger(),
-    });
-
-    const summary = await engine.syncNow('rich-media');
-    expect(summary.synced).toBe(1);
-    expect(checkBlobs).toHaveBeenCalledWith(session, [posterHash]);
-    expect(uploadBlob).toHaveBeenCalledWith(
-      session,
-      posterHash,
-      new Uint8Array([1, 2, 3, 4]),
-      'image/jpeg',
-    );
-    expect(pushedPayloads[0]?.docs[0]?.mediaManifest?.[0]?.posterBlobHash).toBe(posterHash);
+  it('refreshes site rules after ten minutes or when switching servers', async () => {
+    const { engine, store, cloud, clock } = setup();
+    await engine.syncNow('startup');
+    await engine.syncNow('poll');
+    expect(cloud.getSiteSpecs).toHaveBeenCalledOnce();
+    expect(store.setCachedSiteSpecs).toHaveBeenCalledWith({ version: 'v1', specs: [] });
+    clock.nowMs.mockReturnValue(600_000);
+    await engine.syncNow('poll');
+    expect(cloud.getSiteSpecs).toHaveBeenCalledTimes(2);
+    store.setAuthSession({ ...session, serverUrl: 'https://example.net' });
+    await engine.syncNow('login');
+    expect(cloud.getSiteSpecs).toHaveBeenCalledTimes(3);
   });
 });

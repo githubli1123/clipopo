@@ -47,6 +47,8 @@ export const DesktopDocDtoSchema = z.object({
   syncPolicy: DesktopSyncPolicySchema,
   syncStatus: DesktopSyncStatusSchema,
   baseVersion: z.number().int().nonnegative(),
+  syncSeq: z.int().nonnegative().optional(),
+  hasPreviousSnapshot: z.boolean().optional(),
   localRev: z.number().int().positive().optional(),
   conflictOf: z.string().nullable(),
   createdAt: z.string().min(1),
@@ -60,6 +62,7 @@ export const DocsListInputSchema = z
   .object({
     kind: DocumentKindSchema.optional(),
     query: z.string().max(200).optional(),
+    deletedOnly: z.boolean().optional(),
   })
   .optional();
 
@@ -70,31 +73,40 @@ export const DocsGetInputSchema = z.object({
 });
 
 export const DocsCreateNoteInputSchema = z.object({
+  copyFromId: z.string().min(1).max(128).optional(),
   title: z.string().min(1).max(500),
   contentMd: z.string().max(5_000_000).default(''),
   folderPath: FolderPathSchema.nullable().optional(),
   tags: z.array(z.string().min(1).max(64)).max(50).default([]),
-  syncPolicy: DesktopSyncPolicySchema.default('inherit'),
 });
 
 export type DocsCreateNoteInput = z.infer<typeof DocsCreateNoteInputSchema>;
 
-export const DocsUpdateInputSchema = z.object({
-  id: z.string().min(1).max(128),
-  title: z.string().min(1).max(500).optional(),
-  contentMd: z.string().max(5_000_000).optional(),
-  folderPath: FolderPathSchema.nullable().optional(),
-  tags: z.array(z.string().min(1).max(64)).max(50).optional(),
-});
+export const DocsUpdateInputSchema = z
+  .object({
+    baseVersion: z.int().nonnegative().optional(),
+    forceOverwrite: z.boolean().optional(),
+    id: z.string().min(1).max(128),
+    title: z.string().min(1).max(500).optional(),
+    contentMd: z.string().max(5_000_000).optional(),
+    folderPath: FolderPathSchema.nullable().optional(),
+    tags: z.array(z.string().min(1).max(64)).max(50).optional(),
+  })
+  .refine((input) => {
+    const hasBody = input.title !== undefined || input.contentMd !== undefined;
+    const hasMetadata = input.tags !== undefined || input.folderPath !== undefined;
+    return hasBody
+      ? input.baseVersion !== undefined && !hasMetadata
+      : hasMetadata && input.forceOverwrite === undefined;
+  }, '保存正文需要编辑时的版本号，目录和标签请单独更新。');
+
+export const DocsUpdateResultSchema = z.union([
+  DesktopDocDtoSchema,
+  z.object({ conflict: DesktopDocDtoSchema }),
+]);
+export type DocsUpdateResult = z.infer<typeof DocsUpdateResultSchema>;
 
 export type DocsUpdateInput = z.infer<typeof DocsUpdateInputSchema>;
-
-export const DocsSetSyncPolicyInputSchema = z.object({
-  id: z.string().min(1).max(128),
-  syncPolicy: DesktopSyncPolicySchema,
-});
-
-export type DocsSetSyncPolicyInput = z.infer<typeof DocsSetSyncPolicyInputSchema>;
 
 export const ClipStartInputSchema = z.object({
   url: z
@@ -187,18 +199,13 @@ export const SyncStatusDtoSchema = z.object({
   lastSyncedAt: z.string().nullable(),
   lastError: z.string().nullable(),
   lastErrorCode: AppErrorCodeSchema.nullable().optional(),
-  pendingCount: z.number().int().nonnegative(),
 });
 
 export type SyncStatusDto = z.infer<typeof SyncStatusDtoSchema>;
 
 export const SyncRunSummarySchema = z.object({
   status: z.enum(['ok', 'unauthenticated', 'error']),
-  synced: z.number().int().nonnegative(),
   pulled: z.number().int().nonnegative(),
-  conflicts: z.number().int().nonnegative(),
-  revoked: z.number().int().nonnegative(),
-  rejected: z.number().int().nonnegative().optional(),
   errorCode: AppErrorCodeSchema.optional(),
   error: z.string().optional(),
 });
@@ -214,10 +221,6 @@ export const DesktopSettingsDtoSchema = z.object({
 });
 
 export type DesktopSettingsDto = z.infer<typeof DesktopSettingsDtoSchema>;
-
-export const SettingsSetDefaultPolicyInputSchema = z.object({
-  defaultSyncPolicy: z.enum(['local_only', 'cloud_sync']),
-});
 
 export const SettingsSetMirrorConfigInputSchema = z.object({
   enabled: z.boolean(),

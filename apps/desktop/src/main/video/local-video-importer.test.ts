@@ -1,11 +1,11 @@
+import { testDocumentWriter } from '../test-document-writer.js';
 import { mkdtemp, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AsrPort, LlmPort, LoggerPort } from '@clipopo/core';
 import { createAppError, err, ok, VideoClipSettingsSchema } from '@clipopo/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LocalStore } from '../db/local-store.js';
-import type { MdMirrorService } from '../mirror/md-mirror.js';
+import { TestLocalStore } from '../db/test-local-store.js';
 import { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { FfmpegService } from './ffmpeg-service.js';
 import { LocalVideoImporter } from './local-video-importer.js';
@@ -25,15 +25,13 @@ function createNoopLogger(): LoggerPort {
 
 describe('LocalVideoImporter', () => {
   let rootDir = '';
-  let localStore: LocalStore;
+  let localStore: TestLocalStore;
   let casStore: CasBlobStore;
-  let mdMirror: MdMirrorService;
 
   beforeEach(async () => {
     rootDir = await mkdtemp(join(tmpdir(), 'clipopo-video-import-'));
-    localStore = new LocalStore(':memory:');
+    localStore = new TestLocalStore(':memory:');
     casStore = new CasBlobStore(join(rootDir, 'blobs'), localStore);
-    mdMirror = { syncDocument: vi.fn().mockResolvedValue(undefined) } as unknown as MdMirrorService;
   });
 
   afterEach(async () => {
@@ -62,15 +60,14 @@ describe('LocalVideoImporter', () => {
       extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('NOT_FOUND', 'skip'))),
     } as unknown as FfmpegService;
 
-    const onDocumentChanged = vi.fn();
+    const write = vi.spyOn(localStore, 'createDocument');
     const importer = new LocalVideoImporter({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ffmpegService,
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
-      onDocumentChanged,
     });
 
     const res = await importer.importLocalFile({
@@ -97,7 +94,7 @@ describe('LocalVideoImporter', () => {
     expect(asset?.blobHash).toBeTruthy();
     expect(asset?.posterBlobHash).toBeTruthy();
     expect(res.value.assetHashes).toHaveLength(2);
-    expect(onDocumentChanged).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
   });
 
   it('degrades gracefully when ffprobe and ffmpeg are unavailable', async () => {
@@ -112,7 +109,7 @@ describe('LocalVideoImporter', () => {
     const importer = new LocalVideoImporter({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ffmpegService,
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -144,7 +141,7 @@ describe('LocalVideoImporter', () => {
     const importer = new LocalVideoImporter({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ffmpegService,
       logger: createNoopLogger(),
     });
@@ -196,7 +193,7 @@ describe('LocalVideoImporter', () => {
     const importer = new LocalVideoImporter({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ffmpegService,
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -253,7 +250,7 @@ describe('LocalVideoImporter', () => {
     const importer = new LocalVideoImporter({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ffmpegService,
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -316,7 +313,7 @@ describe('LocalVideoImporter', () => {
     const importer = new LocalVideoImporter({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ffmpegService,
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -385,7 +382,7 @@ describe('LocalVideoImporter', () => {
     const importer = new LocalVideoImporter({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ffmpegService,
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -438,7 +435,7 @@ describe('LocalVideoImporter', () => {
     const dashImporter = new LocalVideoImporter({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ffmpegService: {
         probeMedia: vi
           .fn()
@@ -465,7 +462,7 @@ describe('LocalVideoImporter', () => {
     const audioImporter = new LocalVideoImporter({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       ffmpegService: {
         probeMedia: vi
           .fn()

@@ -24,6 +24,8 @@ import styles from './HeaderBar.module.css';
 
 interface HeaderBarProps {
   readonly compact?: boolean;
+  readonly readOnly?: boolean;
+  readonly onRollback?: (id: string) => Promise<boolean>;
   readonly doc: DesktopDocDto | null;
   readonly sidebarCollapsed: boolean;
   readonly sidebarOverlay?: boolean;
@@ -105,7 +107,15 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
       icon: CopyIcon,
       onSelect: () => onCopyText(doc.contentMd, 'Markdown 正文'),
     });
-    if (onOpenReparse && canReparseDoc(doc)) {
+    if (doc.hasPreviousSnapshot && props.onRollback) {
+      copyActions.push({
+        label: '回退到上一版正文',
+        icon: ArrowCounterClockwiseIcon,
+        disabled: props.readOnly || editMode || isReparsing,
+        onSelect: () => void props.onRollback?.(doc.id),
+      });
+    }
+    if (!props.readOnly && onOpenReparse && canReparseDoc(doc)) {
       copyActions.push({
         label: isReparsing ? '正在重新解析...' : '重新解析...',
         icon: ArrowCounterClockwiseIcon,
@@ -220,9 +230,19 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
 
           {doc &&
             (compact ? (
-              <IconButton label={editLabel} icon={EditIcon} onClick={onToggleEditMode} />
+              <IconButton
+                label={editLabel}
+                icon={EditIcon}
+                disabled={props.readOnly && !editMode}
+                onClick={onToggleEditMode}
+              />
             ) : (
-              <Button variant="ghost" icon={EditIcon} onClick={onToggleEditMode}>
+              <Button
+                variant="ghost"
+                icon={EditIcon}
+                disabled={props.readOnly && !editMode}
+                onClick={onToggleEditMode}
+              >
                 {editLabel}
               </Button>
             ))}
@@ -252,6 +272,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
                     label: '删除条目',
                     icon: TrashIcon,
                     danger: true,
+                    disabled: props.readOnly,
                     onSelect: () => setDeleteTarget(doc.id),
                   },
                 ],
@@ -285,7 +306,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
         <Dialog label="删除条目" onClose={() => setDeleteTarget(null)}>
           <div className={styles.confirm}>
             <h2>删除「{doc.title}」？</h2>
-            <p>该条目将从资料库中移除。删除后无法在此处撤销。</p>
+            <p>文档将移入回收站，30 天内可恢复。</p>
             <div className={styles.actions}>
               <Button data-initial-focus onClick={() => setDeleteTarget(null)}>
                 取消

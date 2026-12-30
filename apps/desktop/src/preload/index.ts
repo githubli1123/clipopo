@@ -14,6 +14,7 @@ import {
   DesktopDocDtoSchema,
   DesktopDocSummaryDtoSchema,
   DesktopSettingsDtoSchema,
+  DocsUpdateResultSchema,
   IPC_CHANNELS,
   MirrorAllResultSchema,
   parseAckEnvelope,
@@ -54,15 +55,20 @@ const bridge: ClipopoDesktopBridge = {
       DesktopDocDtoSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.DOCS_CREATE_NOTE, input),
     ),
+  restoreDoc: async (id) =>
+    parseTypedEnvelope(
+      DesktopDocDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.DOCS_RESTORE, { id }),
+    ),
+  rollbackDoc: async (id) =>
+    parseTypedEnvelope(
+      DesktopDocDtoSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.DOCS_ROLLBACK, { id }),
+    ),
   updateDoc: async (input) =>
     parseTypedEnvelope(
-      DesktopDocDtoSchema,
+      DocsUpdateResultSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.DOCS_UPDATE, input),
-    ),
-  setDocSyncPolicy: async (input) =>
-    parseTypedEnvelope(
-      DesktopDocDtoSchema,
-      await ipcRenderer.invoke(IPC_CHANNELS.DOCS_SET_SYNC_POLICY, input),
     ),
   deleteDoc: async (id) =>
     parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.DOCS_DELETE, { id })),
@@ -156,13 +162,6 @@ const bridge: ClipopoDesktopBridge = {
     parseTypedEnvelope(
       DesktopSettingsDtoSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),
-    ),
-  setDefaultSyncPolicy: async (defaultSyncPolicy) =>
-    parseTypedEnvelope(
-      DesktopSettingsDtoSchema,
-      await ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_SET_DEFAULT_SYNC_POLICY, {
-        defaultSyncPolicy,
-      }),
     ),
   setMirrorConfig: async (input) =>
     parseTypedEnvelope(

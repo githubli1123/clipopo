@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
-import type { DocumentKind } from '@clipopo/shared';
+import { RECYCLE_BIN_RETENTION_DAYS, type DocumentKind } from '@clipopo/shared';
 import { asNullableString, asNumber, asString, asStringArray } from './local-store-kv.js';
 import { toDocumentKind, toSyncPolicy, toSyncStatus } from './local-store-sync.js';
 import type { LocalDocumentSummary } from './types.js';
@@ -8,12 +8,23 @@ export interface DocumentSearchFilter {
   readonly kind?: DocumentKind;
   readonly query?: string;
   readonly includeDeleted?: boolean;
+  readonly deletedOnly?: boolean;
 }
+
+// A pre-upgrade draft can share an ID with a cloud document. Keep it available
+// through explicit legacy export without showing two rows or reviving a deletion.
+export const VISIBLE_DOCUMENT = `
+  d.workspace = ?
+  AND (d.sync_seq IS NOT NULL OR NOT EXISTS (
+    SELECT 1 FROM documents c
+    WHERE c.workspace = d.workspace AND c.id = d.id AND c.sync_seq IS NOT NULL
+  ))
+`;
 
 const SUMMARY_COLUMNS = `
   d.id, d.owner_user_id, d.kind, d.title, d.folder_path, d.tags_json, d.source_url, d.author,
   d.published_at, d.clip_rule, d.word_count, d.asset_hashes_json, d.sync_policy,
-  d.sync_status, d.base_version, d.local_rev, d.conflict_of, d.created_at,
+  d.sync_status, d.base_version, d.sync_seq, d.has_previous_snapshot, d.local_rev, d.conflict_of, d.created_at,
   d.updated_at, d.deleted_at
 `;
 
@@ -34,6 +45,8 @@ export function mapDocumentSummaryRow(row: Record<string, SQLOutputValue>): Loca
     syncPolicy: toSyncPolicy(asString(row['sync_policy'], 'inherit')),
     syncStatus: toSyncStatus(asString(row['sync_status'], 'local')),
     baseVersion: asNumber(row['base_version']),
+    ...(typeof row['sync_seq'] === 'number' ? { syncSeq: row['sync_seq'] } : {}),
+    hasPreviousSnapshot: row['has_previous_snapshot'] === 1,
     localRev: asNumber(row['local_rev'], 1),
     conflictOf: asNullableString(row['conflict_of']),
     createdAt: asString(row['created_at']),
@@ -48,21 +61,17 @@ function escapeLikeTerm(term: string): string {
 
 export function listDocumentSummariesInDb(
   db: DatabaseSync,
-  ownerId: string | null,
+  workspace: string,
   filter?: DocumentSearchFilter,
 ): LocalDocumentSummary[] {
-  const where: string[] = [];
-  const params: SQLInputValue[] = [];
+  const where: string[] = [VISIBLE_DOCUMENT];
+  const params: SQLInputValue[] = [workspace];
   let joinClause = '';
 
-  if (ownerId === null) {
-    where.push('d.owner_user_id IS NULL');
-  } else {
-    where.push('d.owner_user_id = ?');
-    params.push(ownerId);
-  }
-
-  if (!filter?.includeDeleted) {
+  if (filter?.deletedOnly) {
+    where.push("d.sync_seq IS NOT NULL AND julianday(d.deleted_at) > julianday('now') - ?");
+    params.push(RECYCLE_BIN_RETENTION_DAYS);
+  } else if (!filter?.includeDeleted) {
     where.push('d.deleted_at IS NULL');
   }
   if (filter?.kind) {
@@ -95,7 +104,7 @@ export function listDocumentSummariesInDb(
     FROM documents d
     ${joinClause}
     WHERE ${where.join(' AND ')}
-    ORDER BY d.updated_at DESC
+    ORDER BY ${filter?.deletedOnly ? 'd.deleted_at' : 'd.updated_at'} DESC
   `;
   return db
     .prepare(sql)

@@ -76,14 +76,17 @@ DesktopRunner 或 CloudRunner 采集 → Server 验证并保存快照 → Server
 
 验收通过 `apps/cloud-runner` 真实无头 Playwright Chromium 集成测试（公开图文与封面上传并即删临时目录、挑战页/登录墙进入 `waiting_human` 保留标题与来源、携带已验证检查点续跑 0 次重开页面、SSRF 拦截）及 `apps/server` 真实 PostgreSQL 集成测试（离线桌面下 `CloudRunner` 查重上传 Blob、同事务入库并经短时签名链接回读）。
 
-### 1.5 桌面切换到服务端写入（进行中：已完成 1.5.1）
+### 1.5 桌面切换到服务端写入（进行中：已完成 1.5.2）
 
 - **1.5.1（已实施）**：
   - 完成桌面 SQLite V4 `folder_path` 迁移与 `CoreSyncEngine` 同步字段透传，升级 `MdMirrorService` 按 `folderPath`（最多 3 层）组织物理子目录并在移动/删除后保持相对 `assets/` 链接有效、清理空管理目录。
   - 新增标准可往返 Markdown 导出（`main/transfer/markdown-export.ts`，含完整 YAML Frontmatter、多级目录与本地附件校验）与 Markdown 文件夹/单文件导入（`main/transfer/markdown-import.ts`，兼容本应用导出、Obsidian 双链图片与 Notion 相对图片；超过 3 层的子文件夹自动迁移归入第 3 层目录并校验路径隔离）。
   - 落地旧版本地数据（未归属账号、`local_only`、冲突副本与待撤云）「先完整导出 Markdown 并校验落盘，确认后再清空旧本地记录」安全阀与设置页入口。
-- **1.5.2–1.5.4（待实施）**：
-  - 将 `main/ipc-docs.ts`、`main/ipc-sync.ts`、`main/document-mutations.ts` 改为服务端确认后更新缓存和镜像，同步接入侧栏 3 层目录树与 30 天回收站视图。
+- **1.5.2（已实施）**
+  - 桌面提交变更后按账号拉取并更新 SQLite V5 和镜像。删除旧推送队列和冲突副本生成逻辑。断网时只能浏览已缓存内容。
+  - 编辑器保留开始编辑时的版本号。冲突时可另存或确认覆盖刚查看的云端版本，覆盖后可回退。目录、标签和媒体分别更新。大视频只在下载设备保留本地映射。
+  - 侧栏按文档路径形成最多三层目录，最后一篇移走后空目录自动消失。回收站保留 30 天。
+- **1.5.3–1.5.4（待实施）**
   - 桌面剪藏切换至服务端 `/v1/clip-jobs`，一并移除 `cleanArticleWithPolicy`、`@clipopo/clip-engine` 依赖与 ESLint 例外，移除未登录工作区、`local_only` 开关与 BYOK 配置。
 
 验收覆盖导出/清空/再导入往返、超 3 层目录归并、新建、编辑、移动、删除、恢复、切换账号与离线读取。桌面 UI 按仓库视觉规范验证双主题、键盘、紧凑窗口和缩放。

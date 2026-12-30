@@ -1,0 +1,123 @@
+.tree {
+  display: grid;
+  gap: var(--space-inset);
+  padding-top: var(--space-1);
+}
+.heading,
+.row,
+.heading button:first-child {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.row,
+.heading button:first-child {
+  text-align: left;
+  border: 0;
+  border-radius: var(--radius-control);
+  min-height: var(--row-height);
+  background: transparent;
+  color: var(--text);
+  padding-inline: var(--space-2);
+  font-size: var(--font-label);
+}
+.heading button:first-child {
+  flex: 1;
+  font-weight: 500;
+  color: var(--muted);
+  font-size: var(--font-caption);
+}
+.row:hover,
+.heading button:first-child:enabled:hover {
+  background: var(--hover);
+}
+.row[aria-pressed='true'] {
+  background: var(--selected);
+  font-weight: 500;
+}
+.row[aria-pressed='true']:hover,
+.row:active,
+.heading button:first-child:enabled:active {
+  background: var(--pressed);
+}
+.row span {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.row small {
+  font-size: var(--font-caption);
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.row svg {
+  flex-shrink: 0;
+  color: var(--secondary);
+}
+.row[data-depth='1'],
+.dialog label[data-depth='1'] {
+  padding-inline-start: var(--space-6);
+}
+.row[data-depth='2'],
+.dialog label[data-depth='2'] {
+  padding-inline-start: calc(var(--space-6) + var(--space-4));
+}
+.dialog {
+  display: grid;
+  gap: var(--space-3);
+  font-size: var(--font-label);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.dialog h2 {
+  font-size: var(--font-dialog);
+  font-weight: 600;
+  margin: 0;
+}
+.dialog p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-caption);
+}
+.dialog [role='alert'] {
+  color: var(--danger);
+}
+.dialog fieldset {
+  padding: 0;
+  border: none;
+  margin: 0;
+  min-inline-size: 0;
+  max-height: 30vh;
+  overflow: auto;
+}
+.dialog legend {
+  color: var(--secondary);
+  margin-bottom: var(--space-1);
+}
+.dialog fieldset label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  min-height: var(--row-height);
+  cursor: pointer;
+  border-radius: var(--radius-control);
+}
+.dialog fieldset label:hover {
+  background: var(--hover);
+}
+.dialog input[type='radio'] {
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--solid);
+}
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}

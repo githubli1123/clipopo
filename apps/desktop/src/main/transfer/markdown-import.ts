@@ -1,10 +1,7 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative, sep } from 'node:path';
-import type { LoggerPort } from '@clipopo/core';
-import type { DocumentKind } from '@clipopo/shared';
-import type { LocalStore } from '../db/local-store.js';
-import { publishDocument } from '../document-mutations.js';
-import type { MdMirrorService } from '../mirror/md-mirror.js';
+import { extractBlobHashesFromMarkdown, type DocumentKind } from '@clipopo/shared';
+import type { DocumentWriter } from '../document-mutations.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import {
   deriveFallbackTitle,
@@ -129,10 +126,7 @@ async function importSingleMarkdownFile(params: {
   readonly rawCategorySegments: readonly string[];
   readonly isSingleArticleBundle: boolean;
   readonly assetCtx: ImportAssetContext;
-  readonly localStore: LocalStore;
-  readonly mdMirror: Pick<MdMirrorService, 'syncDocument'>;
-  readonly logger: LoggerPort;
-  readonly onDocumentChanged?: () => void;
+  readonly createDocument: DocumentWriter['create'];
 }): Promise<{
   readonly flattened: boolean;
   readonly assetCount: number;
@@ -145,6 +139,9 @@ async function importSingleMarkdownFile(params: {
 
   const rawText = await readFile(params.mdFilePath, 'utf8');
   const { fields, bodyMd } = parseMarkdownFrontmatter(rawText);
+  if (extractBlobHashesFromMarkdown(bodyMd).length > 0) {
+    throw new Error('文件引用了应用内部附件。请先导出为带相对路径的 Markdown，再导入。');
+  }
   const stem = deriveFileStem(params.mdFilePath, params.isSingleArticleBundle);
   const title = fields.title ?? deriveFallbackTitle(bodyMd, stem);
   const effectiveSegments =
@@ -160,7 +157,7 @@ async function importSingleMarkdownFile(params: {
   );
   const kind: DocumentKind = fields.kind ?? (fields.sourceUrl ? 'article_clip' : 'note');
 
-  const doc = params.localStore.createDocument({
+  await params.createDocument({
     kind,
     title,
     contentMd: rewritten.contentMd,
@@ -172,25 +169,13 @@ async function importSingleMarkdownFile(params: {
     assetHashes: rewritten.assetHashes,
   });
 
-  await publishDocument(
-    {
-      logger: params.logger,
-      mdMirror: params.mdMirror,
-      onDocumentChanged: params.onDocumentChanged,
-    },
-    doc,
-  );
-
   return { flattened, assetCount: rewritten.ingestedCount, skipped: false };
 }
 
 export async function importMarkdownDirectory(params: {
   readonly rootDir: string;
-  readonly localStore: LocalStore;
+  readonly createDocument: DocumentWriter['create'];
   readonly casStore: CasBlobStore;
-  readonly mdMirror: Pick<MdMirrorService, 'syncDocument'>;
-  readonly logger: LoggerPort;
-  readonly onDocumentChanged?: () => void;
 }): Promise<MarkdownImportResult> {
   const scanned = await scanMarkdownDirectory(params.rootDir);
   const assetCtx: ImportAssetContext = {
@@ -223,10 +208,7 @@ export async function importMarkdownDirectory(params: {
         rawCategorySegments: rawSegments,
         isSingleArticleBundle: isBundle,
         assetCtx,
-        localStore: params.localStore,
-        mdMirror: params.mdMirror,
-        logger: params.logger,
-        onDocumentChanged: params.onDocumentChanged,
+        createDocument: params.createDocument,
       });
       if (res.skipped) {
         skippedCount += 1;
@@ -248,11 +230,8 @@ export async function importMarkdownDirectory(params: {
 
 export async function importMarkdownFiles(params: {
   readonly filePaths: readonly string[];
-  readonly localStore: LocalStore;
+  readonly createDocument: DocumentWriter['create'];
   readonly casStore: CasBlobStore;
-  readonly mdMirror: Pick<MdMirrorService, 'syncDocument'>;
-  readonly logger: LoggerPort;
-  readonly onDocumentChanged?: () => void;
 }): Promise<MarkdownImportResult> {
   const ingestedByRealPath = new Map<string, string>();
   let importedCount = 0;
@@ -279,10 +258,7 @@ export async function importMarkdownFiles(params: {
         rawCategorySegments: [],
         isSingleArticleBundle: basename(realFile).toLowerCase() === 'index.md',
         assetCtx,
-        localStore: params.localStore,
-        mdMirror: params.mdMirror,
-        logger: params.logger,
-        onDocumentChanged: params.onDocumentChanged,
+        createDocument: params.createDocument,
       });
       if (res.skipped) {
         skippedCount += 1;

@@ -1,58 +1,23 @@
-import {
-  MAX_CLOUD_BLOB_BYTES,
-  type AppError,
-  type AppErrorCode,
-  type BlobCheckResponse,
-  type BlobDescriptor,
-  type BlobHash,
-  type CleanResult,
-  type CloudDocument,
-  type DeviceInfo,
-  type DocumentKind,
-  type MediaAsset,
-  type Result,
-  type SiteSpec,
-  type SiteSpecsResponse,
-  type SyncPolicy,
-  type SyncPullResponse,
-  type SyncPushRequest,
-  type SyncPushResponse,
-  type SyncStatus,
-  type UserProfile,
+import type {
+  AppError,
+  AppErrorCode,
+  BlobDescriptor,
+  BlobHash,
+  CloudDocument,
+  DeviceInfo,
+  Result,
+  SiteSpec,
+  SiteSpecsResponse,
+  SyncPullResponse,
+  UserProfile,
 } from '@clipopo/shared';
-
-export const DEFAULT_MAX_CLOUD_BLOB_BYTES = MAX_CLOUD_BLOB_BYTES;
+import type { CloudBlobObject } from './ports.js';
 
 export interface SyncSession {
   readonly serverUrl: string;
   readonly accessToken: string;
   readonly user: UserProfile;
   readonly device: DeviceInfo;
-}
-
-export interface SyncLocalDocument {
-  readonly id: string;
-  readonly ownerUserId: string | null;
-  readonly kind: DocumentKind;
-  readonly title: string;
-  readonly contentMd: string;
-  readonly folderPath?: string | null;
-  readonly tags: readonly string[];
-  readonly sourceUrl: string | null;
-  readonly author: string | null;
-  readonly publishedAt: string | null;
-  readonly clipRule: string | null;
-  readonly wordCount: number;
-  readonly assetHashes: readonly string[];
-  readonly mediaManifest?: readonly MediaAsset[];
-  readonly syncPolicy: SyncPolicy;
-  readonly syncStatus: SyncStatus;
-  readonly baseVersion: number;
-  readonly localRev: number;
-  readonly conflictOf: string | null;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-  readonly deletedAt: string | null;
 }
 
 export interface SyncCachedSiteSpecs {
@@ -64,70 +29,38 @@ export interface SyncStatusSnapshot {
   readonly state: 'idle' | 'syncing' | 'error';
   readonly lastSyncedAt: string | null;
   readonly lastError: string | null;
-  readonly lastErrorCode?: AppErrorCode | null;
-  readonly pendingCount: number;
+  readonly lastErrorCode: AppErrorCode | null;
 }
 
 export interface SyncRunSummary {
   readonly status: 'ok' | 'unauthenticated' | 'error';
-  readonly synced: number;
   readonly pulled: number;
-  readonly conflicts: number;
-  readonly revoked: number;
-  readonly rejected?: number;
   readonly errorCode?: AppErrorCode;
   readonly error?: string;
 }
 
-export interface SyncRemoteApplyResult {
-  readonly doc: SyncLocalDocument;
-  readonly conflictDoc?: SyncLocalDocument;
-  readonly needsPush?: boolean;
-}
-
-export interface SyncLocalStorePort {
-  readonly workspaceSignal?: { readonly aborted: boolean };
+export interface SyncLocalStorePort<TDocument> {
+  readonly workspaceSignal: { readonly aborted: boolean };
   getAuthSession(): SyncSession | null;
   setAuthSession(session: SyncSession | null): void;
   getCachedSiteSpecs(): SyncCachedSiteSpecs | null;
   setCachedSiteSpecs(state: SyncCachedSiteSpecs): void;
-  getPendingUploadDocs(): readonly SyncLocalDocument[];
-  getPendingRevokeDocs(): readonly SyncLocalDocument[];
-  markDocSynced(id: string, version: number, updatedAt: string, expectedLocalRev?: number): boolean;
-  markDocRevoked(id: string, expectedLocalRev?: number): boolean;
-  // Read the latest local revision and persist both sides of a conflict atomically.
-  applyRemoteDocument(remote: CloudDocument, ownerUserId: string): SyncRemoteApplyResult;
+  applyRemoteDocument(
+    remote: CloudDocument,
+    ownerUserId: string,
+  ): { readonly doc: TDocument; readonly applied: boolean };
   getSyncCursor(): number;
   setSyncCursor(cursor: number): void;
 }
 
 export interface SyncBlobStorePort {
   has(hash: BlobHash): Promise<Result<boolean, AppError>>;
-  getBlobSize(hash: string): Promise<number | null>;
-  readBytes(hash: string): Promise<{ readonly data: Uint8Array; readonly mimeType: string } | null>;
   ingestBytes(data: Uint8Array, mimeType: string): Promise<Result<BlobDescriptor, AppError>>;
 }
 
 export interface SyncCloudClientPort {
   getSiteSpecs(session: SyncSession): Promise<Result<SiteSpecsResponse, AppError>>;
-  checkBlobs(
-    session: SyncSession,
-    hashes: readonly string[],
-  ): Promise<Result<BlobCheckResponse, AppError>>;
-  uploadBlob(
-    session: SyncSession,
-    hash: string,
-    data: Uint8Array,
-    mimeType: string,
-  ): Promise<Result<void, AppError>>;
-  downloadBlob(
-    session: SyncSession,
-    hash: string,
-  ): Promise<Result<{ readonly data: Uint8Array; readonly mimeType: string }, AppError>>;
-  pushSync(
-    session: SyncSession,
-    body: SyncPushRequest,
-  ): Promise<Result<SyncPushResponse, AppError>>;
+  downloadBlob(session: SyncSession, hash: string): Promise<Result<CloudBlobObject, AppError>>;
   pullSync(
     session: SyncSession,
     cursor: number,
@@ -135,8 +68,6 @@ export interface SyncCloudClientPort {
   ): Promise<Result<SyncPullResponse, AppError>>;
 }
 
-export interface SyncMirrorPort {
-  syncDocument(doc: SyncLocalDocument): Promise<void>;
+export interface SyncMirrorPort<TDocument> {
+  syncDocument(doc: TDocument): Promise<void>;
 }
-
-export type SyncCleanPreview = CleanResult;

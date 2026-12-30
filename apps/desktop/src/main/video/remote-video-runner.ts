@@ -233,11 +233,10 @@ export class RemoteVideoRunner {
       {
         localStore: this.deps.localStore,
         casStore: this.deps.casStore,
-        mdMirror: this.deps.mdMirror,
+        documents: this.deps.documents,
         ffmpegService: this.deps.ffmpegService,
         logger: this.deps.logger,
         tempDir: this.tempDir,
-        onDocumentChanged: this.deps.onDocumentChanged,
       },
       input,
     );

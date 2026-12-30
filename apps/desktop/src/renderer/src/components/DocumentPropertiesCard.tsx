@@ -6,6 +6,7 @@ import { domainLabelFromUrl, isSafeHttpUrl } from '../utils/markdown.js';
 import styles from './DocumentPropertiesCard.module.css';
 
 interface DocumentPropertiesCardProps {
+  readonly readOnly?: boolean;
   readonly doc: DesktopDocDto;
   readonly settings?: DesktopSettingsDto | null;
   readonly onUpdateTags: (tags: string[]) => void;
@@ -24,6 +25,7 @@ function formatMetaDate(iso: string): string {
 
 export function DocumentPropertiesCard({
   doc,
+  readOnly = false,
   onUpdateTags,
 }: DocumentPropertiesCardProps): JSX.Element {
   const [addingTag, setAddingTag] = useState(false);
@@ -35,7 +37,7 @@ export function DocumentPropertiesCard({
 
   function handleCommitTag(): void {
     const trimmed = newTagText.trim();
-    if (trimmed && !doc.tags.includes(trimmed)) {
+    if (!readOnly && trimmed && !doc.tags.includes(trimmed)) {
       onUpdateTags([...doc.tags, trimmed]);
     }
     setNewTagText('');
@@ -80,44 +82,47 @@ export function DocumentPropertiesCard({
           {doc.tags.map((tag) => (
             <span key={tag} className={styles.tag}>
               <span>{tag}</span>
-              <button
-                type="button"
-                className={styles.tagRemove}
-                onClick={() => onUpdateTags(doc.tags.filter((t) => t !== tag))}
-                aria-label={`移除标签 ${tag}`}
-              >
-                <XIcon size={11} aria-hidden="true" />
-              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  className={styles.tagRemove}
+                  onClick={() => onUpdateTags(doc.tags.filter((t) => t !== tag))}
+                  aria-label={`移除标签 ${tag}`}
+                >
+                  <XIcon size={11} aria-hidden="true" />
+                </button>
+              )}
             </span>
           ))}
-          {addingTag ? (
-            <input
-              type="text"
-              autoFocus
-              aria-label="新标签名称"
-              className={styles.tagInput}
-              value={newTagText}
-              onChange={(e) => setNewTagText(e.target.value)}
-              onBlur={handleCommitTag}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleCommitTag();
-                } else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  setAddingTag(false);
-                  setNewTagText('');
-                }
-              }}
-              placeholder="输入标签回车"
-            />
-          ) : (
-            <button type="button" className={styles.tagAdd} onClick={() => setAddingTag(true)}>
-              <PlusIcon size={11} aria-hidden="true" />
-              <span>标签</span>
-            </button>
-          )}
+          {!readOnly &&
+            (addingTag ? (
+              <input
+                type="text"
+                autoFocus
+                aria-label="新标签名称"
+                className={styles.tagInput}
+                value={newTagText}
+                onChange={(e) => setNewTagText(e.target.value)}
+                onBlur={handleCommitTag}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleCommitTag();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setAddingTag(false);
+                    setNewTagText('');
+                  }
+                }}
+                placeholder="输入标签回车"
+              />
+            ) : (
+              <button type="button" className={styles.tagAdd} onClick={() => setAddingTag(true)}>
+                <PlusIcon size={11} aria-hidden="true" />
+                <span>标签</span>
+              </button>
+            ))}
         </div>
       </div>
     </div>

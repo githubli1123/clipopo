@@ -26,6 +26,7 @@ interface WorkspaceModalsProps {
   readonly onCloseCapture: () => void;
   readonly onCloseSettings: () => void;
   readonly onSelectDoc: (id: string) => void;
+  readonly onExitEdit: () => void;
   readonly onEnterEdit: () => void;
 }
 
@@ -50,6 +51,17 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
     onEnterEdit,
   } = props;
 
+  async function canChangeAccount() {
+    if (!editMode) return true;
+    if (flushEditRef.current && !(await flushEditRef.current())) {
+      onCloseSettings();
+      app.showToast('草稿还没保存，请处理后再切换账号。');
+      return false;
+    }
+    props.onExitEdit();
+    return true;
+  }
+
   const activeTaskCount =
     clipQueue.tasks.filter((t) => t.status === 'running' || t.status === 'queued').length +
     videoQueue.jobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
@@ -62,7 +74,7 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
       {captureOpen && (
         <CaptureModal
           toast={toast}
-          localOnly={app.settings?.defaultSyncPolicy === 'local_only'}
+          readOnly={app.readOnly}
           activeTaskCount={activeTaskCount}
           onClose={onCloseCapture}
           onEnqueueClips={clipQueue.enqueueClips}
@@ -93,11 +105,16 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
           settings={app.settings}
           authProfiles={app.authProfiles}
           onClose={onCloseSettings}
-          onRegister={app.register}
-          onLogin={app.login}
-          onLoginWithProfile={app.loginWithProfile}
+          readOnly={app.readOnly}
+          onRegister={async (input) => (await canChangeAccount()) && app.register(input)}
+          onLogin={async (input) => (await canChangeAccount()) && app.login(input)}
+          onLoginWithProfile={async (input) =>
+            (await canChangeAccount()) && app.loginWithProfile(input)
+          }
           onDeleteAuthProfile={app.deleteAuthProfile}
-          onLogout={app.logout}
+          onLogout={async () => {
+            if (await canChangeAccount()) await app.logout();
+          }}
           onSyncNow={app.syncNow}
           onSetMirrorConfig={app.setMirrorConfig}
           onPickMirrorDir={app.pickMirrorDir}

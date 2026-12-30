@@ -10,7 +10,7 @@ import {
   type Result,
   type VideoAutoArchiveAction,
 } from '@clipopo/shared';
-import { mutationSignal, publishDocument } from '../document-mutations.js';
+import { mutationSignal } from '../document-mutations.js';
 import { isSafeExternalUrl } from '../clip/capturer-security.js';
 import type { ImageFetcher } from '../clip/clip-session.js';
 import type { LocalDocument } from '../db/types.js';
@@ -65,14 +65,10 @@ export async function archiveRemotePoster(
   return ingested.ok ? ingested.value.hash : null;
 }
 
-async function persistDocAndNotify(
-  rt: RemoteVideoRuntime,
-  updated: LocalDocument | null,
-): Promise<Result<LocalDocument, AppError>> {
+function backfillResult(updated: LocalDocument | null): Result<LocalDocument, AppError> {
   if (!updated) {
     return err(createAppError('NOT_FOUND', '文档已删除', { retryable: false }));
   }
-  await publishDocument(rt.deps, updated);
   return ok(updated);
 }
 
@@ -93,7 +89,7 @@ export async function runEmbeddedVideoBackfill(
 
   const signal = mutationSignal(rt.deps.localStore, runOptions?.signal);
   const { onProgress, onTrace } = runOptions ?? {};
-  const updateAsset = (
+  const updateAsset = async (
     patch: Partial<MediaAsset>,
     noteContentMd?: string,
   ): Promise<Result<LocalDocument, AppError>> => {
@@ -101,7 +97,7 @@ export async function runEmbeddedVideoBackfill(
       return Promise.resolve(
         err(createAppError('FORBIDDEN', '视频回填已取消', { retryable: true })),
       );
-    const updated = rt.deps.localStore.updateDocumentAtomic(doc.id, (latest) => {
+    const updated = await rt.deps.documents.update(doc.id, (latest) => {
       const idx = latest.mediaManifest.findIndex((m) => m.id === input.mediaId);
       const current = idx >= 0 ? latest.mediaManifest[idx] : undefined;
       if (!current) return null;
@@ -126,7 +122,7 @@ export async function runEmbeddedVideoBackfill(
         ...(writeNote ? { contentMd: noteContentMd } : {}),
       };
     });
-    return persistDocAndNotify(rt, updated);
+    return backfillResult(updated);
   };
 
   if (!isSafeExternalUrl(asset.sourceUrl)) {
@@ -314,9 +310,8 @@ export function runReleaseArchivedVideo(
     {
       localStore: rt.deps.localStore,
       casStore: rt.deps.casStore,
-      mdMirror: rt.deps.mdMirror,
+      documents: rt.deps.documents,
       logger: rt.deps.logger,
-      onDocumentChanged: rt.deps.onDocumentChanged,
     },
     input,
   );

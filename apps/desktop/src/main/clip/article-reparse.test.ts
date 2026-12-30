@@ -1,12 +1,12 @@
+import { testDocumentWriter } from '../test-document-writer.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { createAppError, err, ok } from '@clipopo/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LocalStore } from '../db/local-store.js';
+import { TestLocalStore } from '../db/test-local-store.js';
 import { createClipTraceRecorder } from '../diagnostics/trace-recorder.js';
-import { MdMirrorService } from '../mirror/md-mirror.js';
 import { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { CloudApiClient } from '../sync/cloud-client.js';
 import { ClipQueueService } from './clip-queue-service.js';
@@ -37,9 +37,8 @@ function setupHarness() {
   const dir = mkdtempSync(join(tmpdir(), 'clipopo-article-reparse-'));
   tempDirs.push(dir);
   const logger = createNoopLogger();
-  const localStore = new LocalStore(join(dir, 'clipopo.db'));
+  const localStore = new TestLocalStore(join(dir, 'clipopo.db'));
   const casStore = new CasBlobStore(join(dir, 'blobs'), localStore);
-  const mdMirror = new MdMirrorService(localStore, casStore, logger);
   const traceRecorder = createClipTraceRecorder({ rootDir: join(dir, 'traces'), logger });
   const cloudClient = { clean: vi.fn() } as unknown as CloudApiClient;
 
@@ -64,7 +63,7 @@ function setupHarness() {
   const service = new ClipService({
     localStore,
     casStore,
-    mdMirror,
+    documents: testDocumentWriter(localStore),
     cloudClient,
     capturer,
     imageFetcher,

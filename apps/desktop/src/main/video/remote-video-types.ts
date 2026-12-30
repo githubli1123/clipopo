@@ -3,7 +3,7 @@ import type { AppError, Result } from '@clipopo/shared';
 import type { VideoJobStage } from '../../shared/ipc.js';
 import type { ImageFetcher } from '../clip/clip-session.js';
 import type { LocalStore } from '../db/local-store.js';
-import type { MdMirrorService } from '../mirror/md-mirror.js';
+import type { DocumentWriter } from '../document-mutations.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { BrowserCapturedVideo } from './browser-video-capture.js';
 import type { FfmpegService } from './ffmpeg-service.js';
@@ -16,7 +16,7 @@ import type { YtDlpRequestOptions, YtDlpService } from './ytdlp-service.js';
 export interface RemoteVideoRunnerDeps {
   readonly localStore: LocalStore;
   readonly casStore: CasBlobStore;
-  readonly mdMirror: MdMirrorService;
+  readonly documents: DocumentWriter;
   readonly ytDlp: Pick<
     YtDlpService,
     'dumpMetadata' | 'downloadSubtitles' | 'downloadVideo' | 'downloadAudio'
@@ -49,7 +49,6 @@ export interface RemoteVideoRunnerDeps {
   readonly exportNetscapeCookies?: (url: string) => Promise<string | null>;
   readonly createLlm?: (config: OpenAiLlmConfig) => LlmPort;
   readonly createAsr?: (config: OpenAiAsrConfig) => AsrPort;
-  readonly onDocumentChanged?: () => void;
 }
 
 export interface RemoteVideoRuntime {

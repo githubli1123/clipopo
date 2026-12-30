@@ -99,19 +99,31 @@ async function reserveUniqueBundleDir(
   return fallback;
 }
 
-async function writeVerifiedFile(filePath: string, content: string | Uint8Array): Promise<void> {
+export interface ExportedFile {
+  path: string;
+  size: number;
+  mtimeMs: number;
+}
+
+async function writeVerifiedFile(
+  filePath: string,
+  content: string | Uint8Array,
+  files?: ExportedFile[],
+): Promise<void> {
   const tmpPath = `${filePath}.tmp-${randomUUID()}`;
   await writeFile(tmpPath, content);
   await rename(tmpPath, filePath);
   const info = await stat(filePath);
-  if (!info.isFile() || info.size === 0) {
+  if (!info.isFile() || info.size === 0 || info.size !== Buffer.byteLength(content)) {
     throwAppError('STORAGE_IO_ERROR', `Exported file verification failed: ${filePath}`, {
       retryable: false,
     });
   }
+  files?.push({ path: filePath, size: info.size, mtimeMs: info.mtimeMs });
 }
 
 export async function exportDocumentsToMarkdownDir(params: {
+  readonly backupFiles?: ExportedFile[];
   readonly docs: readonly LocalDocument[];
   readonly targetDir: string;
   readonly casStore: CasBlobStore;
@@ -129,36 +141,42 @@ export async function exportDocumentsToMarkdownDir(params: {
     const bundleDir = await reserveUniqueBundleDir(absRoot, categorySegments, slug);
 
     const allHashes = new Set([
+      ...(params.backupFiles ? doc.assetHashes : []),
       ...extractBlobHashesFromMarkdown(doc.contentMd),
       ...extractBlobHashesFromMediaManifest(doc.mediaManifest),
     ]);
     const replacements = new Map<string, string>();
     const blobRelByHash = new Map<string, string>();
 
-    if (allHashes.size > 0) {
-      const assetsDir = join(bundleDir, 'assets');
-      let assetsDirReady = false;
-      for (const rawHash of allHashes) {
-        const hash = rawHash.toLowerCase();
-        const blob = await params.casStore.readBytes(hash);
-        if (!blob || blob.data.byteLength === 0) continue;
-        if (!assetsDirReady) {
-          await mkdir(assetsDir, { recursive: true });
-          assetsDirReady = true;
-        }
-        const fileName = `${hash.slice(0, 12)}.${extFromMime(blob.mimeType)}`;
-        const relPath = `assets/${fileName}`;
-        await writeVerifiedFile(join(assetsDir, fileName), blob.data);
-        replacements.set(`blob://${hash}`, relPath);
-        blobRelByHash.set(hash, relPath);
-        assetCount += 1;
+    const assetsDir = join(bundleDir, 'assets');
+    let assetsDirReady = false;
+    for (const rawHash of allHashes) {
+      const hash = rawHash.toLowerCase();
+      const blob = await params.casStore.readBytes(hash);
+      if (!blob || blob.data.byteLength === 0) {
+        if (params.backupFiles)
+          throwAppError(
+            'STORAGE_IO_ERROR',
+            '「' + doc.title + '」缺少本地附件，备份不完整。原文件已保留。',
+          );
+        continue;
       }
+      if (!assetsDirReady) {
+        await mkdir(assetsDir, { recursive: true });
+        assetsDirReady = true;
+      }
+      const fileName = `${hash.slice(0, 12)}.${extFromMime(blob.mimeType)}`;
+      const relPath = `assets/${fileName}`;
+      await writeVerifiedFile(join(assetsDir, fileName), blob.data, params.backupFiles);
+      replacements.set(`blob://${hash}`, relPath);
+      blobRelByHash.set(hash, relPath);
+      assetCount += 1;
     }
 
     let bodyMd = rewriteImageUrls(doc.contentMd, replacements);
     bodyMd = rewriteExportMediaRefs(bodyMd, doc.mediaManifest, blobRelByHash);
     const fullMd = `${buildPortableFrontmatter(doc)}\n${bodyMd}\n`;
-    await writeVerifiedFile(join(bundleDir, 'index.md'), fullMd);
+    await writeVerifiedFile(join(bundleDir, 'index.md'), fullMd, params.backupFiles);
     exportedDocIds.push(doc.id);
   }
 

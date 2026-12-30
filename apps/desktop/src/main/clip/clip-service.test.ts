@@ -1,11 +1,11 @@
+import { testDocumentWriter } from '../test-document-writer.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { createAppError, err, ok } from '@clipopo/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LocalStore } from '../db/local-store.js';
-import { MdMirrorService } from '../mirror/md-mirror.js';
+import { TestLocalStore } from '../db/test-local-store.js';
 import { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { CloudApiClient } from '../sync/cloud-client.js';
 import type { ClipDebugDumpPayload } from './clip-debug-dumper.js';
@@ -39,10 +39,9 @@ function setupHarness(cloudClient: CloudApiClient) {
   const dir = mkdtempSync(join(tmpdir(), 'clipopo-clipsvc-'));
   tempDirs.push(dir);
   const logger = createNoopLogger();
-  const localStore = new LocalStore(join(dir, 'clipopo.db'));
+  const localStore = new TestLocalStore(join(dir, 'clipopo.db'));
   const casStore = new CasBlobStore(join(dir, 'blobs'), localStore);
-  const mdMirror = new MdMirrorService(localStore, casStore, logger);
-  const onDocumentChanged = vi.fn();
+  const write = vi.spyOn(localStore, 'createDocument');
 
   const capturer = {
     capture: vi.fn((url: string) =>
@@ -65,21 +64,20 @@ function setupHarness(cloudClient: CloudApiClient) {
   const service = new ClipService({
     localStore,
     casStore,
-    mdMirror,
+    documents: testDocumentWriter(localStore),
     cloudClient,
     capturer,
     imageFetcher,
     logger,
-    onDocumentChanged,
   });
 
-  return { localStore, casStore, service, capturer, imageFetcher, onDocumentChanged, mdMirror };
+  return { localStore, casStore, service, capturer, imageFetcher, write };
 }
 
 describe('ClipService', () => {
   it('does not commit a document after logout during cloud cleaning or asset archival', async () => {
     const clean = vi.fn();
-    const { service, localStore, imageFetcher, onDocumentChanged } = setupHarness({
+    const { service, localStore, imageFetcher, write } = setupHarness({
       clean,
     } as unknown as CloudApiClient);
     try {
@@ -130,20 +128,7 @@ describe('ClipService', () => {
       expect((await service.clipUrl(input)).ok).toBe(false);
       expect(imageFetcher.fetchImage).toHaveBeenCalledOnce();
       expect(localStore.listDocuments()).toHaveLength(0);
-      expect(onDocumentChanged).not.toHaveBeenCalled();
-    } finally {
-      localStore.close();
-    }
-  });
-
-  it('schedules sync once even if exporting the committed article fails', async () => {
-    const { localStore, service, mdMirror, onDocumentChanged } = setupHarness({} as CloudApiClient);
-    try {
-      vi.spyOn(mdMirror, 'syncDocument').mockRejectedValue(new Error('read-only vault'));
-      const saved = await service.clipUrl({ url: 'https://mp.weixin.qq.com/s/export' });
-      expect(saved.ok).toBe(true);
-      expect(localStore.listDocuments()).toHaveLength(1);
-      expect(onDocumentChanged).toHaveBeenCalledOnce();
+      expect(write).not.toHaveBeenCalled();
     } finally {
       localStore.close();
     }
@@ -170,7 +155,7 @@ describe('ClipService', () => {
       ),
     );
 
-    const { localStore, service, imageFetcher, onDocumentChanged } = setupHarness({
+    const { localStore, service, imageFetcher, write } = setupHarness({
       clean: cloudClean,
     } as unknown as CloudApiClient);
 
@@ -203,7 +188,7 @@ describe('ClipService', () => {
         'https://img.example.com/pic.png',
         'https://mp.weixin.qq.com/s/test',
       );
-      expect(onDocumentChanged).toHaveBeenCalledTimes(1);
+      expect(write).toHaveBeenCalledTimes(1);
       expect(res.value.title).toBe('Cloud Title');
       expect(res.value.assetHashes).toHaveLength(1);
       expect(res.value.contentMd).toContain(`blob://${res.value.assetHashes[0]}`);
@@ -219,7 +204,7 @@ describe('ClipService', () => {
       ),
     );
 
-    const { localStore, service, onDocumentChanged } = setupHarness({
+    const { localStore, service, write } = setupHarness({
       clean: cloudClean,
     } as unknown as CloudApiClient);
 
@@ -244,7 +229,7 @@ describe('ClipService', () => {
       });
       expect(localOnlyRes.ok).toBe(true);
       expect(cloudClean).not.toHaveBeenCalled();
-      expect(onDocumentChanged).not.toHaveBeenCalled();
+      expect(write).toHaveBeenCalledWith(expect.objectContaining({ syncPolicy: 'local_only' }));
 
       const fallbackRes = await service.clipUrl({
         url: 'https://mp.weixin.qq.com/s/offline',
@@ -264,10 +249,8 @@ describe('ClipService', () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-clipmedia-'));
     tempDirs.push(dir);
     const logger = createNoopLogger();
-    const localStore = new LocalStore(join(dir, 'clipopo.db'));
+    const localStore = new TestLocalStore(join(dir, 'clipopo.db'));
     const casStore = new CasBlobStore(join(dir, 'blobs'), localStore);
-    const mdMirror = new MdMirrorService(localStore, casStore, logger);
-    const onDocumentChanged = vi.fn();
 
     const capturer = {
       capture: vi.fn((url: string) =>
@@ -299,12 +282,11 @@ describe('ClipService', () => {
     const service = new ClipService({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       cloudClient: {} as CloudApiClient,
       capturer,
       imageFetcher,
       logger,
-      onDocumentChanged,
     });
 
     try {
@@ -342,9 +324,8 @@ describe('ClipService', () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-xhs-live-'));
     tempDirs.push(dir);
     const logger = createNoopLogger();
-    const localStore = new LocalStore(join(dir, 'clipopo.db'));
+    const localStore = new TestLocalStore(join(dir, 'clipopo.db'));
     const casStore = new CasBlobStore(join(dir, 'blobs'), localStore);
-    const mdMirror = new MdMirrorService(localStore, casStore, logger);
     const progressEvents: Array<{ stage: string; message: string }> = [];
 
     const captureMock = vi.fn<PageCapturer['capture']>((_url, opts) => {
@@ -392,7 +373,7 @@ describe('ClipService', () => {
     const service = new ClipService({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       cloudClient: {} as CloudApiClient,
       capturer,
       imageFetcher,
@@ -429,9 +410,8 @@ describe('ClipService', () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-clipsvc-dump-'));
     tempDirs.push(dir);
     const logger = createNoopLogger();
-    const localStore = new LocalStore(join(dir, 'clipopo.db'));
+    const localStore = new TestLocalStore(join(dir, 'clipopo.db'));
     const casStore = new CasBlobStore(join(dir, 'blobs'), localStore);
-    const mdMirror = new MdMirrorService(localStore, casStore, logger);
     const dumpCalls: ClipDebugDumpPayload[] = [];
     const dumpMock = vi.fn((payload: ClipDebugDumpPayload) => {
       dumpCalls.push(payload);
@@ -452,7 +432,7 @@ describe('ClipService', () => {
     const service = new ClipService({
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       cloudClient: {} as CloudApiClient,
       capturer: { capture: captureMock },
       imageFetcher: { fetchImage: vi.fn(() => Promise.resolve(null)) },
@@ -495,9 +475,8 @@ describe('ClipService', () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-deco-video-'));
     tempDirs.push(dir);
     const logger = createNoopLogger();
-    const localStore = new LocalStore(join(dir, 'clipopo.db'));
+    const localStore = new TestLocalStore(join(dir, 'clipopo.db'));
     const casStore = new CasBlobStore(join(dir, 'blobs'), localStore);
-    const mdMirror = new MdMirrorService(localStore, casStore, logger);
 
     const capturer: PageCapturer = {
       capture: vi.fn((url: string) =>
@@ -525,7 +504,7 @@ describe('ClipService', () => {
       onEmbeddedVideosDiscovered,
       localStore,
       casStore,
-      mdMirror,
+      documents: testDocumentWriter(localStore),
       cloudClient: {} as CloudApiClient,
       capturer,
       imageFetcher: { fetchImage: vi.fn(() => Promise.resolve(null)), fetchMedia },

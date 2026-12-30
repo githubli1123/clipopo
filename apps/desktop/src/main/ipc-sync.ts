@@ -12,7 +12,6 @@ import {
   AuthRegisterInputSchema,
   EmptyIpcInputSchema,
   IPC_CHANNELS,
-  SettingsSetDefaultPolicyInputSchema,
   SettingsSetMirrorConfigInputSchema,
   type Ack,
   type DesktopAuthState,
@@ -63,7 +62,7 @@ function buildSettingsDto(
   const mirror = localStore.getMirrorConfig();
   const session = localStore.getAuthSession();
   return {
-    defaultSyncPolicy: localStore.getDefaultSyncPolicy(),
+    defaultSyncPolicy: 'cloud_sync',
     mirrorEnabled: mirror.enabled,
     mirrorTargetDir: mirror.targetDir,
     serverUrl: session?.serverUrl ?? defaultServerUrl,
@@ -101,7 +100,6 @@ function finalizeAuthSuccess(deps: {
     password: deps.password,
     rememberPassword: deps.rememberPassword,
   });
-  deps.localStore.claimUnownedDocuments(deps.authValue.user.id);
   void deps.syncEngine.syncNow(deps.syncReason);
   return buildAuthState(deps.localStore, deps.defaultServerUrl);
 }
@@ -286,19 +284,6 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
     logger,
     inputSchema: EmptyIpcInputSchema,
     handler: () => buildSettingsDto(localStore, defaultServerUrl, instanceName),
-  });
-
-  registerSafeIpcHandler({
-    channel: IPC_CHANNELS.SETTINGS_SET_DEFAULT_SYNC_POLICY,
-    logger,
-    inputSchema: SettingsSetDefaultPolicyInputSchema,
-    handler: ({ input }) => {
-      const affected = localStore.setDefaultSyncPolicy(input.defaultSyncPolicy);
-      if (affected > 0) {
-        syncEngine.schedulePush();
-      }
-      return buildSettingsDto(localStore, defaultServerUrl, instanceName);
-    },
   });
 
   registerSafeIpcHandler({

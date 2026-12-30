@@ -81,7 +81,6 @@ describe('Sidebar workspace', () => {
             }}
             syncStatus={{
               state,
-              pendingCount: 0,
               lastSyncedAt: '2026-12-20T01:00:00Z',
               lastError: state === 'error' ? '网络异常' : null,
             }}
@@ -277,7 +276,7 @@ describe('Sidebar workspace', () => {
 
     expect(host.textContent).toContain('今天');
     expect(host.textContent).toContain('昨天');
-    expect(host.textContent).toContain('仅本地');
+    expect(host.textContent).toContain('登录账号');
 
     // Open menu on row B and delete confirm — active doc A must not be switched.
     const menuTriggerB = host.querySelector<HTMLButtonElement>(

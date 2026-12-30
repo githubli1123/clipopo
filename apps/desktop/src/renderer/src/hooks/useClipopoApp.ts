@@ -6,11 +6,11 @@ import type {
   DesktopDocSummaryDto,
   DesktopSettingsDto,
   DocsCreateNoteInput,
-  DocsUpdateInput,
   SavedAuthProfileDto,
   SettingsSetMirrorConfigInput,
   SyncStatusDto,
 } from '../../../shared/ipc.js';
+import { acceptCurrentDocument, documentActions, useCloudReadOnly } from './useCloudDocuments.js';
 import { createAuthActionHandlers } from './clipopoAuthActions.js';
 import {
   executeCleanupOrphanBlobs,
@@ -33,9 +33,9 @@ import {
 
 export type { ClipopoAppState, DocFilterKind };
 
-export function useClipopoApp(): ClipopoAppState {
+export function useClipopoApp(editMode: boolean): ClipopoAppState {
   const [docs, setDocs] = useState<DesktopDocSummaryDto[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, changeActiveId] = useState<string | null>(null);
   const [activeDoc, setActiveDoc] = useState<DesktopDocDto | null>(null);
   const [filterKind, setFilterKind] = useState<DocFilterKind>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -48,48 +48,75 @@ export function useClipopoApp(): ClipopoAppState {
   const [syncing, setSyncing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  const workspace = useRef(0);
   const activeIdRef = useRef<string | null>(null);
   const searchQueryRef = useRef('');
   const searchMountedRef = useRef(false);
 
+  const editing = useRef(editMode);
+  editing.current = editMode;
+  const setActiveId = useCallback((id: string | null) => {
+    activeIdRef.current = id;
+    changeActiveId(id);
+  }, []);
+  const acceptDocument = useCallback((doc: DesktopDocDto) => {
+    if (doc.id === activeIdRef.current) setActiveDoc((prev) => acceptCurrentDocument(prev, doc));
+  }, []);
   useEffect(() => {
-    activeIdRef.current = activeId;
     searchQueryRef.current = searchQuery;
-  }, [activeId, searchQuery]);
+  }, [searchQuery]);
 
   const showToast = useCallback((msg: string) => setToastMessage(msg), []);
   const dismissToast = useCallback(() => setToastMessage(null), []);
 
-  const refreshAll = useCallback(
-    () =>
-      executeRefreshWorkspace({
-        bridge: requireBridge(),
-        query: searchQueryRef.current,
-        activeId: activeIdRef.current,
-        setDocs: (next) => setDocs((prev) => preserveIfUnchanged(prev, next)),
-        setActiveId,
-        setActiveDoc: (next) => setActiveDoc((prev) => preserveIfUnchanged(prev, next)),
-        setAuthState: (next) => setAuthState((prev) => preserveIfUnchanged(prev, next)),
-        setSyncStatus: (next) => setSyncStatus((prev) => preserveIfUnchanged(prev, next)),
-        setSettings: (next) => setSettings((prev) => preserveIfUnchanged(prev, next)),
-        setAuthProfiles: (next) => setAuthProfiles((prev) => preserveIfUnchanged(prev, next)),
-      }),
-    [],
-  );
+  const refreshAll = useCallback(() => {
+    const generation = workspace.current;
+    const selected = activeIdRef.current;
+    return executeRefreshWorkspace({
+      bridge: requireBridge(),
+      query: searchQueryRef.current,
+      activeId: selected,
+      isCurrent: () => generation === workspace.current,
+      setDocs: (next) => setDocs((prev) => preserveIfUnchanged(prev, next)),
+      setActiveId: (next) => {
+        if (selected === activeIdRef.current && !(selected && editing.current)) setActiveId(next);
+      },
+      setActiveDoc: (next) => {
+        if (next) acceptDocument(next);
+        else if (!activeIdRef.current) setActiveDoc(null);
+      },
+      setAuthState: (next) => setAuthState((prev) => preserveIfUnchanged(prev, next)),
+      setSyncStatus: (next) => setSyncStatus((prev) => preserveIfUnchanged(prev, next)),
+      setSettings: (next) => setSettings((prev) => preserveIfUnchanged(prev, next)),
+      setAuthProfiles: (next) => setAuthProfiles((prev) => preserveIfUnchanged(prev, next)),
+    });
+  }, [acceptDocument, setActiveId]);
 
-  const refreshDocList = useCallback(
-    () =>
-      executeRefreshDocList({
-        bridge: requireBridge(),
-        query: searchQueryRef.current,
-        setDocs: (next) => setDocs((prev) => preserveIfUnchanged(prev, next)),
-      }),
-    [],
-  );
+  const refreshDocList = useCallback(() => {
+    const generation = workspace.current;
+    return executeRefreshDocList({
+      bridge: requireBridge(),
+      query: searchQueryRef.current,
+      setDocs: (next) => {
+        if (generation === workspace.current) setDocs((prev) => preserveIfUnchanged(prev, next));
+      },
+    });
+  }, []);
+
+  const reloadAccount = useCallback(() => {
+    workspace.current += 1;
+    setDocs([]);
+    setActiveId(null);
+    setActiveDoc(null);
+    setSyncStatus(null);
+    setSearchQuery('');
+    searchQueryRef.current = '';
+    return refreshAll();
+  }, [refreshAll, setActiveId]);
 
   const { register, login, loginWithProfile } = useMemo(
-    () => createAuthActionHandlers({ setAuthState, refreshAll, showToast }),
-    [refreshAll, showToast],
+    () => createAuthActionHandlers({ setAuthState, refreshAll: reloadAccount, showToast }),
+    [reloadAccount, showToast],
   );
 
   useEffect(() => {
@@ -109,15 +136,15 @@ export function useClipopoApp(): ClipopoAppState {
     void requireBridge()
       .getDoc(activeId)
       .then((res) => {
-        if (!cancelled && res.ok) {
-          setActiveDoc((prev) => preserveIfUnchanged(prev, res.value));
+        if (!cancelled && res.ok && res.value) {
+          acceptDocument(res.value);
         }
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [activeId]);
+  }, [activeId, acceptDocument]);
 
   useEffect(() => {
     if (!searchMountedRef.current) {
@@ -125,12 +152,13 @@ export function useClipopoApp(): ClipopoAppState {
       return undefined;
     }
     let cancelled = false;
+    const generation = workspace.current;
     const timer = window.setTimeout(() => {
       const q = searchQuery.trim();
       void requireBridge()
         .listDocs(q ? { query: q } : undefined)
         .then((res) => {
-          if (!cancelled && res.ok) setDocs(res.value);
+          if (!cancelled && generation === workspace.current && res.ok) setDocs(res.value);
         })
         .catch(() => undefined);
     }, 150);
@@ -174,7 +202,7 @@ export function useClipopoApp(): ClipopoAppState {
         setClipping(false);
       }
     },
-    [refreshAll, showToast],
+    [refreshAll, showToast, setActiveId],
   );
 
   const createNote = useCallback(
@@ -187,23 +215,17 @@ export function useClipopoApp(): ClipopoAppState {
         showToast,
         formatMessage: (doc) => `已创建笔记「${doc.title}」`,
       }),
-    [refreshAll, showToast],
+    [refreshAll, showToast, setActiveId],
   );
 
-  const updateDoc = useCallback(
-    (input: DocsUpdateInput, options?: { readonly silent?: boolean }): Promise<boolean> =>
-      runDocEnvelopeAction({
-        action: () => requireBridge().updateDoc(input),
-        setActiveDoc,
-        setActiveId,
-        refreshAll,
-        refreshDocList,
-        showToast,
-        formatMessage: () => '已保存更改',
-        silent: options?.silent,
-      }),
-    [refreshAll, refreshDocList, showToast],
-  );
+  const readOnly = useCloudReadOnly(authState?.authenticated === true, syncStatus);
+  const writes = documentActions({
+    activeDoc,
+    showToast,
+    refreshDocList,
+    setActiveId,
+    acceptDocument,
+  });
 
   const deleteDoc = useCallback(
     (id: string): Promise<boolean> =>
@@ -211,7 +233,7 @@ export function useClipopoApp(): ClipopoAppState {
         () => requireBridge().deleteDoc(id),
         async () => {
           await refreshAll();
-          showToast('已删除条目');
+          showToast('已移入回收站，30 天内可恢复');
         },
         showToast,
       ),
@@ -225,8 +247,8 @@ export function useClipopoApp(): ClipopoAppState {
   );
 
   const logout = useCallback(
-    () => executeLogout({ bridge: requireBridge(), refreshAll, showToast }),
-    [refreshAll, showToast],
+    () => executeLogout({ bridge: requireBridge(), refreshAll: reloadAccount, showToast }),
+    [reloadAccount, showToast],
   );
 
   const syncNow = useCallback(async () => {
@@ -304,7 +326,8 @@ export function useClipopoApp(): ClipopoAppState {
     refreshAll,
     clipUrl,
     createNote,
-    updateDoc,
+    readOnly,
+    ...writes,
     deleteDoc,
     register,
     login,

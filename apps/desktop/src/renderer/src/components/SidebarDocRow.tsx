@@ -3,6 +3,7 @@ import {
   ArrowSquareOutIcon,
   ClockIcon,
   CopyIcon,
+  FolderIcon,
   TagIcon,
   TextTIcon,
   TrashIcon,
@@ -21,6 +22,7 @@ interface SidebarDocRowProps {
   readonly isActive: boolean;
   readonly hoverPreview: boolean;
   readonly onSelect: (id: string) => void;
+  readonly onMove?: (doc: DesktopDocSummaryDto) => void;
   readonly onDelete?: (id: string) => void;
   readonly onCopyText?: (text: string, label: string) => void;
   readonly onReparse?: (id: string) => void;
@@ -58,6 +60,16 @@ export function SidebarDocRow(props: SidebarDocRowProps): JSX.Element {
       label: '复制来源链接',
       icon: CopyIcon,
       onSelect: () => onCopyText(url, '来源链接'),
+    });
+  }
+  if (props.onMove) {
+    primaryActions.push({
+      label: '移动到文件夹…',
+      icon: FolderIcon,
+      onSelect: () => {
+        hidePreviewNow();
+        props.onMove?.(doc);
+      },
     });
   }
   if (onReparse && canReparseDocSummary(doc)) {
@@ -139,7 +151,7 @@ export function SidebarDocRow(props: SidebarDocRowProps): JSX.Element {
         <Dialog label="删除条目" onClose={() => setConfirmDelete(false)}>
           <div className={styles.confirm}>
             <h2>删除「{doc.title}」？</h2>
-            <p>该条目将从资料库中移除。删除后无法在此处撤销。</p>
+            <p>文档将移入回收站，30 天内可恢复。</p>
             <div className={styles.confirmActions}>
               <Button data-initial-focus onClick={() => setConfirmDelete(false)}>
                 取消

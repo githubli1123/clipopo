@@ -9,7 +9,6 @@ import {
   DocsCreateNoteInputSchema,
   DocsGetInputSchema,
   DocsListInputSchema,
-  DocsSetSyncPolicyInputSchema,
   DocsUpdateInputSchema,
   EmptyIpcInputSchema,
   IPC_CHANNELS,
@@ -17,16 +16,13 @@ import {
   type DesktopDocDto,
   type DesktopDocSummaryDto,
 } from '../shared/ipc.js';
-import { publishDocument } from './document-mutations.js';
+import type { DocumentMutations } from './document-mutations.js';
 import type { ClipQueueService } from './clip/clip-queue-service.js';
 import type { ClipService } from './clip/clip-service.js';
 import type { LocalStore } from './db/local-store.js';
 import type { LocalDocument, LocalDocumentSummary } from './db/types.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
-import type { MdMirrorService } from './mirror/md-mirror.js';
-import { reclaimUnreferencedBlobsNow } from './storage/blob-gc.js';
 import { toByteStream, type CasBlobStore } from './storage/cas-blob-store.js';
-import type { SyncEngine } from './sync/sync-engine.js';
 
 function toDocSummaryDto(doc: LocalDocumentSummary): DesktopDocSummaryDto {
   return {
@@ -44,6 +40,8 @@ function toDocSummaryDto(doc: LocalDocumentSummary): DesktopDocSummaryDto {
     syncPolicy: doc.syncPolicy,
     syncStatus: doc.syncStatus,
     baseVersion: doc.baseVersion,
+    syncSeq: doc.syncSeq,
+    hasPreviousSnapshot: doc.hasPreviousSnapshot,
     localRev: doc.localRev,
     conflictOf: doc.conflictOf,
     createdAt: doc.createdAt,
@@ -64,14 +62,11 @@ export function registerDocAndClipHandlers(deps: {
   readonly logger: LoggerPort;
   readonly localStore: LocalStore;
   readonly casStore: CasBlobStore;
-  readonly mdMirror: MdMirrorService;
+  readonly documents: DocumentMutations;
   readonly clipService: ClipService;
   readonly clipQueue: ClipQueueService;
-  readonly syncEngine: SyncEngine;
 }): void {
-  const { logger, localStore, casStore, mdMirror, clipService, clipQueue, syncEngine } = deps;
-
-  const changes = { logger, mdMirror, onDocumentChanged: () => syncEngine.schedulePush() };
+  const { logger, localStore, casStore, documents, clipService, clipQueue } = deps;
 
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.DOCS_LIST,
@@ -82,6 +77,7 @@ export function registerDocAndClipHandlers(deps: {
         .listDocumentSummaries({
           kind: input?.kind,
           query: input?.query,
+          deletedOnly: input?.deletedOnly,
         })
         .map(toDocSummaryDto),
   });
@@ -100,18 +96,7 @@ export function registerDocAndClipHandlers(deps: {
     channel: IPC_CHANNELS.DOCS_CREATE_NOTE,
     logger,
     inputSchema: DocsCreateNoteInputSchema,
-    handler: async ({ input }) => {
-      const doc = localStore.createDocument({
-        kind: 'note',
-        title: input.title,
-        contentMd: input.contentMd,
-        folderPath: input.folderPath,
-        tags: input.tags,
-        syncPolicy: input.syncPolicy,
-      });
-      await publishDocument(changes, doc);
-      return toDocDto(doc);
-    },
+    handler: async ({ input }) => toDocDto(await documents.createNote(input)),
   });
 
   registerSafeIpcHandler({
@@ -119,31 +104,17 @@ export function registerDocAndClipHandlers(deps: {
     logger,
     inputSchema: DocsUpdateInputSchema,
     handler: async ({ input }) => {
-      const updated = localStore.updateDocument(input.id, {
-        title: input.title,
-        contentMd: input.contentMd,
-        folderPath: input.folderPath,
-        tags: input.tags,
+      const { id, title, contentMd, baseVersion, forceOverwrite, folderPath, tags } = input;
+      if (title === undefined && contentMd === undefined) {
+        return toDocDto(await documents.changeMetadata(id, { folderPath, tags }));
+      }
+      const result = await documents.saveBody(id, {
+        title,
+        contentMd,
+        baseVersion: baseVersion!,
+        forceOverwrite,
       });
-      if (!updated) {
-        throwAppError('NOT_FOUND', 'Document not found', { retryable: false });
-      }
-      await publishDocument(changes, updated);
-      return toDocDto(updated);
-    },
-  });
-
-  registerSafeIpcHandler({
-    channel: IPC_CHANNELS.DOCS_SET_SYNC_POLICY,
-    logger,
-    inputSchema: DocsSetSyncPolicyInputSchema,
-    handler: async ({ input }) => {
-      const updated = localStore.setDocumentSyncPolicy(input.id, input.syncPolicy);
-      if (!updated) {
-        throwAppError('NOT_FOUND', 'Document not found', { retryable: false });
-      }
-      await publishDocument(changes, updated);
-      return toDocDto(updated);
+      return 'conflict' in result ? { conflict: toDocDto(result.conflict) } : toDocDto(result);
     },
   });
 
@@ -152,27 +123,21 @@ export function registerDocAndClipHandlers(deps: {
     logger,
     inputSchema: DocsGetInputSchema,
     handler: async ({ input }): Promise<Ack> => {
-      const existing = localStore.getDocument(input.id);
-      const mediaHashes = existing
-        ? existing.mediaManifest
-            .filter((m) => m.kind === 'video' || m.kind === 'audio')
-            .map((m) => m.blobHash)
-        : [];
-      const deleted = localStore.softDeleteDocument(input.id);
-      if (!deleted) {
-        throwAppError('NOT_FOUND', 'Document not found', { retryable: false });
-      }
-      await publishDocument(changes, deleted);
-      if (mediaHashes.length > 0) {
-        await reclaimUnreferencedBlobsNow({
-          localStore,
-          casStore,
-          logger,
-          hashes: mediaHashes,
-        });
-      }
+      await documents.remove(input.id);
       return { accepted: true };
     },
+  });
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.DOCS_RESTORE,
+    logger,
+    inputSchema: DocsGetInputSchema,
+    handler: async ({ input }) => toDocDto(await documents.restore(input.id)),
+  });
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.DOCS_ROLLBACK,
+    logger,
+    inputSchema: DocsGetInputSchema,
+    handler: async ({ input }) => toDocDto(await documents.rollback(input.id)),
   });
 
   registerSafeIpcHandler({

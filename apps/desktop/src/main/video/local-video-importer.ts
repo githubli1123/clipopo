@@ -11,11 +11,11 @@ import {
   type Result,
   type SyncPolicy,
 } from '@clipopo/shared';
-import { mutationSignal, publishDocument } from '../document-mutations.js';
+import { mutationSignal } from '../document-mutations.js';
 import type { VideoJobStage } from '../../shared/ipc.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
-import type { MdMirrorService } from '../mirror/md-mirror.js';
+import type { DocumentWriter } from '../document-mutations.js';
 import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import { guessMimeFromPath } from '../storage/mime.js';
@@ -48,7 +48,7 @@ export interface LocalVideoImportRunOptions {
 export interface LocalVideoImporterDeps {
   readonly localStore: LocalStore;
   readonly casStore: CasBlobStore;
-  readonly mdMirror: MdMirrorService;
+  readonly documents: DocumentWriter;
   readonly ffmpegService: FfmpegService;
   readonly logger: LoggerPort;
   readonly tempDir?: string;
@@ -59,7 +59,6 @@ export interface LocalVideoImporterDeps {
   >;
   readonly createLlm?: (config: OpenAiLlmConfig) => LlmPort;
   readonly createAsr?: (config: OpenAiAsrConfig) => AsrPort;
-  readonly onDocumentChanged?: () => void;
 }
 
 function defaultTitleFromPath(filePath: string): string {
@@ -282,7 +281,7 @@ export class LocalVideoImporter {
     };
 
     const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
-    const doc = this.deps.localStore.createDocument({
+    const doc = await this.deps.documents.create({
       kind: 'video_note',
       title,
       contentMd: built.contentMd,
@@ -294,7 +293,6 @@ export class LocalVideoImporter {
       syncPolicy: requestedPolicy,
     });
 
-    await publishDocument(this.deps, doc);
     return ok(doc);
   }
 }
