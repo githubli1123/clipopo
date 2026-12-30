@@ -48,6 +48,7 @@ export function SidebarFooter({
       <div className={styles.footer}>
         <button
           type="button"
+          data-settings-trigger
           className={styles.footerBtn}
           onClick={() => onOpenSettings('appearance')}
         >

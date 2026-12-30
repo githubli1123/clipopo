@@ -17,6 +17,7 @@ import { loadDesktopEnv, resolveDebugDumpEnabled } from './env.js';
 import { IPC_CHANNELS } from '../shared/ipc.js';
 import { disposeBrowserTabService, getBrowserTabService } from './browser/browser-window-host.js';
 import { registerIpcHandlers } from './ipc.js';
+import { registerRunnerHandlers } from './ipc-runner.js';
 import { registerBrowserTabHandlers } from './ipc-browser-tabs.js';
 import { createFileLogger } from './logger.js';
 import { resolveAppIconPath } from './app-icon.js';
@@ -284,6 +285,7 @@ void app
     registerBlobProtocolHandler(casStore, { resolver: cloudBlobResolver, logger });
     const browserTabService = getBrowserTabService(logger);
     browserTabService.setSiteSpecsProvider(getActiveSiteSpecs);
+    registerRunnerHandlers(logger, localStore, client, runner);
     registerBrowserTabHandlers({ logger, service: browserTabService });
     registerIpcHandlers(logger, {
       documents,

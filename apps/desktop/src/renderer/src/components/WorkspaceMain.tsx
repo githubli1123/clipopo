@@ -45,7 +45,9 @@ export function WorkspaceMain(props: WorkspaceMainProps): JSX.Element {
   if (clipQueue.activeTask) {
     return (
       <ClipTaskView
+        key={clipQueue.activeTask.id}
         task={clipQueue.activeTask}
+        onVerify={clipQueue.verifyClipTask}
         onCancel={(id) => void clipQueue.cancelClipTask(id)}
         onRetry={(id) => void clipQueue.retryClipTask(id)}
         onDismiss={(id) => void clipQueue.dismissClipTask(id)}

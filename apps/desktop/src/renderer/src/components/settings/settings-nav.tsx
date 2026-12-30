@@ -1,4 +1,5 @@
 import {
+  DevicesIcon,
   FoldersIcon,
   GlobeIcon,
   PaletteIcon,
@@ -9,7 +10,7 @@ import {
 import type { JSX } from 'react';
 
 export type SettingsSectionId =
-  'appearance' | 'account' | 'sync' | 'browser' | 'video' | 'toolchain';
+  'devices' | 'appearance' | 'account' | 'sync' | 'browser' | 'video' | 'toolchain';
 
 export interface NavItemMeta {
   readonly id: SettingsSectionId;
@@ -52,6 +53,14 @@ export const NAV_ITEMS: readonly NavItemMeta[] = [
     description: '本地 Markdown 镜像、导入导出、媒体缓存清理与诊断上报。',
     keywords: 'obsidian notion markdown 镜像 导入 导出 备份 迁移 缓存 清理 诊断 黑匣子 上报',
     icon: <FoldersIcon size={16} aria-hidden="true" />,
+  },
+  {
+    id: 'devices',
+    group: 'system',
+    label: '我的设备与接单顺位',
+    description: '未指定电脑的网页任务会优先交给排在前面的在线电脑。关闭接单后仍可同步阅读。',
+    keywords: '设备 电脑 主力 备用 顺序 接单 防休眠 手机 移除 改名 在线',
+    icon: <DevicesIcon size={16} aria-hidden="true" />,
   },
   {
     id: 'toolchain',

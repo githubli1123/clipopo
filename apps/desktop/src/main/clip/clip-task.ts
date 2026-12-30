@@ -21,11 +21,15 @@ function failureStage(stage = '剪藏'): [ClipTaskStage, string] {
   }
 }
 
-export function projectTask(job: ClipJobDto): ClipTaskDto | null {
+export function projectTask(
+  job: ClipJobDto,
+  title?: string,
+  verificationExpiresAt?: string,
+): ClipTaskDto | null {
   const base = {
     id: job.id,
     url: job.url,
-    displayTitle: buildClipTaskDisplayTitle(job.url),
+    displayTitle: title?.trim() || buildClipTaskDisplayTitle(job.url),
     ...(job.overwriteDocId
       ? {
           docId: job.overwriteDocId,
@@ -58,6 +62,14 @@ export function projectTask(job: ClipJobDto): ClipTaskDto | null {
     case 'leased':
       return { ...base, status: 'running', stage: 'loading', message: '已接单，正在打开网页' };
     case 'capturing':
+      if (verificationExpiresAt)
+        return {
+          ...base,
+          status: 'running',
+          stage: 'waiting_user',
+          verificationExpiresAt,
+          message: '在内置浏览器完成验证后，回到这里继续采集。',
+        };
       return { ...base, status: 'running', stage: 'extracting', message: '正在提取正文和保存附件' };
     case 'processing_ai':
       return { ...base, status: 'running', stage: 'extracting', message: '正在处理分析请求' };

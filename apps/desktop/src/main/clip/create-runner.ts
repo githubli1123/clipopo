@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import type { SiteSpec, VideoClipSettings } from '@clipopo/shared';
 import { powerSaveBlocker } from 'electron';
+import { getBrowserTabService } from '../browser/browser-window-host.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import { RunnerClient } from '../sync/runner-client.js';
@@ -30,6 +31,7 @@ export function createRunner(deps: {
     capturer,
     fetchAsset: createAssetFetcher(logger, cas),
     failures: new RunnerFailures(join(userDataDir, 'runner-failures'), logger),
+    openVerification: (url) => getBrowserTabService(logger).openOrFocusTab(url),
     preventSleep: () => {
       const id = powerSaveBlocker.start('prevent-app-suspension');
       return () => powerSaveBlocker.stop(id);

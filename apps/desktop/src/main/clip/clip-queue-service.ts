@@ -19,7 +19,10 @@ import { MediaRepairTasks } from './media-repair-tasks.js';
 
 interface ClipQueueDeps {
   localStore: LocalStore;
-  runner: Pick<DesktopRunner, 'cancel' | 'start' | 'dispose' | 'resetWorkspace'>;
+  runner: Pick<
+    DesktopRunner,
+    'verificationFor' | 'cancel' | 'start' | 'dispose' | 'resetWorkspace'
+  >;
   client: Pick<ClipJobsClient, 'submit' | 'cancel' | 'get' | 'list'>;
   syncEngine: Pick<SyncEngine, 'syncNow'>;
   repair: MediaRepairDeps;
@@ -35,6 +38,7 @@ export class ClipQueueService {
   private timer?: NodeJS.Timeout;
   private polling?: AbortController;
   private head?: string;
+  private wakePending = false;
   private started = false;
   private lastError?: string;
 
@@ -61,7 +65,8 @@ export class ClipQueueService {
     this.schedule(0);
   }
   wake() {
-    this.schedule(0);
+    if (this.polling) this.wakePending = true;
+    else this.schedule(0);
   }
   private schedule(delay: number) {
     clearTimeout(this.timer);
@@ -91,7 +96,8 @@ export class ClipQueueService {
         const busy = [...this.tasks.values()].some(
           (t) => t.status !== 'failed' && t.stage !== 'waiting_user',
         );
-        this.schedule(busy && !this.lastError ? 1500 : 12000);
+        this.schedule(this.wakePending ? 0 : busy && !this.lastError ? 1500 : 12000);
+        this.wakePending = false;
       }
     }
   }
@@ -103,7 +109,14 @@ export class ClipQueueService {
     const finished = [...feed.jobs.values()].filter(
       (job) => job.status === 'completed' && this.tasks.has(job.id),
     );
-    if (finished.length) {
+    const missingTitle = [...feed.jobs.values()].some(
+      (job) =>
+        job.status === 'waiting_human' &&
+        job.docId &&
+        !this.deps.localStore.getCloudDocument(job.docId) &&
+        this.tasks.get(job.id)?.updatedAt !== job.updatedAt,
+    );
+    if (finished.length || missingTitle) {
       await this.pull(account);
       if (
         finished.some(
@@ -118,7 +131,12 @@ export class ClipQueueService {
     for (const job of feed.jobs.values()) {
       if (this.dismissed.has(job.id)) continue;
       const previous = this.tasks.get(job.id);
-      const current = projectTask(job);
+      const expires = this.deps.runner.verificationFor(job);
+      const title =
+        job.docId && (job.status === 'waiting_human' || job.status === 'capturing')
+          ? this.deps.localStore.getCloudDocument(job.docId)?.title
+          : undefined;
+      const current = projectTask(job, title, expires);
       if (!current) {
         if (job.status === 'completed' && previous) {
           const doc = this.deps.localStore.getDocument(job.docId);
@@ -134,6 +152,8 @@ export class ClipQueueService {
       if (
         previous?.updatedAt === current.updatedAt &&
         previous.status === current.status &&
+        previous.displayTitle === current.displayTitle &&
+        previous.verificationExpiresAt === current.verificationExpiresAt &&
         previous.stage === current.stage
       )
         continue;

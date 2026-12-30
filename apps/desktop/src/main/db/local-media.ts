@@ -62,7 +62,8 @@ export function withLocalMedia(
       next.blobHash = blobHash;
       next.status = 'local';
       if (asset.kind === 'live_photo') next.posterBlobHash = blobHash;
-      else if (asset.kind !== 'image') next.archiveState = 'archived';
+      else if (asset.kind !== 'image' && asset.archiveState !== 'failed')
+        next.archiveState = 'archived';
     }
     const poster = !next.posterBlobHash && mapped('poster:' + asset.id, asset.posterUrl);
     if (poster) next.posterBlobHash = poster;

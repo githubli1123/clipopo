@@ -177,6 +177,27 @@ describe('Desktop cloud cache', () => {
     }
   });
 
+  it('keeps a failed cover visible even when the video itself plays locally', () => {
+    const store = open();
+    try {
+      const video = cloud().mediaManifest![0]!;
+      store.applyRemoteDocument(
+        cloud({
+          assetHashes: [],
+          mediaManifest: [{ ...video, posterBlobHash: null, archiveState: 'failed' }],
+        }),
+      );
+      store.rememberLocalMedia('same', 'm1', videoUrl, hash);
+      expect(store.getDocument('same')?.mediaManifest[0]).toMatchObject({
+        blobHash: hash,
+        status: 'local',
+        archiveState: 'failed',
+      });
+    } finally {
+      store.close();
+    }
+  });
+
   it('persists large video mappings locally without polluting cloud refs or other media slots', () => {
     const workDir = mkdtempSync(join(tmpdir(), 'clipopo-local-media-'));
     const dbPath = join(workDir, 'clipopo.db');

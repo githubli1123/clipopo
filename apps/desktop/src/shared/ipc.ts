@@ -87,6 +87,8 @@ import type {
   VideoUpdateSettingsInput,
 } from './video-ipc-schemas.js';
 
+import type { RunnerSettings, RunnerChange, VerifyTask } from './runner-ipc.js';
+export * from './runner-ipc.js';
 export * from './browser-ipc-schemas.js';
 export * from './clip-queue-schemas.js';
 export * from './clip-urls.js';
@@ -106,6 +108,9 @@ export const IPC_CHANNELS = {
   DOCS_DELETE: 'clipopo:docs:delete',
   DOCS_RESTORE: 'clipopo:docs:restore',
   DOCS_ROLLBACK: 'clipopo:docs:rollback',
+  RUNNER_SETTINGS: 'clipopo:runner:settings',
+  RUNNER_UPDATE: 'clipopo:runner:update',
+  CLIP_VERIFY: 'clipopo:clip:verify',
   CLIP_ENQUEUE: 'clipopo:clip:enqueue',
   CLIP_REPARSE_DOC: 'clipopo:clip:reparse-doc',
   CLIP_LIST_TASKS: 'clipopo:clip:list-tasks',
@@ -206,6 +211,9 @@ export interface ClipopoDesktopBridge {
   enqueueClips(input: ClipEnqueueInput): Promise<ResultEnvelope<ClipEnqueueResult>>;
   reparseArticleDoc(input: ClipReparseInput): Promise<ResultEnvelope<ClipTaskDto | null>>;
   listClipTasks(): Promise<ResultEnvelope<ClipTaskDto[]>>;
+  runnerSettings(): Promise<ResultEnvelope<RunnerSettings>>;
+  updateRunner(currentDeviceId: string, change: RunnerChange): Promise<ResultEnvelope<Ack>>;
+  verifyClipTask(input: VerifyTask): Promise<ResultEnvelope<Ack>>;
   cancelClipTask(taskId: string): Promise<ResultEnvelope<Ack>>;
   retryClipTask(taskId: string): Promise<ResultEnvelope<ClipTaskDto | null>>;
   dismissClipTask(taskId: string): Promise<ResultEnvelope<Ack>>;

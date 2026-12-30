@@ -76,7 +76,6 @@ function finalizeAuthSuccess(deps: {
   readonly defaultServerUrl: string;
   readonly serverUrl: string;
   readonly authValue: AuthSessionResponse;
-  readonly deviceName: string;
   readonly password: string;
   readonly rememberPassword: boolean;
   readonly syncReason: string;
@@ -84,7 +83,7 @@ function finalizeAuthSuccess(deps: {
   deps.authProfileStore.save({
     serverUrl: deps.serverUrl,
     email: deps.authValue.user.email,
-    deviceName: deps.deviceName,
+    deviceName: deps.authValue.device.name,
     password: deps.password,
     rememberPassword: deps.rememberPassword,
   });
@@ -158,7 +157,6 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
         defaultServerUrl,
         serverUrl,
         authValue: res.value,
-        deviceName: input.deviceName,
         password: input.password,
         rememberPassword: input.rememberPassword ?? true,
         syncReason: 'auth_register',
@@ -192,7 +190,6 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
         defaultServerUrl,
         serverUrl,
         authValue: res.value,
-        deviceName: input.deviceName,
         password: input.password,
         rememberPassword: input.rememberPassword ?? true,
         syncReason: 'auth_login',
@@ -252,7 +249,6 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
         defaultServerUrl,
         serverUrl: creds.serverUrl,
         authValue: res.value,
-        deviceName: creds.deviceName,
         password: creds.password,
         rememberPassword: true,
         syncReason: 'auth_login_profile',

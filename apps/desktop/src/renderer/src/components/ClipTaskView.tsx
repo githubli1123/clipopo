@@ -12,8 +12,8 @@ import {
   WarningIcon,
   XCircleIcon,
 } from '@phosphor-icons/react';
-import type { JSX } from 'react';
-import type { ClipTaskDto } from '../../../shared/ipc.js';
+import { useState, type JSX } from 'react';
+import type { ClipTaskDto, VerifyTask } from '../../../shared/ipc.js';
 import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
 import { domainLabelFromUrl, isSafeHttpUrl } from '../utils/markdown.js';
 import { Button, IconButton } from './ui/index.js';
@@ -22,6 +22,7 @@ import styles from './TaskView.module.css';
 interface ClipTaskViewProps {
   readonly task: ClipTaskDto;
   readonly onCancel: (taskId: string) => void;
+  readonly onVerify: (input: VerifyTask) => Promise<void>;
   readonly onRetry: (taskId: string) => void;
   readonly onDismiss: (taskId: string) => void;
   readonly onCopyUrl: (url: string) => void;
@@ -41,6 +42,17 @@ function statusBadgeLabel(task: ClipTaskDto): string {
 
 export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
   const { task, onCancel, onRetry, onDismiss, onCopyUrl, onOpenDoc, onOpenBrowser } = props;
+  const [busy, setBusy] = useState(false);
+  const verify = async (action: VerifyTask['action']) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await props.onVerify({ taskId: task.id, action });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const expires = task.verificationExpiresAt;
   const domain = domainLabelFromUrl(task.url, 'article_clip');
   const repairFailed = task.status === 'failed' && task.reparseMode === 'repair_media';
   const canOpenBrowser = repairFailed && Boolean(onOpenBrowser) && isSafeHttpUrl(task.url);
@@ -97,7 +109,15 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
             data-tone={tone}
             role={tone === 'failed' ? 'alert' : 'status'}
           >
-            <span>{task.status === 'failed' ? (task.error ?? task.message) : task.message}</span>
+            <span>
+              {task.status === 'failed' ? (task.error ?? task.message) : task.message}
+              {tone === 'waiting' &&
+                (expires
+                  ? ' 请在 ' +
+                    new Date(expires).toLocaleTimeString() +
+                    ' 前完成，超时后需重新接管。'
+                  : '。接管后有 10 分钟完成验证。')}
+            </span>
           </div>
 
           {repairFailed && trace && trace.steps.length > 0 && (
@@ -137,6 +157,27 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
               </div>
             )}
             <div className={styles.actionGroup}>
+              {tone === 'waiting' && (
+                <>
+                  {expires && (
+                    <Button
+                      icon={GlobeIcon}
+                      disabled={busy}
+                      onClick={() => void verify('takeover')}
+                    >
+                      重新打开网页
+                    </Button>
+                  )}
+                  <Button
+                    variant="primary"
+                    icon={expires ? ArrowCounterClockwiseIcon : GlobeIcon}
+                    busy={busy}
+                    onClick={() => void verify(expires ? 'resume' : 'takeover')}
+                  >
+                    {expires ? '继续采集' : '去验证接管'}
+                  </Button>
+                </>
+              )}
               {task.status === 'failed' ? (
                 <>
                   {repairFailed && trace && (

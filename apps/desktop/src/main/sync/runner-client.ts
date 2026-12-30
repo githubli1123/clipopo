@@ -3,6 +3,7 @@ import {
   ClaimClipJobResponseSchema,
   ClipJobDtoSchema,
   ClipJobLeaseSchema,
+  DeviceListResponseSchema,
   DeviceInfoSchema,
   SubmitHtmlSnapshotResponseSchema,
   ok,
@@ -15,6 +16,7 @@ import {
   type CleanRequest,
 } from '@clipopo/shared';
 import { z } from 'zod';
+import type { RunnerChange } from '../../shared/ipc.js';
 import { ClipJobsClient, type ClipJobAccount } from './clip-jobs-client.js';
 import { requestEnvelope, type CloudApiClient } from './cloud-client.js';
 
@@ -40,6 +42,56 @@ export function checkClaim(account: ClipJobAccount, claimed: ClaimedClipJob, exp
 }
 
 export class RunnerClient extends ClipJobsClient {
+  async devices(account: ClipJobAccount) {
+    const result = await this.request(account, 'devices', DeviceListResponseSchema);
+    if (
+      result.devices.some((d) => d.userId !== account.session.user.id) ||
+      !result.devices.some((d) => d.id === account.session.device.id)
+    )
+      throwAppError('UNAUTHORIZED', '设备列表与当前账号不符，请重新登录。');
+    return result;
+  }
+  async changeDevice(account: ClipJobAccount, change: Exclude<RunnerChange, { kind: 'sleep' }>) {
+    if (change.kind === 'order') {
+      await this.request(
+        account,
+        'devices/runner-order',
+        DeviceListResponseSchema,
+        { orderedDeviceIds: change.orderedDeviceIds },
+        'PUT',
+      );
+      return;
+    }
+    const path = 'devices/' + encodeURIComponent(change.deviceId);
+    if (change.kind === 'remove') {
+      if (account.session.device.id === change.deviceId)
+        throwAppError('INVALID_INPUT', '退出本机请使用账号设置。');
+      await this.request(
+        account,
+        path,
+        z.object({
+          deviceId: z.literal(change.deviceId),
+          revoked: z.literal(true),
+          releasedLeases: z.int().nonnegative(),
+        }),
+        undefined,
+        'DELETE',
+      );
+      return;
+    }
+    await this.request(
+      account,
+      path,
+      z.object({
+        device: DeviceInfoSchema.extend({
+          id: z.literal(change.deviceId),
+          userId: z.literal(account.session.user.id),
+        }),
+      }),
+      change.patch,
+      'PATCH',
+    );
+  }
   async heartbeat(account: ClipJobAccount) {
     const { device } = await this.request(
       account,
@@ -59,6 +111,18 @@ export class RunnerClient extends ClipJobsClient {
       { pools: ['article'] },
     );
     if (claimed) checkClaim(account, claimed);
+    return claimed;
+  }
+  async takeover(account: ClipJobAccount, id: string) {
+    const { claimed } = await this.request(
+      account,
+      'clip-jobs/' + encodeURIComponent(id) + '/takeover',
+      ClaimClipJobResponseSchema,
+      {},
+    );
+    if (!claimed || claimed.job.status !== 'capturing')
+      throwAppError('CONFLICT', '这项任务已由其他电脑接管。');
+    checkClaim(account, claimed, id);
     return claimed;
   }
   async renew(account: ClipJobAccount, lease: ClipJobLease) {

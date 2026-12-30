@@ -39,6 +39,7 @@ export function Dialog({
       className={styles.backdrop}
       data-layout={layout}
       onCancel={(event) => {
+        event.stopPropagation();
         event.preventDefault();
         onClose();
       }}

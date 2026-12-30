@@ -81,6 +81,7 @@ async function device(name: string, platform = 'desktop_mac', deviceId?: string)
     call,
     claim,
     id: session.device.id,
+    name: session.device.name,
     async submit(targetDeviceId?: string) {
       const response = await call('clip-jobs', {
         url: 'https://example.org/' + randomUUID(),
@@ -96,6 +97,14 @@ async function device(name: string, platform = 'desktop_mac', deviceId?: string)
     },
   };
 }
+
+it('keeps a desktop alias when another device signs in again with its old name', async () => {
+  const main = await device('primary');
+  const backup = await device('backup');
+  expect((await main.call('devices/' + backup.id, { name: '旅行电脑' }, 'PATCH')).status).toBe(200);
+  const signedIn = await device('backup', 'desktop_mac', backup.id);
+  expect(signedIn).toMatchObject({ id: backup.id, name: '旅行电脑' });
+});
 
 it('relays a failed desktop attempt immediately and excludes mobile and disabled runners', async () => {
   const main = await device('primary');

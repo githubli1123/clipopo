@@ -14,6 +14,7 @@ import { Button, Dialog, IconButton } from '../ui/index.js';
 import { AccountSettingsSection } from './AccountSettingsSection.js';
 import { AppearanceSettings, type AppearanceProps } from './AppearanceSettings.js';
 import { BrowserSettingsSection } from './BrowserSettingsSection.js';
+import { DeviceSettingsSection } from './DeviceSettingsSection.js';
 import type { SettingsDirtyGuard } from './settings-draft.js';
 import { NAV_GROUPS, NAV_ITEMS, type SettingsSectionId } from './settings-nav.js';
 import { ToolchainSettingsSection } from './ToolchainSettingsSection.js';
@@ -213,6 +214,15 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
 
           <div className={styles.body} key={section}>
             <div className={styles.bodyInner}>
+              {section === 'devices' &&
+                (props.authState?.device ? (
+                  <DeviceSettingsSection
+                    key={props.authState.device.id}
+                    deviceId={props.authState.device.id}
+                  />
+                ) : (
+                  <p>请先登录以管理设备。</p>
+                ))}
               {section === 'appearance' && (
                 <AppearanceSettings
                   appearance={props.appearance}

@@ -34,6 +34,7 @@ export const ClipTaskDtoSchema = z.object({
   stage: ClipTaskStageSchema,
   message: z.string().min(1),
   gateKind: z.enum(['login_wall', 'challenge']).optional(),
+  verificationExpiresAt: z.iso.datetime().optional(),
   siteLabel: z.string().min(1).optional(),
   failedStage: z.string().optional(),
   error: z.string().nullable(),

@@ -65,7 +65,13 @@ describe('Server clip job feed', () => {
     const { store, engine, cas } = device;
     queue = new ClipQueueService({
       localStore: store,
-      runner: { cancel: vi.fn(), start: vi.fn(), dispose: vi.fn(), resetWorkspace: vi.fn() },
+      runner: {
+        verificationFor: () => undefined,
+        cancel: vi.fn(),
+        start: vi.fn(),
+        dispose: vi.fn(),
+        resetWorkspace: vi.fn(),
+      },
       syncEngine: engine,
       client,
       repair: {
@@ -109,6 +115,19 @@ describe('Server clip job feed', () => {
       'm1',
     );
   });
+  it('pulls the restricted document title and keeps its source in the waiting task', async () => {
+    device.commit(saved);
+    client.list.mockResolvedValue({
+      jobs: [{ ...base, status: 'waiting_human', docId: saved.id, gateReason: 'login_required' }],
+      nextCursor: null,
+    });
+    await queue.refresh();
+    expect(queue.listTasks()).toMatchObject([
+      { stage: 'waiting_user', displayTitle: saved.title, url },
+    ]);
+    expect(onEmbeddedVideo).not.toHaveBeenCalled();
+  });
+
   it('reports failures and waits for an explicit retry instead of writing a local fallback', async () => {
     await queue.enqueue({ urls: [url], saveAsNew: true });
     client.list.mockResolvedValue({ jobs: [failed], nextCursor: null });

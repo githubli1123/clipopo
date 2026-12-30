@@ -205,6 +205,7 @@ it('heartbeats while busy, bounds concurrency and releases sleep prevention afte
     syncEngine: device.engine,
     logger: device.logger,
     onChange: vi.fn(),
+    openVerification: vi.fn(),
     preventSleep: () => release,
   });
   runner.start();
@@ -213,6 +214,7 @@ it('heartbeats while busy, bounds concurrency and releases sleep prevention afte
     expect(beat).toHaveBeenCalledTimes(3);
     expect(take).toHaveBeenCalledOnce();
     expect(renew).toHaveBeenCalledTimes(2);
+    await expect(runner.takeover('other')).rejects.toThrow('稍后再接管');
     device.store.setAuthSession(user('bob'));
     expect(capture.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
     expect(release).toHaveBeenCalledOnce();
@@ -233,4 +235,118 @@ it('rejects a different owner or account before capture', async () => {
 it('enforces the limit on a body without content-length', async () => {
   const iterator = boundedMediaBody(new Response(image), image.length - 1, scope().signal);
   await expect(iterator.next()).rejects.toThrow('过大');
+});
+function manualFixture() {
+  vi.useFakeTimers();
+  vi.spyOn(deps.failures, 'sweep').mockResolvedValue();
+  vi.spyOn(client, 'heartbeat').mockResolvedValue({ ...session.device, runnerEnabled: true });
+  const auto = vi.spyOn(client, 'claim').mockResolvedValue(null);
+  const renew = vi.spyOn(client, 'renew');
+  const claimed = claim();
+  claimed.lease.expiresAt = new Date(Date.now() + 600_000).toISOString();
+  claimed.job = { ...claimed.job, status: 'capturing', lease: claimed.lease };
+  fetchImpl.mockResolvedValueOnce(response({ claimed }));
+  const openVerification = vi.fn();
+  const preventSleep = vi.fn(() => vi.fn());
+  device.store.setKv('runner_prevent_sleep', 'true');
+  const runner = new DesktopRunner({
+    ...deps,
+    localStore: device.store,
+    syncEngine: device.engine,
+    logger: device.logger,
+    onChange: vi.fn(),
+    preventSleep,
+    openVerification,
+  });
+  runner.start();
+  return { runner, auto, renew, claimed, openVerification, preventSleep };
+}
+
+it('waits only on user action, never renews manual work, and frees the slot after ten minutes', async () => {
+  const { runner, auto, renew, claimed, openVerification, preventSleep } = manualFixture();
+  try {
+    expect(openVerification).not.toHaveBeenCalled();
+    await runner.takeover('job');
+    expect(fetchImpl.mock.calls[0]?.[0]).toMatch(/\/clip-jobs\/job\/takeover$/);
+    expect(openVerification).toHaveBeenCalledExactlyOnceWith(url);
+    await expect(runner.takeover('other')).rejects.toThrow('稍后再接管');
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(runner.verificationFor(claimed.job)).toBe(claimed.lease.expiresAt);
+    expect(renew).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
+    expect(preventSleep).not.toHaveBeenCalled();
+    expect(auto).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3001);
+    expect(runner.verificationFor(claimed.job)).toBeUndefined();
+    await expect(runner.resume('job')).rejects.toThrow('接管已结束');
+    expect(auto).toHaveBeenCalled();
+  } finally {
+    runner.dispose();
+  }
+});
+it('lets a click during an empty poll take over without a second click', async () => {
+  const { runner, auto, openVerification } = manualFixture();
+  try {
+    const poll = Promise.withResolvers<null>();
+    auto.mockReturnValueOnce(poll.promise);
+    await vi.advanceTimersByTimeAsync(3001);
+    expect(auto).toHaveBeenCalledOnce();
+    const request = runner.takeover('job');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    poll.resolve(null);
+    await request;
+    expect(openVerification).toHaveBeenCalledExactlyOnceWith(url);
+  } finally {
+    runner.dispose();
+  }
+});
+it('never reopens a pending verification after switching accounts', async () => {
+  const { runner, openVerification } = manualFixture();
+  try {
+    await runner.takeover('job');
+    device.store.setAuthSession(user('bob'));
+    runner.resetWorkspace();
+    await expect(runner.takeover('job')).rejects.toThrow('接管已结束');
+    expect(openVerification).toHaveBeenCalledOnce();
+    expect(capture).not.toHaveBeenCalled();
+  } finally {
+    runner.dispose();
+  }
+});
+it('rechecks the live lease before continuing and never captures after a remote cancellation', async () => {
+  const { runner, claimed } = manualFixture();
+  try {
+    await runner.takeover('job');
+    fetchImpl.mockResolvedValueOnce(response({ job: { ...claimed.job, status: 'canceled' } }));
+    await expect(runner.resume('job')).rejects.toThrow('移交');
+    expect(capture).not.toHaveBeenCalled();
+  } finally {
+    runner.dispose();
+  }
+});
+it('captures the server URL once after verification and reports a repeated gate without reopening', async () => {
+  const { runner, claimed, openVerification, preventSleep } = manualFixture();
+  try {
+    await runner.takeover('job');
+    capture.mockRejectedValue(new VerificationRequired('challenge', '验证'));
+    fetchImpl
+      .mockResolvedValueOnce(response({ job: claimed.job }))
+      .mockResolvedValueOnce(response({ job: { ...claimed.job, status: 'waiting_human' } }));
+    await runner.resume('job');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(capture).toHaveBeenCalledExactlyOnceWith(url, expect.anything());
+    expect(openVerification).toHaveBeenCalledOnce();
+    expect(preventSleep).toHaveBeenCalledOnce();
+    expect(fetchImpl.mock.calls.at(-1)?.[0]).toMatch(/\/gate$/);
+  } finally {
+    runner.dispose();
+  }
+});
+it('rejects an unrelated device list and removal of this session', async () => {
+  fetchImpl.mockResolvedValue(response({ devices: [session.device, user('bob').device] }));
+  await expect(client.devices(scope())).rejects.toThrow('账号不符');
+  await expect(
+    client.changeDevice(scope(), { kind: 'remove', deviceId: 'laptop' }),
+  ).rejects.toThrow('账号设置');
+  expect(fetchImpl).toHaveBeenCalledOnce();
 });

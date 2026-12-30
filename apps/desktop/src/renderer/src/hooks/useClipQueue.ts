@@ -4,6 +4,7 @@ import type {
   ClipEnqueueResult,
   ClipReparseInput,
   ClipTaskDto,
+  VerifyTask,
 } from '../../../shared/ipc.js';
 import { requireBridge, runGuarded, toErrorMessage } from './clipopoAppActions.js';
 
@@ -21,6 +22,7 @@ export interface ClipQueueState {
   readonly setActiveTaskId: (id: string | null) => void;
   readonly enqueueClips: (input: ClipEnqueueInput) => Promise<ClipEnqueueResult>;
   readonly reparseArticleDoc: (input: ClipReparseInput) => Promise<boolean>;
+  readonly verifyClipTask: (input: VerifyTask) => Promise<void>;
   readonly cancelClipTask: (taskId: string) => Promise<void>;
   readonly retryClipTask: (taskId: string) => Promise<void>;
   readonly dismissClipTask: (taskId: string) => Promise<void>;
@@ -160,6 +162,18 @@ export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
     [showToast],
   );
 
+  const verifyClipTask = useCallback(
+    (input: VerifyTask) =>
+      runGuarded(
+        async () => {
+          const res = await requireBridge().verifyClipTask(input);
+          if (!res.ok && accountKey === account.current) showToast(res.error.message);
+        },
+        showToast,
+        undefined,
+      ),
+    [accountKey, showToast],
+  );
   const cancelClipTask = useCallback(
     (taskId: string) =>
       runGuarded(
@@ -228,6 +242,7 @@ export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
     setActiveTaskId,
     enqueueClips,
     reparseArticleDoc,
+    verifyClipTask,
     cancelClipTask,
     retryClipTask,
     dismissClipTask,

@@ -57,10 +57,22 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
     </div>
   );
 
+  function closeSettings() {
+    onCloseSettings();
+    // Zooming can unmount the sidebar button that opened the dialog.
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const target =
+        document.querySelector<HTMLButtonElement>('button[data-settings-trigger]') ??
+        document.querySelector<HTMLButtonElement>('button[data-panel="left"]');
+      target?.focus({ preventScroll: true });
+    });
+  }
+
   async function canChangeAccount() {
     if (!editMode) return true;
     if (!(await flushEditRef.current?.())) {
-      onCloseSettings();
+      closeSettings();
       app.showToast('草稿还没保存，请处理后再切换账号。');
       return false;
     }
@@ -135,7 +147,7 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
           authState={app.authState}
           settings={app.settings}
           authProfiles={app.authProfiles}
-          onClose={onCloseSettings}
+          onClose={closeSettings}
           readOnly={app.readOnly}
           onRegister={async (input) => (await canChangeAccount()) && app.register(input)}
           onLogin={async (input) => (await canChangeAccount()) && app.login(input)}

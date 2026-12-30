@@ -27,7 +27,9 @@ afterEach(() => {
 });
 
 describe('Phase 6 task & media feedback states', () => {
-  it('renders waiting and failed ClipTaskView states with actionable controls', () => {
+  it('renders waiting and failed ClipTaskView states with actionable controls', async () => {
+    const verified = Promise.withResolvers<void>();
+    const onVerify = vi.fn(() => verified.promise);
     const onCancel = vi.fn();
     const onRetry = vi.fn();
     const onDismiss = vi.fn();
@@ -48,6 +50,7 @@ describe('Phase 6 task & media feedback states', () => {
     act(() =>
       root.render(
         <ClipTaskView
+          onVerify={onVerify}
           task={task}
           onCancel={onCancel}
           onRetry={onRetry}
@@ -57,7 +60,15 @@ describe('Phase 6 task & media feedback states', () => {
       ),
     );
     expect(host.textContent).toContain('等待人工验证');
-    expect(host.textContent).not.toMatch(/倒计时|去验证|加载页面/);
+    expect(onVerify).not.toHaveBeenCalled();
+    await act(async () => {
+      Array.from(host.querySelectorAll('button'))
+        .find((b) => b.textContent === '去验证接管')
+        ?.click();
+      verified.resolve();
+      await verified.promise;
+    });
+    expect(onVerify).toHaveBeenCalledWith({ taskId: 't1', action: 'takeover' });
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="复制来源链接"]')?.click());
     expect(onCopyUrl).toHaveBeenCalledWith('https://example.com/post');
     act(() =>
@@ -77,6 +88,7 @@ describe('Phase 6 task & media feedback states', () => {
             failedStage: 'cleaning',
             error: '清洗失败，正文为空',
           }}
+          onVerify={onVerify}
           onOpenBrowser={vi.fn()}
           onCancel={onCancel}
           onRetry={onRetry}

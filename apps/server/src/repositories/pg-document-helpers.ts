@@ -142,7 +142,7 @@ export function mergeMediaItemWithCloudVerification(
       next.blobHash = h;
       next.status = 'local';
       if (current.kind === 'video' || current.kind === 'embed') {
-        next.archiveState = 'archived';
+        next.archiveState = patch.archiveState === 'failed' ? 'failed' : 'archived';
       }
     } else {
       next.blobHash = null;
@@ -151,9 +151,16 @@ export function mergeMediaItemWithCloudVerification(
         next.archiveState =
           patch.archiveState === 'failed' || patch.status === 'failed'
             ? 'failed'
-            : (patch.archiveState ?? 'metadata_only');
+            : patch.archiveState === 'archived'
+              ? 'metadata_only'
+              : (patch.archiveState ?? 'metadata_only');
       } else {
-        next.status = patch.status === 'failed' ? 'failed' : 'pending';
+        next.status =
+          patch.status === 'failed'
+            ? 'failed'
+            : patch.status === 'remote_only'
+              ? 'remote_only'
+              : 'pending';
       }
     }
   } else {
@@ -179,6 +186,8 @@ export function mergeMediaItemWithCloudVerification(
     }
   }
 
+  if (current.kind === 'live_photo' && patch.archiveState === 'failed')
+    next.archiveState = 'failed';
   return next;
 }
 

@@ -163,7 +163,7 @@ export class PgAuthRepository implements AuthRepository {
         const [updated] = await tx
           .update(devices)
           .set({
-            name: input.deviceName,
+            // A remembered login can still carry the old name from before a remote rename.
             lastSeenAt: now,
           })
           .where(

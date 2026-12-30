@@ -18,6 +18,7 @@ import {
   parseAckEnvelope,
   parseTypedEnvelope,
   PickMirrorDirResultSchema,
+  RunnerSettingsSchema,
   SavedAuthProfileDtoSchema,
   SyncRunSummarySchema,
   SyncStatusDtoSchema,
@@ -85,6 +86,17 @@ const bridge: ClipopoDesktopBridge = {
       z.array(ClipTaskDtoSchema),
       await ipcRenderer.invoke(IPC_CHANNELS.CLIP_LIST_TASKS),
     ),
+  runnerSettings: async () =>
+    parseTypedEnvelope(
+      RunnerSettingsSchema,
+      await ipcRenderer.invoke(IPC_CHANNELS.RUNNER_SETTINGS),
+    ),
+  updateRunner: async (currentDeviceId, change) =>
+    parseAckEnvelope(
+      await ipcRenderer.invoke(IPC_CHANNELS.RUNNER_UPDATE, { currentDeviceId, change }),
+    ),
+  verifyClipTask: async (input) =>
+    parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.CLIP_VERIFY, input)),
   cancelClipTask: async (taskId) =>
     parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.CLIP_CANCEL_TASK, { taskId })),
   retryClipTask: async (taskId) =>
