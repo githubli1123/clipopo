@@ -1,0 +1,45 @@
+sequenceDiagram
+    autonumber
+    actor User as 已登录的请求方
+    participant App as 桌面或手机
+    participant API as 服务端
+    participant DB as PostgreSQL
+    participant Provider as 百炼
+    participant Runner as 接力设备
+
+    User->>API: POST /v1/clip-jobs/:jobId/ai 指定媒体和步骤
+    API->>DB: 锁定本账号视频任务，按 jobId 和 checkpointStepKey 查账
+    alt 已结算且输入相同
+        DB-->>API: 读取原检查点
+        API-->>User: 返回原结果，不再计费
+    else 已结算但输入不同，或任务状态冲突
+        API-->>User: 409，不调用供应商
+    else 首次执行或重试失败步骤
+        API->>API: 核对模型配置、材料归属和大小，估算用量
+        API->>DB: 锁定积分账号，核对有效期和可用额度
+        alt 过期或额度不足
+            API-->>User: 403，阅读和导出仍可用
+        else 预留成功
+            API->>DB: 记录本次预留，清除旧租约，进入 processing_ai
+            API->>Provider: 图文总结或上传音频并查询转写
+            App->>API: 查询任务
+            API-->>App: 当前服务、累计预估、本步预留、已消耗
+            alt 有效期内成功且仍是本次预留
+                Provider-->>API: 结果和用量，转写按音频字节计量
+                API->>DB: 同一事务保存检查点并结算，退回差额，任务回到 queued
+                API-->>User: 返回检查点
+                Runner->>API: 重新领单
+                API-->>Runner: 新租约和已完成的检查点
+            else 用户中止
+                App->>API: POST /v1/clip-jobs/:jobId/cancel
+                API->>DB: 退回本步预留，任务标记 canceled
+                API->>API: 中断本端请求和轮询
+                API-->>App: 返回取消状态和已消耗积分
+                API-->>User: 原请求中止
+            else 失败或超过 10 分钟
+                API->>DB: 退回本步预留，记录失败步骤和原因
+                API-->>User: 返回错误，允许重新请求失败步骤
+            end
+            Note over API,DB: 校验预留编号，过期或中止后的结果不能入账或覆盖新结果
+        end
+    end

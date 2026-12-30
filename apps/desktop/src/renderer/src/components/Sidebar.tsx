@@ -145,8 +145,12 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   );
   const groupedDocs = useMemo(() => groupDocsByTime(filtered), [filtered]);
 
-  const visibleTasks =
-    !selectedFolder && (filterKind === 'all' || filterKind === 'article_clip') ? clipTasks : [];
+  const visibleTasks = selectedFolder
+    ? []
+    : clipTasks.filter(
+        (task) =>
+          filterKind === 'all' || filterKind === (task.credits ? 'video_note' : 'article_clip'),
+      );
   const visibleVideoJobs =
     !selectedFolder && (filterKind === 'all' || filterKind === 'video_note') ? videoJobs : [];
   const activeQueueCount =
@@ -238,7 +242,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                     hoverPreview={hoverPreview}
                     onSelect={onSelectTask}
                     onCancel={props.onCancelTask}
-                    onRetry={props.onRetryTask}
+                    onRetry={task.credits ? undefined : props.onRetryTask}
                     onDismiss={props.onDismissTask}
                   />
                 ))}

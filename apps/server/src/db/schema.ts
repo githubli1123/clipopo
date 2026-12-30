@@ -1,11 +1,14 @@
 import type {
+  AiService,
   CleanResult,
   ClipJobCheckpoint,
   ClipTraceRecord,
   DocumentBodySnapshot,
   MediaAsset,
 } from '@clipopo/shared';
+import { sql } from 'drizzle-orm';
 import {
+  check,
   bigint,
   boolean,
   index,
@@ -230,5 +233,54 @@ export const mobilePushQueue = pgTable(
     primaryKey({ columns: [table.deviceId, table.jobId] }),
     index('mobile_push_due_idx').on(table.dueAt),
     index('mobile_push_job_idx').on(table.jobId),
+  ],
+);
+
+export const creditAccounts = pgTable(
+  'credit_accounts',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    granted: integer('granted').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [check('grant_nonnegative', sql`${t.granted} >= 0`)],
+);
+
+export const creditLedger = pgTable(
+  'credit_ledger',
+  {
+    jobId: text('job_id')
+      .notNull()
+      .references(() => clipJobs.id, { onDelete: 'cascade' }),
+    stepKey: text('step_key').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => creditAccounts.userId, { onDelete: 'cascade' }),
+    attemptId: text('attempt_id').notNull(),
+    inputHash: text('input_hash').notNull(),
+    service: text('service').$type<AiService>().notNull(),
+    state: text('state').$type<'reserved' | 'settled' | 'released'>().notNull(),
+    estimated: integer('estimated').notNull(),
+    consumed: integer('consumed').notNull().default(0),
+    usage: integer('usage'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    deadline: timestamp('deadline', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.jobId, t.stepKey] }),
+    index('credit_ledger_user_idx').on(t.userId),
+    index('credit_ledger_due_idx')
+      .on(t.deadline)
+      .where(sql`${t.state} = 'reserved'`),
+    check(
+      'credit_ledger_values',
+      sql`${t.estimated} > 0 AND ${t.consumed} BETWEEN 0 AND ${t.estimated} AND
+    ((${t.state} IN ('reserved','released') AND ${t.consumed} = 0 AND ${t.usage} IS NULL)
+    OR (${t.state} = 'settled' AND ${t.usage} IS NOT NULL AND ((${t.usage} > 0 AND ${t.consumed} > 0) OR (${t.usage} = 0 AND ${t.consumed} = 0))))`,
+    ),
   ],
 );

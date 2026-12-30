@@ -8,6 +8,7 @@ import {
   type SubmitClipJobResult,
 } from '@clipopo/shared';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { jobWithCredits } from '../credits/ledger.js';
 import type { ServerDb } from '../db/client.js';
 import { clipJobs, devices, documents } from '../db/schema.js';
 import { canonicalizeClipUrl } from '../jobs/url-canonicalizer.js';
@@ -115,7 +116,7 @@ export async function submitClipJobTx(
     }
 
     const activeJob = await tx.query.clipJobs.findFirst({
-      columns: { cleanedResult: false, leaseId: false },
+      ...jobWithCredits,
       where: and(
         eq(clipJobs.userId, userId),
         inArray(clipJobs.status, [...ACTIVE_STATUSES]),

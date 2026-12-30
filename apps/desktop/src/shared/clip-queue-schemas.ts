@@ -1,4 +1,4 @@
-import { SubmitClipJobSchema } from '@clipopo/shared';
+import { JobCreditsSchema, SubmitClipJobSchema } from '@clipopo/shared';
 import { z } from 'zod';
 
 export const ClipTaskStatusSchema = z.enum(['queued', 'running', 'failed']);
@@ -11,6 +11,7 @@ export const ClipTaskStageSchema = z.enum([
   'waiting_user',
   'extracting',
   'archiving',
+  'processing_ai',
 ]);
 
 export type ClipTaskStage = z.infer<typeof ClipTaskStageSchema>;
@@ -32,6 +33,7 @@ export const ClipTaskDtoSchema = z.object({
   displayTitle: z.string().min(1),
   status: ClipTaskStatusSchema,
   stage: ClipTaskStageSchema,
+  credits: JobCreditsSchema.optional(),
   message: z.string().min(1),
   gateKind: z.enum(['login_wall', 'challenge']).optional(),
   verificationExpiresAt: z.iso.datetime().optional(),

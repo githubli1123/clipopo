@@ -57,7 +57,16 @@ describe('@clipopo/server', () => {
       }),
     ).toThrow();
 
-    const defaultCosEnv = {
+    const serviceDefaults = {
+      ai: {
+        origin: 'https://dashscope.aliyuncs.com',
+        apiKey: undefined,
+        flashModel: undefined,
+        proModel: undefined,
+        asrModel: 'paraformer-v2',
+        rates: { grant: 300, days: 30, flash: 1, pro: 3, asr: 1 },
+      },
+      expoAccessToken: undefined,
       cosSecretId: undefined,
       cosSecretKey: undefined,
       cosBucket: undefined,
@@ -69,12 +78,7 @@ describe('@clipopo/server', () => {
       blobPresignExpiresSec: 300,
     };
 
-    expect(
-      loadServerEnv({
-        DATABASE_URL: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
-        JWT_SECRET: 'super-secret-jwt-token-value',
-      }),
-    ).toEqual({
+    const defaults = {
       host: '127.0.0.1',
       port: 8788,
       nodeEnv: 'development',
@@ -98,12 +102,23 @@ describe('@clipopo/server', () => {
       diagnosticsRetentionDays: 30,
       diagnosticsMaxReports: 1000,
       diagnosticsMaxTotalMb: 500,
-      ...defaultCosEnv,
-    });
+      ...serviceDefaults,
+    };
+
+    expect(
+      loadServerEnv({
+        DATABASE_URL: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
+        JWT_SECRET: 'super-secret-jwt-token-value',
+      }),
+    ).toEqual(defaults);
 
     expect(
       loadServerEnv({
         CLIPOPO_SERVER_HOST: '',
+        DASHSCOPE_API_KEY: '',
+        AI_FLASH_MODEL: '',
+        AI_PRO_MODEL: '',
+        CREDIT_ASR_PER_MIB: '',
         CLIPOPO_SERVER_PORT: '',
         PORT: '',
         NODE_ENV: '',
@@ -132,32 +147,7 @@ describe('@clipopo/server', () => {
         COS_RELEASE_PREFIX: '',
         RELEASE_PRESIGN_EXPIRES_SEC: '',
       }),
-    ).toEqual({
-      host: '127.0.0.1',
-      port: 8788,
-      nodeEnv: 'development',
-      databaseUrl: 'postgres://clipopo:clipopo_dev@127.0.0.1:5432/clipopo',
-      jwtSecret: 'super-secret-jwt-token-value',
-      blobStorageDriver: 'local',
-      blobLocalDir: './data/blobs',
-      clipSiteSpecsDir: undefined,
-      s3Endpoint: undefined,
-      s3Bucket: undefined,
-      s3Region: 'auto',
-      s3AccessKeyId: undefined,
-      s3SecretAccessKey: undefined,
-      s3ForcePathStyle: undefined,
-      corsAllowedOrigins: [],
-      trustProxy: false,
-      allowRegistration: true,
-      registrationInviteCode: undefined,
-      autoRunMigrations: false,
-      diagnosticsAdminEmails: [],
-      diagnosticsRetentionDays: 30,
-      diagnosticsMaxReports: 1000,
-      diagnosticsMaxTotalMb: 500,
-      ...defaultCosEnv,
-    });
+    ).toEqual(defaults);
 
     expect(
       loadServerEnv({
@@ -209,7 +199,7 @@ describe('@clipopo/server', () => {
       diagnosticsRetentionDays: 14,
       diagnosticsMaxReports: 500,
       diagnosticsMaxTotalMb: 250,
-      ...defaultCosEnv,
+      ...serviceDefaults,
     });
 
     expect(() =>

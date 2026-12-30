@@ -80,16 +80,17 @@ sequenceDiagram
                 Server-->>Runner: Fetch surviving assets by media ID (upload <=25 MiB to cloud blobs)
                 Runner->>Server: Complete assets under current lease (partial 401/403 marked degraded)
                 Server->>DB: Verify blob ownership, rewrite image refs, commit document (keep 1 snapshot on overwrite) + completed status in one tx
-                Server-->>Client: ClipJobDto (completed, docId; degraded badge prompts Primary/Cloud re-parse if partial loss)
+                Server-->>Client: ClipJobDto (completed, docId, degraded badge with re-parse option for missing assets)
                 Note over Client,Runner: Embedded videos remain in place. No automatic ASR.
             end
-        else Standalone video or requested embedded analysis
-            Runner->>Server: Video metadata and available subtitles
-            opt Audio needed for selected mediaId
-                Runner->>Server: audio checkpoint with current leaseId
-                Server->>Server: Run ASR
+        else Standalone video task
+            Note over Client,Runner: Phase 2.2 requires a separate user request per step. See ai-credits.mmd.
+            opt Transcription requested for selected mediaId
+                Runner->>Server: Save audio checkpoint with current leaseId
             end
-            Server->>DB: Store results by jobId and media-scoped step key
-            Server-->>Client: Return video note or requested analysis
+            Client->>Server: POST /v1/clip-jobs/:jobId/ai with mediaId and step
+            Server->>DB: Check ownership, existing result and available credits
+            Server-->>Client: Return checkpoint or explain failure
+            Note over Client,Runner: Automatic extraction and video note creation are planned for Phase 2.3
         end
     end

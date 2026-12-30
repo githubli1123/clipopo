@@ -15,6 +15,7 @@ import {
   type SubmitClipJobResult,
 } from '@clipopo/shared';
 import { and, desc, eq, lt, or } from 'drizzle-orm';
+import { jobWithCredits, release } from '../credits/ledger.js';
 import type { ServerDb } from '../db/client.js';
 import { clipJobCheckpoints, clipJobs, devices } from '../db/schema.js';
 import { hasNextCascadeRunner, type JobSchedulerConfig } from '../jobs/runner-scheduler.js';
@@ -58,7 +59,7 @@ export class PgClipJobRepository implements ClipJobRepository {
       );
     }
     const rows = await this.db.query.clipJobs.findMany({
-      columns: { cleanedResult: false, leaseId: false },
+      ...jobWithCredits,
       where: and(eq(clipJobs.userId, userId), beforeCursor),
       orderBy: [desc(clipJobs.createdAt), desc(clipJobs.id)],
       limit: limit + 1,
@@ -70,7 +71,7 @@ export class PgClipJobRepository implements ClipJobRepository {
   async getJobForUser(userId: string, jobId: string, now: Date): Promise<ClipJobDto | null> {
     await this.db.transaction((tx) => reapExpiredLeases(tx, now, userId));
     const row = await this.db.query.clipJobs.findFirst({
-      columns: { cleanedResult: false, leaseId: false },
+      ...jobWithCredits,
       where: and(eq(clipJobs.id, jobId), eq(clipJobs.userId, userId)),
     });
     return row ? toClipJobDto(row) : null;
@@ -89,31 +90,29 @@ export class PgClipJobRepository implements ClipJobRepository {
 
   async cancelJob(userId: string, jobId: string, now: Date): Promise<ClipJobDto> {
     return this.db.transaction(async (tx) => {
-      const existing = (
-        await tx
-          .select()
-          .from(clipJobs)
-          .where(and(eq(clipJobs.id, jobId), eq(clipJobs.userId, userId)))
-          .for('update')
-          .limit(1)
-      )[0];
+      const where = and(eq(clipJobs.id, jobId), eq(clipJobs.userId, userId));
+      const [existing] = await tx
+        .select({ status: clipJobs.status })
+        .from(clipJobs)
+        .where(where)
+        .for('update');
       if (!existing) throwAppError('NOT_FOUND', 'Clip job not found', { retryable: false });
-      if (['completed', 'failed', 'canceled'].includes(existing.status)) {
-        return toClipJobDto(existing);
+      if (!['completed', 'failed', 'canceled'].includes(existing.status)) {
+        await release(tx, jobId, now);
+        await tx
+          .update(clipJobs)
+          .set({
+            status: 'canceled',
+            leaseId: null,
+            leaseOwnerId: null,
+            leaseExpiresAt: null,
+            humanTakeover: false,
+            updatedAt: now,
+          })
+          .where(where);
       }
-      const [updated] = await tx
-        .update(clipJobs)
-        .set({
-          status: 'canceled',
-          leaseId: null,
-          leaseOwnerId: null,
-          leaseExpiresAt: null,
-          humanTakeover: false,
-          updatedAt: now,
-        })
-        .where(eq(clipJobs.id, jobId))
-        .returning();
-      return toClipJobDto(updated!);
+      const row = await tx.query.clipJobs.findFirst({ ...jobWithCredits, where });
+      return toClipJobDto(row!);
     });
   }
 
@@ -185,6 +184,21 @@ export class PgClipJobRepository implements ClipJobRepository {
         throwAppError('INVALID_INPUT', 'Checkpoint jobId does not match route jobId', {
           retryable: false,
         });
+      }
+      if (checkpoint.stepName === 'transcript' || checkpoint.stepName === 'ai_summary') {
+        throwAppError('FORBIDDEN', '转写和总结结果只能由服务端保存。');
+      }
+      if (checkpoint.stepName === 'audio') {
+        const [done] = await tx
+          .select({ key: clipJobCheckpoints.stepKey })
+          .from(clipJobCheckpoints)
+          .where(
+            and(
+              eq(clipJobCheckpoints.jobId, jobId),
+              eq(clipJobCheckpoints.stepKey, 'transcript:' + checkpoint.mediaId),
+            ),
+          );
+        if (done) throwAppError('CONFLICT', '该媒体已转写，请复用已有结果。');
       }
       const stepKey = checkpointStepKey(checkpoint);
       const mediaId = 'mediaId' in checkpoint ? checkpoint.mediaId : null;

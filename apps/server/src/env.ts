@@ -30,6 +30,26 @@ const optionalEnvBooleanSchema = z
     return val === 'true' || val === '1' || val === 'yes';
   });
 
+const rate = z.coerce.number().int().min(1).max(10000);
+const aiConfigSchema = z.object({
+  origin: z
+    .url({ protocol: /^https$/ })
+    .refine((value) => new URL(value).origin === value, 'Expected an HTTPS origin')
+    .default('https://dashscope.aliyuncs.com'),
+  apiKey: z.string().trim().min(1).optional(),
+  flashModel: z.string().trim().min(1).optional(),
+  proModel: z.string().trim().min(1).optional(),
+  asrModel: z.string().trim().min(1).default('paraformer-v2'),
+  rates: z.object({
+    grant: z.coerce.number().int().min(0).max(100000000).default(300),
+    days: rate.default(30),
+    flash: rate.default(1),
+    pro: rate.default(3),
+    asr: rate.default(1),
+  }),
+});
+export type AiConfig = z.infer<typeof aiConfigSchema>;
+
 const ServerEnvSchema = z.object({
   CLIPOPO_SERVER_HOST: z.string().min(1).default('127.0.0.1'),
   CLIPOPO_SERVER_PORT: z.coerce.number().int().min(1).max(65535).default(8788),
@@ -70,6 +90,7 @@ const ServerEnvSchema = z.object({
 export type BlobStorageDriver = 'local' | 's3';
 
 export interface ServerEnv {
+  readonly ai: AiConfig;
   readonly host: string;
   readonly port: number;
   readonly nodeEnv: string;
@@ -213,6 +234,20 @@ export function loadServerEnv(
     : [];
 
   return {
+    ai: aiConfigSchema.parse({
+      origin: emptyToUndefined(rawEnv['DASHSCOPE_ORIGIN']),
+      apiKey: emptyToUndefined(rawEnv['DASHSCOPE_API_KEY']),
+      flashModel: emptyToUndefined(rawEnv['AI_FLASH_MODEL']),
+      proModel: emptyToUndefined(rawEnv['AI_PRO_MODEL']),
+      asrModel: emptyToUndefined(rawEnv['AI_ASR_MODEL']),
+      rates: {
+        grant: emptyToUndefined(rawEnv['CREDIT_TRIAL_GRANT']),
+        days: emptyToUndefined(rawEnv['CREDIT_TRIAL_DAYS']),
+        flash: emptyToUndefined(rawEnv['CREDIT_FLASH_PER_1K']),
+        pro: emptyToUndefined(rawEnv['CREDIT_PRO_PER_1K']),
+        asr: emptyToUndefined(rawEnv['CREDIT_ASR_PER_MIB']),
+      },
+    }),
     host: parsed.CLIPOPO_SERVER_HOST,
     port: parsed.CLIPOPO_SERVER_PORT,
     nodeEnv: parsed.NODE_ENV,

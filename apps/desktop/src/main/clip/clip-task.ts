@@ -7,6 +7,10 @@ import {
 
 function failureStage(stage = '剪藏'): [ClipTaskStage, string] {
   switch (stage) {
+    case 'transcript':
+      return ['processing_ai', '语音转写'];
+    case 'ai_summary':
+      return ['processing_ai', '图文总结'];
     case 'loading':
       return ['loading', '打开网页'];
     case 'extracting':
@@ -28,6 +32,7 @@ export function projectTask(
 ): ClipTaskDto | null {
   const base = {
     id: job.id,
+    ...(job.credits ? { credits: job.credits } : {}),
     url: job.url,
     displayTitle: title?.trim() || buildClipTaskDisplayTitle(job.url),
     ...(job.overwriteDocId
@@ -58,9 +63,19 @@ export function projectTask(
       };
     }
     case 'queued':
-      return { ...base, status: 'queued', stage: 'queued', message: '已提交，等待接单' };
+      return {
+        ...base,
+        status: 'queued',
+        stage: 'queued',
+        message: job.credits ? '本步已结算，等待后续处理' : '已提交，等待接单',
+      };
     case 'leased':
-      return { ...base, status: 'running', stage: 'loading', message: '已接单，正在打开网页' };
+      return {
+        ...base,
+        status: 'running',
+        stage: 'loading',
+        message: job.pool === 'video' ? '已接单，正在读取视频' : '已接单，正在打开网页',
+      };
     case 'capturing':
       if (verificationExpiresAt)
         return {
@@ -70,9 +85,26 @@ export function projectTask(
           verificationExpiresAt,
           message: '在内置浏览器完成验证后，回到这里继续采集。',
         };
-      return { ...base, status: 'running', stage: 'extracting', message: '正在提取正文和保存附件' };
+      return {
+        ...base,
+        status: 'running',
+        stage: 'extracting',
+        message: job.pool === 'video' ? '正在处理视频素材' : '正在提取正文和保存附件',
+      };
     case 'processing_ai':
-      return { ...base, status: 'running', stage: 'extracting', message: '正在处理分析请求' };
+      return {
+        ...base,
+        status: 'running',
+        stage: 'processing_ai',
+        message:
+          job.credits?.activeService === 'asr'
+            ? '正在转写语音'
+            : job.credits?.activeService === 'pro'
+              ? '正在使用 Pro 总结内容'
+              : job.credits?.activeService === 'flash'
+                ? '正在使用 Flash 总结内容'
+                : '正在处理分析请求',
+      };
     case 'waiting_human':
       return {
         ...base,

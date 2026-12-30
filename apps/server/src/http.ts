@@ -9,6 +9,7 @@ import {
 } from '@clipopo/shared';
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import type { JobAiGateway } from './ai/gateway.js';
 import { createAuthMiddleware } from './auth/middleware.js';
 import type { SiteSpecRegistry } from './clip/site-spec-registry.js';
 import { createCorsMiddleware, type ServerCorsConfig } from './cors.js';
@@ -55,6 +56,7 @@ export interface ServerDiagnosticsConfig {
 }
 
 export interface ServerAppDeps {
+  readonly ai?: JobAiGateway;
   readonly jwtSecret: string;
   readonly repos: ServerRepositories;
   readonly blobStorage: CloudBlobStoragePort;
@@ -202,6 +204,7 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
     app.route(
       '/v1/clip-jobs',
       createUserClipJobRoutes({
+        ai: deps.ai,
         clipJobRepo: deps.repos.clipJobs,
         authMiddleware,
         schedulerConfig,

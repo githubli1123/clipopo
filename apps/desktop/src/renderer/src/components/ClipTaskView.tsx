@@ -1,6 +1,7 @@
 import {
   ArrowCounterClockwiseIcon,
   ArticleIcon,
+  FilmStripIcon,
   ClockIcon,
   CopyIcon,
   FileTextIcon,
@@ -31,7 +32,8 @@ interface ClipTaskViewProps {
 }
 
 function statusBadgeLabel(task: ClipTaskDto): string {
-  if (task.status === 'failed') return '采集失败';
+  if (task.status === 'failed') return task.credits ? '云端处理失败' : '采集失败';
+  if (task.stage === 'processing_ai') return '云端分析中';
   if (task.status === 'queued') return '排队中';
   if (task.stage === 'waiting_user') return '等待人工验证';
   if (task.stage === 'archiving')
@@ -52,6 +54,7 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
       setBusy(false);
     }
   };
+  const SourceIcon = task.credits ? FilmStripIcon : ArticleIcon;
   const expires = task.verificationExpiresAt;
   const domain = domainLabelFromUrl(task.url, 'article_clip');
   const repairFailed = task.status === 'failed' && task.reparseMode === 'repair_media';
@@ -76,7 +79,7 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
         <div className={styles.card}>
           <div className={styles.head}>
             <div className={styles.sourceMeta}>
-              <ArticleIcon size={16} aria-hidden="true" />
+              <SourceIcon size={16} aria-hidden="true" />
               <span>{task.siteLabel ?? domain.label}</span>
             </div>
             <span className={styles.statusPill} data-tone={tone}>
@@ -119,6 +122,15 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
                   : '。接管后有 10 分钟完成验证。')}
             </span>
           </div>
+
+          {task.credits && (
+            <div className={styles.credits} role="status">
+              <span>预估 {task.credits.estimated} 分</span>
+              <span>预留 {task.credits.reserved} 分</span>
+              <span>已消耗 {task.credits.consumed} 分</span>
+              {task.credits.reserved > 0 && <span>中止后退回当前预留，已消耗的积分不变。</span>}
+            </div>
+          )}
 
           {repairFailed && trace && trace.steps.length > 0 && (
             <details className={styles.traceCard}>
@@ -188,17 +200,19 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
                   <Button icon={TrashIcon} onClick={() => onDismiss(task.id)}>
                     移除任务
                   </Button>
-                  <Button
-                    variant="primary"
-                    icon={ArrowCounterClockwiseIcon}
-                    onClick={() => onRetry(task.id)}
-                  >
-                    {repairFailed ? '重试补抓图片' : '重新采集'}
-                  </Button>
+                  {!task.credits && (
+                    <Button
+                      variant="primary"
+                      icon={ArrowCounterClockwiseIcon}
+                      onClick={() => onRetry(task.id)}
+                    >
+                      {repairFailed ? '重试补抓图片' : '重新采集'}
+                    </Button>
+                  )}
                 </>
               ) : (
                 <Button icon={XCircleIcon} onClick={() => onCancel(task.id)}>
-                  取消采集
+                  {task.credits ? '中止处理' : '取消采集'}
                 </Button>
               )}
             </div>

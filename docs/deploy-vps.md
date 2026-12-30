@@ -38,6 +38,7 @@ openssl rand -hex 32
 - `JWT_SECRET`：上面生成的 64 位随机十六进制串
 - `CLIP_RUNNER_TOKEN`：同样用 `openssl rand -hex 32` 生成，供 `server` 与同机隔离容器 `cloud-runner` 互相鉴权
 - `CLOUD_RUNNER_PROXY_URL` / `CLOUD_RUNNER_PROXY_GROUPS_JSON`（可选）：静态住宅 IP 代理地址，仅对数据库 `site_egress_policies` 标记为 `residential_proxy` 的站点生效，未配置时默认直连抓取公开页
+- 可选的[云端视频分析和积分设置](./ai-credits.md)使用 `DASHSCOPE_API_KEY`、`AI_FLASH_MODEL` 和 `AI_PRO_MODEL`。只在服务端配置，空值会停用相应调用。
 - `REGISTRATION_INVITE_CODE`：推荐设置一个邀请码，防止域名上线后被公网恶意注册
 - `DIAGNOSTICS_ADMIN_EMAILS`（可选）：填写你自己的账号邮箱，允许在开发机通过 `pnpm diagnostics:pull` 拉取云端收集的剪藏失败/降级案例（默认受 `DIAGNOSTICS_RETENTION_DAYS=30` / `DIAGNOSTICS_MAX_REPORTS=1000` / `DIAGNOSTICS_MAX_TOTAL_MB=500` 三重磁盘保护，自动 GC 回收）
 

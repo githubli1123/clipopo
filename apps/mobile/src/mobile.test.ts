@@ -50,6 +50,19 @@ const doc: CloudDocument = {
   version: 1,
   syncSeq: 3,
 };
+const queuedJob = (url: string) => ({
+  id: 'j',
+  userId: 'u',
+  url,
+  canonicalUrl: url,
+  customInstruction: null,
+  targetRunner: 'auto',
+  pool: 'article',
+  status: 'queued',
+  docId: null,
+  createdAt: now,
+  updatedAt: now,
+});
 const ack = { id: doc.id, version: 2, syncSeq: 4, updatedAt: now };
 const reply = (value: unknown) =>
   network.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, traceId: 'test', value })));
@@ -90,22 +103,7 @@ describe('mobile HTTP boundary', () => {
         body: JSON.stringify({ url, targetRunner: 'auto' }),
       }),
     );
-    reply({
-      code: 'ACCEPTED',
-      job: {
-        id: 'j',
-        userId: 'u',
-        url,
-        canonicalUrl: url,
-        customInstruction: null,
-        targetRunner: 'auto',
-        pool: 'article',
-        status: 'queued',
-        docId: null,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
+    reply({ code: 'ACCEPTED', job: queuedJob(url) });
     await api.submit(url, 'd1');
     expect(network.mock.lastCall?.[1].body).toContain('"overwriteDocId":"d1"');
   });
@@ -275,22 +273,7 @@ describe('system shares', () => {
     await submitShare(row, api, resolve);
     expect(resolve).toHaveBeenLastCalledWith(row.id, 'd1');
     expect(network.mock.lastCall?.[1].body).not.toContain('overwriteDocId');
-    reply({
-      code: 'ACCEPTED',
-      job: {
-        id: 'j',
-        userId: 'u',
-        url: row.url,
-        canonicalUrl: row.url,
-        customInstruction: null,
-        targetRunner: 'auto',
-        pool: 'article',
-        status: 'queued',
-        docId: null,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
+    reply({ code: 'ACCEPTED', job: queuedJob(row.url) });
     await submitShare({ ...row, state: 'duplicate', docId: 'd1' }, api, resolve);
     expect(network.mock.lastCall?.[1].body).toContain('"overwriteDocId":"d1"');
     expect(resolve).toHaveBeenLastCalledWith(row.id, null);
@@ -320,22 +303,38 @@ describe('task notifications', () => {
       api.setPush({ enabled: true, token: 'ExpoPushToken[mobile_unittest]' }),
     ).rejects.toThrow('未确认');
     const url = 'https://example.org/a';
-    const job = {
-      id: 'j',
-      userId: 'u',
-      url,
-      canonicalUrl: url,
-      customInstruction: null,
-      targetRunner: 'auto',
-      pool: 'article',
-      status: 'completed',
-      docId: 'd',
-      createdAt: now,
-      updatedAt: now,
-    };
+    const job = { ...queuedJob(url), status: 'completed', docId: 'd' };
     reply({ job });
     await expect(api.job('k')).rejects.toThrow('通知不符');
     reply({ job: { ...job, userId: 'other' } });
     await expect(api.job('j')).rejects.toThrow('其他账号');
   });
+});
+
+it('requires a matching server receipt before confirming an AI cancellation', async () => {
+  const url = 'https://youtu.be/example';
+  const job = {
+    ...queuedJob(url),
+    targetRunner: 'cloud',
+    pool: 'video',
+    status: 'processing_ai',
+    credits: { activeService: 'pro', estimated: 12, reserved: 9, consumed: 2 },
+  };
+  reply({ jobs: [job], nextCursor: null });
+  expect((await api.jobs()).jobs[0]?.credits).toEqual(job.credits);
+  reply({ job });
+  await expect(api.cancelJob('j')).rejects.toThrow('未获确认');
+  const canceled = {
+    ...job,
+    status: 'canceled',
+    credits: { estimated: 12, reserved: 0, consumed: 2 },
+  };
+  reply({ job: { ...canceled, userId: 'other' } });
+  await expect(api.cancelJob('j')).rejects.toThrow('其他账号');
+  reply({ job: canceled });
+  await expect(api.cancelJob('k')).rejects.toThrow('未获确认');
+  reply({ job: canceled });
+  await expect(api.cancelJob('j')).resolves.toEqual(canceled);
+  expect(network.mock.lastCall?.[0]).toBe('https://example.org/v1/clip-jobs/j/cancel');
+  expect(network.mock.lastCall?.[1].method).toBe('POST');
 });

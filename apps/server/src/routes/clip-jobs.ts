@@ -5,6 +5,7 @@ import {
   ClaimClipJobRequestSchema,
   CompleteClipJobRequestSchema,
   FailClipJobRequestSchema,
+  JobAiRequestSchema,
   ListClipJobsQuerySchema,
   RenewClipJobLeaseRequestSchema,
   ReportClipJobGateRequestSchema,
@@ -15,9 +16,11 @@ import {
   throwAppError,
   toAppException,
   type ClaimClipJobResponse,
+  type JobAiResponse,
   type SubmitHtmlSnapshotResponse,
 } from '@clipopo/shared';
 import { Hono, type MiddlewareHandler } from 'hono';
+import type { JobAiGateway } from '../ai/gateway.js';
 import { verifyAccessToken } from '../auth/crypto.js';
 import type { SiteSpecRegistry } from '../clip/site-spec-registry.js';
 import type { ServerAppVariables } from '../http.js';
@@ -72,6 +75,7 @@ async function resolveRunnerCaller(
 }
 
 export function createUserClipJobRoutes(deps: {
+  readonly ai?: JobAiGateway;
   readonly clipJobRepo: ClipJobRepository;
   readonly authMiddleware: MiddlewareHandler<{ Variables: ServerAppVariables }>;
   readonly schedulerConfig: JobSchedulerConfig;
@@ -109,6 +113,14 @@ export function createUserClipJobRoutes(deps: {
     return okEnvelope(c, { job }, 200);
   });
 
+  router.post('/:jobId/ai', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
+    const { userId } = requireAuthUser(c);
+    const input = await parseJsonBody(c, JobAiRequestSchema);
+    if (!deps.ai) throwAppError('INTERNAL_ERROR', '服务端未启用云端分析。');
+    const checkpoint = await deps.ai.run(userId, c.req.param('jobId'), input);
+    return okEnvelope<JobAiResponse>(c, { checkpoint });
+  });
+
   router.post('/:jobId/cancel', async (c) => {
     const authUser = requireAuthUser(c);
     const job = await deps.clipJobRepo.cancelJob(
@@ -116,6 +128,7 @@ export function createUserClipJobRoutes(deps: {
       c.req.param('jobId'),
       deps.clock(),
     );
+    if (job.status === 'canceled') deps.ai?.cancel(job.id);
     return okEnvelope(c, { job }, 200);
   });
 

@@ -15,9 +15,7 @@ export async function readJobFeed(
   do {
     const page = await client.list(account, cursor);
     newest ??= page.jobs[0]?.id;
-    for (const job of page.jobs) {
-      if (job.pool === 'article') byId.set(job.id, job);
-    }
+    for (const job of page.jobs) byId.set(job.id, job);
     cursor = page.nextCursor ?? undefined;
     if (head && page.jobs.some((job) => job.id === head)) break;
   } while (cursor);
@@ -25,5 +23,12 @@ export async function readJobFeed(
   for (const id of following) {
     if (!byId.has(id)) byId.set(id, await client.get(account, id));
   }
-  return { head: newest, jobs: byId };
+  // A video may start its first billable step after it leaves the newest page.
+  const pendingVideos: string[] = [];
+  for (const [id, job] of byId) {
+    if (job.pool !== 'video' || job.credits) continue;
+    if (!['completed', 'canceled', 'failed'].includes(job.status)) pendingVideos.push(id);
+    byId.delete(id);
+  }
+  return { head: newest, jobs: byId, pendingVideos };
 }

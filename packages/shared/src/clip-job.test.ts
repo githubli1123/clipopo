@@ -6,6 +6,9 @@ import {
   ClipJobDtoSchema,
   ClipJobLeaseSchema,
   CompleteClipJobRequestSchema,
+  JobAiRequestSchema,
+  JobAiResponseSchema,
+  JobCreditsSchema,
   ReportClipJobGateRequestSchema,
   SubmitClipJobResultSchema,
   SubmitClipJobSchema,
@@ -71,6 +74,42 @@ describe('clip jobs', () => {
 });
 
 describe('clip job checkpoints', () => {
+  it('binds paid requests to the same checkpoint and excludes client pricing and provider details', () => {
+    const request = {
+      stepName: 'ai_summary',
+      mediaId: 'm2',
+      modelTier: 'flash',
+      instruction: '说明这张图',
+      imageHashes: ['A'.repeat(64)],
+    };
+    const valid = JobAiRequestSchema.parse(request);
+    expect(valid).toMatchObject({ imageHashes: ['a'.repeat(64)], text: '' });
+    const { checkpoint } = JobAiResponseSchema.parse({
+      checkpoint: {
+        jobId: 'job-1',
+        stepName: 'ai_summary',
+        mediaId: 'm2',
+        aiSummaryMd: '示意图',
+      },
+    });
+    expect(checkpointStepKey(valid)).toEqual(checkpointStepKey(checkpoint));
+    for (const props of [
+      { imageHashes: [] },
+      { model: 'external' },
+      { credits: 0 },
+      { apiKey: 'client' },
+      { mediaId: '' },
+    ]) {
+      expect(JobAiRequestSchema.safeParse({ ...request, ...props }).success).toBe(false);
+    }
+    const credits = { estimated: 12, reserved: 9, consumed: 2 };
+    expect(JobCreditsSchema.safeParse(credits).success).toBe(false);
+    expect(JobCreditsSchema.safeParse({ ...credits, activeService: 'pro' }).success).toBe(true);
+    expect(
+      JobCreditsSchema.safeParse({ ...credits, activeService: 'pro', consumed: 4 }).success,
+    ).toBe(false);
+  });
+
   it('scopes snapshots and manifests to the page', () => {
     const snapshot = { jobId: job.id, stepName: 'html_snapshot', htmlSnapshotKey: 'snapshot-1' };
     expect(checkpointStepKey(ClipJobCheckpointSchema.parse(snapshot))).toBe('html_snapshot');

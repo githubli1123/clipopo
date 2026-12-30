@@ -135,6 +135,20 @@
   background: var(--danger);
 }
 
+.credits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  color: var(--secondary);
+  font-size: var(--font-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.credits span:nth-child(4) {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+
 .messageBox {
   display: flex;
   align-items: flex-start;

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { JobCreditsSchema, type JobAiRequest } from './ai.js';
 import { CleanDiagnosticsSchema, CleanRequestSchema, MediaAssetSchema } from './clip.js';
 import { DocumentMediaItemPatchSchema } from './document.js';
 import { AppErrorCodeSchema } from './errors.js';
@@ -63,6 +64,7 @@ const jobFields = {
   folderPath: FolderPathSchema.nullish(),
   pool: JobPool,
   docId: Id.nullable(),
+  credits: JobCreditsSchema.optional(),
   degradedReasons: z.array(z.string().min(1)).optional(),
   createdAt: IsoTime,
   updatedAt: IsoTime,
@@ -115,6 +117,26 @@ export const SubmitClipJobResultSchema = z.discriminatedUnion('code', [
 
 export type SubmitClipJobResult = z.infer<typeof SubmitClipJobResultSchema>;
 
+const aiCheckpoints = [
+  z.strictObject({
+    jobId: Id,
+    stepName: z.literal('transcript'),
+    mediaId: MediaAssetSchema.shape.id,
+    transcript: z.array(VideoTranscriptSegmentSchema),
+  }),
+  z.strictObject({
+    jobId: Id,
+    stepName: z.literal('ai_summary'),
+    mediaId: MediaAssetSchema.shape.id,
+    aiSummaryMd: z.string().min(1),
+  }),
+] as const;
+
+export const JobAiResponseSchema = z.strictObject({
+  checkpoint: z.discriminatedUnion('stepName', aiCheckpoints),
+});
+export type JobAiResponse = z.infer<typeof JobAiResponseSchema>;
+
 export const ClipJobCheckpointSchema = z.discriminatedUnion('stepName', [
   z.strictObject({
     jobId: Id,
@@ -132,24 +154,13 @@ export const ClipJobCheckpointSchema = z.discriminatedUnion('stepName', [
     mediaId: MediaAssetSchema.shape.id,
     audioBlobKey: z.string().min(1),
   }),
-  z.strictObject({
-    jobId: Id,
-    stepName: z.literal('transcript'),
-    mediaId: MediaAssetSchema.shape.id,
-    transcript: z.array(VideoTranscriptSegmentSchema),
-  }),
-  z.strictObject({
-    jobId: Id,
-    stepName: z.literal('ai_summary'),
-    mediaId: MediaAssetSchema.shape.id,
-    aiSummaryMd: z.string().min(1),
-  }),
+  ...aiCheckpoints,
 ]);
 
 export type ClipJobCheckpoint = z.infer<typeof ClipJobCheckpointSchema>;
 
 // Stored alongside jobId. A new lease resumes the same steps.
-export function checkpointStepKey(checkpoint: ClipJobCheckpoint): string {
+export function checkpointStepKey(checkpoint: ClipJobCheckpoint | JobAiRequest): string {
   return 'mediaId' in checkpoint
     ? `${checkpoint.stepName}:${checkpoint.mediaId}`
     : checkpoint.stepName;

@@ -164,6 +164,18 @@ export function mobileClient(session: Session) {
       if (job.id !== id) throw new Error('服务器返回的任务与通知不符');
       return job;
     },
+    async cancelJob(id: string) {
+      const { job } = await request(
+        session,
+        'clip-jobs/' + encodeURIComponent(id) + '/cancel',
+        z.object({ job: ClipJobDtoSchema }),
+        {},
+      );
+      assertOwner(job);
+      if (job.id !== id || job.status !== 'canceled')
+        throw new Error('中止未获确认，请刷新任务状态');
+      return job;
+    },
     async jobs(cursor?: string) {
       const path = 'clip-jobs?limit=50' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
       const page = await request(session, path, ListClipJobsResponseSchema);

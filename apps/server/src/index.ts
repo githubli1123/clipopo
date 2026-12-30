@@ -1,4 +1,6 @@
 import { serve } from '@hono/node-server';
+import { DashScope } from './ai/dashscope.js';
+import { JobAiGateway } from './ai/gateway.js';
 import { createSiteSpecRegistry } from './clip/site-spec-registry.js';
 import { createPgDb } from './db/client.js';
 import { runServerMigrations } from './db/migrate.js';
@@ -78,7 +80,10 @@ async function main(): Promise<void> {
         }
       : undefined;
 
+  const ai = new JobAiGateway(pgConn.db, env.ai, new DashScope(env.ai, blobStorage));
+  const stopAi = ai.start(logger);
   const app = createServerApp(logger, {
+    ai,
     jwtSecret: env.jwtSecret,
     repos,
     blobStorage,
@@ -129,7 +134,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logger.info('server shutting down', { reason, exitCode });
     diagnosticsJanitor.stop();
-    const pushStopped = stopPush();
+    const stopped = Promise.all([stopPush(), stopAi()]);
     siteSpecRegistry.close();
 
     const forceTimer = setTimeout(() => {
@@ -140,7 +145,7 @@ async function main(): Promise<void> {
 
     server.close((closeError) => {
       void (async () => {
-        await pushStopped;
+        await stopped;
         await pgConn.close().catch((pgErr: unknown) => {
           logger.error('error closing postgres pool', { error: pgErr });
         });

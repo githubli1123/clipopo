@@ -25,6 +25,7 @@ interface Props {
 
 const stages: Record<Task['stage'], string> = {
   queued: '正在排队',
+  processing_ai: '云端分析中',
   loading: '正在采集',
   waiting_user: '等待验证',
   extracting: '正在提取内容',
@@ -36,7 +37,12 @@ const stages: Record<Task['stage'], string> = {
 };
 
 function taskStatus(task: Task) {
-  if (task.status === 'failed') return { icon: WarningIcon, tone: 'failed', text: '采集失败' };
+  if (task.status === 'failed')
+    return {
+      icon: WarningIcon,
+      tone: 'failed',
+      text: 'credits' in task && task.credits ? '云端处理失败' : '采集失败',
+    };
   if (task.status === 'queued')
     return {
       icon: ClockIcon,
@@ -61,7 +67,8 @@ export function SidebarTaskRow({
   onDismiss,
 }: Props) {
   const video = 'sourceLabel' in task;
-  const { icon: Kind, label } = documentKinds[video ? 'video_note' : 'article_clip'];
+  const { icon: Kind, label } =
+    documentKinds[video || task.credits ? 'video_note' : 'article_clip'];
   const source = video
     ? sourceHost(task.sourceLabel) || (task.sourceKind === 'local_file' ? '本地文件' : '')
     : sourceHost(task.url);
@@ -122,7 +129,12 @@ export function SidebarTaskRow({
               <IconButton
                 icon={XIcon}
                 size="small"
-                label={(failed ? '移除' : '取消') + '「' + title + '」'}
+                label={
+                  (failed ? '移除' : !video && task.credits ? '中止处理' : '取消') +
+                  '「' +
+                  title +
+                  '」'
+                }
                 onClick={() => {
                   preview.hide();
                   action(task.id);

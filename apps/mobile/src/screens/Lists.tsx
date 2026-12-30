@@ -3,6 +3,7 @@ import {
   type CloudDocument,
   type ListClipJobsResponse,
   type ClipJobStatus,
+  type ClipJobDto,
 } from '@clipopo/shared';
 import { AppState, FlatList, Pressable, Text, TextInput, View } from 'react-native';
 import { MagnifyingGlassIcon, ArrowSquareOutIcon } from 'phosphor-react-native';
@@ -17,12 +18,67 @@ const labels: Record<ClipJobStatus, string> = {
   queued: '排队中',
   leased: '已接单',
   capturing: '正在采集',
-  processing_ai: '正在处理',
+  processing_ai: '云端分析中',
   waiting_human: '待人工验证，请在电脑上处理',
   completed: '已完成',
   failed: '失败',
   canceled: '已取消',
 };
+
+function failureLabel(stage?: string) {
+  if (stage === 'transcript') return '语音转写';
+  if (stage === 'ai_summary') return '图文总结';
+  return stage;
+}
+
+function CreditDetails({
+  job,
+  client,
+  report,
+  refresh,
+}: {
+  job: ClipJobDto;
+  client: MobileClient;
+  report: (e: unknown) => void;
+  refresh: () => void;
+}) {
+  const c = usePalette();
+  const [busy, setBusy] = useState(false);
+  const credits = job.credits;
+  if (!credits) return null;
+  async function cancel() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await client.cancelJob(job.id);
+    } catch (error) {
+      report(error);
+    } finally {
+      refresh();
+      setBusy(false);
+    }
+  }
+  return (
+    <View style={s.stack}>
+      <Text accessibilityLiveRegion="polite" style={[s.meta, { color: c.text }]}>
+        预估 {credits.estimated} 分 · 预留 {credits.reserved} 分 · 已消耗 {credits.consumed} 分
+      </Text>
+      {!['failed', 'completed', 'canceled'].includes(job.status) && (
+        <>
+          {credits.reserved > 0 && (
+            <Text style={[s.meta, { color: c.muted }]}>中止后退回当前预留，已消耗的积分不变。</Text>
+          )}
+          <Button
+            disabled={busy}
+            title={busy ? '正在中止…' : '中止处理'}
+            tone="danger"
+            onPress={() => void cancel()}
+          />
+        </>
+      )}
+    </View>
+  );
+}
 
 export function Tasks({
   notified,
@@ -130,28 +186,29 @@ export function Tasks({
         const failed = item.status === 'failed';
         const completed = item.status === 'completed';
         const warning = failed || item.status === 'waiting_human';
-        return (
-          <Pressable
-            style={[s.cell, { borderColor: c.line }]}
-            disabled={!completed}
-            accessibilityRole={completed ? 'button' : 'text'}
-            onPress={() => {
-              if (completed) open(item.docId);
-            }}
-          >
+        const active = item.credits?.activeService;
+        const content = (
+          <>
             <View style={s.row}>
               <Text style={[s.item, s.flex, { color: warning ? c.danger : c.accent }]}>
                 {item.id === notified ? '通知 · ' : ''}
-                {labels[item.status]}
+                {active === 'asr'
+                  ? '正在转写语音'
+                  : active === 'flash'
+                    ? 'Flash 总结中'
+                    : active === 'pro'
+                      ? 'Pro 总结中'
+                      : labels[item.status]}
               </Text>
               {completed ? <ArrowSquareOutIcon color={c.muted} size={20} /> : null}
             </View>
             <Text numberOfLines={2} style={[s.meta, { color: c.text }]}>
               {item.url}
             </Text>
+            <CreditDetails job={item} client={client} report={report} refresh={refresh} />
             {failed ? (
               <Text style={{ color: c.danger }}>
-                {[item.failedStage, item.errorMessage || item.errorCode]
+                {[failureLabel(item.failedStage), item.errorMessage || item.errorCode]
                   .filter(Boolean)
                   .join(' · ')}
               </Text>
@@ -164,7 +221,15 @@ export function Tasks({
             <Text style={[s.meta, { color: c.muted }]}>
               {new Date(item.createdAt).toLocaleString()}
             </Text>
+          </>
+        );
+        const style = [s.cell, { borderColor: c.line }];
+        return completed ? (
+          <Pressable style={style} accessibilityRole="button" onPress={() => open(item.docId)}>
+            {content}
           </Pressable>
+        ) : (
+          <View style={style}>{content}</View>
         );
       }}
     />

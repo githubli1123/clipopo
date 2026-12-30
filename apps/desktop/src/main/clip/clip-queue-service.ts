@@ -38,6 +38,7 @@ export class ClipQueueService {
   private timer?: NodeJS.Timeout;
   private polling?: AbortController;
   private head?: string;
+  private pendingVideos: string[] = [];
   private wakePending = false;
   private started = false;
   private lastError?: string;
@@ -103,8 +104,13 @@ export class ClipQueueService {
   }
 
   async refresh(account: ClipJobAccount = this.account()) {
-    const active = [...this.tasks.values()].filter((t) => t.status !== 'failed').map((t) => t.id);
-    const feed = await readJobFeed(this.deps.client, account, this.head, active);
+    const active = [...this.tasks.values()]
+      .filter((t) => t.status !== 'failed' || t.credits)
+      .map((t) => t.id);
+    const feed = await readJobFeed(this.deps.client, account, this.head, [
+      ...active,
+      ...this.pendingVideos,
+    ]);
     account.signal.throwIfAborted();
     const finished = [...feed.jobs.values()].filter(
       (job) => job.status === 'completed' && this.tasks.has(job.id),
@@ -170,6 +176,7 @@ export class ClipQueueService {
       }
     }
     this.head = feed.head;
+    this.pendingVideos = feed.pendingVideos;
     if (events.length) for (const event of events) this.emit(event);
     else if (changed) this.emit();
   }
@@ -288,7 +295,7 @@ export class ClipQueueService {
       const account = this.account();
       const result = await this.deps.client.cancel(account, id);
       account.signal.throwIfAborted();
-      if (result.status !== 'canceled') {
+      if (result.id !== id || result.status !== 'canceled') {
         this.schedule(0);
         throwAppError('CONFLICT', '任务已经结束，无法取消。正在刷新结果。');
       }
@@ -303,6 +310,7 @@ export class ClipQueueService {
   async retryTask(id: string) {
     const task = this.listTasks().find((t) => t.id === id && t.status === 'failed');
     if (!task) return null;
+    if (task.credits) throwAppError('CONFLICT', '请从原分析请求重试这一步。');
     if (task.reparseMode === 'repair_media' && task.docId) {
       const next = await this.enqueueReparse({
         docId: task.docId,
@@ -339,6 +347,7 @@ export class ClipQueueService {
     this.polling?.abort();
     this.polling = undefined;
     this.head = undefined;
+    this.pendingVideos = [];
     this.lastError = undefined;
     this.tasks.clear();
     this.submitted.clear();

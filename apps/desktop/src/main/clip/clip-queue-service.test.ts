@@ -194,6 +194,30 @@ describe('Server clip job feed', () => {
     expect(client.cancel).toHaveBeenCalledWith(expect.anything(), 'job');
     expect(queue.listTasks()).toEqual([]);
   });
+  it('follows a video on older pages into its first AI hold and waits for a matching cancellation', async () => {
+    const video = { ...base, pool: 'video' as const };
+    const first = { ...completed, id: 'latest' };
+    client.list
+      .mockResolvedValueOnce({ jobs: [first, { ...video, status: 'queued' }], nextCursor: null })
+      .mockResolvedValue({ jobs: [first], nextCursor: 'latest' });
+    await queue.refresh();
+    expect(queue.listTasks()).toEqual([]);
+    const credits = { estimated: 12, reserved: 9, consumed: 2, activeService: 'pro' as const };
+    client.get.mockResolvedValue({ ...video, status: 'processing_ai', credits });
+    await queue.refresh();
+    expect(changes.at(-1)?.tasks).toMatchObject([
+      { id: 'job', stage: 'processing_ai', credits, message: '正在使用 Pro 总结内容' },
+    ]);
+    client.cancel
+      .mockResolvedValueOnce({ ...video, id: 'other', status: 'canceled' })
+      .mockResolvedValue({ ...video, status: 'canceled' });
+    await expect(queue.cancelTask('job')).rejects.toThrow('无法取消');
+    expect(queue.listTasks()).toHaveLength(1);
+    await queue.cancelTask('job');
+    expect(queue.listTasks()).toEqual([]);
+    expect(client.submit).not.toHaveBeenCalled();
+  });
+
   it('does not discard a completion that raced a cancel request', async () => {
     await queue.enqueue({ urls: [url] });
     device.commit(saved);

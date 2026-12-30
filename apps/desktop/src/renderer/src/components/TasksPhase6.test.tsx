@@ -107,6 +107,58 @@ describe('Phase 6 task & media feedback states', () => {
     expect(onRetry).toHaveBeenCalledWith('t1');
   });
 
+  it('shows live cloud charges, cancels the correct job and keeps a failed step out of article retry', () => {
+    const onCancel = vi.fn();
+    const task: ClipTaskDto = {
+      id: 'video',
+      displayTitle: '视频',
+      url: 'https://youtu.be/example',
+      stage: 'processing_ai',
+      error: null,
+      status: 'running',
+      message: '正在使用 Pro 总结内容',
+      credits: { estimated: 12, reserved: 9, consumed: 2, activeService: 'pro' },
+      createdAt: '2026-12-28T00:00:00.000Z',
+      updatedAt: '2026-12-28T00:00:00.000Z',
+    };
+    const render = (item: ClipTaskDto) =>
+      act(() =>
+        root.render(
+          <ClipTaskView
+            task={item}
+            onCancel={onCancel}
+            onVerify={vi.fn()}
+            onDismiss={vi.fn()}
+            onRetry={vi.fn()}
+            onCopyUrl={vi.fn()}
+          />,
+        ),
+      );
+    render(task);
+    for (const text of [
+      '云端分析中',
+      '预估 12 分',
+      '预留 9 分',
+      '已消耗 2 分',
+      '中止后退回当前预留',
+    ])
+      expect(host.textContent).toContain(text);
+    act(() =>
+      Array.from(host.querySelectorAll('button'))
+        .find((b) => b.textContent === '中止处理')
+        ?.click(),
+    );
+    expect(onCancel).toHaveBeenCalledWith('video');
+    render({
+      ...task,
+      status: 'failed',
+      error: '图文总结失败',
+      credits: { estimated: 12, reserved: 0, consumed: 2 },
+    });
+    expect(host.textContent).toContain('预留 0 分');
+    expect(host.textContent).not.toMatch(/中止处理|重新采集|中止后退回/);
+  });
+
   it('keeps queue and live progress in the preview while the title stays fixed', () => {
     vi.useFakeTimers();
     const task: ClipTaskDto = {

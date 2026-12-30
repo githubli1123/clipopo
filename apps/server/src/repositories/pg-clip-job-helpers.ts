@@ -6,6 +6,7 @@ import {
   type ClipJobCheckpoint,
   type ClipJobDto,
   type ClipJobGateReason,
+  type JobCredits,
   type DocumentMediaItemPatch,
   type MediaAsset,
 } from '@clipopo/shared';
@@ -53,7 +54,9 @@ export function extractRunnerKeyFromOwner(ownerId: string | null): string | null
   return ownerId;
 }
 
-export function toClipJobDto(row: Omit<ClipJobRow, 'cleanedResult' | 'leaseId'>): ClipJobDto {
+export function toClipJobDto(
+  row: Omit<ClipJobRow, 'cleanedResult' | 'leaseId'> & { credits?: JobCredits | null },
+): ClipJobDto {
   const base = {
     id: row.id,
     userId: row.userId,
@@ -66,6 +69,7 @@ export function toClipJobDto(row: Omit<ClipJobRow, 'cleanedResult' | 'leaseId'>)
     ...(row.folderPath !== null ? { folderPath: row.folderPath } : {}),
     pool: row.pool as 'article' | 'video',
     docId: row.docId,
+    ...(row.credits ? { credits: row.credits } : {}),
     ...(row.degradedReasons.length > 0 ? { degradedReasons: row.degradedReasons } : {}),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
