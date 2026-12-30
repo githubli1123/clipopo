@@ -101,7 +101,33 @@ export const weixinAdapter: SiteAdapter = {
       }
     }
   },
+  postprocess(root) {
+    // WeChat gives consecutive, unrelated images the same placeholder caption.
+    for (const image of Array.from(root.querySelectorAll('img[alt="图片"]'))) {
+      image.removeAttribute('alt');
+    }
+    // Defuddle discards headings without text, including their inline images.
+    for (const heading of Array.from(root.querySelectorAll('h1,h2,h3,h4,h5,h6'))) {
+      if (heading.textContent?.trim() || !heading.querySelector('img')) continue;
+      const paragraph = root.ownerDocument.createElement('p');
+      paragraph.append(...Array.from(heading.childNodes));
+      heading.replaceWith(paragraph);
+    }
+  },
 };
+
+export function removeOpenAiRelatedPosts(doc: Document, url: URL): void {
+  if (url.hostname !== 'openai.com' || !/^\/(?:[a-z-]+\/)?index\//i.test(url.pathname)) return;
+  // The related-post carousel sits inside the article, after the author section.
+  const footer = doc.querySelector('main article > section + div:last-child');
+  if (
+    footer?.querySelector('h2') &&
+    footer.querySelector('a[href$="/news/"]') &&
+    footer.querySelectorAll('a[href*="/index/"]').length >= 2
+  ) {
+    footer.remove();
+  }
+}
 
 export const zhihuAdapter: SiteAdapter = {
   id: 'zhihu',
