@@ -9,6 +9,7 @@ import {
   type Session,
 } from './api';
 import { organize, libraryRows } from './library';
+import { pendingShares, submitShare } from './shares';
 import { readingHtml } from './reader/html';
 
 const network = vi.hoisted(() => vi.fn<(url: string, opts: RequestInit) => Promise<Response>>());
@@ -229,5 +230,66 @@ describe('mobile library', () => {
       expect(html).toContain(text);
     for (const text of ['<script', '<img src=x', 'tracking.test', 'javascript:', 'test-token'])
       expect(html).not.toContain(text);
+  });
+});
+
+describe('system shares', () => {
+  const row = {
+    id: 'BC57F6B9-0D76-4A52-84B0-2C967C487133',
+    origin: session.origin,
+    userId: session.user.id,
+    url: 'https://example.org/share',
+    createdAt: Date.now(),
+    state: 'failed' as const,
+    detail: 'offline',
+  };
+  it('requires the same server and account, a web URL and a valid duplicate document', () => {
+    const list = (change: object) =>
+      pendingShares(JSON.stringify([{ ...row, ...change }]), session);
+    expect(list({})).toEqual([row]);
+    for (const change of [
+      { userId: 'other' },
+      { origin: 'https://other.example.org' },
+      { state: 'duplicate' },
+      { url: 'file:///a' },
+    ]) {
+      expect(() => list(change)).toThrow();
+    }
+  });
+  it('leaves active or unconfirmed shares alone', async () => {
+    const resolve = vi.fn();
+    const submit = vi.fn().mockRejectedValue(new Error('offline'));
+    await expect(submitShare({ ...row, state: 'queued' }, { submit }, resolve)).rejects.toThrow(
+      '系统正在提交',
+    );
+    expect(submit).not.toHaveBeenCalled();
+    await expect(submitShare(row, { submit }, resolve)).rejects.toThrow('offline');
+    expect(resolve).not.toHaveBeenCalled();
+  });
+  it('persists a duplicate on retry and only clears on accepted overwrite', async () => {
+    const resolve = vi.fn();
+    reply({ code: 'DUPLICATE_BOOKMARK', docId: 'd1' });
+    await submitShare(row, api, resolve);
+    expect(resolve).toHaveBeenLastCalledWith(row.id, 'd1');
+    expect(network.mock.lastCall?.[1].body).not.toContain('overwriteDocId');
+    reply({
+      code: 'ACCEPTED',
+      job: {
+        id: 'j',
+        userId: 'u',
+        url: row.url,
+        canonicalUrl: row.url,
+        customInstruction: null,
+        targetRunner: 'auto',
+        pool: 'article',
+        status: 'queued',
+        docId: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    await submitShare({ ...row, state: 'duplicate', docId: 'd1' }, api, resolve);
+    expect(network.mock.lastCall?.[1].body).toContain('"overwriteDocId":"d1"');
+    expect(resolve).toHaveBeenLastCalledWith(row.id, null);
   });
 });

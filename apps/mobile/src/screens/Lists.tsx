@@ -7,7 +7,8 @@ import {
 import { AppState, FlatList, Pressable, Text, TextInput, View } from 'react-native';
 import { MagnifyingGlassIcon, ArrowSquareOutIcon } from 'phosphor-react-native';
 import { useEffect, useMemo, useState } from 'react';
-import type { MobileClient } from '../api';
+import type { MobileClient, Session } from '../api';
+import { PendingShares } from './PendingShares';
 import { libraryRows } from '../library';
 import { Button, s, usePalette } from '../ui';
 
@@ -24,10 +25,12 @@ const labels: Record<ClipJobStatus, string> = {
 };
 
 export function Tasks({
+  session,
   client,
   open,
   report,
 }: {
+  session: Session;
   client: MobileClient;
   open: Common['open'];
   report: (e: unknown) => void;
@@ -80,7 +83,17 @@ export function Tasks({
     <FlatList
       key={cursor ?? ''}
       ListHeaderComponent={
-        cursor ? <Button title="回到最新任务" onPress={() => jump()} /> : undefined
+        cursor ? (
+          <Button title="回到最新任务" onPress={() => jump()} />
+        ) : (
+          <PendingShares
+            session={session}
+            client={client}
+            open={open}
+            refresh={refresh}
+            report={report}
+          />
+        )
       }
       ListFooterComponent={
         page?.nextCursor ? (
@@ -93,7 +106,7 @@ export function Tasks({
       onRefresh={refresh}
       ListEmptyComponent={
         <Text style={[s.notice, { color: c.muted }]}>
-          {refreshing ? '正在加载…' : '还没有剪藏任务'}
+          {refreshing ? '正在加载…' : '还没有云端剪藏任务'}
         </Text>
       }
       renderItem={({ item }) => {

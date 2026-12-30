@@ -1,0 +1,8 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["ClipopoShareModule"],
+    "appDelegateSubscribers": ["ClipopoTransferSubscriber"]
+  },
+  "android": { "modules": ["com.clipopo.share.ClipopoShareModule"] }
+}

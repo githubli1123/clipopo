@@ -1,0 +1,42 @@
+sequenceDiagram
+  actor User as 用户
+  participant App as 来源应用
+  participant Share as Android 分享入口 / iOS 分享扩展
+  participant Queue as 手机本地队列
+  participant OS as WorkManager / 后台 URLSession
+  participant API as 服务端
+  participant Tasks as 手机任务页
+
+  App->>Share: 分享网址或文本
+  Share->>Share: 读取系统安全存储，提取链接并去重
+  alt 未登录或没有有效链接
+    Share-->>User: 提示原因，不提交
+  else 有可提交的链接
+    opt 多链接
+      Share->>User: 选择要保存的链接
+      User-->>Share: 确认所选项或取消
+    end
+    loop 每条确认的链接
+      Share->>Queue: 按服务器和账号保存待发记录
+      Share->>OS: 调度后台提交
+    end
+    Share-->>App: 交回控制，无需等待网络
+    OS->>API: POST /v1/clip-jobs (auto)
+    alt ACCEPTED 且账号匹配
+      OS->>Queue: 清除本机记录
+    else DUPLICATE_BOOKMARK
+      OS->>Queue: 保留原文档 ID
+    else 失败或超时
+      OS->>Queue: 保留失败原因
+    end
+  end
+  Tasks->>Queue: 只读当前服务器及账号的待处理项
+  Tasks->>API: 分页查询云端任务
+  opt 分享需处理
+    User->>Tasks: 查看原文档、重试、确认覆盖或移除本机记录
+    opt 重试或明确确认覆盖
+      Tasks->>API: 重新提交，仅确认覆盖时带 overwriteDocId
+      API-->>Tasks: 接受、重复或错误
+      Tasks->>Queue: 接受后清除，重复或失败保留
+    end
+  end

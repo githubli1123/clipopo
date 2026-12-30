@@ -2,11 +2,17 @@
   "expo": {
     "name": "Clipopo",
     "slug": "clipopo",
+    "icon": "./icon.png",
     "scheme": "clipopo",
     "version": "0.1.0",
     "userInterfaceStyle": "automatic",
-    "ios": { "bundleIdentifier": "com.clipopo.mobile", "supportsTablet": true },
-    "android": { "package": "com.clipopo.mobile" },
-    "plugins": ["expo-secure-store", "expo-dev-client"]
+    "ios": {
+      "bundleIdentifier": "com.clipopo.mobile",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.clipopo.mobile"
+    },
+    "plugins": ["expo-dev-client", "./plugins/share.cjs"]
   }
 }

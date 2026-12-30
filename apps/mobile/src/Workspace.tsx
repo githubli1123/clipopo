@@ -242,7 +242,7 @@ export function Workspace({
           />
         </View>
         {tab === '任务' ? (
-          <Tasks client={client} open={open} report={report} />
+          <Tasks session={session} client={client} open={open} report={report} />
         ) : (
           <Documents
             docs={library.docs}
