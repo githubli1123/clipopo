@@ -62,15 +62,18 @@ export function extractXiaohongshuState(
 
   const pickStreamUrl = (streamObj: Record<string, unknown> | null): string | undefined => {
     if (!streamObj) return undefined;
-    for (const codec of ['h264', 'h265', 'av1']) {
-      const variants = asArray(streamObj[codec]);
-      const first = asRecord(variants[0]);
-      if (!first) continue;
-      const master = normalizeXhsUrl(first['masterUrl']);
-      if (master) return master;
-      const backups = asArray(first['backupUrls']);
-      const backup = normalizeXhsUrl(backups[0]);
-      if (backup) return backup;
+    // The site also groups the same stream records under EF keys.
+    for (const key of ['h264', 'h265', 'av1', 'EF4', 'EF5', 'EF6', 'EF7']) {
+      for (const variant of asArray(streamObj[key])) {
+        const record = asRecord(variant);
+        if (!record) continue;
+        const master = normalizeXhsUrl(record['masterUrl']);
+        if (master) return master;
+        for (const candidate of asArray(record['backupUrls'])) {
+          const backup = normalizeXhsUrl(candidate);
+          if (backup) return backup;
+        }
+      }
     }
     return undefined;
   };
@@ -146,7 +149,9 @@ export function extractXiaohongshuState(
   const videoRec = asRecord(note['video']);
   const videoMedia = asRecord(videoRec?.['media']);
   const videoStreamUrl = pickStreamUrl(asRecord(videoMedia?.['stream']));
-  if (asString(note['type']) === 'video' && videoStreamUrl) {
+  if (asString(note['type']) === 'video') {
+    // Let the captured player survive if the state contains only its cover.
+    if (!videoStreamUrl) return { metaHints, mediaHints };
     mediaHints.push({
       kind: 'video',
       url: videoStreamUrl,
@@ -177,12 +182,12 @@ export function extractXiaohongshuState(
     const isLivePhoto = unwrap(imgRec['livePhoto']) === true;
     const motionUrl = isLivePhoto ? pickStreamUrl(asRecord(imgRec['stream'])) : undefined;
 
-    if (isLivePhoto && motionUrl) {
+    if (isLivePhoto) {
       mediaHints.push({
         kind: 'live_photo',
         url: staticUrl,
         posterUrl: staticUrl,
-        motionUrl,
+        ...(motionUrl ? { motionUrl } : {}),
         alt: `实况图 ${i + 1}`,
         ...(width !== undefined ? { width } : {}),
         ...(height !== undefined ? { height } : {}),

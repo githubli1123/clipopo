@@ -157,14 +157,13 @@ export async function archiveCloudJobMedia(params: {
 
         if (item.kind === 'live_photo') {
           const still = await fetchAndUpload(item.sourceUrl, false);
-          const motion = item.motionUrl
-            ? await fetchAndUpload(item.motionUrl, true)
-            : { hash: null };
+          const motion = item.motionUrl ? await fetchAndUpload(item.motionUrl, true) : null;
           patches[idx] = {
             mediaId: item.id,
             blobHash: still.hash,
             posterBlobHash: still.hash,
-            motionBlobHash: motion.hash,
+            motionBlobHash: motion?.hash ?? null,
+            ...(!motion?.hash && !motion?.oversized ? { archiveState: 'failed' as const } : {}),
             status: still.hash ? 'local' : still.oversized ? 'remote_only' : 'failed',
           };
           continue;

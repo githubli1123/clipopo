@@ -234,6 +234,19 @@ describe('CloudRunner Playwright end-to-end execution', () => {
         status: 'remote_only',
         archiveState: 'metadata_only',
       },
+      {
+        id: 'm3',
+        kind: 'live_photo',
+        sourceUrl: `${fixtureBaseUrl}/img/hero.png`,
+        status: 'pending',
+      },
+      {
+        id: 'm4',
+        kind: 'live_photo',
+        sourceUrl: `${fixtureBaseUrl}/img/hero.png`,
+        motionUrl: `${fixtureBaseUrl}/video/missing.mp4`,
+        status: 'pending',
+      },
     ];
 
     const serverClient = createStubClient({
@@ -319,6 +332,14 @@ describe('CloudRunner Playwright end-to-end execution', () => {
         status: 'remote_only',
         archiveState: 'metadata_only',
       },
+      ...['m3', 'm4'].map((mediaId) => ({
+        mediaId,
+        blobHash: TINY_PNG_HASH,
+        posterBlobHash: TINY_PNG_HASH,
+        motionBlobHash: null,
+        status: 'local',
+        archiveState: 'failed',
+      })),
     ]);
     expect(existsSync(join(scratchRoot, 'active'))).toBe(true);
     expect(await readdir(join(scratchRoot, 'active'))).toEqual([]);
