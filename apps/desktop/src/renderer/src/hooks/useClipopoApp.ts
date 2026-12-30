@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
-  ClipStartInput,
   DesktopAuthState,
   DesktopDocDto,
   DesktopDocSummaryDto,
@@ -44,7 +43,6 @@ export function useClipopoApp(editMode: boolean): ClipopoAppState {
   const [settings, setSettings] = useState<DesktopSettingsDto | null>(null);
   const [authProfiles, setAuthProfiles] = useState<SavedAuthProfileDto[]>([]);
   const [loading, setLoading] = useState(true);
-  const [clipping, setClipping] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -186,25 +184,6 @@ export function useClipopoApp(editMode: boolean): ClipopoAppState {
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
 
-  const clipUrl = useCallback(
-    async (input: ClipStartInput): Promise<boolean> => {
-      setClipping(true);
-      try {
-        return await runDocEnvelopeAction({
-          action: () => requireBridge().clipUrl(input),
-          setActiveDoc,
-          setActiveId,
-          refreshAll,
-          showToast,
-          formatMessage: (doc) => `剪藏完成：「${doc.title}」`,
-        });
-      } finally {
-        setClipping(false);
-      }
-    },
-    [refreshAll, showToast, setActiveId],
-  );
-
   const createNote = useCallback(
     (input: DocsCreateNoteInput): Promise<boolean> =>
       runDocEnvelopeAction({
@@ -315,7 +294,6 @@ export function useClipopoApp(editMode: boolean): ClipopoAppState {
     settings,
     authProfiles,
     loading,
-    clipping,
     syncing,
     toastMessage,
     setActiveId,
@@ -324,7 +302,6 @@ export function useClipopoApp(editMode: boolean): ClipopoAppState {
     showToast,
     dismissToast,
     refreshAll,
-    clipUrl,
     createNote,
     readOnly,
     ...writes,

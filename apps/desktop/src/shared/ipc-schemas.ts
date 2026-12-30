@@ -4,7 +4,6 @@ import {
   createResultEnvelopeSchema,
   DeviceInfoSchema,
   DocumentKindSchema,
-  extractHttpUrlFromInput,
   FolderPathSchema,
   MAX_CLOUD_BLOB_BYTES,
   MediaAssetSchema,
@@ -107,27 +106,6 @@ export const DocsUpdateResultSchema = z.union([
 export type DocsUpdateResult = z.infer<typeof DocsUpdateResultSchema>;
 
 export type DocsUpdateInput = z.infer<typeof DocsUpdateInputSchema>;
-
-export const ClipStartInputSchema = z.object({
-  url: z
-    .string()
-    .min(1)
-    .max(4000)
-    .transform((raw, ctx) => {
-      const extracted = extractHttpUrlFromInput(raw);
-      if (!extracted) {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'URL must use http or https scheme',
-        });
-        return z.NEVER;
-      }
-      return extracted;
-    }),
-  syncPolicy: DesktopSyncPolicySchema.default('inherit'),
-});
-
-export type ClipStartInput = z.infer<typeof ClipStartInputSchema>;
 
 export const ClipProgressStageSchema = z.enum([
   'loading',

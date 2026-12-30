@@ -6,15 +6,25 @@ sequenceDiagram
     participant Runner as Primary #1 / Backup #2 / CloudRunner
     participant Engine as clip-engine in apps/server
     Note over Client,Engine: ADR-0012 + ADR-0013 target. Server cleans HTML. One runner executes at a time.
-    Client->>Server: SubmitClipJob (url, targetRunner, optional targetDeviceId / overwriteDocId / customInstruction)
+    Client->>Server: SubmitClipJob (url, targetRunner, optional targetDeviceId / overwriteDocId or saveAsNew / customInstruction)
     Server->>DB: Resolve canonical URL and verify targetDeviceId ownership
-    alt Concurrent active duplicate
+    alt Concurrent active duplicate with the same intent
         Server-->>Client: ACCEPTED with existing ClipJobDto
-    else Already bookmarked without overwriteDocId
+    else Already bookmarked without overwriteDocId or saveAsNew
         Server-->>Client: DUPLICATE_BOOKMARK with existing docId
+        alt Open existing
+            Client->>Server: Pull the account library and open docId
+        else Recapture and replace
+            Client->>Server: Resubmit with overwriteDocId (retain folder, tags and previous snapshot)
+        else Save a separate article
+            Client->>Server: Resubmit with saveAsNew=true and no overwriteDocId
+        end
     else New submission or confirmed recapture
         Server->>DB: Create queued job in article or video pool
         Server-->>Client: ACCEPTED with queued ClipJobDto
+        Client->>Server: GET /v1/clip-jobs (cursor, limit) for the signed-in account
+        Server-->>Client: jobs in descending creation order, nextCursor or null
+        Note over Client,Server: Follow active jobs by ID. Pull completed documents before opening. Show failedStage and errorMessage on failure.
         Note over Server,Runner: Dispatch order: pinned targetDeviceId, or online runner_order (#1 then #2, 15s grace, skip offline/failed), then CloudRunner for auto
         Runner->>Server: Claim job (user device JWT or CloudRunner token)
         Server-->>Runner: ClipJobLease (jobId, leaseId, ownerId, expiresAt), egress policy, completed checkpoints

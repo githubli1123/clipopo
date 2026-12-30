@@ -25,14 +25,20 @@ export const ClipJobEgressSchema = z.object({
 
 export type ClipJobEgress = z.infer<typeof ClipJobEgressSchema>;
 
-export const SubmitClipJobSchema = z.strictObject({
-  url: HttpUrlSchema,
-  targetRunner: TargetRunner.default('auto'),
-  targetDeviceId: Id.optional(),
-  overwriteDocId: Id.optional(),
-  folderPath: FolderPathSchema.nullish(),
-  customInstruction: Instruction.optional(),
-});
+export const SubmitClipJobSchema = z
+  .strictObject({
+    url: HttpUrlSchema,
+    targetRunner: TargetRunner.default('auto'),
+    targetDeviceId: Id.optional(),
+    overwriteDocId: Id.optional(),
+    saveAsNew: z.boolean().optional(),
+    folderPath: FolderPathSchema.nullish(),
+    customInstruction: Instruction.optional(),
+  })
+  .refine(
+    (input) => !(input.saveAsNew && input.overwriteDocId),
+    'Cannot overwrite and save a new document at the same time',
+  );
 
 export type SubmitClipJob = z.infer<typeof SubmitClipJobSchema>;
 
@@ -89,6 +95,18 @@ export const ClipJobDtoSchema = z.discriminatedUnion('status', [
 
 export type ClipJobDto = z.infer<typeof ClipJobDtoSchema>;
 export type ClipJobStatus = ClipJobDto['status'];
+
+export const ListClipJobsQuerySchema = z.strictObject({
+  cursor: Id.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+export type ListClipJobsQuery = z.infer<typeof ListClipJobsQuerySchema>;
+
+export const ListClipJobsResponseSchema = z.object({
+  jobs: z.array(ClipJobDtoSchema),
+  nextCursor: Id.nullable(),
+});
+export type ListClipJobsResponse = z.infer<typeof ListClipJobsResponseSchema>;
 
 export const SubmitClipJobResultSchema = z.discriminatedUnion('code', [
   z.object({ code: z.literal('ACCEPTED'), job: ClipJobDtoSchema }),

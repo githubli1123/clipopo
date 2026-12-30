@@ -224,10 +224,13 @@ describe('Document re-parse experience', () => {
       'input[type="radio"][value="overwrite"]',
     );
     expect(copyRadio?.checked).toBe(true);
-    expect(host.textContent).not.toContain('有过本地修改');
+    expect(host.textContent).not.toContain('可能有过修改');
+    expect(host.textContent).toContain('不会使用本机浏览器的登录信息');
+    expect(host.textContent).toContain('另存到原目录');
 
     act(() => overwriteRadio?.click());
-    expect(host.textContent).toContain('有过本地修改');
+    expect(host.textContent).toContain('可能有过修改');
+    expect(host.textContent).toContain('保留原目录和标签');
 
     const submitBtn = Array.from(host.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('开始重新解析'),

@@ -7,7 +7,6 @@ import {
   CleanupBlobsResultSchema,
   ClearTranscriptCacheResultSchema,
   ClipEnqueueResultSchema,
-  ClipProgressEventSchema,
   ClipQueueUpdateEventSchema,
   ClipTaskDtoSchema,
   DesktopAuthStateSchema,
@@ -72,24 +71,6 @@ const bridge: ClipopoDesktopBridge = {
     ),
   deleteDoc: async (id) =>
     parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.DOCS_DELETE, { id })),
-  clipUrl: async (input) =>
-    parseTypedEnvelope(
-      DesktopDocDtoSchema,
-      await ipcRenderer.invoke(IPC_CHANNELS.CLIP_START, input),
-    ),
-  cancelClip: async () => parseAckEnvelope(await ipcRenderer.invoke(IPC_CHANNELS.CLIP_CANCEL)),
-  onClipProgress: (listener) => {
-    const handler = (_event: unknown, payload: unknown): void => {
-      const parsed = ClipProgressEventSchema.safeParse(payload);
-      if (parsed.success) {
-        listener(parsed.data);
-      }
-    };
-    ipcRenderer.on(IPC_CHANNELS.CLIP_PROGRESS, handler);
-    return () => {
-      ipcRenderer.removeListener(IPC_CHANNELS.CLIP_PROGRESS, handler);
-    };
-  },
   enqueueClips: async (input) =>
     parseTypedEnvelope(
       ClipEnqueueResultSchema,

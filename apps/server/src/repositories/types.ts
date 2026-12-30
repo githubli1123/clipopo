@@ -11,6 +11,8 @@ import type {
   DeviceInfo,
   DevicePlatform,
   DocumentMediaItemPatch,
+  ListClipJobsQuery,
+  ListClipJobsResponse,
   PatchDocumentMetadataRequest,
   ReportClipJobGateRequest,
   RestoreDocumentsResponse,
@@ -130,11 +132,8 @@ export type RunnerClaimCaller =
 
 export interface ClipJobRepository {
   submitJob(userId: string, input: SubmitClipJob, now: Date): Promise<SubmitClipJobResult>;
+  listJobsForUser(userId: string, query: ListClipJobsQuery): Promise<ListClipJobsResponse>;
   getJobForUser(userId: string, jobId: string): Promise<ClipJobDto | null>;
-  getJobForRunner(
-    jobId: string,
-    caller: RunnerClaimCaller,
-  ): Promise<{ userId: string; job: ClipJobDto } | null>;
   verifyActiveLeaseOwner(
     jobId: string,
     caller: RunnerClaimCaller,
@@ -160,6 +159,7 @@ export interface ClipJobRepository {
     readonly caller: RunnerClaimCaller;
     readonly leaseId: string;
     readonly snapshotStorageKey: string;
+    readonly finalUrl: string;
     readonly cleanResult: CleanResult;
     readonly now: Date;
   }): Promise<{ readonly job: ClipJobDto; readonly ok: boolean; readonly message?: string }>;

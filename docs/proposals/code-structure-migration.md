@@ -19,9 +19,9 @@ DesktopRunner 或 CloudRunner 采集 → Server 验证并保存快照 → Server
 | 职责       | 保留与拆分                                                                                                                                              | 接入后移除                                                                                                                                   |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | 任务       | `apps/server/src/http.ts` 组装路由，在 `routes/`、`repositories/` 内沿用现有 Hono 和 Drizzle 分工。调度放在 `jobs/`                                     | 服务端接管对应任务后，删除桌面 `clip/clip-queue-service.ts`、`video/video-job-queue.ts` 中重复的派单和重试逻辑。保留本地文件导入所需执行能力 |
-| 采集       | 桌面保留 `clip/electron-capturer.ts`、浏览器会话和人工验证。云端在 `apps/cloud-runner` 用 Playwright 执行同一套 `packages/capture-engine` 脚本          | 新队列接入后，桌面 `ClipService` 退出整条任务的调度和最终建文档操作                                                                          |
-| 清洗       | 保留 `packages/clip-engine` 和 `apps/server/src/routes/clip.ts`。队列和已有 `/v1/clean` 在服务端复用 `clipDocument` 与站点规则                          | Phase 1.5 删除桌面端 `cleanArticleWithPolicy` 和清洗包依赖。CloudRunner 从第一版起就不导入清洗包                                             |
-| 写入与同步 | 保留 `apps/server/src/repositories/pg-document-repository.ts` 的用户隔离、事务和游标。桌面 SQLite、CAS、搜索和 `mirror/md-mirror.ts` 继续服务读取和导出 | 切换完成后，从 `packages/core/src/sync-engine.ts`、`sync-batch.ts` 和桌面 `db/local-store-sync.ts` 清理旧的撤云、冲突副本和待上传状态        |
+| 采集       | 桌面保留 `clip/electron-capturer.ts`、浏览器会话和人工验证。云端在 `apps/cloud-runner` 用 Playwright 执行同一套 `packages/capture-engine` 脚本          | 1.5.3 已移除桌面 `ClipService`。桌面跟踪服务端任务，成功后拉取文档                                                                           |
+| 清洗       | 保留 `packages/clip-engine` 和 `apps/server/src/routes/clip.ts`。队列和已有 `/v1/clean` 在服务端复用 `clipDocument` 与站点规则                          | 1.5.3 已删除桌面端清洗分支和清洗包依赖。CloudRunner 从第一版起就不导入清洗包                                                                 |
+| 写入与同步 | 保留 `apps/server/src/repositories/pg-document-repository.ts` 的用户隔离、事务和游标。桌面 SQLite、CAS、搜索和 `mirror/md-mirror.ts` 继续服务读取和导出 | 1.5.2 已移除撤云、自动冲突副本和后台推送。旧记录可备份                                                                                       |
 | 视频与 AI  | 保留桌面 `video/resolvers/`、`ffmpeg-service.ts`、`ytdlp-service.ts` 和 `packages/core/src/video/` 纯函数。服务端负责付费调用                           | 撤下桌面 BYOK 配置、`video/bailian-defaults.ts` 和客户端直连供应商的调用点。保留采集预设、工具链及登录令牌存储                               |
 | 客户端     | 保留桌面阅读器、编辑器、内置浏览器、诊断和更新。手机在 `apps/mobile` 使用共享契约和独立的原生分享入口                                                   | 桌面移除未登录工作区、仅本地开关及其 IPC。手机不依赖 Electron 或桌面源文件                                                                   |
 
@@ -76,7 +76,7 @@ DesktopRunner 或 CloudRunner 采集 → Server 验证并保存快照 → Server
 
 验收通过 `apps/cloud-runner` 真实无头 Playwright Chromium 集成测试（公开图文与封面上传并即删临时目录、挑战页/登录墙进入 `waiting_human` 保留标题与来源、携带已验证检查点续跑 0 次重开页面、SSRF 拦截）及 `apps/server` 真实 PostgreSQL 集成测试（离线桌面下 `CloudRunner` 查重上传 Blob、同事务入库并经短时签名链接回读）。
 
-### 1.5 桌面切换到服务端写入（进行中：已完成 1.5.2）
+### 1.5 桌面切换到服务端写入（进行中：已完成 1.5.3）
 
 - **1.5.1（已实施）**：
   - 完成桌面 SQLite V4 `folder_path` 迁移与 `CoreSyncEngine` 同步字段透传，升级 `MdMirrorService` 按 `folderPath`（最多 3 层）组织物理子目录并在移动/删除后保持相对 `assets/` 链接有效、清理空管理目录。
@@ -86,8 +86,11 @@ DesktopRunner 或 CloudRunner 采集 → Server 验证并保存快照 → Server
   - 桌面提交变更后按账号拉取并更新 SQLite V5 和镜像。删除旧推送队列和冲突副本生成逻辑。断网时只能浏览已缓存内容。
   - 编辑器保留开始编辑时的版本号。冲突时可另存或确认覆盖刚查看的云端版本，覆盖后可回退。目录、标签和媒体分别更新。大视频只在下载设备保留本地映射。
   - 侧栏按文档路径形成最多三层目录，最后一篇移走后空目录自动消失。回收站保留 30 天。
-- **1.5.3–1.5.4（待实施）**
-  - 桌面剪藏切换至服务端 `/v1/clip-jobs`，一并移除 `cleanArticleWithPolicy`、`@clipopo/clip-engine` 依赖与 ESLint 例外，移除未登录工作区、`local_only` 开关与 BYOK 配置。
+- **1.5.3（已实施）**
+  - 桌面网页和全文重抓统一提交至 `/v1/clip-jobs`。新任务暂指定 CloudRunner 执行，2.1 接入桌面领单后再启用多电脑调度。任务按账号分页读取，活跃任务移出首页后仍按 ID 跟踪。
+  - 发现已收藏链接时，用户可打开原文，或用 `overwriteDocId` 明确覆盖，或用 `saveAsNew` 另存一篇。覆盖保留目录、标签和一版快照。批量提交仅保留失败链接供重试。
+  - 补抓缺图只对已有内容补充附件，保留本机浏览器和媒体工具。独立视频入口及本地视频导入仍使用视频任务。
+- **1.5.4（待实施）** 移除未登录工作区、旧同步开关与桌面 BYOK 配置。
 
 验收覆盖导出/清空/再导入往返、超 3 层目录归并、新建、编辑、移动、删除、恢复、切换账号与离线读取。桌面 UI 按仓库视觉规范验证双主题、键盘、紧凑窗口和缩放。
 
@@ -107,10 +110,8 @@ Android 手机和 iPad 各跑一轮分享、回到原应用、任务完成通知
 
 ## 5. 旧版桌面端的退出条件
 
-本节仅描述旧安装及其迁移。现有 `apps/desktop/src/main/clip/clip-service.ts` 串起采集、清洗、归档和本地保存。已登录的云同步请求先调用 `/v1/clean`。请求失败、未登录或仅本地时，旧版 `clip/article-reparse.ts` 仍会本机清洗。这解释了[旧流程图](../flows/article-clip-two-phase.mmd)中的分支。新任务直接按[服务端流程图](../flows/cloud-clip-job.mmd)实现。
+[旧流程图](../flows/article-clip-two-phase.mmd)仅用于解释升级前的版本。当前桌面代码使用[服务端任务流程](../flows/cloud-clip-job.mmd)。桌面包依赖和 ESLint 例外已经删除，边界测试也覆盖原文件路径。服务端失败时保留失败原因，不在本地生成文档。
 
-1. 先在 Phase 1.3 验证服务端提交顺序（元数据/媒体按 `syncSeq` 局部提交 + 正文 `baseVersion` 防静默覆写 + 1 版回退快照）、删除后仅显式恢复、迟到媒体回填不复活文档，随后在 Phase 1.5 退役桌面端离线本地权威与自动冲突副本生成逻辑。
-2. Phase 1.5 切换前确认已登录用户的 `local_only`、冲突副本和待撤云记录如何保留。ADR-0011 对未归属账号的预发布文档免除迁移要求。本次不删除或上传旧数据。
-3. 切换时一并删除 `cleanArticleWithPolicy`、桌面 `package.json` 中的 `@clipopo/clip-engine`、ESLint 例外和旧版降级测试。把例外测试改为禁止导入，验证桌面全部源码对清洗包零依赖。云端失败时任务可见失败原因，不能生成本地成功记录。
+旧版未归属记录、账号私有文档、冲突副本和未上传草稿只允许用户显式备份、确认清空或主动导入。1.5.4 仍须保留旧数据处理入口。
 
 每步运行 `pnpm check`。改桌面后追加构建和相应场景验证。结构整理与功能切换分开提交。

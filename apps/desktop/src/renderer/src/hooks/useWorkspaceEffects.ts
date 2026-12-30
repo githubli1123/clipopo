@@ -1,5 +1,24 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import type { DesktopDocSummaryDto } from '../../../shared/ipc.js';
+import type { DesktopAuthState, DesktopDocSummaryDto } from '../../../shared/ipc.js';
+
+export function useCaptureState(auth: DesktopAuthState | null, readOnly: boolean) {
+  const accountKey =
+    auth?.authenticated && auth.user ? JSON.stringify([auth.serverUrl, auth.user.id]) : null;
+  const [owner, setOwner] = useState<string | null>(null);
+  const openCapture = useCallback(() => {
+    if (!readOnly) setOwner(accountKey);
+  }, [accountKey, readOnly]);
+  const closeCapture = () => setOwner((current) => (current === accountKey ? null : current));
+  useEffect(() => {
+    setOwner(null);
+  }, [accountKey]);
+  return {
+    accountKey,
+    captureOpen: owner !== null && owner === accountKey,
+    openCapture,
+    closeCapture,
+  };
+}
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;

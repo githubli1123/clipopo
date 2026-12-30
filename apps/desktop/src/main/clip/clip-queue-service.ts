@@ -1,362 +1,324 @@
-import { randomUUID } from 'node:crypto';
-import type { LoggerPort } from '@clipopo/core';
-import { extractHttpUrlFromInput, throwAppError, type SyncPolicy } from '@clipopo/shared';
-import {
-  buildClipTaskDisplayTitle,
-  type ArticleReparseMode,
-  type ClipEnqueueResult,
-  type ClipProgressEvent,
-  type ClipQueueUpdateEvent,
-  type ClipTaskDto,
-  type ClipTaskStage,
-  type ClipTaskStatus,
-  type ReparseTargetMode,
+import { classifyClipUrl, throwAppError, type SubmitClipJob } from '@clipopo/shared';
+import type {
+  ClipEnqueueInput,
+  ClipEnqueueResult,
+  ClipQueueUpdateEvent,
+  ClipReparseInput,
+  ClipTaskDto,
 } from '../../shared/ipc.js';
-import type { ClipService } from './clip-service.js';
+import type { LocalStore } from '../db/local-store.js';
+import type { LocalDocument } from '../db/types.js';
+import type { ClipJobAccount, ClipJobsClient } from '../sync/clip-jobs-client.js';
+import type { SyncEngine } from '../sync/sync-engine.js';
+import type { MediaRepairDeps } from './article-media-repair.js';
+import { isSafeExternalUrl } from './capturer-security.js';
+import { readJobFeed } from './clip-job-feed.js';
+import { projectTask } from './clip-task.js';
+import { MediaRepairTasks } from './media-repair-tasks.js';
 
-interface MutableClipTask {
-  readonly id: string;
-  readonly docId?: string;
-  readonly reparseMode?: ArticleReparseMode;
-  readonly targetMode?: ReparseTargetMode;
-  readonly url: string;
-  readonly displayTitle: string;
-  readonly syncPolicy: SyncPolicy;
-  status: ClipTaskStatus;
-  stage: ClipTaskStage;
-  message: string;
-  gateKind?: 'login_wall' | 'challenge';
-  siteLabel?: string;
-  queuePosition: number;
-  error: string | null;
-  readonly createdAt: string;
-  updatedAt: string;
-}
-
-export interface ClipQueueServiceDeps {
-  readonly clipService: Pick<ClipService, 'clipUrl' | 'cancelActiveClip'> &
-    Partial<Pick<ClipService, 'reparseDocument'>>;
-  readonly logger: LoggerPort;
-  readonly onUpdate?: (event: ClipQueueUpdateEvent) => void;
-}
-
-function toDto(task: MutableClipTask): ClipTaskDto {
-  return {
-    id: task.id,
-    ...(task.docId ? { docId: task.docId } : {}),
-    ...(task.reparseMode ? { reparseMode: task.reparseMode } : {}),
-    ...(task.targetMode ? { targetMode: task.targetMode } : {}),
-    url: task.url,
-    displayTitle: task.displayTitle,
-    syncPolicy: task.syncPolicy,
-    status: task.status,
-    stage: task.stage,
-    message: task.message,
-    ...(task.gateKind ? { gateKind: task.gateKind } : {}),
-    ...(task.siteLabel ? { siteLabel: task.siteLabel } : {}),
-    queuePosition: task.queuePosition,
-    error: task.error,
-    createdAt: task.createdAt,
-    updatedAt: task.updatedAt,
-  };
+interface ClipQueueDeps {
+  localStore: LocalStore;
+  client: Pick<ClipJobsClient, 'submit' | 'cancel' | 'get' | 'list'>;
+  syncEngine: Pick<SyncEngine, 'syncNow'>;
+  repair: MediaRepairDeps;
+  onUpdate: (event: ClipQueueUpdateEvent) => void;
+  onEmbeddedVideo: (doc: LocalDocument, mediaId: string) => void;
 }
 
 export class ClipQueueService {
-  private tasks: MutableClipTask[] = [];
-  private processing = false;
-  private disposed = false;
+  private readonly repairs: MediaRepairTasks;
+  private readonly tasks = new Map<string, ClipTaskDto>();
+  private readonly submitted = new Map<string, SubmitClipJob>();
+  private readonly dismissed = new Set<string>();
+  private timer?: NodeJS.Timeout;
+  private polling?: AbortController;
+  private head?: string;
+  private started = false;
+  private lastError?: string;
 
-  constructor(private readonly deps: ClipQueueServiceDeps) {}
-
-  enqueue(input: {
-    readonly urls: readonly string[];
-    readonly syncPolicy?: SyncPolicy;
-  }): ClipEnqueueResult {
-    const syncPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
-    const activeUrls = new Set(
-      this.tasks
-        .filter((t) => !t.docId && (t.status === 'queued' || t.status === 'running'))
-        .map((t) => t.url),
-    );
-    const created: MutableClipTask[] = [];
-    let skippedDuplicates = 0;
-
-    for (const raw of input.urls) {
-      const normalized = extractHttpUrlFromInput(raw);
-      if (!normalized) {
-        continue;
-      }
-      if (activeUrls.has(normalized)) {
-        skippedDuplicates += 1;
-        continue;
-      }
-      activeUrls.add(normalized);
-      const now = new Date().toISOString();
-      created.push({
-        id: randomUUID(),
-        url: normalized,
-        displayTitle: buildClipTaskDisplayTitle(normalized),
-        syncPolicy,
-        status: 'queued',
-        stage: 'queued',
-        message: '排队等待采集...',
-        queuePosition: 0,
-        error: null,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-
-    if (created.length === 0 && skippedDuplicates === 0) {
-      throwAppError('INVALID_INPUT', '未识别到有效的 http/https 网页链接', { retryable: false });
-    }
-
-    if (created.length > 0) {
-      this.tasks.push(...created);
-      this.recomputeQueuePositions();
-      this.emitUpdate();
-      void this.pump();
-    }
-
-    return {
-      enqueued: created.map(toDto),
-      skippedDuplicates,
-    };
-  }
-
-  enqueueReparse(input: {
-    readonly docId: string;
-    readonly url: string;
-    readonly title: string;
-    readonly syncPolicy: SyncPolicy;
-    readonly mode: ArticleReparseMode;
-    readonly targetMode: ReparseTargetMode;
-  }): ClipTaskDto | null {
-    const hasActiveForDoc = this.tasks.some(
-      (t) => t.docId === input.docId && (t.status === 'queued' || t.status === 'running'),
-    );
-    if (hasActiveForDoc) {
-      return null;
-    }
-    const now = new Date().toISOString();
-    const label = input.title.trim() || buildClipTaskDisplayTitle(input.url);
-    const task: MutableClipTask = {
-      id: randomUUID(),
-      docId: input.docId,
-      reparseMode: input.mode,
-      targetMode: input.targetMode,
-      url: input.url,
-      displayTitle: input.mode === 'repair_media' ? `补抓图片：${label}` : `重新采集：${label}`,
-      syncPolicy: input.syncPolicy,
-      status: 'queued',
-      stage: 'queued',
-      message: input.mode === 'repair_media' ? '排队等待补抓图片...' : '排队等待重新采集...',
-      queuePosition: 0,
-      error: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    this.tasks.push(task);
-    this.recomputeQueuePositions();
-    this.emitUpdate();
-    void this.pump();
-    return toDto(task);
+  constructor(private readonly deps: ClipQueueDeps) {
+    this.repairs = new MediaRepairTasks(deps.repair, (event) => this.emit(event));
   }
 
   listTasks(): ClipTaskDto[] {
-    this.recomputeQueuePositions();
-    const running = this.tasks.filter((t) => t.status === 'running');
-    const queued = this.tasks.filter((t) => t.status === 'queued');
-    const failed = this.tasks.filter((t) => t.status === 'failed');
-    return [...running, ...queued, ...failed].map(toDto);
+    return [...this.repairs.list(), ...this.tasks.values()].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
+  }
+  private emit(event: Omit<ClipQueueUpdateEvent, 'tasks'> = {}) {
+    this.deps.onUpdate({ tasks: this.listTasks(), ...event });
+  }
+  private account(): ClipJobAccount {
+    const { localStore } = this.deps;
+    const session = localStore.getAuthSession();
+    if (!session) throwAppError('UNAUTHORIZED', '请先登录再剪藏。');
+    return { session, signal: localStore.workspaceSignal };
   }
 
-  cancelTask(taskId: string): boolean {
-    const index = this.tasks.findIndex((t) => t.id === taskId);
-    if (index === -1) {
-      return false;
-    }
-    const target = this.tasks[index];
-    if (!target) {
-      return false;
-    }
-    if (target.status === 'queued') {
-      this.tasks.splice(index, 1);
-      this.recomputeQueuePositions();
-      this.emitUpdate();
-      return true;
-    }
-    if (target.status === 'running') {
-      this.tasks.splice(index, 1);
-      this.recomputeQueuePositions();
-      this.deps.clipService.cancelActiveClip();
-      this.emitUpdate();
-      return true;
-    }
-    return false;
+  start() {
+    this.started = true;
+    this.schedule(0);
   }
-
-  retryTask(taskId: string): ClipTaskDto | null {
-    const index = this.tasks.findIndex((t) => t.id === taskId && t.status === 'failed');
-    if (index === -1) {
-      return null;
-    }
-    const [task] = this.tasks.splice(index, 1);
-    if (!task) {
-      return null;
-    }
-    task.status = 'queued';
-    task.stage = 'queued';
-    task.error = null;
-    task.gateKind = undefined;
-    task.siteLabel = undefined;
-    task.message = '排队等待采集...';
-    task.updatedAt = new Date().toISOString();
-    this.tasks.push(task);
-    this.recomputeQueuePositions();
-    this.emitUpdate();
-    void this.pump();
-    return toDto(task);
+  private schedule(delay: number) {
+    clearTimeout(this.timer);
+    if (!this.started || this.polling || !this.deps.localStore.getAuthSession()) return;
+    this.timer = setTimeout(() => void this.poll(), delay);
+    this.timer.unref();
   }
-
-  dismissTask(taskId: string): boolean {
-    const index = this.tasks.findIndex((t) => t.id === taskId && t.status !== 'running');
-    if (index === -1) {
-      return false;
-    }
-    this.tasks.splice(index, 1);
-    this.recomputeQueuePositions();
-    this.emitUpdate();
-    return true;
-  }
-
-  dispose(): void {
-    this.disposed = true;
-    this.resetWorkspace();
-  }
-
-  resetWorkspace(): void {
-    this.tasks = [];
-    this.deps.clipService.cancelActiveClip();
-    this.emitUpdate();
-  }
-
-  private recomputeQueuePositions(): void {
-    const hasRunning = this.tasks.some((t) => t.status === 'running');
-    let position = 1;
-    for (const task of this.tasks) {
-      if (task.status === 'queued') {
-        task.queuePosition = position;
-        const ahead = (hasRunning ? 1 : 0) + (position - 1);
-        task.message =
-          ahead === 0 ? '即将开始采集...' : `排队中（前方还有 ${String(ahead)} 个任务）`;
-        position += 1;
-      } else {
-        task.queuePosition = 0;
+  private async poll() {
+    const controller = new AbortController();
+    this.polling = controller;
+    try {
+      const account = this.account();
+      await this.refresh({
+        ...account,
+        signal: AbortSignal.any([account.signal, controller.signal]),
+      });
+      if (this.lastError) this.emit();
+      this.lastError = undefined;
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const message = error instanceof Error ? error.message : '无法获取剪藏任务';
+      if (this.lastError !== message) this.emit({ syncError: message });
+      this.lastError = message;
+    } finally {
+      if (this.polling === controller) {
+        this.polling = undefined;
+        const busy = [...this.tasks.values()].some(
+          (t) => t.status !== 'failed' && t.stage !== 'waiting_user',
+        );
+        this.schedule(busy && !this.lastError ? 1500 : 12000);
       }
     }
   }
 
-  private emitUpdate(extra?: Omit<ClipQueueUpdateEvent, 'tasks'>): void {
-    if (this.disposed) {
-      return;
+  async refresh(account: ClipJobAccount = this.account()) {
+    const active = [...this.tasks.values()].filter((t) => t.status !== 'failed').map((t) => t.id);
+    const feed = await readJobFeed(this.deps.client, account, this.head, active);
+    account.signal.throwIfAborted();
+    const finished = [...feed.jobs.values()].filter(
+      (job) => job.status === 'completed' && this.tasks.has(job.id),
+    );
+    if (finished.length) {
+      await this.pull(account);
+      if (
+        finished.some(
+          (job) => job.status === 'completed' && !this.deps.localStore.getCloudDocument(job.docId),
+        )
+      ) {
+        throwAppError('STORAGE_IO_ERROR', '剪藏完成，文档尚未同步到本机。');
+      }
     }
-    this.deps.onUpdate?.({
-      tasks: this.listTasks(),
-      ...extra,
+    const events: Omit<ClipQueueUpdateEvent, 'tasks'>[] = [];
+    let changed = false;
+    for (const job of feed.jobs.values()) {
+      if (this.dismissed.has(job.id)) continue;
+      const previous = this.tasks.get(job.id);
+      const current = projectTask(job);
+      if (!current) {
+        if (job.status === 'completed' && previous) {
+          const doc = this.deps.localStore.getDocument(job.docId);
+          if (doc && !doc.deletedAt) {
+            events.push({ completed: { taskId: job.id, docId: doc.id, title: doc.title } });
+            this.archiveEmbedded(job.id, doc);
+          }
+        }
+        this.submitted.delete(job.id);
+        if (this.tasks.delete(job.id)) changed = true;
+        continue;
+      }
+      if (
+        previous?.updatedAt === current.updatedAt &&
+        previous.status === current.status &&
+        previous.stage === current.stage
+      )
+        continue;
+      this.tasks.set(job.id, current);
+      changed = true;
+      if (previous && previous.status !== 'failed' && current.status === 'failed') {
+        events.push({
+          failed: {
+            taskId: job.id,
+            title: current.displayTitle,
+            error: current.error ?? current.message,
+          },
+        });
+      }
+    }
+    this.head = feed.head;
+    if (events.length) for (const event of events) this.emit(event);
+    else if (changed) this.emit();
+  }
+
+  private async pull(account: ClipJobAccount) {
+    const result = await this.deps.syncEngine.syncNow('clip_jobs');
+    account.signal.throwIfAborted();
+    if (result.status !== 'ok')
+      throwAppError(
+        result.errorCode ?? 'STORAGE_IO_ERROR',
+        result.error ?? '无法同步剪藏文档，请重新同步。',
+      );
+  }
+
+  private archiveEmbedded(id: string, doc: LocalDocument) {
+    if (!this.submitted.has(id)) return;
+    for (const m of doc.mediaManifest) {
+      if (
+        (m.kind === 'video' || m.kind === 'embed') &&
+        !m.blobHash &&
+        m.role !== 'decorative' &&
+        m.archiveState !== 'failed' &&
+        isSafeExternalUrl(m.sourceUrl)
+      )
+        this.deps.onEmbeddedVideo(doc, m.id);
+    }
+  }
+
+  private async submit(account: ClipJobAccount, input: SubmitClipJob) {
+    if (classifyClipUrl(input.url).kind !== 'article')
+      throwAppError('INVALID_INPUT', '独立视频请使用视频笔记入口。');
+    const result = await this.deps.client.submit(account, input);
+    account.signal.throwIfAborted();
+    if (result.code === 'DUPLICATE_BOOKMARK') return { docId: result.docId, url: input.url };
+    const task = projectTask(result.job);
+    if (!task) throwAppError('CONFLICT', '该任务已经结束，请刷新列表。');
+    const known = this.tasks.has(task.id);
+    this.submitted.set(task.id, input);
+    this.tasks.set(task.id, task);
+    if (!known) this.emit();
+    this.schedule(500);
+    return known ? null : task;
+  }
+
+  async enqueue(input: ClipEnqueueInput): Promise<ClipEnqueueResult> {
+    const account = this.account();
+    const enqueued: ClipTaskDto[] = [];
+    const duplicates: ClipEnqueueResult['duplicates'] = [];
+    const failed: { url: string; error: string }[] = [];
+    const urls = new Set(input.urls);
+    let skippedDuplicates = input.urls.length - urls.size;
+    for (const url of urls) {
+      try {
+        const result = await this.submit(account, {
+          url,
+          targetRunner: 'cloud',
+          overwriteDocId: input.overwriteDocId,
+          saveAsNew: input.saveAsNew,
+        });
+        if (!result) skippedDuplicates++;
+        else if ('id' in result) enqueued.push(result);
+        else duplicates.push(result);
+      } catch (reason) {
+        account.signal.throwIfAborted();
+        failed.push({ url, error: reason instanceof Error ? reason.message : '提交失败' });
+      }
+    }
+    const ready = await this.resolveBookmarks(account, duplicates, failed);
+    return { enqueued, skippedDuplicates, duplicates: ready, ...(failed.length ? { failed } : {}) };
+  }
+
+  private async resolveBookmarks(
+    account: ClipJobAccount,
+    duplicates: ClipEnqueueResult['duplicates'],
+    failed: NonNullable<ClipEnqueueResult['failed']>,
+  ) {
+    const available = (id: string) => this.deps.localStore.getCloudDocument(id)?.deletedAt === null;
+    if (duplicates.every((d) => available(d.docId))) return duplicates;
+    let error = '文档未同步到本机，请稍后重试。';
+    try {
+      await this.pull(account);
+    } catch (reason) {
+      account.signal.throwIfAborted();
+      if (reason instanceof Error) error = reason.message;
+    }
+    return duplicates.filter((d) => {
+      if (available(d.docId)) return true;
+      failed.push({ url: d.url, error });
+      return false;
     });
   }
 
-  private async pump(): Promise<void> {
-    if (this.processing || this.disposed) {
-      return;
-    }
-    this.processing = true;
-    try {
-      while (!this.disposed) {
-        const next = this.tasks.find((t) => t.status === 'queued');
-        if (!next) {
-          break;
-        }
-        next.status = 'running';
-        next.stage = next.reparseMode === 'repair_media' ? 'archiving' : 'loading';
-        next.message =
-          next.reparseMode === 'repair_media'
-            ? '正在补抓未归档的图片与媒体...'
-            : '正在打开页面并等待正文就绪...';
-        next.updatedAt = new Date().toISOString();
-        this.recomputeQueuePositions();
-        this.emitUpdate();
+  async enqueueReparse(input: ClipReparseInput) {
+    const account = this.account();
+    const doc = this.deps.localStore.getCloudDocument(input.docId);
+    if (!doc || doc.deletedAt || doc.kind !== 'article_clip')
+      throwAppError('NOT_FOUND', '网页剪藏文档不存在');
+    if (input.mode === 'repair_media') return this.repairs.start(doc);
+    if (!doc.sourceUrl) throwAppError('INVALID_INPUT', '当前文档缺少来源网址，无法重新采集');
+    const result = await this.submit(account, {
+      url: doc.sourceUrl,
+      targetRunner: 'cloud',
+      ...(input.targetMode === 'copy'
+        ? { saveAsNew: true, folderPath: doc.folderPath }
+        : { overwriteDocId: doc.id }),
+    });
+    return result && 'id' in result ? result : null;
+  }
 
-        const runOpts = {
-          taskId: next.id,
-          onProgress: (event: ClipProgressEvent) => {
-            if (this.disposed || !this.tasks.includes(next) || next.status !== 'running') {
-              return;
-            }
-            next.stage = event.stage;
-            next.message = event.message;
-            next.gateKind = event.gateKind;
-            next.siteLabel = event.siteLabel;
-            next.updatedAt = new Date().toISOString();
-            this.emitUpdate();
-          },
-        };
-        const res =
-          next.docId && next.reparseMode && this.deps.clipService.reparseDocument
-            ? await this.deps.clipService.reparseDocument(
-                {
-                  docId: next.docId,
-                  mode: next.reparseMode,
-                  targetMode: next.targetMode ?? 'overwrite',
-                },
-                runOpts,
-              )
-            : await this.deps.clipService.clipUrl(
-                { url: next.url, syncPolicy: next.syncPolicy },
-                runOpts,
-              );
-
-        if (this.disposed) {
-          break;
-        }
-        if (!this.tasks.includes(next)) {
-          continue;
-        }
-
-        if (res.ok) {
-          this.tasks = this.tasks.filter((t) => t.id !== next.id);
-          this.recomputeQueuePositions();
-          this.emitUpdate({
-            completed: {
-              taskId: next.id,
-              docId: res.value.id,
-              title: res.value.title,
-            },
-          });
-        } else {
-          next.status = 'failed';
-          next.error = res.error.message;
-          next.message = res.error.message;
-          next.updatedAt = new Date().toISOString();
-          this.recomputeQueuePositions();
-          this.deps.logger.warn('background clip task failed', {
-            taskId: next.id,
-            url: next.url,
-            code: res.error.code,
-            message: res.error.message,
-          });
-          this.emitUpdate({
-            failed: {
-              taskId: next.id,
-              title: next.displayTitle,
-              error: res.error.message,
-            },
-          });
-        }
+  async cancelTask(id: string) {
+    if (!this.repairs.remove(id)) {
+      const account = this.account();
+      const result = await this.deps.client.cancel(account, id);
+      account.signal.throwIfAborted();
+      if (result.status !== 'canceled') {
+        this.schedule(0);
+        throwAppError('CONFLICT', '任务已经结束，无法取消。正在刷新结果。');
       }
-    } finally {
-      this.processing = false;
+      this.dismissed.add(id);
+      this.tasks.delete(id);
+      this.submitted.delete(id);
     }
+    this.emit();
+  }
+
+  async retryTask(id: string) {
+    const task = this.listTasks().find((t) => t.id === id && t.status === 'failed');
+    if (!task) return null;
+    if (task.reparseMode === 'repair_media' && task.docId) {
+      const next = await this.enqueueReparse({
+        docId: task.docId,
+        mode: 'repair_media',
+        targetMode: 'overwrite',
+      });
+      this.dismissTask(id);
+      return next;
+    }
+    const input = this.submitted.get(id) ?? {
+      url: task.url,
+      overwriteDocId: task.docId,
+      targetRunner: 'cloud',
+    };
+    const result = await this.submit(this.account(), input);
+    if (result && !('id' in result))
+      throwAppError('CONFLICT', '该链接已收藏。请从采集窗口重新提交并选择如何保存。');
+    this.dismissTask(id);
+    return result;
+  }
+
+  dismissTask(id: string) {
+    if (this.tasks.get(id)?.status === 'failed') {
+      this.dismissed.add(id);
+      this.tasks.delete(id);
+      this.submitted.delete(id);
+    } else if (this.repairs.list().some((t) => t.id === id && t.status === 'failed'))
+      this.repairs.remove(id);
+    this.emit();
+  }
+  resetWorkspace() {
+    clearTimeout(this.timer);
+    this.polling?.abort();
+    this.polling = undefined;
+    this.head = undefined;
+    this.lastError = undefined;
+    this.tasks.clear();
+    this.submitted.clear();
+    this.dismissed.clear();
+    this.repairs.clear();
+    this.emit();
+    this.schedule(0);
+  }
+  dispose() {
+    this.started = false;
+    this.resetWorkspace();
   }
 }

@@ -1,8 +1,5 @@
-import { randomUUID } from 'node:crypto';
 import {
   checkpointStepKey,
-  classifyClipUrl,
-  isDesktopPlatform,
   throwAppError,
   type AppErrorCode,
   type ClaimedClipJob,
@@ -11,161 +8,68 @@ import {
   type ClipJobDto,
   type ClipJobLease,
   type CompleteClipJobRequest,
-  type DevicePlatform,
+  type ListClipJobsQuery,
+  type ListClipJobsResponse,
   type ReportClipJobGateRequest,
   type SubmitClipJob,
   type SubmitClipJobResult,
 } from '@clipopo/shared';
-import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, lt, or } from 'drizzle-orm';
 import type { ServerDb } from '../db/client.js';
-import { clipJobCheckpoints, clipJobs, devices, documents } from '../db/schema.js';
+import { clipJobCheckpoints, clipJobs } from '../db/schema.js';
 import type { JobSchedulerConfig } from '../jobs/runner-scheduler.js';
-import { canonicalizeClipUrl } from '../jobs/url-canonicalizer.js';
 import { claimNextClipJobTx } from './pg-clip-job-claim.js';
 import {
   releaseDeviceLeasesTx,
   reportJobGateTx,
   takeoverWaitingJobTx,
 } from './pg-clip-job-gates.js';
-import { assertActiveLease, reapExpiredLeases, toClipJobDto } from './pg-clip-job-helpers.js';
+import { assertActiveLease, toClipJobDto } from './pg-clip-job-helpers.js';
 import { completeJobArticleTx, recordJobSnapshotAndClean } from './pg-clip-job-lifecycle.js';
-import { lockUserRow } from './pg-document-helpers.js';
+import { submitClipJobTx } from './pg-clip-job-submit.js';
 import type { ClipJobRepository, RunnerClaimCaller } from './types.js';
-
-const ACTIVE_STATUSES = [
-  'queued',
-  'leased',
-  'capturing',
-  'processing_ai',
-  'waiting_human',
-] as const;
 
 export class PgClipJobRepository implements ClipJobRepository {
   constructor(private readonly db: ServerDb) {}
 
-  async submitJob(userId: string, input: SubmitClipJob, now: Date): Promise<SubmitClipJobResult> {
-    if (input.targetRunner === 'cloud' && input.targetDeviceId) {
-      throwAppError('INVALID_INPUT', 'targetDeviceId cannot be combined with targetRunner=cloud', {
-        retryable: false,
-      });
+  submitJob(userId: string, input: SubmitClipJob, now: Date): Promise<SubmitClipJobResult> {
+    return submitClipJobTx(this.db, userId, input, now);
+  }
+
+  async listJobsForUser(
+    userId: string,
+    { cursor, limit }: ListClipJobsQuery,
+  ): Promise<ListClipJobsResponse> {
+    let beforeCursor;
+    if (cursor) {
+      const [anchor] = await this.db
+        .select({ createdAt: clipJobs.createdAt })
+        .from(clipJobs)
+        .where(and(eq(clipJobs.userId, userId), eq(clipJobs.id, cursor)));
+      if (!anchor) {
+        throwAppError('INVALID_INPUT', 'Invalid clip job cursor', { retryable: false });
+      }
+      beforeCursor = or(
+        lt(clipJobs.createdAt, anchor.createdAt),
+        and(eq(clipJobs.createdAt, anchor.createdAt), lt(clipJobs.id, cursor)),
+      );
     }
-    const canonicalUrl = canonicalizeClipUrl(input.url);
-    const pool = classifyClipUrl(canonicalUrl).kind;
-
-    return this.db.transaction(async (tx) => {
-      await lockUserRow(tx, userId);
-      await reapExpiredLeases(tx, now, userId);
-
-      if (input.targetDeviceId) {
-        const target = (
-          await tx
-            .select()
-            .from(devices)
-            .where(and(eq(devices.id, input.targetDeviceId), eq(devices.userId, userId)))
-            .limit(1)
-        )[0];
-        if (!target || !isDesktopPlatform(target.platform as DevicePlatform)) {
-          throwAppError('INVALID_INPUT', 'targetDeviceId must be an owned desktop device', {
-            retryable: false,
-          });
-        }
-      }
-
-      if (!input.overwriteDocId) {
-        const activeJob = (
-          await tx
-            .select()
-            .from(clipJobs)
-            .where(
-              and(
-                eq(clipJobs.userId, userId),
-                eq(clipJobs.canonicalUrl, canonicalUrl),
-                inArray(clipJobs.status, [...ACTIVE_STATUSES]),
-              ),
-            )
-            .orderBy(asc(clipJobs.createdAt))
-            .limit(1)
-        )[0];
-        if (activeJob) return { code: 'ACCEPTED', job: toClipJobDto(activeJob) };
-
-        const existingDocs = await tx
-          .select({ id: documents.id, clipRule: documents.clipRule })
-          .from(documents)
-          .where(
-            and(
-              eq(documents.userId, userId),
-              isNull(documents.deletedAt),
-              or(eq(documents.sourceUrl, input.url), eq(documents.sourceUrl, canonicalUrl)),
-            ),
-          );
-        const existingLive = existingDocs.find((d) => d.clipRule !== 'restricted_stub');
-        if (existingLive) return { code: 'DUPLICATE_BOOKMARK', docId: existingLive.id };
-      } else {
-        const targetDoc = (
-          await tx
-            .select({ id: documents.id, deletedAt: documents.deletedAt })
-            .from(documents)
-            .where(and(eq(documents.userId, userId), eq(documents.id, input.overwriteDocId)))
-            .limit(1)
-        )[0];
-        if (!targetDoc) {
-          throwAppError('NOT_FOUND', `Document ${input.overwriteDocId} not found for overwrite`, {
-            retryable: false,
-          });
-        }
-        if (targetDoc.deletedAt !== null) {
-          throwAppError('CONFLICT', 'Cannot overwrite a deleted document; restore it first', {
-            retryable: false,
-          });
-        }
-      }
-
-      const [created] = await tx
-        .insert(clipJobs)
-        .values({
-          id: randomUUID(),
-          userId,
-          url: input.url,
-          canonicalUrl,
-          pool,
-          targetRunner: input.targetRunner,
-          targetDeviceId: input.targetDeviceId ?? null,
-          overwriteDocId: input.overwriteDocId ?? null,
-          folderPath: input.folderPath ?? null,
-          customInstruction: input.customInstruction ?? null,
-          status: 'queued',
-          failedDeviceIds: [],
-          degradedReasons: [],
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning();
-      if (!created) throw new Error('Failed to create clip job');
-      return { code: 'ACCEPTED', job: toClipJobDto(created) };
+    const rows = await this.db.query.clipJobs.findMany({
+      columns: { cleanedResult: false, leaseId: false },
+      where: and(eq(clipJobs.userId, userId), beforeCursor),
+      orderBy: [desc(clipJobs.createdAt), desc(clipJobs.id)],
+      limit: limit + 1,
     });
+    const jobs = rows.slice(0, limit).map(toClipJobDto);
+    return { jobs, nextCursor: rows.length > limit ? jobs[limit - 1]!.id : null };
   }
 
   async getJobForUser(userId: string, jobId: string): Promise<ClipJobDto | null> {
-    const row = (
-      await this.db
-        .select()
-        .from(clipJobs)
-        .where(and(eq(clipJobs.id, jobId), eq(clipJobs.userId, userId)))
-        .limit(1)
-    )[0];
+    const row = await this.db.query.clipJobs.findFirst({
+      columns: { cleanedResult: false, leaseId: false },
+      where: and(eq(clipJobs.id, jobId), eq(clipJobs.userId, userId)),
+    });
     return row ? toClipJobDto(row) : null;
-  }
-
-  async getJobForRunner(
-    jobId: string,
-    caller: RunnerClaimCaller,
-  ): Promise<{ userId: string; job: ClipJobDto } | null> {
-    const cond =
-      caller.kind === 'desktop'
-        ? and(eq(clipJobs.id, jobId), eq(clipJobs.userId, caller.userId))
-        : eq(clipJobs.id, jobId);
-    const row = (await this.db.select().from(clipJobs).where(cond).limit(1))[0];
-    return row ? { userId: row.userId, job: toClipJobDto(row) } : null;
   }
 
   async verifyActiveLeaseOwner(
@@ -186,6 +90,7 @@ export class PgClipJobRepository implements ClipJobRepository {
           .select()
           .from(clipJobs)
           .where(and(eq(clipJobs.id, jobId), eq(clipJobs.userId, userId)))
+          .for('update')
           .limit(1)
       )[0];
       if (!existing) throwAppError('NOT_FOUND', 'Clip job not found', { retryable: false });
@@ -248,6 +153,7 @@ export class PgClipJobRepository implements ClipJobRepository {
     readonly caller: RunnerClaimCaller;
     readonly leaseId: string;
     readonly snapshotStorageKey: string;
+    readonly finalUrl: string;
     readonly cleanResult: CleanResult;
     readonly now: Date;
   }) {

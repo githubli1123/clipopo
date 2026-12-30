@@ -18,7 +18,9 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
-export type OkCleanResult = Extract<CleanResult, { status: 'ok' }>;
+export type OkCleanResult = Extract<CleanResult, { status: 'ok' }> & {
+  readonly finalUrl?: string;
+};
 
 export const users = pgTable('users', {
   id: text('id').primaryKey(),

@@ -48,9 +48,8 @@ const policies = layerEntries.map(([type, { uses }]) => ({
 
 const nodeHosts = new Set(['server', 'cloud-runner', 'desktop-main']);
 const browserUi = new Set(['desktop-renderer', 'mobile']);
-const legacyCleaner = 'apps/desktop/src/main/clip/article-reparse.ts';
 
-function importRules(type, { testDom = false, hook = false, legacy = false } = {}) {
+function importRules(type, { testDom = false, hook = false } = {}) {
   const packages = layers[type].uses.filter((name) => layers[name].dir.startsWith('packages/'));
   const blocked = [];
   if (!nodeHosts.has(type)) blocked.push('node:.*', ...builtinModules);
@@ -62,20 +61,11 @@ function importRules(type, { testDom = false, hook = false, legacy = false } = {
     if (!testDom) blocked.push('linkedom');
   }
 
-  // The legacy exception is a named static import only. Dynamic imports expose the whole module.
   const packagePattern = (allowed) =>
     allowed.length ? '^@clipopo/(?!(?:' + allowed.join('|') + ')$)' : '^@clipopo/';
   const platformPattern = '^(?:' + blocked.join('|') + ')(?:/|$)';
   const dynamicPattern = packagePattern(packages) + '|' + platformPattern;
   const paths = [];
-  if (legacy) {
-    packages.push('clip-engine');
-    paths.push({
-      name: '@clipopo/clip-engine',
-      allowImportNames: ['clipDocument'],
-      message: 'Only the existing desktop cleanArticleWithPolicy path may use clipDocument.',
-    });
-  }
   if (type === 'desktop-renderer' && !hook) {
     paths.push({
       name: 'react',
@@ -193,10 +183,6 @@ export default defineConfig(
     files: [dir + '/**/*.{ts,tsx}'],
     rules: importRules(type),
   })),
-  {
-    files: [legacyCleaner],
-    rules: importRules('desktop-main', { legacy: true }),
-  },
   {
     files: ['packages/capture-engine/src/**/*.test.ts'],
     rules: importRules('capture-engine', { testDom: true }),

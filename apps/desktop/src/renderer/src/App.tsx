@@ -23,7 +23,11 @@ import { useDocHistory } from './hooks/useDocHistory.js';
 import { useGlobalErrorReporter } from './hooks/useGlobalErrorReporter.js';
 import { useReparseActions } from './hooks/useReparseActions.js';
 import { useVideoQueue } from './hooks/useVideoQueue.js';
-import { useCopyText, useWorkspaceShortcuts } from './hooks/useWorkspaceEffects.js';
+import {
+  useCaptureState,
+  useCopyText,
+  useWorkspaceShortcuts,
+} from './hooks/useWorkspaceEffects.js';
 import { useWorkspaceLayout } from './hooks/useWorkspaceLayout.js';
 
 export function App(): JSX.Element {
@@ -32,7 +36,12 @@ export function App(): JSX.Element {
   const app = useClipopoApp(editMode);
   const readOnly = app.readOnly || Boolean(app.activeDoc && app.activeDoc.syncStatus !== 'synced');
   const appUpdate = useAppUpdate(app.showToast);
+  const { accountKey, captureOpen, openCapture, closeCapture } = useCaptureState(
+    app.authState,
+    app.readOnly,
+  );
   const clipQueue = useClipQueue({
+    accountKey,
     hasActiveDoc: app.activeDoc !== null,
     onTaskCompleted: (docId, title, shouldSelect) => {
       if (shouldSelect && !editMode) app.setActiveId(docId);
@@ -56,7 +65,6 @@ export function App(): JSX.Element {
   const ws = useWorkspaceLayout();
   const inspectorToggle = useRef<HTMLButtonElement>(null);
   const { theme, preferences } = useSyncExternalStore(appearance.subscribe, appearance.getSnapshot);
-  const [captureOpen, setCaptureOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(null);
@@ -65,20 +73,19 @@ export function App(): JSX.Element {
   const docIds = useMemo(() => app.docs.map((d) => d.id), [app.docs]);
   const history = useDocHistory(showingTaskView ? null : (app.activeDoc?.id ?? null), docIds);
   const guardEditExit = useCallback(
-    (onProceed: () => void, failMessage: string): void => {
-      if (editMode && flushEditRef.current) {
-        void flushEditRef
-          .current()
-          .then((saved) => (saved ? onProceed() : app.showToast(failMessage)));
-        return;
+    async (onProceed: () => void, failMessage: string): Promise<boolean> => {
+      if (editMode && !(await flushEditRef.current?.())) {
+        app.showToast(failMessage);
+        return false;
       }
       onProceed();
+      return true;
     },
     [app, editMode],
   );
 
   const handleSelectDoc = useCallback(
-    (target: string | (() => string | null)): void => {
+    (target: string | (() => string | null)) =>
       guardEditExit(() => {
         // History moves only once the editor has accepted the navigation.
         const id = typeof target === 'string' ? target : target();
@@ -88,17 +95,16 @@ export function App(): JSX.Element {
         app.setActiveId(id);
         setEditMode(false);
         if (ws.layout.sidebarOverlay) ws.closeOverlaySidebar();
-      }, '保存失败，已留在编辑现场，请重试后再切换文档');
-    },
+      }, '保存失败，已留在编辑现场，请重试后再切换文档'),
     [app, clipQueue, guardEditExit, videoQueue, ws],
   );
 
   const handleGoBack = useCallback(() => {
-    if (history.canGoBack) handleSelectDoc(history.goBack);
+    if (history.canGoBack) void handleSelectDoc(history.goBack);
   }, [handleSelectDoc, history]);
 
   const handleGoForward = useCallback(() => {
-    if (history.canGoForward) handleSelectDoc(history.goForward);
+    if (history.canGoForward) void handleSelectDoc(history.goForward);
   }, [handleSelectDoc, history]);
 
   useWorkspaceShortcuts({
@@ -106,9 +112,7 @@ export function App(): JSX.Element {
     searchOpen,
     settingsOpen: Boolean(settingsSection),
     onToggleSearch: useCallback(() => setSearchOpen((prev) => !prev), []),
-    onOpenCapture: useCallback(() => {
-      if (!app.readOnly) setCaptureOpen(true);
-    }, [app.readOnly]),
+    onOpenCapture: openCapture,
     onOpenSettings: useCallback(() => setSettingsSection('appearance'), []),
     onGoBack: handleGoBack,
     onGoForward: handleGoForward,
@@ -127,7 +131,7 @@ export function App(): JSX.Element {
       void app.deleteDoc(id);
       return;
     }
-    guardEditExit(() => {
+    void guardEditExit(() => {
       setEditMode(false);
       void app.deleteDoc(id);
     }, '草稿还未保存，请重试后再删除。');
@@ -135,7 +139,7 @@ export function App(): JSX.Element {
 
   const handleSelectClipTask = useCallback(
     (taskId: string) =>
-      guardEditExit(() => {
+      void guardEditExit(() => {
         videoQueue.setActiveJobId(null);
         clipQueue.setActiveTaskId(taskId);
         setEditMode(false);
@@ -145,7 +149,7 @@ export function App(): JSX.Element {
 
   const handleSelectVideoJob = useCallback(
     (jobId: string) =>
-      guardEditExit(() => {
+      void guardEditExit(() => {
         clipQueue.setActiveTaskId(null);
         videoQueue.setActiveJobId(jobId);
         setEditMode(false);
@@ -199,7 +203,7 @@ export function App(): JSX.Element {
       overlay={ws.layout.sidebarOverlay}
       hoverPreview={preferences.hoverPreview}
       onCloseOverlay={ws.closeOverlaySidebar}
-      onSelectDoc={handleSelectDoc}
+      onSelectDoc={(id) => void handleSelectDoc(id)}
       onDeleteDoc={handleDeleteDocById}
       onCopyText={handleCopyText}
       onReparseDoc={reparse.openReparseById}
@@ -212,7 +216,7 @@ export function App(): JSX.Element {
       onRetryVideoJob={(id) => void videoQueue.retryVideoJob(id)}
       onDismissVideoJob={(id) => void videoQueue.dismissVideoJob(id)}
       onFilterChange={app.setFilterKind}
-      onOpenCapture={() => setCaptureOpen(true)}
+      onOpenCapture={openCapture}
       onOpenSettings={setSettingsSection}
       onSyncNow={() => void app.syncNow()}
     />
@@ -244,7 +248,7 @@ export function App(): JSX.Element {
         onToggleWideMode={() => updateAppearance({ wide: !preferences.wide })}
         onToggleEditMode={() =>
           editMode
-            ? guardEditExit(
+            ? void guardEditExit(
                 () => setEditMode(false),
                 '保存失败，已留在编辑现场，请重试后再退出编辑',
               )
@@ -296,8 +300,8 @@ export function App(): JSX.Element {
             editMode={editMode}
             flushEditRef={flushEditRef}
             onExitEdit={() => setEditMode(false)}
-            onOpenCapture={() => setCaptureOpen(true)}
-            onSelectDoc={handleSelectDoc}
+            onOpenCapture={openCapture}
+            onSelectDoc={(id) => void handleSelectDoc(id)}
             onCopyText={handleCopyText}
             onActiveHeadingChange={setActiveHeadingId}
           />
@@ -351,7 +355,7 @@ export function App(): JSX.Element {
         toast={toast}
         onUpdateAppearance={updateAppearance}
         onCloseSearch={() => setSearchOpen(false)}
-        onCloseCapture={() => setCaptureOpen(false)}
+        onCloseCapture={closeCapture}
         onCloseSettings={() => setSettingsSection(null)}
         onSelectDoc={handleSelectDoc}
         onEnterEdit={() => setEditMode(true)}

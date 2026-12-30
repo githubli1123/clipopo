@@ -14,7 +14,6 @@
   },
   "dependencies": {
     "@clipopo/capture-engine": "workspace:*",
-    "@clipopo/clip-engine": "workspace:*",
     "@clipopo/core": "workspace:*",
     "@clipopo/shared": "workspace:*",
     "@clipopo/site-specs": "workspace:*",

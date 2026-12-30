@@ -31,6 +31,7 @@ export async function recordJobSnapshotAndClean(
     readonly caller: RunnerClaimCaller;
     readonly leaseId: string;
     readonly snapshotStorageKey: string;
+    readonly finalUrl: string;
     readonly cleanResult: CleanResult;
     readonly now: Date;
   },
@@ -108,7 +109,11 @@ export async function recordJobSnapshotAndClean(
 
     const [updated] = await tx
       .update(clipJobs)
-      .set({ status: 'capturing', cleanedResult: cleanResult, updatedAt: now })
+      .set({
+        status: 'capturing',
+        cleanedResult: { ...cleanResult, finalUrl: params.finalUrl },
+        updatedAt: now,
+      })
       .where(eq(clipJobs.id, active.id))
       .returning();
     return { job: toClipJobDto(updated!), ok: true };
@@ -155,8 +160,8 @@ export async function completeJobArticleTx(
     });
 
     await lockUserRow(tx, active.userId);
-    const nextSeq = await allocateUserSyncSeq(tx, active.userId);
-    const title = active.cleanedResult.doc.title.trim() || new URL(active.canonicalUrl).hostname;
+    const sourceUrl = active.cleanedResult.finalUrl ?? active.url;
+    const title = active.cleanedResult.doc.title.trim() || new URL(sourceUrl).hostname;
     const wordCount = completedMedia.contentMd.replace(/\s+/g, '').length;
     const targetDocId = active.overwriteDocId ?? active.docId;
 
@@ -170,9 +175,21 @@ export async function completeJobArticleTx(
           .limit(1)
       )[0];
       if (!existingDoc || existingDoc.deletedAt !== null) {
-        throwAppError('CONFLICT', 'Target document for job completion is missing or deleted', {
-          retryable: false,
-        });
+        const [failed] = await tx
+          .update(clipJobs)
+          .set({
+            status: 'failed',
+            leaseId: null,
+            leaseOwnerId: null,
+            leaseExpiresAt: null,
+            failedStage: 'committing',
+            errorCode: 'NOT_FOUND',
+            errorMessage: '原文档已删除，重新采集的内容没有写入。',
+            updatedAt: now,
+          })
+          .where(eq(clipJobs.id, active.id))
+          .returning();
+        return toClipJobDto(failed!);
       }
       const nextSnapshot =
         existingDoc.clipRule === 'restricted_stub'
@@ -184,8 +201,7 @@ export async function completeJobArticleTx(
           kind: 'article_clip',
           title,
           contentMd: completedMedia.contentMd,
-          folderPath: active.folderPath !== null ? active.folderPath : existingDoc.folderPath,
-          sourceUrl: active.canonicalUrl,
+          sourceUrl,
           author: active.cleanedResult.doc.author ?? null,
           publishedAt: active.cleanedResult.doc.published ?? null,
           clipRule: active.cleanedResult.rule,
@@ -194,7 +210,7 @@ export async function completeJobArticleTx(
           mediaManifest: completedMedia.mediaManifest,
           previousSnapshot: nextSnapshot,
           version: existingDoc.version + 1,
-          syncSeq: nextSeq,
+          syncSeq: await allocateUserSyncSeq(tx, active.userId),
           updatedAt: now,
         })
         .where(and(eq(documents.userId, active.userId), eq(documents.id, existingDoc.id)));
@@ -209,7 +225,7 @@ export async function completeJobArticleTx(
         contentMd: completedMedia.contentMd,
         folderPath: active.folderPath,
         tags: [],
-        sourceUrl: active.canonicalUrl,
+        sourceUrl,
         author: active.cleanedResult.doc.author ?? null,
         publishedAt: active.cleanedResult.doc.published ?? null,
         clipRule: active.cleanedResult.rule,
@@ -218,7 +234,7 @@ export async function completeJobArticleTx(
         mediaManifest: completedMedia.mediaManifest,
         previousSnapshot: null,
         version: 1,
-        syncSeq: nextSeq,
+        syncSeq: await allocateUserSyncSeq(tx, active.userId),
         lastMutationId: null,
         createdAt: now,
         updatedAt: now,

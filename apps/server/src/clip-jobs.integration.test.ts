@@ -9,8 +9,10 @@ import type {
   ClaimClipJobResponse,
   ClipJobDto,
   DeviceListResponse,
+  ListClipJobsResponse,
   ResultEnvelope,
   RestoreDocumentsResponse,
+  SubmitClipJob,
   SubmitClipJobResult,
   SubmitHtmlSnapshotResponse,
   SyncPullResponse,
@@ -155,6 +157,250 @@ const SAMPLE_ARTICLE_HTML = `<!doctype html><html><head><title>Server Cleaned Po
     <video controls src="https://cdn.example.org/large-demo.mp4" poster="https://cdn.example.org/poster.jpg" title="Large Demo"></video>
   </article>
 </body></html>`;
+
+function jobsApi(app: ServerApp, token: string) {
+  const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` };
+  const submit = (url: string, options: Partial<SubmitClipJob> = {}) =>
+    app.request('/v1/clip-jobs', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ url, ...options }),
+    });
+  const get = (query = '') => app.request(`/v1/clip-jobs${query}`, { headers });
+  return {
+    submit,
+    get,
+    async accepted(url: string, options: Partial<SubmitClipJob> = {}) {
+      const result = await jsonEnv<SubmitClipJobResult>(await submit(url, options));
+      if (!result.ok || result.value.code !== 'ACCEPTED') throw new Error('Job not accepted');
+      return result.value.job;
+    },
+    async list(query = '') {
+      const result = await jsonEnv<ListClipJobsResponse>(await get(query));
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value;
+    },
+  };
+}
+
+async function runnerPost<T>(app: ServerApp, path: string, body: unknown) {
+  const result = await jsonEnv<T>(
+    await app.request(`/v1/runner/jobs/${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${RUNNER_TOKEN}` },
+      body: JSON.stringify(body),
+    }),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  return result.value;
+}
+
+describe('Signed-in clip job history and duplicate choices', () => {
+  it('lets a replacement cloud worker resume after a lease expires, and records a deleted overwrite target as a failed job', async () => {
+    const { app, advanceMs, cleanup } = await createTestContext();
+    try {
+      const owner = await registerUser(app, 'interrupted@example.org', 'Phone', 'mobile');
+      const api = jobsApi(app, owner.accessToken);
+      const url = 'https://example.org/resume';
+      const job = await api.accepted(url, { targetRunner: 'cloud' });
+      async function claim() {
+        const { claimed } = await runnerPost<ClaimClipJobResponse>(app, 'claim', {});
+        if (!claimed) throw new Error('expected a runnable job');
+        return claimed;
+      }
+      const original = await claim();
+      await runnerPost(app, job.id + '/snapshot', {
+        leaseId: original.lease.leaseId,
+        snapshot: { url, html: SAMPLE_ARTICLE_HTML },
+      });
+      advanceMs(61_000);
+      const replacement = await claim();
+      expect(replacement.job.id).toBe(job.id);
+      expect(replacement.lease.leaseId).not.toBe(original.lease.leaseId);
+      expect(replacement.mediaWorkList?.length).toBeGreaterThan(0);
+      const done = await runnerPost<{ job: ClipJobDto }>(app, job.id + '/complete', {
+        leaseId: replacement.lease.leaseId,
+      });
+      if (done.job.status !== 'completed') throw new Error('Expected a completed document');
+      const docId = done.job.docId;
+      const overwrite = await api.accepted(url, { overwriteDocId: docId, targetRunner: 'cloud' });
+      const {
+        lease: { leaseId },
+      } = await claim();
+      await runnerPost(app, overwrite.id + '/snapshot', {
+        leaseId,
+        snapshot: { url, html: SAMPLE_ARTICLE_HTML },
+      });
+      const headers = {
+        authorization: 'Bearer ' + owner.accessToken,
+        'content-type': 'application/json',
+      };
+      const deleted = await jsonEnv<SyncPushResponse>(
+        await app.request('/v1/sync/push', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            docs: [
+              {
+                id: docId,
+                kind: 'article_clip',
+                title: 'Deleted',
+                contentMd: '',
+                tags: [],
+                assetHashes: [],
+                wordCount: 0,
+                deleted: true,
+                baseVersion: 1,
+              },
+            ],
+          }),
+        }),
+      );
+      expect(deleted.ok && deleted.value.synced).toHaveLength(1);
+      const result = await runnerPost<{ job: ClipJobDto }>(app, overwrite.id + '/complete', {
+        leaseId,
+      });
+      expect(result.job).toMatchObject({
+        status: 'failed',
+        failedStage: 'committing',
+        errorCode: 'NOT_FOUND',
+      });
+      const pull = await jsonEnv<SyncPullResponse>(
+        await app.request('/v1/sync/pull?cursor=0', { headers }),
+      );
+      if (!pull.ok) throw new Error(pull.error.message);
+      expect(pull.value.docs).toMatchObject([{ id: docId }]);
+      expect(pull.value.docs[0]?.deletedAt).toBeTypeOf('string');
+      advanceMs(61_000);
+      expect((await runnerPost<ClaimClipJobResponse>(app, 'claim', {})).claimed).toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('pages by creation time and ID across updates without leaking another account or the lease', async () => {
+    const { app, advanceMs, cleanup } = await createTestContext();
+    try {
+      const owner = await registerUser(app, 'owner@example.com', 'Mac');
+      const other = await registerUser(app, 'other@example.com', 'Mac');
+      const api = jobsApi(app, owner.accessToken);
+      const otherApi = jobsApi(app, other.accessToken);
+      expect((await app.request('/v1/clip-jobs')).status).toBe(401);
+      expect(await api.list()).toEqual({ jobs: [], nextCursor: null });
+
+      const oldest = await api.accepted('https://example.com/first', { targetRunner: 'cloud' });
+      const { claimed } = await runnerPost<ClaimClipJobResponse>(app, 'claim', {});
+      if (!claimed) throw new Error('Expected the first job to be leased');
+      const first = await api.list();
+      expect(first.jobs[0]).toMatchObject({ status: 'leased', id: oldest.id });
+      expect(JSON.stringify(first)).not.toContain(claimed.lease.leaseId);
+
+      advanceMs(1);
+      const tied = await Promise.all(
+        ['one', 'two', 'three'].map((slug) => api.accepted(`https://example.com/${slug}`)),
+      );
+      const ids = tied
+        .map((job) => job.id)
+        .sort()
+        .reverse();
+      const foreign = await otherApi.accepted('https://example.com/first');
+      const page1 = await api.list('?limit=2');
+      expect(page1.jobs.map((job) => job.id)).toEqual(ids.slice(0, 2));
+      expect(page1.nextCursor).toBe(ids[1]);
+
+      advanceMs(1);
+      await api.accepted('https://example.com/newer');
+      const failure = {
+        errorCode: 'INVALID_INPUT',
+        failedStage: 'loading',
+        errorMessage: 'Article fetch timed out',
+      };
+      await runnerPost(app, `${oldest.id}/fail`, { leaseId: claimed.lease.leaseId, ...failure });
+      const page2 = await api.list(`?limit=2&cursor=${page1.nextCursor}`);
+      expect(page2.jobs.map((job) => job.id)).toEqual([ids[2], oldest.id]);
+      expect(page2.nextCursor).toBeNull();
+      expect(page2.jobs[1]).toMatchObject({ status: 'failed', ...failure });
+      expect((await otherApi.list()).jobs).toEqual([foreign]);
+      expect((await api.get(`?cursor=${foreign.id}`)).status).toBe(400);
+      expect((await api.get('?cursor=unknown')).status).toBe(400);
+      expect((await api.get('?limit=101')).status).toBe(400);
+      expect((await api.get('?limit=0')).status).toBe(400);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('recognizes both ends of a redirect and never merges a new copy into an overwrite', async () => {
+    const { app, advanceMs, cleanup } = await createTestContext();
+    try {
+      const owner = await registerUser(app, 'copies@example.com', 'Phone', 'mobile');
+      const other = await registerUser(app, 'stranger@example.com', 'Mac');
+      const api = jobsApi(app, owner.accessToken);
+      const shortUrl = 'https://share.example.org/s/5';
+      const finalUrl = 'https://blog.example.org/post/?z=2&sig=ab%20cd&utm_source=share#top';
+      const finish = async (job: ClipJobDto) => {
+        const { claimed } = await runnerPost<ClaimClipJobResponse>(app, 'claim', {});
+        if (!claimed) throw new Error('Expected a queued article');
+        expect(claimed.job.id).toBe(job.id);
+        const { leaseId } = claimed.lease;
+        await runnerPost(app, `${job.id}/snapshot`, {
+          leaseId,
+          snapshot: { url: finalUrl, html: SAMPLE_ARTICLE_HTML },
+        });
+        const done = await runnerPost<{ job: ClipJobDto }>(app, `${job.id}/complete`, { leaseId });
+        if (done.job.status !== 'completed') throw new Error('Expected a completed job');
+        return done.job.docId;
+      };
+
+      const [initial, repeat] = await Promise.all([
+        api.accepted(shortUrl),
+        api.accepted(`${shortUrl}?utm_source=copy`),
+      ]);
+      expect(repeat.id).toBe(initial.id);
+      const docId = await finish(initial);
+      const duplicate = { code: 'DUPLICATE_BOOKMARK', docId };
+      const canonical = 'https://blog.example.org/post?sig=ab+cd&z=2';
+      for (const url of [shortUrl, finalUrl, canonical]) {
+        const result = await jsonEnv<SubmitClipJobResult>(await api.submit(url));
+        expect(result.ok && result.value).toEqual(duplicate);
+      }
+      const overwrite = { overwriteDocId: docId };
+      const copy = { saveAsNew: true, folderPath: '单独保存' };
+      expect((await api.submit(shortUrl, { ...overwrite, ...copy })).status).toBe(400);
+      const otherApi = jobsApi(app, other.accessToken);
+      expect((await otherApi.submit(shortUrl, overwrite)).status).toBe(404);
+
+      const [newJob, sameNewJob] = await Promise.all([
+        api.accepted(shortUrl, copy),
+        api.accepted(shortUrl, copy),
+      ]);
+      expect(sameNewJob.id).toBe(newJob.id);
+      advanceMs(1);
+      const [replaceJob, sameReplaceJob] = await Promise.all([
+        api.accepted(shortUrl, overwrite),
+        api.accepted(shortUrl, overwrite),
+      ]);
+      expect(sameReplaceJob.id).toBe(replaceJob.id);
+      expect(replaceJob.id).not.toBe(newJob.id);
+      const normal = await jsonEnv<SubmitClipJobResult>(await api.submit(shortUrl));
+      expect(normal.ok && normal.value).toEqual(duplicate);
+      const copyId = await finish(newJob);
+      expect(copyId).not.toBe(docId);
+      const pull = await jsonEnv<SyncPullResponse>(
+        await app.request('/v1/sync/pull', {
+          headers: { authorization: `Bearer ${owner.accessToken}` },
+        }),
+      );
+      expect(pull.ok && pull.value.docs).toMatchObject([
+        { id: docId, version: 1, sourceUrl: finalUrl, folderPath: null },
+        { id: copyId, version: 1, sourceUrl: finalUrl, folderPath: copy.folderPath },
+      ]);
+      expect((await api.list()).jobs.filter((job) => job.status === 'completed')).toHaveLength(2);
+    } finally {
+      cleanup();
+    }
+  });
+});
 
 describe('Phase 1.3 multi-device clip jobs, server cleaning, and cloud-authoritative sync', () => {
   it('runs end-to-end submit, claim, server clean, <=25 MiB cloud blob verification, atomic commit, idempotent complete, and /v1/sync/pull', async () => {
@@ -1091,6 +1337,15 @@ describe('Phase 1.3 multi-device clip jobs, server cleaning, and cloud-authorita
       );
       expect(snap.ok && snap.value.outcome).toBe('failed');
       expect(snap.ok && snap.value.job.status).toBe('failed');
+      const history = await jobsApi(app, user.accessToken).list();
+      expect(history.jobs).toMatchObject([
+        {
+          id: sub.value.job.id,
+          status: 'failed',
+          failedStage: 'extracting',
+          errorMessage: snap.ok && snap.value.outcome === 'failed' && snap.value.message,
+        },
+      ]);
 
       const pull = await jsonEnv<SyncPullResponse>(
         await app.request('/v1/sync/pull?cursor=0', {
@@ -1193,6 +1448,7 @@ describe('Phase 1.3 multi-device clip jobs, server cleaning, and cloud-authorita
           body: JSON.stringify({
             url: 'https://blog.example.org/recapture',
             overwriteDocId: docId,
+            folderPath: '新建时默认的目录',
           }),
         }),
       );

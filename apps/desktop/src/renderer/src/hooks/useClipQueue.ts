@@ -1,9 +1,14 @@
-import type { SyncPolicy } from '@clipopo/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ClipReparseInput, ClipTaskDto } from '../../../shared/ipc.js';
-import { requireBridge, runGuarded } from './clipopoAppActions.js';
+import type {
+  ClipEnqueueInput,
+  ClipEnqueueResult,
+  ClipReparseInput,
+  ClipTaskDto,
+} from '../../../shared/ipc.js';
+import { requireBridge, runGuarded, toErrorMessage } from './clipopoAppActions.js';
 
 export interface UseClipQueueOptions {
+  readonly accountKey: string | null;
   readonly hasActiveDoc: boolean;
   readonly onTaskCompleted: (docId: string, title: string, shouldSelect: boolean) => void;
   readonly showToast: (msg: string) => void;
@@ -14,7 +19,7 @@ export interface ClipQueueState {
   readonly activeTaskId: string | null;
   readonly activeTask: ClipTaskDto | null;
   readonly setActiveTaskId: (id: string | null) => void;
-  readonly enqueueClips: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
+  readonly enqueueClips: (input: ClipEnqueueInput) => Promise<ClipEnqueueResult>;
   readonly reparseArticleDoc: (input: ClipReparseInput) => Promise<boolean>;
   readonly cancelClipTask: (taskId: string) => Promise<void>;
   readonly retryClipTask: (taskId: string) => Promise<void>;
@@ -22,18 +27,20 @@ export interface ClipQueueState {
 }
 
 export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
-  const { hasActiveDoc, onTaskCompleted, showToast } = options;
+  const { accountKey, hasActiveDoc, onTaskCompleted, showToast } = options;
+  const account = useRef(accountKey);
   const [tasks, setTasks] = useState<ClipTaskDto[]>([]);
-  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [activeTaskId, selectTask] = useState<string | null>(null);
 
   const activeTaskIdRef = useRef<string | null>(null);
   const hasActiveDocRef = useRef(hasActiveDoc);
   const onTaskCompletedRef = useRef(onTaskCompleted);
   const showToastRef = useRef(showToast);
 
-  useEffect(() => {
-    activeTaskIdRef.current = activeTaskId;
-  }, [activeTaskId]);
+  const setActiveTaskId = useCallback((id: string | null) => {
+    activeTaskIdRef.current = id;
+    selectTask(id);
+  }, []);
 
   useEffect(() => {
     hasActiveDocRef.current = hasActiveDoc;
@@ -48,26 +55,39 @@ export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
   }, [showToast]);
 
   useEffect(() => {
-    let cancelled = false;
+    account.current = accountKey;
+    setTasks([]);
+    setActiveTaskId(null);
     const bridge = window.clipopoBridge;
-    if (!bridge) {
-      return undefined;
+    if (!bridge || !accountKey) return;
+
+    let cancelled = false;
+    let updated = false;
+    let lastSyncError: string | undefined;
+    function reportSyncError(reason: string) {
+      if (reason !== lastSyncError) showToastRef.current(`采集任务同步失败，${reason}`);
+      lastSyncError = reason;
     }
 
     void bridge
       .listClipTasks()
       .then((res) => {
-        if (!cancelled && res.ok) {
-          setTasks(res.value);
-        }
+        if (cancelled || updated) return;
+        if (res.ok) setTasks(res.value);
+        else reportSyncError(res.error.message);
       })
-      .catch(() => undefined);
+      .catch((reason: unknown) => {
+        if (!cancelled && !updated) reportSyncError(toErrorMessage(reason));
+      });
 
     const unsub = bridge.onClipQueueUpdate((event) => {
       if (cancelled) {
         return;
       }
+      updated = true;
       setTasks(event.tasks);
+      if (event.syncError) reportSyncError(event.syncError);
+      else lastSyncError = undefined;
 
       if (event.completed) {
         const shouldSelect = activeTaskIdRef.current === event.completed.taskId;
@@ -82,40 +102,31 @@ export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
 
     return () => {
       cancelled = true;
+      account.current = null;
       unsub();
     };
-  }, []);
+  }, [accountKey, setActiveTaskId]);
 
   const enqueueClips = useCallback(
-    async (urls: string[], syncPolicy: SyncPolicy): Promise<boolean> =>
-      runGuarded(
-        async () => {
-          const res = await requireBridge().enqueueClips({ urls, syncPolicy });
-          if (!res.ok) {
-            showToast(res.error.message);
-            return false;
-          }
-          const { enqueued, skippedDuplicates } = res.value;
-          if (enqueued.length === 0 && skippedDuplicates > 0) {
-            showToast('所填链接已在采集队列中，无需重复添加');
-            return true;
-          }
-          const dupNote =
-            skippedDuplicates > 0 ? `，已跳过 ${String(skippedDuplicates)} 条重复` : '';
-          showToast(
-            enqueued.length === 1
-              ? `已加入后台采集队列${dupNote}`
-              : `已加入后台采集队列（${String(enqueued.length)} 篇${dupNote}）`,
-          );
-          if (!hasActiveDocRef.current && activeTaskIdRef.current === null && enqueued[0]) {
-            setActiveTaskId(enqueued[0].id);
-          }
-          return true;
-        },
-        showToast,
-        false,
-      ),
-    [showToast],
+    async (input: ClipEnqueueInput): Promise<ClipEnqueueResult> => {
+      if (!accountKey || accountKey !== account.current)
+        throw new Error('账号已切换，请重新提交。');
+      const res = await requireBridge().enqueueClips(input);
+      if (accountKey !== account.current) throw new Error('账号已切换，请重新提交。');
+      if (!res.ok) throw new Error(res.error.message);
+      const { enqueued, skippedDuplicates } = res.value;
+      if (enqueued.length) {
+        const note = skippedDuplicates > 0 ? `，已合并 ${skippedDuplicates} 条重复链接` : '';
+        showToast(`已加入后台采集队列（${enqueued.length} 篇${note}）`);
+        if (!hasActiveDocRef.current && activeTaskIdRef.current === null && enqueued[0]) {
+          setActiveTaskId(enqueued[0].id);
+        }
+      } else if (skippedDuplicates > 0) {
+        showToast('链接已在采集队列中，无需重复添加');
+      }
+      return res.value;
+    },
+    [accountKey, showToast, setActiveTaskId],
   );
 
   const reparseArticleDoc = useCallback(
@@ -123,10 +134,6 @@ export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
       runGuarded(
         async () => {
           const bridge = requireBridge();
-          if (!bridge.reparseArticleDoc) {
-            showToast('当前版本暂不支持网页重新解析');
-            return false;
-          }
           const res = await bridge.reparseArticleDoc(input);
           if (!res.ok) {
             showToast(res.error.message);
@@ -170,7 +177,7 @@ export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
         showToast,
         undefined,
       ),
-    [showToast],
+    [showToast, setActiveTaskId],
   );
 
   const retryClipTask = useCallback(
@@ -183,13 +190,14 @@ export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
             return;
           }
           if (res.value) {
+            if (activeTaskIdRef.current === taskId) setActiveTaskId(res.value.id);
             showToast('已重新加入采集队列');
           }
         },
         showToast,
         undefined,
       ),
-    [showToast],
+    [showToast, setActiveTaskId],
   );
 
   const dismissClipTask = useCallback(
@@ -208,7 +216,7 @@ export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
         showToast,
         undefined,
       ),
-    [showToast],
+    [showToast, setActiveTaskId],
   );
 
   const activeTask = activeTaskId ? (tasks.find((t) => t.id === activeTaskId) ?? null) : null;

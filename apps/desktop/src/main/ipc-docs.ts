@@ -1,10 +1,9 @@
 import type { LoggerPort } from '@clipopo/core';
-import { throwAppError, toAppException } from '@clipopo/shared';
+import { toAppException } from '@clipopo/shared';
 import {
   BlobsIngestImageInputSchema,
   ClipEnqueueInputSchema,
   ClipReparseInputSchema,
-  ClipStartInputSchema,
   ClipTaskIdInputSchema,
   DocsCreateNoteInputSchema,
   DocsGetInputSchema,
@@ -18,7 +17,6 @@ import {
 } from '../shared/ipc.js';
 import type { DocumentMutations } from './document-mutations.js';
 import type { ClipQueueService } from './clip/clip-queue-service.js';
-import type { ClipService } from './clip/clip-service.js';
 import type { LocalStore } from './db/local-store.js';
 import type { LocalDocument, LocalDocumentSummary } from './db/types.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
@@ -63,10 +61,9 @@ export function registerDocAndClipHandlers(deps: {
   readonly localStore: LocalStore;
   readonly casStore: CasBlobStore;
   readonly documents: DocumentMutations;
-  readonly clipService: ClipService;
   readonly clipQueue: ClipQueueService;
 }): void {
-  const { logger, localStore, casStore, documents, clipService, clipQueue } = deps;
+  const { logger, localStore, casStore, documents, clipQueue } = deps;
 
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.DOCS_LIST,
@@ -141,63 +138,17 @@ export function registerDocAndClipHandlers(deps: {
   });
 
   registerSafeIpcHandler({
-    channel: IPC_CHANNELS.CLIP_START,
-    logger,
-    inputSchema: ClipStartInputSchema,
-    handler: async ({ input }) => {
-      const res = await clipService.clipUrl({
-        url: input.url,
-        syncPolicy: input.syncPolicy,
-      });
-      if (!res.ok) {
-        throw toAppException(res.error);
-      }
-      return toDocDto(res.value);
-    },
-  });
-
-  registerSafeIpcHandler({
-    channel: IPC_CHANNELS.CLIP_CANCEL,
-    logger,
-    inputSchema: EmptyIpcInputSchema,
-    handler: (): Ack => {
-      clipService.cancelActiveClip();
-      return { accepted: true };
-    },
-  });
-
-  registerSafeIpcHandler({
     channel: IPC_CHANNELS.CLIP_ENQUEUE,
     logger,
     inputSchema: ClipEnqueueInputSchema,
-    handler: ({ input }) =>
-      clipQueue.enqueue({
-        urls: input.urls,
-        syncPolicy: input.syncPolicy,
-      }),
+    handler: ({ input }) => clipQueue.enqueue(input),
   });
 
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.CLIP_REPARSE_DOC,
     logger,
     inputSchema: ClipReparseInputSchema,
-    handler: ({ input }) => {
-      const doc = localStore.getDocument(input.docId);
-      if (!doc || doc.deletedAt || doc.kind !== 'article_clip') {
-        throwAppError('NOT_FOUND', '网页剪藏文档不存在', { retryable: false });
-      }
-      if (input.mode === 'full' && !doc.sourceUrl) {
-        throwAppError('INVALID_INPUT', '当前文档缺少来源网址，无法重新采集', { retryable: false });
-      }
-      return clipQueue.enqueueReparse({
-        docId: doc.id,
-        url: doc.sourceUrl ?? `https://local.clipopo.invalid/${doc.id}`,
-        title: doc.title,
-        syncPolicy: doc.syncPolicy,
-        mode: input.mode,
-        targetMode: input.targetMode,
-      });
-    },
+    handler: ({ input }) => clipQueue.enqueueReparse(input),
   });
 
   registerSafeIpcHandler({
@@ -211,8 +162,8 @@ export function registerDocAndClipHandlers(deps: {
     channel: IPC_CHANNELS.CLIP_CANCEL_TASK,
     logger,
     inputSchema: ClipTaskIdInputSchema,
-    handler: ({ input }): Ack => {
-      clipQueue.cancelTask(input.taskId);
+    handler: async ({ input }): Promise<Ack> => {
+      await clipQueue.cancelTask(input.taskId);
       return { accepted: true };
     },
   });

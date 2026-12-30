@@ -3,6 +3,7 @@ import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CopyIcon, InfoIcon, ListIcon, NotePencilIcon } from '@phosphor-icons/react';
+import type { ClipEnqueueResult } from '../../../../shared/ipc.js';
 import { Button, Dialog, DropdownMenu, IconButton, Input } from './index.js';
 import { positionPanel } from './floating.js';
 import ComponentGallery from '../../dev/ComponentGallery.js';
@@ -244,7 +245,12 @@ function capture() {
   const props = {
     activeTaskCount: 0,
     onClose: vi.fn(),
-    onEnqueueClips: vi.fn(() => Promise.resolve(true)),
+    onEnqueueClips: vi.fn<() => Promise<ClipEnqueueResult>>().mockResolvedValue({
+      enqueued: [],
+      skippedDuplicates: 1,
+      duplicates: [],
+    }),
+    onResolveDuplicate: vi.fn(() => Promise.resolve()),
     onEnqueueVideoUrls: vi.fn(() => Promise.resolve(false)),
     onCreateNote: vi.fn(() => Promise.resolve(true)),
     onPickAndImportLocalVideos: vi.fn(() => Promise.resolve(true)),
@@ -260,7 +266,7 @@ it('keeps the failed group of a mixed submission and retries only those links', 
   expect(document.activeElement).toBe(input);
   fill(input, 'https://example.com/page\n' + video);
   await submitCapture();
-  expect(props.onEnqueueClips).toHaveBeenCalledWith(['https://example.com/page'], 'cloud_sync');
+  expect(props.onEnqueueClips).toHaveBeenCalledWith(['https://example.com/page']);
   expect(props.onEnqueueVideoUrls).toHaveBeenCalledWith([video], 'cloud_sync');
   expect(props.onClose).not.toHaveBeenCalled();
   expect(input.value).toBe(video);
@@ -275,10 +281,11 @@ it('keeps the failed group of a mixed submission and retries only those links', 
 it('preserves independent note and link drafts across tab changes and total failure', async () => {
   const props = capture();
   const text = '分享文案 https://example.com/article';
-  props.onEnqueueClips.mockResolvedValue(false);
+  props.onEnqueueClips.mockRejectedValue(new Error('连接超时'));
   fill(find<HTMLTextAreaElement>('textarea'), text);
   await submitCapture();
   expect(props.onClose).not.toHaveBeenCalled();
+  expect(find('[role="alert"]').textContent).toContain('连接超时');
   act(() => find('input[value=note]').click());
   fill(find<HTMLInputElement>('input[type=text]'), '项目笔记');
   act(() => find('input[value=clip]').click());

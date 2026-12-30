@@ -98,7 +98,7 @@ export function detectDocDegradedStatus(
     if (hasContentDegrade) {
       return {
         kind: 'degraded_content',
-        message: '正文可能未抓取完整（如受站点登录限制或触发了降级提取），可登录来源页后重新采集。',
+        message: '正文可能不完整。可查看来源页，或重新采集公开内容。',
         ...(failedMediaCount > 0 ? { failedMediaCount } : {}),
         suggestedArticleMode: 'full',
       };
@@ -175,7 +175,14 @@ export function findActiveReparseForDoc(
       taskId: clipTask.id,
       status: clipTask.status,
       message: clipTask.message,
-      label: clipTask.reparseMode === 'repair_media' ? '正在补抓图片' : '正在重新采集',
+      label:
+        clipTask.stage === 'waiting_user'
+          ? '等待人工验证'
+          : clipTask.status === 'queued'
+            ? '排队中'
+            : clipTask.reparseMode === 'repair_media'
+              ? '正在补抓图片'
+              : '正在重新采集',
     };
   }
   const videoJob = videoJobs.find(

@@ -40,7 +40,7 @@ export function extractRunnerKeyFromOwner(ownerId: string | null): string | null
   return ownerId;
 }
 
-export function toClipJobDto(row: ClipJobRow): ClipJobDto {
+export function toClipJobDto(row: Omit<ClipJobRow, 'cleanedResult' | 'leaseId'>): ClipJobDto {
   const base = {
     id: row.id,
     userId: row.userId,
@@ -133,7 +133,7 @@ export async function reapExpiredLeases(
       )
     : and(inArray(clipJobs.status, ['leased', 'capturing']), lte(clipJobs.leaseExpiresAt, now));
 
-  const expired = await tx.select().from(clipJobs).where(cond);
+  const expired = await tx.select().from(clipJobs).where(cond).for('update', { skipLocked: true });
   for (const row of expired) {
     if (row.humanTakeover) {
       await tx
@@ -151,8 +151,12 @@ export async function reapExpiredLeases(
     }
 
     const failedKey = extractRunnerKeyFromOwner(row.leaseOwnerId);
+    // A lost cloud worker is not a failure of the whole cloud pool.
     const nextFailed =
-      row.targetDeviceId === null && failedKey && !row.failedDeviceIds.includes(failedKey)
+      row.targetDeviceId === null &&
+      failedKey &&
+      failedKey !== 'cloud' &&
+      !row.failedDeviceIds.includes(failedKey)
         ? [...row.failedDeviceIds, failedKey]
         : row.failedDeviceIds;
 

@@ -6,13 +6,14 @@ import {
   FileTextIcon,
   FolderOpenIcon,
   GlobeIcon,
+  ShieldWarningIcon,
   SpinnerGapIcon,
   TrashIcon,
   WarningIcon,
   XCircleIcon,
 } from '@phosphor-icons/react';
 import type { JSX } from 'react';
-import type { ClipTaskDto, ClipTaskStage } from '../../../shared/ipc.js';
+import type { ClipTaskDto } from '../../../shared/ipc.js';
 import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
 import { domainLabelFromUrl, isSafeHttpUrl } from '../utils/markdown.js';
 import { Button, IconButton } from './ui/index.js';
@@ -28,37 +29,24 @@ interface ClipTaskViewProps {
   readonly onOpenBrowser?: (url: string) => void;
 }
 
-const STAGE_STEPS: readonly { readonly id: ClipTaskStage; readonly label: string }[] = [
-  { id: 'queued', label: '排队等待' },
-  { id: 'loading', label: '加载页面' },
-  { id: 'extracting', label: '提取正文' },
-  { id: 'archiving', label: '归档媒体' },
-];
-
-function stageIndex(stage: ClipTaskStage): number {
-  if (stage === 'waiting_user') return 1;
-  const idx = STAGE_STEPS.findIndex((s) => s.id === stage);
-  return idx === -1 ? 0 : idx;
-}
-
 function statusBadgeLabel(task: ClipTaskDto): string {
   if (task.status === 'failed') return '采集失败';
-  if (task.status === 'queued') {
-    return task.queuePosition > 0 ? `排队中 · 第 ${String(task.queuePosition)} 位` : '排队中';
-  }
+  if (task.status === 'queued') return '排队中';
   if (task.stage === 'waiting_user') return '等待人工验证';
+  if (task.stage === 'archiving')
+    return task.reparseMode === 'repair_media' ? '正在补抓图片' : '正在归档';
+  if (task.stage === 'extracting') return '正在提取内容';
   return '采集中';
 }
 
 export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
   const { task, onCancel, onRetry, onDismiss, onCopyUrl, onOpenDoc, onOpenBrowser } = props;
   const domain = domainLabelFromUrl(task.url, 'article_clip');
-  const activeIdx = stageIndex(task.stage);
-  const canOpenBrowser =
-    task.status === 'failed' && Boolean(onOpenBrowser) && isSafeHttpUrl(task.url);
+  const repairFailed = task.status === 'failed' && task.reparseMode === 'repair_media';
+  const canOpenBrowser = repairFailed && Boolean(onOpenBrowser) && isSafeHttpUrl(task.url);
   const { trace, openFolder } = useTargetDiagnosticTrace({
     taskId: task.id,
-    enabled: task.status === 'failed',
+    enabled: repairFailed,
   });
 
   const tone =
@@ -84,6 +72,7 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
                 <SpinnerGapIcon size={14} className={styles.spin} aria-hidden="true" />
               )}
               {task.status === 'queued' && <ClockIcon size={14} aria-hidden="true" />}
+              {tone === 'waiting' && <ShieldWarningIcon size={14} aria-hidden="true" />}
               {task.status === 'failed' && <WarningIcon size={14} aria-hidden="true" />}
               <span>{statusBadgeLabel(task)}</span>
             </span>
@@ -103,29 +92,6 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
             />
           </div>
 
-          <div className={styles.steps}>
-            {STAGE_STEPS.map((step, idx) => {
-              const stepState =
-                task.status === 'failed'
-                  ? idx < activeIdx
-                    ? 'done'
-                    : idx === activeIdx
-                      ? 'failed'
-                      : 'pending'
-                  : idx < activeIdx
-                    ? 'done'
-                    : idx === activeIdx
-                      ? 'active'
-                      : 'pending';
-              return (
-                <div key={step.id} className={styles.step} data-state={stepState}>
-                  <span className={styles.stepDot} aria-hidden="true" />
-                  <span>{step.label}</span>
-                </div>
-              );
-            })}
-          </div>
-
           <div
             className={styles.messageBox}
             data-tone={tone}
@@ -134,7 +100,7 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
             <span>{task.status === 'failed' ? (task.error ?? task.message) : task.message}</span>
           </div>
 
-          {task.status === 'failed' && trace && trace.steps.length > 0 && (
+          {repairFailed && trace && trace.steps.length > 0 && (
             <details className={styles.traceCard}>
               <summary className={styles.traceSummary}>
                 查看采集步骤记录（{trace.steps.length} 步，总耗时 {trace.totalDurationMs} ms）
@@ -173,9 +139,11 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
             <div className={styles.actionGroup}>
               {task.status === 'failed' ? (
                 <>
-                  <Button icon={FolderOpenIcon} onClick={() => void openFolder()}>
-                    打开现场记录
-                  </Button>
+                  {repairFailed && trace && (
+                    <Button icon={FolderOpenIcon} onClick={() => void openFolder()}>
+                      打开现场记录
+                    </Button>
+                  )}
                   <Button icon={TrashIcon} onClick={() => onDismiss(task.id)}>
                     移除任务
                   </Button>
@@ -184,7 +152,7 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
                     icon={ArrowCounterClockwiseIcon}
                     onClick={() => onRetry(task.id)}
                   >
-                    重新采集
+                    {repairFailed ? '重试补抓图片' : '重新采集'}
                   </Button>
                 </>
               ) : (

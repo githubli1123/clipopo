@@ -2,11 +2,23 @@
 import { act, useLayoutEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type {
+  ClipEnqueueResult,
+  ClipopoDesktopBridge,
+  ClipQueueUpdateEvent,
+  ClipTaskDto,
+} from '../../shared/ipc.js';
 import { App } from './App.js';
 import type { DocumentCanvasProps } from './components/DocumentCanvas.js';
 
 const flush = vi.fn<() => Promise<boolean>>();
 const showToast = vi.fn();
+const refreshAll = vi.fn<() => Promise<void>>();
+const enqueueClips = vi.fn<ClipopoDesktopBridge['enqueueClips']>();
+const retryClipTask = vi.fn<ClipopoDesktopBridge['retryClipTask']>();
+let update: (event: ClipQueueUpdateEvent) => void;
+let account: string;
+let readOnly: boolean;
 const docs = ['地图', '图例'].map((title, i) => ({
   id: String(i),
   title,
@@ -31,17 +43,20 @@ vi.mock('./hooks/useClipopoApp.js', () => ({
       activeDoc: docs.find((doc) => doc.id === activeId),
       setActiveId,
       showToast,
+      authState: {
+        authenticated: true,
+        user: { id: account },
+        serverUrl: 'https://server.example',
+      },
+      refreshAll,
+      readOnly,
       filterKind: 'all',
     };
   },
 }));
-vi.mock('./hooks/useClipQueue.js', () => ({
-  useClipQueue: () => ({ tasks: [], setActiveTaskId: vi.fn() }),
-}));
 vi.mock('./hooks/useVideoQueue.js', () => ({
   useVideoQueue: () => ({ jobs: [], setActiveJobId: vi.fn() }),
 }));
-vi.mock('./components/WorkspaceModals.js', () => ({ WorkspaceModals: () => null }));
 vi.mock('./components/DocumentCanvas.js', () => ({
   DocumentCanvas({ flushRef, editMode }: DocumentCanvasProps) {
     useLayoutEffect(() => {
@@ -54,21 +69,46 @@ vi.mock('./components/DocumentCanvas.js', () => ({
 let host: HTMLDivElement;
 let root: Root;
 
-beforeEach(() => {
+beforeEach(async () => {
+  account = 'one';
+  readOnly = false;
+  refreshAll.mockResolvedValue(undefined);
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  vi.stubGlobal('clipopoBridge', {
+    enqueueClips,
+    retryClipTask,
+    listClipTasks: () => Promise.resolve({ ok: true, value: [] }),
+    onClipQueueUpdate: (listener: typeof update) => {
+      update = listener;
+      return vi.fn();
+    },
+  });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('innerWidth', 1200);
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  act(() => root.render(<App />));
+  await renderApp();
 });
 
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
-  vi.clearAllMocks();
+  vi.resetAllMocks();
 });
+
+function renderApp() {
+  return act(() => {
+    root.render(<App />);
+    return Promise.resolve();
+  });
+}
 
 function button(label: string) {
   const match = Array.from(document.querySelectorAll('button')).find(
@@ -122,4 +162,188 @@ it('moves secondary commands to the menu at 450 CSS pixels and restores them whe
   });
   resize(900);
   expect(host.querySelector('header [aria-label="搜索文档"]')).not.toBeNull();
+});
+
+const first = { url: 'https://example.com/first', docId: '1' };
+const second = { url: 'https://example.com/second', docId: '0' };
+const task: ClipTaskDto = {
+  id: 'task-1',
+  url: first.url,
+  displayTitle: '示例网页',
+  status: 'queued',
+  stage: 'queued',
+  message: '已提交，等待接单',
+  error: null,
+  createdAt: '2026-12-29T00:00:00Z',
+  updatedAt: '2026-12-29T00:00:00Z',
+};
+
+function response(result: Partial<ClipEnqueueResult>) {
+  return {
+    ok: true as const,
+    traceId: 'trace',
+    value: { enqueued: [], skippedDuplicates: 0, duplicates: [], ...result },
+  };
+}
+
+function click(label: string) {
+  return act(() => {
+    button(label).click();
+    return Promise.resolve();
+  });
+}
+
+async function submit(urls: string[]) {
+  const trigger = host.querySelector<HTMLButtonElement>('aside button')!;
+  act(() => {
+    trigger.focus();
+    trigger.click();
+  });
+  const input = host.querySelector('textarea')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+      input,
+      urls.join('\n'),
+    );
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(() => {
+    host.querySelector<HTMLButtonElement>('[type=submit]')!.click();
+    return Promise.resolve();
+  });
+  return trigger;
+}
+
+it('opens an existing document only after saving the current draft and restores focus', async () => {
+  await click('编辑');
+  flush.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  enqueueClips.mockResolvedValueOnce(response({ duplicates: [first] }));
+  const trigger = await submit([first.url]);
+  expect(document.activeElement).toBe(button('打开已有文档'));
+  await click('打开已有文档');
+  expect(host.querySelector('dialog [role=alert]')?.textContent).toContain('草稿尚未保存');
+  expect(host.querySelector('header strong')?.textContent).toBe('地图');
+  expect(refreshAll).not.toHaveBeenCalled();
+  await click('打开已有文档');
+  expect(host.querySelector('header strong')?.textContent).toBe('图例');
+  expect(refreshAll).toHaveBeenCalledOnce();
+  expect(enqueueClips).toHaveBeenCalledExactlyOnceWith({ urls: [first.url] });
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});
+
+it('handles each duplicate independently and retains only failed links for ordinary resubmission', async () => {
+  const failedUrl = 'https://example.com/failed';
+  const urls = [first.url, second.url, failedUrl, 'https://example.com/new'];
+  const pending = Promise.withResolvers<ReturnType<typeof response>>();
+  enqueueClips
+    .mockResolvedValueOnce(
+      response({
+        duplicates: [first, second],
+        enqueued: [task],
+        failed: [{ url: failedUrl, error: '网络超时' }],
+      }),
+    )
+    .mockResolvedValueOnce(response({ enqueued: [task] }))
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(response({ enqueued: [task] }))
+    .mockResolvedValueOnce(response({ enqueued: [task] }));
+  await submit(urls);
+  expect(enqueueClips).toHaveBeenNthCalledWith(1, { urls });
+  expect(host.querySelector('dialog')?.textContent).toContain(first.url);
+  await click('重新抓取并覆盖');
+  expect(enqueueClips).toHaveBeenNthCalledWith(2, {
+    urls: [first.url],
+    overwriteDocId: first.docId,
+  });
+  expect(host.querySelector('dialog')?.textContent).toContain(second.url);
+  await click('另存为新篇');
+  expect(button('另存为新篇').getAttribute('aria-busy')).toBe('true');
+  expect(host.querySelector('dialog button:enabled')).toBeNull();
+  act(() => {
+    host.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true }));
+  });
+  expect(host.querySelector('dialog')?.textContent).toContain(second.url);
+  await act(async () => {
+    pending.resolve(response({ failed: [{ url: second.url, error: '另存请求失败' }] }));
+    await pending.promise;
+  });
+  expect(host.querySelector('dialog [role=alert]')?.textContent).toContain('另存请求失败');
+  await click('另存为新篇');
+  expect(enqueueClips).toHaveBeenNthCalledWith(3, { urls: [second.url], saveAsNew: true });
+  expect(enqueueClips).toHaveBeenNthCalledWith(4, { urls: [second.url], saveAsNew: true });
+  expect(host.querySelector('textarea')?.value).toBe(failedUrl);
+  expect(host.querySelector('dialog [role=alert]')?.textContent).toContain('网络超时');
+  await click('开始后台采集');
+  expect(enqueueClips).toHaveBeenNthCalledWith(5, { urls: [failedUrl] });
+  expect(host.querySelector('dialog')).toBeNull();
+});
+
+it('protects an open draft against overwrite and allows skipping or cancelling without sending', async () => {
+  await click('编辑');
+  enqueueClips.mockResolvedValueOnce(response({ duplicates: [second, first] }));
+  flush.mockResolvedValueOnce(false);
+  await submit([second.url, first.url]);
+  await click('重新抓取并覆盖');
+  expect(host.querySelector('dialog [role=alert]')?.textContent).toContain('草稿尚未保存');
+  await click('跳过这条');
+  expect(host.querySelector('dialog')?.textContent).toContain(first.url);
+  await click('取消');
+  expect(enqueueClips).toHaveBeenCalledOnce();
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(host.querySelector('header strong')?.textContent).toBe('地图');
+});
+
+it('disables writes offline and drops pending duplicate choices and task updates after an account change', async () => {
+  enqueueClips.mockResolvedValueOnce(response({ duplicates: [first] }));
+  await submit([first.url]);
+  readOnly = true;
+  act(() => {
+    update({ tasks: [task] });
+    root.render(<App />);
+  });
+  expect(button('另存为新篇').disabled).toBe(true);
+  expect(button('重新抓取并覆盖').disabled).toBe(true);
+  expect(button('打开已有文档').disabled).toBe(false);
+  const staleUpdate = update;
+  account = 'two';
+  await renderApp();
+  act(() =>
+    staleUpdate({ tasks: [task], completed: { taskId: 'job', docId: '1', title: '旧账号' } }),
+  );
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(host.textContent).not.toContain(task.displayTitle);
+  expect(refreshAll).not.toHaveBeenCalled();
+  account = 'one';
+  await renderApp();
+  expect(host.querySelector('dialog')).toBeNull();
+});
+
+it('deduplicates repeated sync errors, follows a retried task and opens only its result', async () => {
+  const failed: ClipTaskDto = {
+    ...task,
+    status: 'failed',
+    stage: 'extracting',
+    failedStage: 'cleaning',
+    error: '提取正文失败，内容为空',
+  };
+  const retried = { ...task, id: 'retry' };
+  retryClipTask.mockResolvedValueOnce({ ok: true, traceId: 'retry', value: retried });
+  act(() => {
+    update({ tasks: [failed], syncError: '连接中断' });
+    update({ tasks: [failed], syncError: '连接中断' });
+  });
+  expect(showToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('连接中断'));
+  await click('示例网页，采集失败');
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('提取正文失败，内容为空');
+  await click('重新采集');
+  expect(retryClipTask).toHaveBeenCalledWith(task.id);
+  act(() =>
+    update({ tasks: [retried], completed: { taskId: 'other', docId: '1', title: '后台任务' } }),
+  );
+  expect(host.textContent).toContain('已提交，等待接单');
+  expect(host.textContent).not.toContain('采集失败');
+  act(() => update({ tasks: [], completed: { taskId: 'retry', docId: '1', title: '图例' } }));
+  expect(host.querySelector('header strong')?.textContent).toBe('图例');
+  expect(refreshAll).toHaveBeenCalledTimes(2);
 });

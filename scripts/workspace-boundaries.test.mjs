@@ -27,18 +27,27 @@ test('the server owns cleaning and the desktop main process can capture', async 
   );
 });
 
-test('only the existing desktop call site may import clipDocument', async () => {
-  const legacy = 'apps/desktop/src/main/clip/article-reparse.ts';
-  await check(legacy, "import { clipDocument } from '@clipopo/clip-engine'; void clipDocument;");
-  await check(legacy, "await import('@clipopo/clip-engine');", 'no-restricted-syntax');
+test('even the former desktop clean-up entry point cannot import clipDocument', async () => {
+  const entry = 'apps/desktop/src/main/clip/clip-queue-service.ts';
+  const current = await eslint.calculateConfigForFile(entry);
+  // Removed files are outside the TypeScript project. Check their exact ESLint
+  // policies against the live entry point and exercise both rules on real TS.
+  for (const name of ['article-reparse.ts', 'clip-service.ts']) {
+    const path = 'apps/desktop/src/main/clip/' + name;
+    const configured = await eslint.calculateConfigForFile(path);
+    for (const rule of ['no-restricted-imports', 'no-restricted-syntax']) {
+      assert.deepEqual(configured.rules[rule], current.rules[rule], path);
+    }
+  }
   await check(
-    legacy,
-    "import { parseDoc } from '@clipopo/clip-engine'; void parseDoc;",
+    entry,
+    "import { clipDocument } from '@clipopo/clip-engine'; void clipDocument;",
     'no-restricted-imports',
   );
+  await check(entry, "await import('@clipopo/clip-engine');", 'no-restricted-syntax');
   await check(
-    'apps/desktop/src/main/clip/clip-service.ts',
-    "import { clipDocument } from '@clipopo/clip-engine'; void clipDocument;",
+    entry,
+    "import { parseDoc } from '@clipopo/clip-engine'; void parseDoc;",
     'no-restricted-imports',
   );
 });

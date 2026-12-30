@@ -6,7 +6,6 @@ import {
   type Ack,
 } from '../shared/ipc.js';
 import type { ClipQueueService } from './clip/clip-queue-service.js';
-import type { ClipService } from './clip/clip-service.js';
 import type { LocalStore } from './db/local-store.js';
 import type { DocumentMutations } from './document-mutations.js';
 import type { DiagnosticsSubsystem } from './diagnostics/diagnostics-subsystem.js';
@@ -40,7 +39,6 @@ export interface DesktopIpcServices {
   readonly casStore: CasBlobStore;
   readonly mdMirror: MdMirrorService;
   readonly documents: DocumentMutations;
-  readonly clipService: ClipService;
   readonly clipQueue: ClipQueueService;
   readonly videoQueue: VideoJobQueue;
   readonly remoteVideoRunner: RemoteVideoRunner;
@@ -84,7 +82,6 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
     localStore: services.localStore,
     casStore: services.casStore,
     documents: services.documents,
-    clipService: services.clipService,
     clipQueue: services.clipQueue,
   });
 

@@ -36,12 +36,10 @@ describe('Phase 6 task & media feedback states', () => {
       id: 't1',
       url: 'https://example.com/post',
       displayTitle: '示例网页',
-      syncPolicy: 'inherit',
       status: 'running',
       stage: 'waiting_user',
       message: '请完成人机验证',
       siteLabel: 'Example',
-      queuePosition: 0,
       error: null,
       createdAt: '2026-12-28T00:00:00.000Z',
       updatedAt: '2026-12-28T00:00:00.000Z',
@@ -59,6 +57,7 @@ describe('Phase 6 task & media feedback states', () => {
       ),
     );
     expect(host.textContent).toContain('等待人工验证');
+    expect(host.textContent).not.toMatch(/倒计时|去验证|加载页面/);
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="复制来源链接"]')?.click());
     expect(onCopyUrl).toHaveBeenCalledWith('https://example.com/post');
     act(() =>
@@ -71,7 +70,14 @@ describe('Phase 6 task & media feedback states', () => {
     act(() =>
       root.render(
         <ClipTaskView
-          task={{ ...task, status: 'failed', error: '网络超时' }}
+          task={{
+            ...task,
+            status: 'failed',
+            stage: 'extracting',
+            failedStage: 'cleaning',
+            error: '清洗失败，正文为空',
+          }}
+          onOpenBrowser={vi.fn()}
           onCancel={onCancel}
           onRetry={onRetry}
           onDismiss={onDismiss}
@@ -79,7 +85,8 @@ describe('Phase 6 task & media feedback states', () => {
         />,
       ),
     );
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('网络超时');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('清洗失败，正文为空');
+    expect(host.textContent).not.toMatch(/打开现场记录|内置浏览器登录/);
     act(() =>
       Array.from(host.querySelectorAll('button'))
         .find((b) => b.textContent?.includes('重新采集'))
@@ -96,11 +103,9 @@ describe('Phase 6 task & media feedback states', () => {
       displayTitle: '网页示例',
       status: 'queued',
       stage: 'queued',
-      queuePosition: 2,
       siteLabel: 'Example',
       message: '等待执行',
       error: null,
-      syncPolicy: 'inherit',
       createdAt: '2026-12-28T00:00:00.000Z',
       updatedAt: '2026-12-28T00:00:00.000Z',
     };
@@ -112,14 +117,14 @@ describe('Phase 6 task & media feedback states', () => {
       render(task);
       const main = host.querySelector('button')!;
       expect(main.textContent).toBe('网页示例');
-      expect(main.getAttribute('aria-label')).toContain('正在排队 · 第 2 项');
+      expect(main.getAttribute('aria-label')).toBe('网页示例，正在排队');
       act(() => {
         main.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
         vi.advanceTimersByTime(400);
       });
       const preview = host.querySelector('[role=tooltip]');
       expect(preview?.textContent).toContain('网页剪藏 · example.com');
-      expect(preview?.textContent).toContain('正在排队 · 第 2 项');
+      expect(preview?.textContent).toContain('正在排队 · 等待执行');
       render({
         ...task,
         status: 'running',
@@ -129,6 +134,14 @@ describe('Phase 6 task & media feedback states', () => {
       expect(main.textContent).toBe('网页示例');
       expect(preview?.textContent).toContain('正在采集 · 正在打开页面并等待正文就绪');
       expect(preview?.textContent).not.toContain('排队');
+      render({
+        ...task,
+        status: 'failed',
+        stage: 'extracting',
+        failedStage: 'cleaning',
+        error: '清洗失败，正文为空',
+      });
+      expect(preview?.textContent).toContain('采集失败 · 清洗失败，正文为空');
     } finally {
       vi.useRealTimers();
     }

@@ -44,10 +44,12 @@ function taskStatus(task: Task) {
       icon: ClockIcon,
       tone: 'queued',
       text:
-        task.queuePosition > 0 ? '正在排队 · 第 ' + String(task.queuePosition) + ' 项' : '正在排队',
+        'queuePosition' in task && task.queuePosition > 0
+          ? '正在排队 · 第 ' + String(task.queuePosition) + ' 项'
+          : '正在排队',
     };
   if (task.stage === 'waiting_user')
-    return { icon: ShieldWarningIcon, tone: 'waiting', text: '等待验证' };
+    return { icon: ShieldWarningIcon, tone: 'waiting', text: '等待人工验证' };
   return { icon: SpinnerGapIcon, tone: 'running', text: stages[task.stage] };
 }
 
@@ -74,7 +76,9 @@ export function SidebarTaskRow({
     [
       Status,
       '状态',
-      [text, detail !== text && tone !== 'queued' ? detail : ''].filter(Boolean).join(' · '),
+      [text, detail !== text && (!video || tone !== 'queued') ? detail : '']
+        .filter(Boolean)
+        .join(' · '),
     ],
   ]);
   const action = failed ? onDismiss : onCancel;

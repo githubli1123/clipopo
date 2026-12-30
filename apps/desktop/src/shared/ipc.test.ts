@@ -5,7 +5,7 @@ import {
   BlobsIngestImageResultSchema,
   ClientErrorReportSchema,
   ClipProgressEventSchema,
-  ClipStartInputSchema,
+  ClipEnqueueInputSchema,
   DocsCreateNoteInputSchema,
   IPC_CHANNELS,
   MAX_INGEST_IMAGE_BYTES,
@@ -36,17 +36,21 @@ describe('desktop IPC contracts', () => {
     ).toThrow();
   });
 
-  it('validates ClipStartInputSchema and DocsCreateNoteInputSchema', () => {
-    expect(IPC_CHANNELS.CLIP_START).toBe('clipopo:clip:start');
-    const clip = ClipStartInputSchema.parse({ url: 'https://zhuanlan.zhihu.com/p/1' });
-    expect(clip.syncPolicy).toBe('inherit');
-
-    const shareClip = ClipStartInputSchema.parse({
-      url: '73 甜宝发布了一篇小红书笔记，快来看吧！ https://xhslink.com/o/6q8Lri9pGMr 复制本条信息',
+  it('validates ClipEnqueueInputSchema and DocsCreateNoteInputSchema', () => {
+    expect(IPC_CHANNELS.CLIP_ENQUEUE).toBe('clipopo:clip:enqueue');
+    const urls = ['https://zhuanlan.zhihu.com/p/1'];
+    expect(ClipEnqueueInputSchema.parse({ urls, saveAsNew: true })).toEqual({
+      urls,
+      saveAsNew: true,
     });
-    expect(shareClip.url).toBe('https://xhslink.com/o/6q8Lri9pGMr');
-
-    expect(() => ClipStartInputSchema.parse({ url: 'javascript:alert(1)' })).toThrow();
+    for (const input of [
+      { urls: ['javascript:alert(1)'] },
+      { urls, syncPolicy: 'local_only' },
+      { urls, saveAsNew: true, overwriteDocId: 'doc' },
+      { urls: [...urls, ...urls], overwriteDocId: 'doc' },
+    ]) {
+      expect(ClipEnqueueInputSchema.safeParse(input).success).toBe(false);
+    }
 
     const progress = ClipProgressEventSchema.parse({
       stage: 'waiting_user',

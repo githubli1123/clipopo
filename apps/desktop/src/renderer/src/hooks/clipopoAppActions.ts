@@ -4,7 +4,6 @@ import type {
   AuthRegisterInput,
   CleanupBlobsResult,
   ClipopoDesktopBridge,
-  ClipStartInput,
   DesktopAuthState,
   DesktopDocDto,
   DesktopDocSummaryDto,
@@ -57,7 +56,6 @@ export interface ClipopoAppState {
   readonly settings: DesktopSettingsDto | null;
   readonly authProfiles: SavedAuthProfileDto[];
   readonly loading: boolean;
-  readonly clipping: boolean;
   readonly syncing: boolean;
   readonly toastMessage: string | null;
   setActiveId: (id: string | null) => void;
@@ -66,7 +64,6 @@ export interface ClipopoAppState {
   showToast: (msg: string) => void;
   dismissToast: () => void;
   refreshAll: () => Promise<void>;
-  clipUrl: (input: ClipStartInput) => Promise<boolean>;
   createNote: (input: DocsCreateNoteInput) => Promise<boolean>;
   readonly readOnly: boolean;
   readonly saveDraft: SaveDraft;

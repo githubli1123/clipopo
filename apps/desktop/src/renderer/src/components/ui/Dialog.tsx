@@ -11,7 +11,7 @@ function openDialog(dialog: HTMLDialogElement | null) {
     if (
       previous instanceof HTMLElement &&
       previous.isConnected &&
-      document.activeElement === document.body
+      (document.activeElement === document.body || dialog.contains(document.activeElement))
     )
       previous.focus({ preventScroll: true });
   };

@@ -163,7 +163,7 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
             <p className={styles.fieldDesc}>
               {articleMode === 'repair_media'
                 ? '不改动当前标题与正文文字，仅使用当前浏览器会话重新拉取未归档成功的图片并替换为离线资源。'
-                : '使用当前内置浏览器登录态重新访问来源网页，按最新清洗规则重新提取正文并归档图片。'}
+                : '云端会重新访问公开网页，提取正文并归档图片。不会使用本机浏览器的登录信息。'}
             </p>
           </div>
         ) : (
@@ -220,9 +220,13 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
               options={TARGET_MODE_OPTIONS}
             />
             <p className={styles.fieldDesc}>
-              {targetMode === 'overwrite'
-                ? `原地更新当前文档，保留创建时间与已打标签（${String(doc.tags.length)} 个）。`
-                : '保留当前文档不动，将重新解析结果另存为一篇新文档并继承原标签。'}
+              {isArticle
+                ? targetMode === 'overwrite'
+                  ? '覆盖后保留原目录和标签，并保存上一版正文，方便回退。'
+                  : '保留当前文档，将新剪藏另存到原目录。'
+                : targetMode === 'overwrite'
+                  ? `原地更新当前文档，保留创建时间与已打标签（${String(doc.tags.length)} 个）。`
+                  : '保留当前文档不动，将重新解析结果另存为一篇新文档并继承原标签。'}
             </p>
           </div>
         )}
@@ -230,9 +234,7 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
         {showOverwriteWarning && (
           <div className={styles.notice} role="alert">
             <WarningIcon size={14} className={styles.noticeIcon} aria-hidden="true" />
-            <span>
-              检测到该文档在采集后有过本地修改，选择覆盖更新会替换当前正文（标签将保留）。
-            </span>
+            <span>该文档在采集后可能有过修改。覆盖会替换当前正文，标签将保留。</span>
           </div>
         )}
 

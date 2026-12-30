@@ -168,9 +168,18 @@ export async function executeClaimedArticleJob(
       mediaUpdates,
       abortController.signal,
     );
+    if (completedJob.status === 'failed') {
+      const failedStage = completedJob.failedStage ?? stage;
+      await deps.scratchManager.fail(scratch, {
+        stage: failedStage,
+        reason: completedJob.errorMessage ?? completedJob.errorCode,
+      });
+      return { kind: 'failed', stage: failedStage, errorCode: completedJob.errorCode };
+    }
+    if (completedJob.status !== 'completed')
+      throw new Error('Unexpected completion status: ' + completedJob.status);
     await deps.scratchManager.complete(scratch);
-    const docId =
-      completedJob.status === 'completed' ? completedJob.docId : (completedJob.docId ?? '');
+    const docId = completedJob.docId;
     jobLog.info('cloud job completed', {
       docId,
       reusedSnapshot,

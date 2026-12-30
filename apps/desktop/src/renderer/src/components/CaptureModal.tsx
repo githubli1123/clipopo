@@ -1,7 +1,13 @@
 import { classifyClipUrl, type SyncPolicy } from '@clipopo/shared';
 import { VideoIcon, XIcon } from '@phosphor-icons/react';
 import { useState, type FormEvent, type JSX, type ReactNode } from 'react';
-import { extractHttpUrlsFromBatchInput, type DocsCreateNoteInput } from '../../../shared/ipc.js';
+import {
+  extractHttpUrlsFromBatchInput,
+  type ClipEnqueueResult,
+  type DocsCreateNoteInput,
+} from '../../../shared/ipc.js';
+import { toErrorMessage } from '../hooks/clipopoAppActions.js';
+import { DuplicateBookmarkDialog, type ResolveDuplicate } from './DuplicateBookmarkDialog.js';
 import { Button, Dialog, IconButton, Input, SegmentedControl, TextArea } from './ui/index.js';
 import styles from './CaptureModal.module.css';
 
@@ -10,7 +16,8 @@ interface CaptureModalProps {
   readonly readOnly?: boolean;
   readonly toast?: ReactNode;
   readonly onClose: () => void;
-  readonly onEnqueueClips: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
+  readonly onEnqueueClips: (urls: string[]) => Promise<ClipEnqueueResult>;
+  readonly onResolveDuplicate: ResolveDuplicate;
   readonly onEnqueueVideoUrls: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
   readonly onPickAndImportLocalVideos: (syncPolicy: SyncPolicy) => Promise<boolean>;
   readonly onCreateNote: (input: DocsCreateNoteInput) => Promise<boolean>;
@@ -35,6 +42,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
   const [urlInput, setUrlInput] = useState('');
   const [urlError, setUrlError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [duplicates, setDuplicates] = useState<ClipEnqueueResult['duplicates']>([]);
   const [noteTitle, setNoteTitle] = useState('');
 
   const detectedUrls = extractHttpUrlsFromBatchInput(urlInput);
@@ -54,25 +62,27 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
     setUrlError(null);
     setSubmitting(true);
     try {
-      const batches = [
-        { urls: articleUrls, enqueue: onEnqueueClips },
-        { urls: videoUrls, enqueue: onEnqueueVideoUrls },
-      ].filter(({ urls }) => urls.length);
-      const results = await Promise.allSettled(
-        batches.map(async ({ urls, enqueue }) => enqueue(urls, 'cloud_sync')),
-      );
-      const failed = batches.flatMap(({ urls }, index) => {
-        const result = results[index];
-        return result?.status === 'fulfilled' && result.value ? [] : urls;
-      });
-      if (!failed.length) {
-        onClose();
-      } else if (failed.length === detectedUrls.length) {
-        setUrlError('链接未能加入队列，请重试。');
-      } else {
-        setUrlInput(failed.join('\n'));
-        setUrlError(`还有 ${failed.length} 条链接未加入队列。已保留这些链接，可直接重试。`);
+      const [articles, videos] = await Promise.allSettled([
+        articleUrls.length ? onEnqueueClips(articleUrls) : null,
+        videoUrls.length ? onEnqueueVideoUrls(videoUrls, 'cloud_sync') : true,
+      ]);
+      const result = articles.status === 'fulfilled' ? articles.value : null;
+      const failed =
+        articles.status === 'rejected'
+          ? [...articleUrls]
+          : (result?.failed ?? []).map(({ url }) => url);
+      if (videos.status === 'rejected' || !videos.value) failed.push(...videoUrls);
+      if (failed.length) {
+        const reason =
+          articles.status === 'rejected'
+            ? toErrorMessage(articles.reason)
+            : (result?.failed?.[0]?.error ??
+              (videos.status === 'rejected' ? toErrorMessage(videos.reason) : ''));
+        if (failed.length !== detectedUrls.length) setUrlInput(failed.join('\n'));
+        setUrlError(`${failed.length} 条链接未加入队列，可重试。${reason}`);
       }
+      if (result?.duplicates.length) setDuplicates(result.duplicates);
+      else if (!failed.length) onClose();
     } finally {
       setSubmitting(false);
     }
@@ -99,6 +109,28 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
           tags: [],
         }),
       );
+  }
+
+  function finishDuplicates() {
+    if (urlError) setDuplicates([]);
+    else onClose();
+  }
+
+  const current = duplicates[0];
+  if (current) {
+    return (
+      <DuplicateBookmarkDialog
+        key={current.url}
+        item={current}
+        remaining={duplicates.length}
+        readOnly={Boolean(props.readOnly)}
+        onResolve={props.onResolveDuplicate}
+        onNext={() =>
+          duplicates.length > 1 ? setDuplicates(duplicates.slice(1)) : finishDuplicates()
+        }
+        onClose={finishDuplicates}
+      />
+    );
   }
 
   const cancel = (

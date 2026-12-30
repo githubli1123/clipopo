@@ -5,6 +5,7 @@ import type { useClipQueue } from '../hooks/useClipQueue.js';
 import type { ReparseActionsState } from '../hooks/useReparseActions.js';
 import type { useVideoQueue } from '../hooks/useVideoQueue.js';
 import { CaptureModal } from './CaptureModal.js';
+import type { ResolveDuplicate } from './DuplicateBookmarkDialog.js';
 import { QuickSearchModal } from './QuickSearchModal.js';
 import { ReparseModal } from './ReparseModal.js';
 import { SettingsPage, type SettingsSectionId } from './settings/SettingsPage.js';
@@ -25,7 +26,7 @@ interface WorkspaceModalsProps {
   readonly onCloseSearch: () => void;
   readonly onCloseCapture: () => void;
   readonly onCloseSettings: () => void;
-  readonly onSelectDoc: (id: string) => void;
+  readonly onSelectDoc: (id: string) => Promise<boolean>;
   readonly onExitEdit: () => void;
   readonly onEnterEdit: () => void;
 }
@@ -62,6 +63,26 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
     return true;
   }
 
+  const resolveDuplicate: ResolveDuplicate = async ({ url, docId }, choice) => {
+    if (choice === 'open') {
+      if (!(await onSelectDoc(docId)))
+        throw new Error('当前草稿尚未保存。请先保存后再打开已有文档。');
+      await app.refreshAll();
+      return;
+    }
+    if (choice === 'overwrite' && editMode && app.activeDoc?.id === docId) {
+      if (!(await flushEditRef.current?.()))
+        throw new Error('当前草稿尚未保存，请先保存后再重新抓取。');
+      props.onExitEdit();
+    }
+    const result = await clipQueue.enqueueClips({
+      urls: [url],
+      ...(choice === 'overwrite' ? { overwriteDocId: docId } : { saveAsNew: true }),
+    });
+    if (result.failed?.length) throw new Error(result.failed[0]?.error);
+    if (result.duplicates.length) throw new Error('收藏记录已更改，请重新提交链接。');
+  };
+
   const activeTaskCount =
     clipQueue.tasks.filter((t) => t.status === 'running' || t.status === 'queued').length +
     videoQueue.jobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
@@ -69,7 +90,11 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
   return (
     <>
       {searchOpen && (
-        <QuickSearchModal docs={app.docs} onClose={onCloseSearch} onSelectDoc={onSelectDoc} />
+        <QuickSearchModal
+          docs={app.docs}
+          onClose={onCloseSearch}
+          onSelectDoc={(id) => void onSelectDoc(id)}
+        />
       )}
       {captureOpen && (
         <CaptureModal
@@ -77,7 +102,8 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
           readOnly={app.readOnly}
           activeTaskCount={activeTaskCount}
           onClose={onCloseCapture}
-          onEnqueueClips={clipQueue.enqueueClips}
+          onEnqueueClips={(urls) => clipQueue.enqueueClips({ urls })}
+          onResolveDuplicate={resolveDuplicate}
           onEnqueueVideoUrls={videoQueue.enqueueVideoUrls}
           onPickAndImportLocalVideos={videoQueue.pickAndImportLocalVideos}
           onCreateNote={async (input) => {

@@ -5,6 +5,7 @@ import {
   ClaimClipJobRequestSchema,
   CompleteClipJobRequestSchema,
   FailClipJobRequestSchema,
+  ListClipJobsQuerySchema,
   RenewClipJobLeaseRequestSchema,
   ReportClipJobGateRequestSchema,
   SubmitClipJobCheckpointRequestSchema,
@@ -84,6 +85,15 @@ export function createUserClipJobRoutes(deps: {
     const input = await parseJsonBody(c, SubmitClipJobSchema);
     const result = await deps.clipJobRepo.submitJob(authUser.userId, input, deps.clock());
     return okEnvelope(c, result, 200);
+  });
+
+  router.get('/', async (c) => {
+    const { userId } = requireAuthUser(c);
+    const query = ListClipJobsQuerySchema.safeParse(c.req.query());
+    if (!query.success) {
+      throwAppError('INVALID_INPUT', 'Invalid clip job list query', { retryable: false });
+    }
+    return okEnvelope(c, await deps.clipJobRepo.listJobsForUser(userId, query.data));
   });
 
   router.get('/:jobId', async (c) => {
@@ -176,12 +186,14 @@ export function createRunnerJobRoutes(deps: {
     const caller = await resolveRunnerCaller(c, deps);
     const jobId = c.req.param('jobId');
     const input = await parseJsonBody(c, SubmitHtmlSnapshotRequestSchema);
-    const found = await deps.clipJobRepo.getJobForRunner(jobId, caller);
-    if (!found) {
-      throwAppError('NOT_FOUND', 'Clip job not found', { retryable: false });
-    }
+    const { userId } = await deps.clipJobRepo.verifyActiveLeaseOwner(
+      jobId,
+      caller,
+      input.leaseId,
+      deps.clock(),
+    );
 
-    const storageKey = `job-snapshots/${found.userId}/${jobId}/html_snapshot.json`;
+    const storageKey = `job-snapshots/${userId}/${jobId}/html_snapshot.json`;
     const encoded = new TextEncoder().encode(JSON.stringify(input.snapshot));
     const putRes = await deps.blobStorage.put(storageKey, encoded, 'application/json');
     if (!putRes.ok) {
@@ -194,6 +206,7 @@ export function createRunnerJobRoutes(deps: {
       caller,
       leaseId: input.leaseId,
       snapshotStorageKey: storageKey,
+      finalUrl: input.snapshot.url,
       cleanResult,
       now: deps.clock(),
     });

@@ -2,7 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   AuthSessionResponseSchema,
   BlobCheckResponseSchema,
-  CleanResultSchema,
   createAppError,
   createResultEnvelopeSchema,
   DiagnosticReportUploadResponseSchema,
@@ -18,8 +17,6 @@ import {
   type AppError,
   type AuthSessionResponse,
   type BlobCheckResponse,
-  type CleanRequest,
-  type CleanResult,
   type DiagnosticReportUploadRequest,
   type DiagnosticReportUploadResponse,
   type LoginRequest,
@@ -67,7 +64,7 @@ function mapBlobHttpError(status: number, action: 'upload' | 'download'): AppErr
 
 export type FetchLike = typeof fetch;
 
-async function requestEnvelope<T>(
+export async function requestEnvelope<T>(
   fetchImpl: FetchLike,
   url: string,
   init: Omit<RequestInit, 'headers'> & { readonly headers?: Record<string, string> },
@@ -147,22 +144,6 @@ export class CloudApiClient {
         body: JSON.stringify(body),
       },
       AuthSessionResponseSchema,
-    );
-  }
-
-  clean(session: DesktopAuthSession, body: CleanRequest): Promise<Result<CleanResult, AppError>> {
-    return requestEnvelope(
-      this.fetchImpl,
-      `${normalizeBaseUrl(session.serverUrl)}/v1/clean`,
-      {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${session.accessToken}`,
-        },
-        body: JSON.stringify(body),
-      },
-      CleanResultSchema,
     );
   }
 

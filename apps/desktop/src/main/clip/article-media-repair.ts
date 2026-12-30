@@ -21,7 +21,20 @@ import type { LocalDocument } from '../db/types.js';
 import { toByteStream } from '../storage/cas-blob-store.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import type { MediaFetchFailureDetail } from './clip-session.js';
-import type { ClipServiceDeps } from './clip-service.js';
+import type { LocalStore } from '../db/local-store.js';
+import type { ClipTraceRecorder } from '../diagnostics/trace-recorder.js';
+import type { DocumentWriter } from '../document-mutations.js';
+import type { CasBlobStore } from '../storage/cas-blob-store.js';
+import type { ImageFetcher } from './electron-capturer.js';
+
+export interface MediaRepairDeps {
+  readonly localStore: LocalStore;
+  readonly casStore: CasBlobStore;
+  readonly documents: DocumentWriter;
+  readonly imageFetcher: ImageFetcher;
+  readonly traceRecorder?: ClipTraceRecorder;
+  readonly onTraceRecorded?: (record: ClipTraceRecord) => void;
+}
 
 function needsMediaRepair(item: MediaAsset): boolean {
   if (item.kind === 'image') {
@@ -39,7 +52,7 @@ function needsMediaRepair(item: MediaAsset): boolean {
 }
 
 async function fetchRepairToCas(
-  deps: ClipServiceDeps,
+  deps: MediaRepairDeps,
   url: string,
   refererUrl: string | undefined,
   allowVideo: boolean,
@@ -72,7 +85,7 @@ async function fetchRepairToCas(
 }
 
 async function recordMediaRepairTrace(
-  deps: ClipServiceDeps,
+  deps: MediaRepairDeps,
   params: {
     readonly doc: LocalDocument;
     readonly taskId?: string;
@@ -149,7 +162,7 @@ async function recordMediaRepairTrace(
 }
 
 export async function runArticleMediaRepair(
-  deps: ClipServiceDeps,
+  deps: MediaRepairDeps,
   params: {
     readonly doc: LocalDocument;
     readonly taskId?: string;
@@ -277,7 +290,10 @@ export async function runArticleMediaRepair(
   }
 
   const updated = await deps.documents.update(doc.id, (latest) => {
-    const nextManifest = latest.mediaManifest.map((m) => patchedById.get(m.id) ?? m);
+    const nextManifest = latest.mediaManifest.map((m) => {
+      const patch = patchedById.get(m.id);
+      return patch?.sourceUrl === m.sourceUrl && needsMediaRepair(m) ? patch : m;
+    });
     return {
       contentMd: rewriteImageUrls(latest.contentMd, replacements),
       mediaManifest: nextManifest,

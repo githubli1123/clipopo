@@ -4,9 +4,8 @@ import type { SiteSpec } from '@clipopo/shared';
 import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import { app, BrowserWindow, nativeTheme, safeStorage } from 'electron';
 import { initClipUserAgentFallback } from './clip/clip-ua.js';
-import { createClipDebugDumper } from './clip/clip-debug-dumper.js';
 import { ClipQueueService } from './clip/clip-queue-service.js';
-import { ClipService } from './clip/clip-service.js';
+import { ClipJobsClient } from './sync/clip-jobs-client.js';
 import { createElectronCapturer } from './clip/electron-capturer.js';
 import { LocalStore } from './db/local-store.js';
 import { createElectronSafeStorageCodec } from './db/secret-codec.js';
@@ -191,7 +190,7 @@ void app
       const cached = localStore.getCachedSiteSpecsList();
       return cached.length > 0 ? cached : getDefaultSiteSpecs();
     };
-    const { capturer, imageFetcher } = createElectronCapturer(logger, {
+    const { imageFetcher } = createElectronCapturer(logger, {
       getSiteSpecs: getActiveSiteSpecs,
     });
     const forceFullDump = resolveDebugDumpEnabled(env.debugDumpClip, app.isPackaged);
@@ -203,43 +202,26 @@ void app
       appVersion: app.getVersion() || '0.0.0',
       forceFullDump,
     });
-    const debugDumper = forceFullDump
-      ? createClipDebugDumper({
-          rootDir: join(userDataDir, 'debug-clips'),
-          logger,
-        })
-      : undefined;
-    const clipService = new ClipService({
-      localStore,
-      casStore,
-      documents,
-      cloudClient,
-      capturer,
-      imageFetcher,
-      logger,
-      debugDumper,
-      traceRecorder: diagnostics.recorder,
-      onTraceRecorded: (record) => diagnostics.handleArticleTraceRecorded(record),
-      onEmbeddedVideosDiscovered: (doc, mediaIds) => {
-        for (const mediaId of mediaIds) {
-          activeVideoQueue?.enqueueEmbeddedBackfill({
-            docId: doc.id,
-            mediaId,
-            displayTitle: doc.title,
-            forceArchive: false,
-          });
-        }
-      },
-      onProgress: (event) => {
-        if (activeMainWindow && !activeMainWindow.isDestroyed()) {
-          activeMainWindow.webContents.send(IPC_CHANNELS.CLIP_PROGRESS, event);
-        }
-      },
-    });
-
     const clipQueue = new ClipQueueService({
-      clipService,
-      logger,
+      localStore,
+      client: new ClipJobsClient(),
+      syncEngine,
+      repair: {
+        localStore,
+        casStore,
+        documents,
+        imageFetcher,
+        traceRecorder: diagnostics.recorder,
+        onTraceRecorded: (record) => diagnostics.handleArticleTraceRecorded(record),
+      },
+      onEmbeddedVideo: (doc, mediaId) => {
+        activeVideoQueue?.enqueueEmbeddedBackfill({
+          docId: doc.id,
+          mediaId,
+          displayTitle: doc.title,
+          forceArchive: false,
+        });
+      },
       onUpdate: (event) => {
         if (activeMainWindow && !activeMainWindow.isDestroyed()) {
           activeMainWindow.webContents.send(IPC_CHANNELS.CLIP_QUEUE_UPDATE, event);
@@ -298,7 +280,6 @@ void app
       localStore,
       casStore,
       mdMirror,
-      clipService,
       clipQueue,
       videoQueue,
       remoteVideoRunner,
@@ -322,6 +303,7 @@ void app
     activeMainWindow.on('closed', () => {
       activeMainWindow = null;
     });
+    clipQueue.start();
     syncEngine.startPolling(30_000);
     void syncEngine.syncNow('startup');
     updater.start();

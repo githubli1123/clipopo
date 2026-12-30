@@ -125,7 +125,7 @@ export function canCloudClaimJob(params: {
     return true;
   }
   const waitMs = Math.max(0, now.getTime() - job.updatedAt.getTime());
-  return waitMs >= Math.min(2, onlineDesktops.length) * config.primaryClaimGraceMs;
+  return waitMs >= onlineDesktops.length * config.primaryClaimGraceMs;
 }
 
 export function hasNextCascadeRunner(params: {

@@ -46,8 +46,6 @@ import type {
   BlobsIngestImageInput,
   BlobsIngestImageResult,
   CleanupBlobsResult,
-  ClipProgressEvent,
-  ClipStartInput,
   DesktopAuthState,
   DesktopDocDto,
   DesktopDocSummaryDto,
@@ -110,9 +108,6 @@ export const IPC_CHANNELS = {
   DOCS_DELETE: 'clipopo:docs:delete',
   DOCS_RESTORE: 'clipopo:docs:restore',
   DOCS_ROLLBACK: 'clipopo:docs:rollback',
-  CLIP_START: 'clipopo:clip:start',
-  CLIP_CANCEL: 'clipopo:clip:cancel',
-  CLIP_PROGRESS: 'clipopo:clip:progress',
   CLIP_ENQUEUE: 'clipopo:clip:enqueue',
   CLIP_REPARSE_DOC: 'clipopo:clip:reparse-doc',
   CLIP_LIST_TASKS: 'clipopo:clip:list-tasks',
@@ -211,11 +206,8 @@ export interface ClipopoDesktopBridge {
   restoreDoc(id: string): Promise<ResultEnvelope<DesktopDocDto>>;
   rollbackDoc(id: string): Promise<ResultEnvelope<DesktopDocDto>>;
   deleteDoc(id: string): Promise<ResultEnvelope<Ack>>;
-  clipUrl(input: ClipStartInput): Promise<ResultEnvelope<DesktopDocDto>>;
-  cancelClip?(): Promise<ResultEnvelope<Ack>>;
-  onClipProgress?(listener: (event: ClipProgressEvent) => void): () => void;
   enqueueClips(input: ClipEnqueueInput): Promise<ResultEnvelope<ClipEnqueueResult>>;
-  reparseArticleDoc?(input: ClipReparseInput): Promise<ResultEnvelope<ClipTaskDto | null>>;
+  reparseArticleDoc(input: ClipReparseInput): Promise<ResultEnvelope<ClipTaskDto | null>>;
   listClipTasks(): Promise<ResultEnvelope<ClipTaskDto[]>>;
   cancelClipTask(taskId: string): Promise<ResultEnvelope<Ack>>;
   retryClipTask(taskId: string): Promise<ResultEnvelope<ClipTaskDto | null>>;
