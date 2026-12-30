@@ -200,6 +200,7 @@ describe('mobile library', () => {
             id: 'm2',
             kind: 'video',
             sourceUrl: 'https://example.org/movie',
+            posterBlobHash: a,
             blobHash: v,
             status: 'local',
           },
@@ -218,6 +219,8 @@ describe('mobile library', () => {
     expect(html.indexOf('https://assets.test/motion')).toBeLessThan(
       html.indexOf('https://assets.test/movie'),
     );
+    expect(html).toMatch(/<video [^>]*preload="none"[^>]*src="https:\/\/assets\.test\/motion"/);
+    expect(html).toMatch(/<video [^>]*preload="metadata"[^>]*src="https:\/\/assets\.test\/movie"/);
     for (const text of [
       '<table>',
       'hljs-keyword',

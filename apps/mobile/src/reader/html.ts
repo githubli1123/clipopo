@@ -59,16 +59,9 @@ function media(item: MediaAsset, alt: string, urls: Addresses) {
   const link = original ? '<a href="' + escape(original) + '">打开来源 ↗</a>' : '';
   const cover = poster ? ' poster="' + escape(poster) + '"' : '';
   const player = item.kind === 'audio' ? 'audio' : 'video';
+  const preload = live && poster ? 'none' : 'metadata';
   const body = file
-    ? '<' +
-      player +
-      ' controls playsinline preload="metadata"' +
-      cover +
-      ' src="' +
-      escape(file) +
-      '"></' +
-      player +
-      '>'
+    ? `<${player} controls playsinline preload="${preload}"${cover} src="${escape(file)}"></${player}>`
     : (poster ? image(poster, alt) : '') +
       '<span class="missing">' +
       (live ? '实况视频' : '媒体文件') +
