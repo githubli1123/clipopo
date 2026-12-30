@@ -65,6 +65,7 @@ describe('Server clip job feed', () => {
     const { store, engine, cas } = device;
     queue = new ClipQueueService({
       localStore: store,
+      runner: { cancel: vi.fn(), start: vi.fn(), dispose: vi.fn(), resetWorkspace: vi.fn() },
       syncEngine: engine,
       client,
       repair: {
@@ -88,7 +89,11 @@ describe('Server clip job feed', () => {
       enqueued: [{ id: 'job', status: 'queued' }],
       skippedDuplicates: 1,
     });
-    expect(client.submit).toHaveBeenCalledWith(expect.anything(), { url, targetRunner: 'cloud' });
+    expect(client.submit).toHaveBeenCalledWith(expect.anything(), {
+      url,
+      targetRunner: 'desktop',
+      targetDeviceId: 'laptop',
+    });
     expect(device.store.listDocuments()).toEqual([]);
     client.list.mockResolvedValue({ jobs: [completed], nextCursor: null });
     await expect(queue.refresh()).rejects.toThrow('尚未同步');
@@ -127,12 +132,14 @@ describe('Server clip job feed', () => {
     await queue.enqueueReparse({ docId: saved.id, mode: 'full', targetMode: 'copy' });
     expect(client.submit.mock.calls[1]?.[1]).toEqual({
       url,
-      targetRunner: 'cloud',
+      targetRunner: 'desktop',
+      targetDeviceId: 'laptop',
       overwriteDocId: saved.id,
     });
     expect(client.submit.mock.calls[2]?.[1]).toEqual({
       url,
-      targetRunner: 'cloud',
+      targetRunner: 'desktop',
+      targetDeviceId: 'laptop',
       saveAsNew: true,
       folderPath: 'A/B',
     });

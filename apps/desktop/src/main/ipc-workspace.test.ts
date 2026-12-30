@@ -34,6 +34,7 @@ describe('desktop account boundary', () => {
     queue = new ClipQueueService({
       localStore: store,
       client: new ClipJobsClient(),
+      runner: { cancel: vi.fn(), start: vi.fn(), dispose: vi.fn(), resetWorkspace: vi.fn() },
       syncEngine: engine,
       repair: { ...services, imageFetcher: { fetchImage: vi.fn() } },
       onUpdate: vi.fn(),

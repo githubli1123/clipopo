@@ -3,10 +3,10 @@ import type { LoggerPort } from '@clipopo/core';
 import type { SiteSpec } from '@clipopo/shared';
 import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import { app, BrowserWindow, nativeTheme, safeStorage } from 'electron';
+import { selectClipWorkspace } from './clip/clip-session.js';
 import { initClipUserAgentFallback } from './clip/clip-ua.js';
 import { ClipQueueService } from './clip/clip-queue-service.js';
-import { ClipJobsClient } from './sync/clip-jobs-client.js';
-import { createElectronCapturer } from './clip/electron-capturer.js';
+import { createRunner } from './clip/create-runner.js';
 import { LocalStore } from './db/local-store.js';
 import { createElectronSafeStorageCodec } from './db/secret-codec.js';
 import {
@@ -158,10 +158,13 @@ void app
     const localStore = new LocalStore(join(userDataDir, 'clipopo.db'), {
       secretCodec,
       onWorkspaceChange() {
+        getBrowserTabService(logger).closeAllTabs();
+        selectClipWorkspace(localStore.getAuthSession());
         activeClipQueue?.resetWorkspace();
         activeVideoQueue?.resetWorkspace();
       },
     });
+    selectClipWorkspace(localStore.getAuthSession());
     const authProfileStore = new AuthProfileStore(
       join(appDataDir, 'clipopo-shared', 'auth-profiles.json'),
       secretCodec,
@@ -190,9 +193,6 @@ void app
       const cached = localStore.getCachedSiteSpecsList();
       return cached.length > 0 ? cached : getDefaultSiteSpecs();
     };
-    const { imageFetcher } = createElectronCapturer(logger, {
-      getSiteSpecs: getActiveSiteSpecs,
-    });
     const forceFullDump = resolveDebugDumpEnabled(env.debugDumpClip, app.isPackaged);
     const diagnostics = createDiagnosticsSubsystem({
       userDataDir,
@@ -202,9 +202,20 @@ void app
       appVersion: app.getVersion() || '0.0.0',
       forceFullDump,
     });
+    const { client, runner, imageFetcher } = createRunner({
+      logger,
+      userDataDir,
+      localStore,
+      cas: casStore,
+      syncEngine,
+      getSiteSpecs: getActiveSiteSpecs,
+      settings: () => videoSettingsStore.getSettings(),
+      onChange: () => activeClipQueue?.wake(),
+    });
     const clipQueue = new ClipQueueService({
       localStore,
-      client: new ClipJobsClient(),
+      client,
+      runner,
       syncEngine,
       repair: {
         localStore,

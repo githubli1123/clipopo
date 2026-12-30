@@ -49,11 +49,26 @@ export function withLocalMedia(
   const byId = new Map(rows.map((row) => [row['media_id'], row]));
   const assetHashes = new Set(doc.assetHashes);
   const mediaManifest = doc.mediaManifest.map((asset) => {
-    const mapping = byId.get(asset.id);
-    if (asset.blobHash || mapping?.['source_url'] !== asset.sourceUrl) return asset;
-    const blobHash = asString(mapping['hash']);
-    assetHashes.add(blobHash);
-    return { ...asset, blobHash, status: 'local' as const, archiveState: 'archived' as const };
+    const mapped = (id: string, url?: string) => {
+      const row = byId.get(id);
+      if (!url || row?.['source_url'] !== url) return;
+      const hash = asString(row['hash']);
+      assetHashes.add(hash);
+      return hash;
+    };
+    const next = { ...asset };
+    const blobHash = !asset.blobHash && mapped(asset.id, asset.sourceUrl);
+    if (blobHash) {
+      next.blobHash = blobHash;
+      next.status = 'local';
+      if (asset.kind === 'live_photo') next.posterBlobHash = blobHash;
+      else if (asset.kind !== 'image') next.archiveState = 'archived';
+    }
+    const poster = !next.posterBlobHash && mapped('poster:' + asset.id, asset.posterUrl);
+    if (poster) next.posterBlobHash = poster;
+    const motion = !next.motionBlobHash && mapped('motion:' + asset.id, asset.motionUrl);
+    if (motion) next.motionBlobHash = motion;
+    return next;
   });
   return { ...doc, mediaManifest, assetHashes: [...assetHashes] };
 }

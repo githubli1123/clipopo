@@ -14,10 +14,12 @@ import type { MediaRepairDeps } from './article-media-repair.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import { readJobFeed } from './clip-job-feed.js';
 import { projectTask } from './clip-task.js';
+import type { DesktopRunner } from './desktop-runner.js';
 import { MediaRepairTasks } from './media-repair-tasks.js';
 
 interface ClipQueueDeps {
   localStore: LocalStore;
+  runner: Pick<DesktopRunner, 'cancel' | 'start' | 'dispose' | 'resetWorkspace'>;
   client: Pick<ClipJobsClient, 'submit' | 'cancel' | 'get' | 'list'>;
   syncEngine: Pick<SyncEngine, 'syncNow'>;
   repair: MediaRepairDeps;
@@ -55,6 +57,10 @@ export class ClipQueueService {
 
   start() {
     this.started = true;
+    this.deps.runner.start();
+    this.schedule(0);
+  }
+  wake() {
     this.schedule(0);
   }
   private schedule(delay: number) {
@@ -164,6 +170,7 @@ export class ClipQueueService {
       if (
         (m.kind === 'video' || m.kind === 'embed') &&
         !m.blobHash &&
+        (m.kind === 'embed' || !m.archiveState) &&
         m.role !== 'decorative' &&
         m.archiveState !== 'failed' &&
         isSafeExternalUrl(m.sourceUrl)
@@ -175,7 +182,10 @@ export class ClipQueueService {
   private async submit(account: ClipJobAccount, input: SubmitClipJob) {
     if (classifyClipUrl(input.url).kind !== 'article')
       throwAppError('INVALID_INPUT', '独立视频请使用视频笔记入口。');
-    const result = await this.deps.client.submit(account, input);
+    const result = await this.deps.client.submit(account, {
+      ...input,
+      targetDeviceId: account.session.device.id,
+    });
     account.signal.throwIfAborted();
     if (result.code === 'DUPLICATE_BOOKMARK') return { docId: result.docId, url: input.url };
     const task = projectTask(result.job);
@@ -199,7 +209,7 @@ export class ClipQueueService {
       try {
         const result = await this.submit(account, {
           url,
-          targetRunner: 'cloud',
+          targetRunner: 'desktop',
           overwriteDocId: input.overwriteDocId,
           saveAsNew: input.saveAsNew,
         });
@@ -245,7 +255,7 @@ export class ClipQueueService {
     if (!doc.sourceUrl) throwAppError('INVALID_INPUT', '当前文档缺少来源网址，无法重新采集');
     const result = await this.submit(account, {
       url: doc.sourceUrl,
-      targetRunner: 'cloud',
+      targetRunner: 'desktop',
       ...(input.targetMode === 'copy'
         ? { saveAsNew: true, folderPath: doc.folderPath }
         : { overwriteDocId: doc.id }),
@@ -262,6 +272,7 @@ export class ClipQueueService {
         this.schedule(0);
         throwAppError('CONFLICT', '任务已经结束，无法取消。正在刷新结果。');
       }
+      this.deps.runner.cancel(id);
       this.dismissed.add(id);
       this.tasks.delete(id);
       this.submitted.delete(id);
@@ -284,7 +295,7 @@ export class ClipQueueService {
     const input = this.submitted.get(id) ?? {
       url: task.url,
       overwriteDocId: task.docId,
-      targetRunner: 'cloud',
+      targetRunner: 'desktop',
     };
     const result = await this.submit(this.account(), input);
     if (result && !('id' in result))
@@ -303,6 +314,7 @@ export class ClipQueueService {
     this.emit();
   }
   resetWorkspace() {
+    if (this.started) this.deps.runner.resetWorkspace();
     clearTimeout(this.timer);
     this.polling?.abort();
     this.polling = undefined;
@@ -317,6 +329,7 @@ export class ClipQueueService {
   }
   dispose() {
     this.started = false;
+    this.deps.runner.dispose();
     this.resetWorkspace();
   }
 }

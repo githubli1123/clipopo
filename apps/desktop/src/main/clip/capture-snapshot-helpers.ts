@@ -58,6 +58,7 @@ export function createHiddenClipWindow(logger: LoggerPort): BrowserWindow {
       allowRunningInsecureContent: false,
       partition: CLIP_PARTITION,
       backgroundThrottling: false,
+      disableDialogs: true,
     },
   });
   installCaptureNavigationGuard(win.webContents, logger);

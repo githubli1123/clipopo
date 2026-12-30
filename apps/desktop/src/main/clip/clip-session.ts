@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { LoggerPort } from '@clipopo/core';
 import {
   MAX_CLOUD_BLOB_BYTES,
@@ -43,7 +44,16 @@ export {
   type ResponseHeaderObserver,
 };
 
-export const CLIP_PARTITION = 'persist:webclip';
+export let CLIP_PARTITION = 'webclip-signed-out';
+
+export function selectClipWorkspace(account: { serverUrl: string; user: { id: string } } | null) {
+  CLIP_PARTITION = account
+    ? 'persist:webclip-' +
+      createHash('sha256')
+        .update(JSON.stringify([account.serverUrl, account.user.id]))
+        .digest('hex')
+    : 'webclip-signed-out';
+}
 export const DEFAULT_MAX_IMAGE_BYTES = MAX_CLOUD_BLOB_BYTES;
 
 export interface FetchedImageBytes {
@@ -174,66 +184,125 @@ export function ensureClipSession(logger: LoggerPort): {
   return { session: clipSes };
 }
 
+export interface ClipAssetStream {
+  mimeType: string;
+  stream: AsyncIterable<Uint8Array>;
+}
+
+export async function* boundedMediaBody(
+  resp: Response,
+  maxBytes: number,
+  signal: AbortSignal,
+): AsyncGenerator<Uint8Array> {
+  if (!resp.body) throw new RangeError('媒体为空');
+  const reader = resp.body.getReader();
+  let bytes = 0;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const part = await reader.read();
+      if (part.done) break;
+      const value: unknown = part.value;
+      if (!(value instanceof Uint8Array)) throw new TypeError('媒体流不是有效的字节数据');
+      bytes += value.byteLength;
+      if (bytes > maxBytes) throw new RangeError('媒体过大');
+      yield value;
+    }
+    if (!bytes) throw new RangeError('媒体为空');
+  } finally {
+    try {
+      await reader.cancel();
+    } finally {
+      reader.releaseLock();
+    }
+  }
+}
+
+export async function fetchClipStream(
+  logger: LoggerPort,
+  mediaUrl: string,
+  refererUrl?: string,
+  options?: MediaFetchOptions & { signal?: AbortSignal; kind?: 'image' | 'audio' | 'video' },
+): Promise<ClipAssetStream | null> {
+  if (!isSafeExternalUrl(mediaUrl)) {
+    logger.warn('blocked unsafe media url');
+    options?.onFailure?.({ reason: 'unsafe_url', attempts: 0 });
+    return null;
+  }
+  const allowVideo = options?.allowVideo === true;
+  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_IMAGE_BYTES;
+  const { session: clipSes } = ensureClipSession(logger);
+  const attempts = buildImageFetchAttempts(refererUrl);
+  let lastReason: MediaArchiveFailureReason = 'network_error';
+  let lastHttpStatus: number | undefined;
+  let tried = 0;
+  for (const attempt of attempts) {
+    options?.signal?.throwIfAborted();
+    tried += 1;
+    try {
+      const timeout = AbortSignal.timeout(allowVideo ? 120_000 : 20_000);
+      const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+      const resp = await clipSes.fetch(mediaUrl, {
+        credentials: attempt.credentials,
+        headers: { [CLIPOPO_REFERER_HEADER]: attempt.referer },
+        signal,
+      });
+      lastHttpStatus = resp.status;
+      if (!resp.ok) {
+        await resp.body?.cancel();
+        lastReason = 'http_error';
+        continue;
+      }
+      const contentType = resp.headers.get('content-type');
+      const mimeType =
+        options?.kind === 'audio'
+          ? contentType?.split(';')[0]?.trim().toLowerCase()
+          : inferMediaMimeType(contentType, mediaUrl, allowVideo);
+      if (!mimeType || (options?.kind && !mimeType.startsWith(options.kind + '/'))) {
+        await resp.body?.cancel();
+        lastReason = 'invalid_mime';
+        continue;
+      }
+      if (Number(resp.headers.get('content-length')) > maxBytes) {
+        await resp.body?.cancel();
+        lastReason = 'empty_or_too_large';
+        break;
+      }
+      return { mimeType, stream: boundedMediaBody(resp, maxBytes, signal) };
+    } catch (error: unknown) {
+      options?.signal?.throwIfAborted();
+      const name = error instanceof Error ? error.name : '';
+      lastReason = name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'network_error';
+    }
+  }
+  options?.onFailure?.({
+    reason: lastReason,
+    ...(lastHttpStatus !== undefined ? { httpStatus: lastHttpStatus } : {}),
+    attempts: tried,
+  });
+  return null;
+}
+
 export function createClipImageFetcher(logger: LoggerPort): ImageFetcher {
   const fetchMedia = async (
-    mediaUrl: string,
-    refererUrl?: string,
+    url: string,
+    referer?: string,
     options?: MediaFetchOptions,
   ): Promise<FetchedImageBytes | null> => {
-    if (!isSafeExternalUrl(mediaUrl)) {
-      logger.warn('blocked unsafe media url', { mediaUrl });
-      options?.onFailure?.({ reason: 'unsafe_url', attempts: 0 });
+    const asset = await fetchClipStream(logger, url, referer, options);
+    if (!asset) return null;
+    try {
+      const chunks: Uint8Array[] = [];
+      for await (const part of asset.stream) chunks.push(part);
+      return { data: Buffer.concat(chunks), mimeType: asset.mimeType };
+    } catch (error) {
+      options?.onFailure?.({
+        reason: error instanceof RangeError ? 'empty_or_too_large' : 'network_error',
+        attempts: 1,
+      });
       return null;
     }
-    const allowVideo = options?.allowVideo === true;
-    const maxBytes = options?.maxBytes ?? DEFAULT_MAX_IMAGE_BYTES;
-    const { session: clipSes } = ensureClipSession(logger);
-    const attempts = buildImageFetchAttempts(refererUrl);
-    let lastReason: MediaArchiveFailureReason = 'network_error';
-    let lastHttpStatus: number | undefined;
-    let tried = 0;
-
-    for (const attempt of attempts) {
-      tried += 1;
-      try {
-        const resp = await clipSes.fetch(mediaUrl, {
-          credentials: attempt.credentials,
-          headers: {
-            [CLIPOPO_REFERER_HEADER]: attempt.referer,
-          },
-          signal: AbortSignal.timeout(allowVideo ? 30_000 : 20_000),
-        });
-        if (!resp.ok) {
-          lastReason = 'http_error';
-          lastHttpStatus = resp.status;
-          continue;
-        }
-        const mimeType = inferMediaMimeType(resp.headers.get('content-type'), mediaUrl, allowVideo);
-        if (!mimeType) {
-          lastReason = 'invalid_mime';
-          lastHttpStatus = resp.status;
-          continue;
-        }
-        const data = new Uint8Array(await resp.arrayBuffer());
-        if (data.byteLength === 0 || data.byteLength > maxBytes) {
-          lastReason = 'empty_or_too_large';
-          lastHttpStatus = resp.status;
-          continue;
-        }
-        return { data, mimeType };
-      } catch (error: unknown) {
-        const name = error instanceof Error ? error.name : '';
-        lastReason = name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'network_error';
-      }
-    }
-    options?.onFailure?.({
-      reason: lastReason,
-      ...(lastHttpStatus !== undefined ? { httpStatus: lastHttpStatus } : {}),
-      attempts: tried,
-    });
-    return null;
   };
-
   return {
     fetchImage: (imageUrl, refererUrl, opts) =>
       fetchMedia(imageUrl, refererUrl, { allowVideo: false, onFailure: opts?.onFailure }),

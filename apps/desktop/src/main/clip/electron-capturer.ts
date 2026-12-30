@@ -4,6 +4,7 @@ import {
   createNetworkActivityTracker,
   detectChallengeSignature,
   isCapturedSnapshotEmptyShell,
+  isCaptureLoginLandingPath,
   runBudgetedTrafficScroll,
   settlePostScrollTop,
   settleViewportZero,
@@ -18,10 +19,10 @@ import {
   type ClipTraceStep,
   type SiteSpec,
 } from '@clipopo/shared';
-import { getDefaultSiteSpecs } from '@clipopo/site-specs';
+import { getDefaultSiteSpecs, matchSiteSpecForCapture } from '@clipopo/site-specs';
 import { captureScaledJpeg, rescueFailureScene } from '../diagnostics/capture-scene-rescue.js';
 import type { FailureSceneSnapshot } from '../diagnostics/trace-types.js';
-import { getBrowserTabService } from '../browser/browser-window-host.js';
+
 import {
   assertNotAborted,
   createElectronSpaDriver,
@@ -37,7 +38,7 @@ import {
   runSiteStateExtractor,
 } from './capture-snapshot-helpers.js';
 import { isSafeExternalUrl } from './capturer-security.js';
-import { recoverFromCapturedChallenge } from './challenge-recovery.js';
+import { VerificationRequired } from './verification-required.js';
 import { applyClipUserAgent } from './clip-ua.js';
 import { loadWithProxyFallback } from './proxy-load.js';
 import {
@@ -134,209 +135,196 @@ export function createElectronCapturer(
       win.webContents.on('did-redirect-navigation', onRedirect);
 
       try {
-        const clipHost = new URL(pageUrl).hostname.toLowerCase();
-        let riskCookieCleaned = false;
-        let challengeHumanWaits = 0;
-        let challengeRetryRequested = false;
         const configuredSpecs = capturerOptions?.getSiteSpecs?.();
         const activeSpecs =
           configuredSpecs && configuredSpecs.length > 0 ? configuredSpecs : getDefaultSiteSpecs();
-        const runChallengeRecovery = async (): Promise<void> => {
-          const action = await recoverFromCapturedChallenge({
-            win,
-            host: clipHost,
-            targetUrl: pageUrl,
-            signature: 'challenge',
-            riskCookieCleaned,
-            humanWaitsUsed: challengeHumanWaits,
-            siteSpecs: activeSpecs,
-            openTab: (url) => getBrowserTabService(logger).openOrFocusTab(url),
-            options,
-            logger,
-            emitStep,
-          });
-          if (action === 'cookie_cleaned') {
-            riskCookieCleaned = true;
-            challengeRetryRequested = true;
-          } else {
-            challengeHumanWaits += 1;
-          }
-        };
-        const gateOptions: GateWaitOptions = {
-          ...options,
-          onChallenge: runChallengeRecovery,
-          isChallengeRetryRequested: () => challengeRetryRequested,
-        };
+        let mainStatus = 0;
+        win.webContents.on('did-navigate', (_event, _url, status) => {
+          mainStatus = status;
+        });
+        function checkAccess() {
+          assertNotAborted(options?.signal);
+          const url = win.webContents.getURL() || pageUrl;
+          const title = win.webContents.getTitle();
+          const spec = matchSiteSpecForCapture(pageUrl, activeSpecs);
+          if (mainStatus === 402) throw new VerificationRequired('paywall', title);
+          if (
+            mainStatus === 401 ||
+            isCaptureLoginLandingPath(new URL(url).pathname, spec.gates?.hardLoginPathPrefixes)
+          )
+            throw new VerificationRequired('login_required', title);
+          if (mainStatus === 403 || mainStatus === 429)
+            throw new VerificationRequired('challenge', title);
+          if (!isSafeExternalUrl(url) || mainStatus >= 400)
+            throwAppError('INTERNAL_ERROR', '无法打开网页，响应状态 ' + String(mainStatus));
+        }
         const spaDriver = createElectronSpaDriver({
           win,
           siteSpecs: activeSpecs,
           networkTracker,
-          options: gateOptions,
+          options,
           logger,
         });
-        for (;;) {
-          challengeRetryRequested = false;
-          networkTracker.resetEpoch();
-          assertNotAborted(options?.signal);
-          options?.onProgress?.({ stage: 'loading', message: '正在打开页面并等待正文就绪...' });
-          applyClipUserAgent(win.webContents, pageUrl, activeSpecs);
-          const loadStart = Date.now();
-          const proxyMode = await loadWithProxyFallback(
-            win,
-            clipSes,
-            pageUrl,
-            logger,
-            options?.signal,
+        spaDriver.onHumanGate = ({ gateKind }) => {
+          throw new VerificationRequired(
+            gateKind === 'challenge' ? 'challenge' : 'login_required',
+            win.webContents.getTitle(),
           );
-          emitStep('loading', 'proxy_load', loadStart, 'ok', `proxy=${proxyMode}`);
+        };
+        networkTracker.resetEpoch();
+        assertNotAborted(options?.signal);
+        options?.onProgress?.({ stage: 'loading', message: '正在打开页面并等待正文就绪...' });
+        applyClipUserAgent(win.webContents, pageUrl, activeSpecs);
+        const loadStart = Date.now();
+        const proxyMode = await loadWithProxyFallback(
+          win,
+          clipSes,
+          pageUrl,
+          logger,
+          options?.signal,
+        );
+        emitStep('loading', 'proxy_load', loadStart, 'ok', `proxy=${proxyMode}`);
 
-          const gateStart = Date.now();
-          const stage1 = await settleViewportZero({
-            driver: spaDriver,
-            pageUrl,
-            siteSpecs: activeSpecs,
-            signal: options?.signal,
-          });
-          const spec = stage1.spec;
-          const gateDetail = formatViewportSettleDetail({
-            specId: spec.id,
-            exitReason: stage1.exitReason,
-            activeInflight: stage1.activeInflight,
-            visibleTextLength: stage1.visibleTextLength,
-            hasVisibleMedia: stage1.hasVisibleMedia,
-          });
-          if (!stage1.ok) {
-            emitStep('loading', 'gate_settle', gateStart, 'error', gateDetail);
-            throwAppError(
-              'INTERNAL_ERROR',
-              '页面在等待时间内未渲染出可见内容（可能受网络波动或站点访问限制影响），请重试或使用内置浏览器打开检查',
-              { retryable: true },
-            );
-          }
-          emitStep(
-            'loading',
-            'gate_settle',
-            gateStart,
-            stage1.lowConfidence ? 'warn' : 'ok',
-            gateDetail,
+        checkAccess();
+        const gateStart = Date.now();
+        const stage1 = await settleViewportZero({
+          driver: spaDriver,
+          pageUrl,
+          siteSpecs: activeSpecs,
+          signal: options?.signal,
+        });
+        const spec = stage1.spec;
+        const gateDetail = formatViewportSettleDetail({
+          specId: spec.id,
+          exitReason: stage1.exitReason,
+          activeInflight: stage1.activeInflight,
+          visibleTextLength: stage1.visibleTextLength,
+          hasVisibleMedia: stage1.hasVisibleMedia,
+        });
+        if (!stage1.ok) {
+          emitStep('loading', 'gate_settle', gateStart, 'error', gateDetail);
+          throwAppError(
+            'INTERNAL_ERROR',
+            '页面在等待时间内未渲染出可见内容（可能受网络波动或站点访问限制影响），请重试或使用内置浏览器打开检查',
+            { retryable: true },
           );
-          if (challengeRetryRequested || stage1.exitReason === 'human_gate_retry') {
-            challengeRetryRequested = false;
-            continue;
-          }
+        }
+        emitStep(
+          'loading',
+          'gate_settle',
+          gateStart,
+          stage1.lowConfidence ? 'warn' : 'ok',
+          gateDetail,
+        );
+        assertNotAborted(options?.signal);
+        options?.onProgress?.({ stage: 'extracting', message: '正在提取图文与媒体资源...' });
 
-          assertNotAborted(options?.signal);
-          options?.onProgress?.({ stage: 'extracting', message: '正在提取图文与媒体资源...' });
-
-          const stateStart = Date.now();
-          const stateSnap = await runSiteStateExtractor(win, spec);
-          if (spec.capture?.stateExtractorId) {
-            emitStep(
-              'extracting',
-              'state_extract',
-              stateStart,
-              stateSnap ? 'ok' : 'warn',
-              `extractor=${spec.capture.stateExtractorId}, hints=${String(stateSnap?.mediaHints?.length ?? 0)}`,
-            );
-          }
-
-          const scrollStart = Date.now();
-          const scrollPreset = spec.capture?.scrollPreset ?? 'default';
-          const scrollSummary = await runBudgetedTrafficScroll({
-            driver: spaDriver,
-            scrollPreset,
-            hardDeadlineMs: stage1.hardDeadlineMs,
-            signal: options?.signal,
-          });
+        const stateStart = Date.now();
+        const stateSnap = await runSiteStateExtractor(win, spec);
+        if (spec.capture?.stateExtractorId) {
           emitStep(
             'extracting',
-            'lazy_scroll',
-            scrollStart,
-            scrollSummary.exitReason === 'error' ? 'warn' : 'ok',
-            formatScrollSummaryDetail(scrollPreset, scrollSummary),
+            'state_extract',
+            stateStart,
+            stateSnap ? 'ok' : 'warn',
+            `extractor=${spec.capture.stateExtractorId}, hints=${String(stateSnap?.mediaHints?.length ?? 0)}`,
           );
+        }
 
-          const postStart = Date.now();
-          const postSummary = await settlePostScrollTop({
-            driver: spaDriver,
-            spec,
-            hardDeadlineMs: stage1.hardDeadlineMs,
-            signal: options?.signal,
-          });
-          emitStep(
-            'extracting',
-            'post_scroll_settle',
-            postStart,
-            postSummary.exitReason === 'deadline' ? 'warn' : 'ok',
-            `exit=${postSummary.exitReason}, domQuietMs=${String(postSummary.domQuietForMs)}`,
-          );
+        const scrollStart = Date.now();
+        const scrollPreset = spec.capture?.scrollPreset ?? 'default';
+        const scrollSummary = await runBudgetedTrafficScroll({
+          driver: spaDriver,
+          scrollPreset,
+          hardDeadlineMs: stage1.hardDeadlineMs,
+          signal: options?.signal,
+        });
+        emitStep(
+          'extracting',
+          'lazy_scroll',
+          scrollStart,
+          scrollSummary.exitReason === 'error' ? 'warn' : 'ok',
+          formatScrollSummaryDetail(scrollPreset, scrollSummary),
+        );
 
-          const snapStart = Date.now();
-          const collected = (await win.webContents.executeJavaScript(snapshotScript)) as unknown;
-          if (
-            !collected ||
-            typeof collected !== 'object' ||
-            typeof (collected as { html?: unknown }).html !== 'string'
-          ) {
-            throw new Error('Failed to capture DOM from target page');
-          }
-          const finalUrl = win.webContents.getURL() || pageUrl;
-          let screenshotJpeg: Uint8Array | undefined;
-          if (options?.captureScreenshot && !win.isDestroyed()) {
-            screenshotJpeg = await captureScaledJpeg(win);
-          }
-          const merged = mergeCapturedHints(
-            collected as { html: string; metaHints?: unknown; mediaHints?: unknown },
-            stateSnap,
-            finalUrl,
-          );
-          const result: CapturedPage = attachSniffedVideoHint(
-            merged,
-            videoSniffer.pickBestVideoUrl(),
-            screenshotJpeg,
-          );
+        const postStart = Date.now();
+        const postSummary = await settlePostScrollTop({
+          driver: spaDriver,
+          spec,
+          hardDeadlineMs: stage1.hardDeadlineMs,
+          signal: options?.signal,
+        });
+        emitStep(
+          'extracting',
+          'post_scroll_settle',
+          postStart,
+          postSummary.exitReason === 'deadline' ? 'warn' : 'ok',
+          `exit=${postSummary.exitReason}, domQuietMs=${String(postSummary.domQuietForMs)}`,
+        );
 
-          // 快照层硬闸：CF 的新版混淆拦截页可能在门禁通过后的懒滚动提取期间
-          // 被 JS 检测二次弹出，必须在快照后复核，绝不把拦截页当正文返回。
-          // 恢复动作与门禁级共用同一闭包（清 Cookie → 弹浏览器等人工，计数共享）。
-          const challengeSignature = detectChallengeSignature(
-            result.html,
-            result.metaHints?.title ?? '',
+        const snapStart = Date.now();
+        const collected = (await win.webContents.executeJavaScript(snapshotScript)) as unknown;
+        if (
+          !collected ||
+          typeof collected !== 'object' ||
+          typeof (collected as { html?: unknown }).html !== 'string'
+        ) {
+          throw new Error('Failed to capture DOM from target page');
+        }
+        const finalUrl = win.webContents.getURL() || pageUrl;
+        let screenshotJpeg: Uint8Array | undefined;
+        if (options?.captureScreenshot && !win.isDestroyed()) {
+          screenshotJpeg = await captureScaledJpeg(win);
+        }
+        const merged = mergeCapturedHints(
+          collected as { html: string; metaHints?: unknown; mediaHints?: unknown },
+          stateSnap,
+          finalUrl,
+        );
+        const result: CapturedPage = attachSniffedVideoHint(
+          merged,
+          videoSniffer.pickBestVideoUrl(),
+          screenshotJpeg,
+        );
+
+        checkAccess();
+        const challengeSignature = detectChallengeSignature(
+          result.html,
+          result.metaHints?.title ?? '',
+        );
+        if (challengeSignature) {
+          throw new VerificationRequired(
+            'challenge',
+            result.metaHints?.title || win.webContents.getTitle(),
           );
-          if (challengeSignature) {
-            await runChallengeRecovery();
-            continue;
-          }
-          if (isCapturedSnapshotEmptyShell(result.html, result.mediaHints?.length ?? 0)) {
-            emitStep(
-              'extracting',
-              'dom_snapshot',
-              snapStart,
-              'error',
-              `exit=empty_snapshot, htmlBytes=${String(Buffer.byteLength(result.html, 'utf8'))}`,
-            );
-            throwAppError(
-              'INTERNAL_ERROR',
-              '采集到的页面快照为空壳（未包含可见正文或媒体），请重试或使用内置浏览器打开检查',
-              { retryable: true },
-            );
-          }
+        }
+        if (isCapturedSnapshotEmptyShell(result.html, result.mediaHints?.length ?? 0)) {
           emitStep(
             'extracting',
             'dom_snapshot',
             snapStart,
-            'ok',
-            `htmlBytes=${String(Buffer.byteLength(result.html, 'utf8'))}, mediaHints=${String(result.mediaHints?.length ?? 0)}`,
+            'error',
+            `exit=empty_snapshot, htmlBytes=${String(Buffer.byteLength(result.html, 'utf8'))}`,
           );
-          logger.info('page capture completed', {
-            initialUrl: pageUrl,
-            finalUrl,
-            specId: spec.id,
-            proxyMode,
-            mediaHintsCount: result.mediaHints?.length ?? 0,
-          });
-          return result;
+          throwAppError(
+            'INTERNAL_ERROR',
+            '采集到的页面快照为空壳（未包含可见正文或媒体），请重试或使用内置浏览器打开检查',
+            { retryable: true },
+          );
         }
+        emitStep(
+          'extracting',
+          'dom_snapshot',
+          snapStart,
+          'ok',
+          `htmlBytes=${String(Buffer.byteLength(result.html, 'utf8'))}, mediaHints=${String(result.mediaHints?.length ?? 0)}`,
+        );
+        logger.info('page capture completed', {
+          specId: spec.id,
+          proxyMode,
+          mediaHintsCount: result.mediaHints?.length ?? 0,
+        });
+        return result;
       } catch (error: unknown) {
         if (options?.onFailureScene && !options.signal?.aborted && !win.isDestroyed()) {
           options.onFailureScene(await rescueFailureScene(win, pageUrl));

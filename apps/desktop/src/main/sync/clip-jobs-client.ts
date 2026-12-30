@@ -17,20 +17,22 @@ export interface ClipJobAccount {
 }
 
 export class ClipJobsClient {
-  constructor(private readonly fetchImpl: FetchLike = fetch) {}
+  constructor(protected readonly fetchImpl: FetchLike = fetch) {}
 
-  private async request<T>(
+  protected async request<T>(
     { session, signal }: ClipJobAccount,
     path: string,
     schema: z.ZodType<T>,
     body?: object,
+    method = body ? 'POST' : 'GET',
   ) {
     signal.throwIfAborted();
     const result = await requestEnvelope(
       this.fetchImpl,
-      session.serverUrl.replace(/\/+$/, '') + '/v1/clip-jobs' + path,
+      session.serverUrl.replace(/\/+$/, '') + '/v1/' + path,
       {
-        method: body ? 'POST' : 'GET',
+        method,
+        redirect: 'error',
         headers: {
           authorization: 'Bearer ' + session.accessToken,
           ...(body ? { 'content-type': 'application/json' } : {}),
@@ -46,18 +48,24 @@ export class ClipJobsClient {
   }
 
   submit(account: ClipJobAccount, input: SubmitClipJob) {
-    return this.request(account, '', SubmitClipJobResultSchema, input);
+    return this.request(account, 'clip-jobs', SubmitClipJobResultSchema, input);
   }
   list(account: ClipJobAccount, cursor?: string) {
     const params = new URLSearchParams({ limit: '100' });
     if (cursor) params.set('cursor', cursor);
-    return this.request(account, '?' + params.toString(), ListClipJobsResponseSchema);
+    return this.request(account, 'clip-jobs?' + params.toString(), ListClipJobsResponseSchema);
   }
   async get(account: ClipJobAccount, id: string) {
-    return (await this.request(account, '/' + encodeURIComponent(id), jobResponse)).job;
+    return (await this.request(account, 'clip-jobs/' + encodeURIComponent(id), jobResponse)).job;
   }
   async cancel(account: ClipJobAccount, id: string) {
-    return (await this.request(account, '/' + encodeURIComponent(id) + '/cancel', jobResponse, {}))
-      .job;
+    return (
+      await this.request(
+        account,
+        'clip-jobs/' + encodeURIComponent(id) + '/cancel',
+        jobResponse,
+        {},
+      )
+    ).job;
   }
 }

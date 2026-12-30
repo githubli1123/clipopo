@@ -1,173 +1,143 @@
+import type { LoggerPort } from '@clipopo/core';
 import {
-  formatBlobUri,
-  sanitizeDiagnosticUrl,
-  type CleanResult,
-  type MediaArchiveFailureItem,
+  evaluateVideoAutoArchive,
+  MAX_CLOUD_BLOB_BYTES,
   type MediaAsset,
+  type VideoClipSettings,
+  type BlobDescriptor,
 } from '@clipopo/shared';
-import { toByteStream, type CasBlobStore } from '../storage/cas-blob-store.js';
-import type { MediaFetchFailureDetail } from './clip-session.js';
-import type { ImageFetcher } from './electron-capturer.js';
+import type { CasBlobStore } from '../storage/cas-blob-store.js';
+import type { MediaMapping } from '../sync/document-assets.js';
+import { DEFAULT_HARD_MEDIA_DOWNLOAD_BYTES } from '../video/safe-media-fetch.js';
+import { fetchClipStream } from './clip-session.js';
 
-export interface ArchivedMediaResult {
-  readonly replacements: Map<string, string>;
-  readonly assetHashes: string[];
-  readonly mediaManifest: MediaAsset[];
-}
-
-type OkCleanResult = Extract<CleanResult, { status: 'ok' }>;
-
-async function fetchToCas(
+type AssetKind = 'image' | 'video' | 'audio';
+type Stored = BlobDescriptor | 'oversized' | null;
+export type FetchAsset = (
   url: string,
-  refererUrl: string | undefined,
-  imageFetcher: ImageFetcher,
-  casStore: CasBlobStore,
-  allowVideo = false,
-  onFailure?: (failure: MediaFetchFailureDetail) => void,
-): Promise<string | null> {
-  let fetchFailure: MediaFetchFailureDetail | undefined;
-  const captureFailure = (detail: MediaFetchFailureDetail): void => {
-    fetchFailure = detail;
+  kind: AssetKind,
+  referer: string,
+  limit: number,
+  signal: AbortSignal,
+) => Promise<Stored>;
+
+export function createAssetFetcher(logger: LoggerPort, cas: CasBlobStore): FetchAsset {
+  return async (url, kind, referer, maxBytes, signal) => {
+    let oversized = false;
+    const result = await fetchClipStream(logger, url, referer, {
+      allowVideo: kind !== 'image',
+      kind,
+      maxBytes,
+      signal,
+      onFailure: (detail) => {
+        oversized = detail.reason === 'empty_or_too_large';
+      },
+    });
+    signal.throwIfAborted();
+    if (!result) return oversized ? 'oversized' : null;
+    const stored = await cas.ingest({ kind: 'byte_stream', ...result });
+    signal.throwIfAborted();
+    if (stored.ok) return stored.value;
+    if (stored.error.cause instanceof RangeError) return 'oversized';
+    logger.warn('clip asset could not be cached', { kind, code: stored.error.code });
+    return null;
   };
-  const fetched = allowVideo
-    ? await imageFetcher.fetchMedia?.(url, refererUrl, {
-        allowVideo: true,
-        ...(onFailure ? { onFailure: captureFailure } : {}),
-      })
-    : onFailure
-      ? await imageFetcher.fetchImage(url, refererUrl, { onFailure: captureFailure })
-      : await imageFetcher.fetchImage(url, refererUrl);
-  if (!fetched) {
-    onFailure?.(fetchFailure ?? { reason: 'network_error', attempts: 1 });
-    return null;
-  }
-  const ingested = await casStore.ingest({
-    kind: 'byte_stream',
-    mimeType: fetched.mimeType,
-    stream: toByteStream(fetched.data),
-  });
-  if (!ingested.ok) {
-    onFailure?.({ reason: 'cas_error', attempts: 1 });
-    return null;
-  }
-  return ingested.value.hash;
 }
 
 export async function archiveMediaAssets(
-  cleanResult: OkCleanResult,
-  imageFetcher: ImageFetcher,
-  casStore: CasBlobStore,
-  refererUrl?: string,
-  onMediaFailure?: (item: MediaArchiveFailureItem) => void,
-): Promise<ArchivedMediaResult> {
-  const manifest = cleanResult.media.map((item) => ({ ...item }));
-  const replacements = new Map<string, string>();
-  const assetHashes = new Set<string>();
-  const cachedByUrl = new Map<string, Promise<string | null>>();
-
-  const getOrFetchHash = (
+  work: readonly MediaAsset[],
+  fetchAsset: FetchAsset,
+  referer: string,
+  settings: VideoClipSettings,
+  signal: AbortSignal,
+) {
+  const cache = new Map<string, Promise<Stored>>();
+  const mappings: MediaMapping[] = [];
+  const manifest: MediaAsset[] = [];
+  const count = work.filter(
+    (m) => (m.kind === 'video' || m.kind === 'embed') && m.role !== 'decorative',
+  ).length;
+  const limit = Math.min(
+    settings.safetyValves.maxAutoArchiveBytes,
+    DEFAULT_HARD_MEDIA_DOWNLOAD_BYTES,
+  );
+  const store = async (
+    asset: MediaAsset,
     url: string,
-    kind: string,
-    allowVideo = false,
-  ): Promise<string | null> => {
-    const cacheKey = `${allowVideo ? 'v:' : 'i:'}${url}`;
-    const existing = cachedByUrl.get(cacheKey);
-    if (existing) {
-      return existing;
-    }
-    const task = fetchToCas(
-      url,
-      refererUrl,
-      imageFetcher,
-      casStore,
-      allowVideo,
-      onMediaFailure
-        ? (detail) => {
-            onMediaFailure({
-              url: sanitizeDiagnosticUrl(url),
-              kind,
-              reason: detail.reason,
-              ...(detail.httpStatus !== undefined ? { httpStatus: detail.httpStatus } : {}),
-              attempts: detail.attempts,
-            });
-          }
-        : undefined,
-    );
-    cachedByUrl.set(cacheKey, task);
-    return task;
+    kind: AssetKind,
+    slot: 'main' | 'poster' | 'motion' = 'main',
+  ) => {
+    signal.throwIfAborted();
+    const key = kind + ':' + url;
+    const result =
+      cache.get(key) ??
+      fetchAsset(
+        url,
+        kind,
+        referer,
+        kind === 'image' ? Math.max(MAX_CLOUD_BLOB_BYTES, limit) : limit,
+        signal,
+      );
+    cache.set(key, result);
+    const file = await result;
+    signal.throwIfAborted();
+    if (!file || file === 'oversized')
+      return { hash: null, failed: !file, confirm: file === 'oversized' };
+    if (file.byteSize <= MAX_CLOUD_BLOB_BYTES) return { hash: file.hash };
+    mappings.push({
+      id: slot === 'main' ? asset.id : slot + ':' + asset.id,
+      sourceUrl: url,
+      hash: file.hash,
+    });
+    return { hash: null };
   };
-
-  let cursor = 0;
-  async function worker(): Promise<void> {
-    while (cursor < manifest.length) {
-      const idx = cursor++;
-      const item = manifest[idx];
-      if (!item) {
-        continue;
+  for (const item of work) {
+    signal.throwIfAborted();
+    const asset = { ...item };
+    // Only upload bytes retrieved for this claim. A server-provided hash cannot select a local file.
+    delete asset.blobHash;
+    delete asset.motionBlobHash;
+    delete asset.posterBlobHash;
+    manifest.push(asset);
+    if (asset.kind === 'image' || asset.kind === 'live_photo') {
+      const still = await store(asset, asset.sourceUrl, 'image');
+      asset.blobHash = still.hash;
+      asset.status = still.hash
+        ? 'local'
+        : still.failed || still.confirm
+          ? 'failed'
+          : 'remote_only';
+      if (asset.kind === 'live_photo') {
+        const motion = asset.motionUrl
+          ? await store(asset, asset.motionUrl, 'video', 'motion')
+          : null;
+        asset.posterBlobHash = still.hash;
+        asset.motionBlobHash = motion?.hash ?? null;
+        if (!motion || motion.failed || motion.confirm) asset.archiveState = 'failed';
       }
-
-      if (item.kind === 'image') {
-        const hash = await getOrFetchHash(item.sourceUrl, 'image');
-        if (hash) {
-          replacements.set(item.sourceUrl, formatBlobUri(hash));
-          assetHashes.add(hash);
-          manifest[idx] = { ...item, blobHash: hash, status: 'local' };
-        } else {
-          manifest[idx] = { ...item, status: 'failed' };
-        }
-        continue;
-      }
-
-      if (item.kind === 'live_photo') {
-        const photoHash = await getOrFetchHash(item.sourceUrl, 'live_photo', false);
-        const motionHash =
-          item.motionUrl && imageFetcher.fetchMedia
-            ? await getOrFetchHash(item.motionUrl, 'live_photo_motion', true)
-            : null;
-        if (photoHash) assetHashes.add(photoHash);
-        if (motionHash) assetHashes.add(motionHash);
-        manifest[idx] = {
-          ...item,
-          blobHash: photoHash ?? null,
-          posterBlobHash: photoHash ?? null,
-          motionBlobHash: motionHash ?? null,
-          status: photoHash ? 'local' : 'failed',
-        };
-        continue;
-      }
-
-      if (item.kind === 'video') {
-        const posterHash = item.posterUrl ? await getOrFetchHash(item.posterUrl, 'poster') : null;
-        if (posterHash) {
-          assetHashes.add(posterHash);
-        }
-        if (item.role === 'decorative' && imageFetcher.fetchMedia) {
-          const videoHash = await getOrFetchHash(item.sourceUrl, 'decorative_video', true);
-          if (videoHash) {
-            assetHashes.add(videoHash);
-            manifest[idx] = {
-              ...item,
-              blobHash: videoHash,
-              ...(posterHash ? { posterBlobHash: posterHash } : {}),
-              status: 'local',
-              archiveState: 'archived',
-            };
-            continue;
-          }
-        }
-        if (posterHash) {
-          manifest[idx] = { ...item, posterBlobHash: posterHash };
-        }
-      }
+      continue;
     }
+    const poster = asset.posterUrl ? await store(asset, asset.posterUrl, 'image', 'poster') : null;
+    if (poster?.hash) asset.posterBlobHash = poster.hash;
+    const action = evaluateVideoAutoArchive({
+      preset: settings.preset,
+      role: asset.role ?? 'content',
+      contentVideoCountInPage: count,
+      durationSec: asset.durationSec,
+      valves: settings.safetyValves,
+    }).action;
+    asset.status = 'remote_only';
+    asset.archiveState = action === 'needs_confirm' ? 'needs_confirm' : 'metadata_only';
+    if (asset.kind !== 'embed' && (action === 'archive' || action === 'skip_decorative')) {
+      const source = await store(asset, asset.sourceUrl, asset.kind);
+      asset.blobHash = source.hash;
+      if (source.hash) {
+        asset.status = 'local';
+        asset.archiveState = 'archived';
+      } else if (source.confirm) asset.archiveState = 'needs_confirm';
+      else if (source.failed) asset.status = asset.archiveState = 'failed';
+    }
+    if (poster?.failed || poster?.confirm) asset.archiveState = 'failed';
   }
-
-  const workersCount = Math.min(4, Math.max(1, manifest.length));
-  await Promise.all(Array.from({ length: workersCount }, () => worker()));
-
-  return {
-    replacements,
-    assetHashes: [...assetHashes],
-    mediaManifest: manifest,
-  };
+  return { manifest, mappings };
 }
