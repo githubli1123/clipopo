@@ -106,9 +106,32 @@ export function detectDocDegradedStatus(
     if (failedMediaCount > 0) {
       return {
         kind: 'missing_media',
-        message: `有 ${String(failedMediaCount)} 张图片未能离线归档，可补抓图片（保留现有正文修改）或重新采集网页。`,
+        message: doc.mediaManifest?.some(
+          (item) =>
+            item.kind === 'live_photo' &&
+            item.motionUrl &&
+            !item.motionBlobHash &&
+            isSafeHttpUrl(item.motionUrl),
+        )
+          ? '部分实况图未保存完整。补抓缺失图片会一并尝试保存动态片段。'
+          : `有 ${String(failedMediaCount)} 张图片未能离线归档，可补抓图片（保留现有正文修改）或重新采集网页。`,
         failedMediaCount,
         suggestedArticleMode: 'repair_media',
+      };
+    }
+    const incomplete = doc.mediaManifest?.find(
+      (item) =>
+        (item.kind === 'live_photo' || item.kind === 'video' || item.kind === 'embed') &&
+        item.archiveState === 'failed',
+    );
+    if (incomplete) {
+      return {
+        kind: 'degraded_content',
+        message:
+          incomplete.kind === 'live_photo'
+            ? '实况图缺少动态片段。可重新采集网页。'
+            : '部分视频或封面未能保存。可重新采集网页。',
+        suggestedArticleMode: 'full',
       };
     }
     if (trace?.outcome === 'degraded') {

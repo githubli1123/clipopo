@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inferMediaMimeType, normalizeClipUserAgent } from './clip-session.js';
+import { boundedMediaBody, inferMediaMimeType, normalizeClipUserAgent } from './clip-session.js';
 
 describe('clip-session helpers', () => {
   it('strips only the Clipopo app token and keeps the Electron UA self-consistent', () => {
@@ -28,4 +28,19 @@ describe('clip-session helpers', () => {
     ).toBe('video/quicktime');
     expect(inferMediaMimeType('text/html', 'https://cdn.example.com/403', true)).toBeNull();
   });
+});
+
+it('enforces the limit on a body without content-length', async () => {
+  const iterator = boundedMediaBody(
+    new Response(new Uint8Array([1, 2])),
+    1,
+    new AbortController().signal,
+  );
+  await expect(iterator.next()).rejects.toThrow('过大');
+});
+it('does not treat an empty response as a video that needs size confirmation', async () => {
+  for (const response of [new Response(), new Response('')]) {
+    const body = boundedMediaBody(response, 1024, new AbortController().signal);
+    await expect(body.next()).rejects.not.toBeInstanceOf(RangeError);
+  }
 });

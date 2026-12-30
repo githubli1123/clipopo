@@ -149,8 +149,8 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
             ) : null}
             <p className={styles.fieldDesc}>
               {articleMode === 'repair_media'
-                ? '不改动当前标题与正文文字，仅使用当前浏览器会话重新拉取未归档成功的图片并替换为离线资源。'
-                : '云端会重新访问公开网页，提取正文并归档图片。不会使用本机浏览器的登录信息。'}
+                ? '用这台电脑的内置浏览器补抓缺失的图片和实况图的动态片段，保留已有标题和正文文字。'
+                : '这台电脑会用内置浏览器的登录状态重新访问网页，再把网页快照交给云端提取正文。'}
             </p>
           </div>
         ) : (

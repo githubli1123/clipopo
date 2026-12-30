@@ -194,7 +194,7 @@ export async function* boundedMediaBody(
   maxBytes: number,
   signal: AbortSignal,
 ): AsyncGenerator<Uint8Array> {
-  if (!resp.body) throw new RangeError('媒体为空');
+  if (!resp.body) throw new Error('媒体为空');
   const reader = resp.body.getReader();
   let bytes = 0;
   try {
@@ -208,7 +208,7 @@ export async function* boundedMediaBody(
       if (bytes > maxBytes) throw new RangeError('媒体过大');
       yield value;
     }
-    if (!bytes) throw new RangeError('媒体为空');
+    if (!bytes) throw new Error('媒体为空');
   } finally {
     try {
       await reader.cancel();

@@ -88,8 +88,14 @@ export async function patchDocumentMediaTx(
       if (item.posterBlobHash) candidateHashes.push(item.posterBlobHash);
       if (item.motionBlobHash) candidateHashes.push(item.motionBlobHash);
     }
-    const verified = await findVerifiedCloudBlobHashes(tx, userId, candidateHashes);
     const patchById = new Map(items.map((item) => [item.mediaId, item]));
+    // A repair may upload only one half of a Live Photo. Recheck its existing half, too.
+    for (const asset of existing.mediaManifest ?? []) {
+      if (asset.kind !== 'live_photo' || !patchById.has(asset.id)) continue;
+      if (asset.blobHash) candidateHashes.push(asset.blobHash);
+      if (asset.motionBlobHash) candidateHashes.push(asset.motionBlobHash);
+    }
+    const verified = await findVerifiedCloudBlobHashes(tx, userId, candidateHashes);
     const nextManifest = (existing.mediaManifest ?? []).map((asset) => {
       const patch = patchById.get(asset.id);
       return patch ? mergeMediaItemWithCloudVerification(asset, patch, verified) : asset;

@@ -223,7 +223,7 @@ describe('Document re-parse experience', () => {
     );
     expect(copyRadio?.checked).toBe(true);
     expect(host.textContent).not.toContain('可能有过修改');
-    expect(host.textContent).toContain('不会使用本机浏览器的登录信息');
+    expect(host.textContent).toContain('这台电脑会用内置浏览器的登录状态重新访问网页');
     expect(host.textContent).toContain('另存到原目录');
 
     act(() => overwriteRadio?.click());

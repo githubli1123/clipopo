@@ -44,8 +44,8 @@ export async function archiveCloudJobMedia(params: {
   readonly userAgent: string;
   readonly timeoutMs: number;
   readonly networkGuard: RunnerNetworkGuard;
-  readonly serverClient: ServerRunnerClient;
-  readonly logger: LoggerPort;
+  readonly serverClient: Pick<ServerRunnerClient, 'checkBlobs' | 'uploadBlob'>;
+  readonly logger: Pick<LoggerPort, 'warn'>;
   readonly signal?: AbortSignal;
 }): Promise<DocumentMediaItemPatch[]> {
   const { mediaWorkList, jobId, leaseId, serverClient, networkGuard, logger } = params;
@@ -64,9 +64,9 @@ export async function archiveCloudJobMedia(params: {
 
   const fetchAndUpload = (
     mediaUrl: string,
-    allowVideo: boolean,
+    kind: 'video' | 'image',
   ): Promise<{ readonly hash: string | null; readonly oversized?: boolean }> => {
-    const cacheKey = `${allowVideo ? 'v:' : 'i:'}${mediaUrl}`;
+    const cacheKey = kind + ':' + mediaUrl;
     const existing = uploadCache.get(cacheKey);
     if (existing) return existing;
 
@@ -91,14 +91,14 @@ export async function archiveCloudJobMedia(params: {
               apiCtx: proxyApiCtx,
               url: mediaUrl,
               headers,
-              allowVideo,
+              allowVideo: kind === 'video',
               networkGuard,
               timeoutMs: params.timeoutMs,
             })
           : await fetchDirectSafe({
               url: mediaUrl,
               headers,
-              allowVideo,
+              allowVideo: kind === 'video',
               networkGuard,
               timeoutMs: params.timeoutMs,
               signal: params.signal,
@@ -107,7 +107,7 @@ export async function archiveCloudJobMedia(params: {
           lastOversized = true;
           break;
         }
-        if (fetched.kind === 'failed') {
+        if (fetched.kind === 'failed' || !fetched.mimeType.startsWith(kind + '/')) {
           continue;
         }
         const hash = createHash('sha256').update(fetched.bytes).digest('hex');
@@ -148,7 +148,7 @@ export async function archiveCloudJobMedia(params: {
         if (!item) continue;
 
         if (item.kind === 'image') {
-          const res = await fetchAndUpload(item.sourceUrl, false);
+          const res = await fetchAndUpload(item.sourceUrl, 'image');
           patches[idx] = res.hash
             ? { mediaId: item.id, blobHash: res.hash, status: 'local' }
             : { mediaId: item.id, status: res.oversized ? 'remote_only' : 'failed' };
@@ -156,8 +156,8 @@ export async function archiveCloudJobMedia(params: {
         }
 
         if (item.kind === 'live_photo') {
-          const still = await fetchAndUpload(item.sourceUrl, false);
-          const motion = item.motionUrl ? await fetchAndUpload(item.motionUrl, true) : null;
+          const still = await fetchAndUpload(item.sourceUrl, 'image');
+          const motion = item.motionUrl ? await fetchAndUpload(item.motionUrl, 'video') : null;
           patches[idx] = {
             mediaId: item.id,
             blobHash: still.hash,
@@ -169,31 +169,24 @@ export async function archiveCloudJobMedia(params: {
           continue;
         }
 
-        if (item.kind === 'video') {
-          const poster = item.posterUrl
-            ? await fetchAndUpload(item.posterUrl, false)
-            : { hash: null };
-          if (item.role === 'decorative') {
-            const clip = await fetchAndUpload(item.sourceUrl, true);
-            if (clip.hash) {
-              patches[idx] = {
-                mediaId: item.id,
-                blobHash: clip.hash,
-                ...(poster.hash ? { posterBlobHash: poster.hash } : {}),
-                status: 'local',
-                archiveState: 'archived',
-              };
-              continue;
-            }
-          }
-          if (poster.hash) {
-            patches[idx] = {
-              mediaId: item.id,
-              posterBlobHash: poster.hash,
-              status: 'remote_only',
-              archiveState: 'metadata_only',
-            };
-          }
+        if (item.kind === 'video' || item.kind === 'embed') {
+          const poster = item.posterUrl ? await fetchAndUpload(item.posterUrl, 'image') : null;
+          const clip =
+            item.kind === 'video' && item.role === 'decorative' && item.archiveState !== 'failed'
+              ? await fetchAndUpload(item.sourceUrl, 'video')
+              : null;
+          if (!poster && !clip) continue;
+          const failed =
+            item.archiveState === 'failed' ||
+            (poster && !poster.hash && !poster.oversized) ||
+            (clip && !clip.hash && !clip.oversized);
+          patches[idx] = {
+            mediaId: item.id,
+            ...(poster?.hash ? { posterBlobHash: poster.hash } : {}),
+            ...(clip?.hash ? { blobHash: clip.hash } : {}),
+            status: clip?.hash ? 'local' : 'remote_only',
+            archiveState: failed ? 'failed' : clip?.hash ? 'archived' : 'metadata_only',
+          };
         }
       }
     };

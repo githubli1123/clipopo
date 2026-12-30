@@ -119,6 +119,8 @@ export async function archiveMediaAssets(
     }
     const poster = asset.posterUrl ? await store(asset, asset.posterUrl, 'image', 'poster') : null;
     if (poster?.hash) asset.posterBlobHash = poster.hash;
+    // The cleaner keeps the page URL in place of an unresolved player source.
+    if (asset.kind === 'video' && asset.archiveState === 'failed') continue;
     const action = evaluateVideoAutoArchive({
       preset: settings.preset,
       role: asset.role ?? 'content',

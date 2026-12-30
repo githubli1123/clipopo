@@ -1,19 +1,13 @@
 import { readdirSync, readFileSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  MAX_CLOUD_BLOB_BYTES,
-  VideoClipSettingsSchema,
-  type ClaimedClipJob,
-  type MediaAsset,
-} from '@clipopo/shared';
+import { VideoClipSettingsSchema, type ClaimedClipJob } from '@clipopo/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { toByteStream } from '../storage/cas-blob-store.js';
 import { RunnerClient } from '../sync/runner-client.js';
 import { createDevice, user, image, hash } from '../sync/test-device.js';
-import { boundedMediaBody } from './clip-session.js';
 import { DesktopRunner } from './desktop-runner.js';
 import { executeArticle, type ArticleDeps } from './execute-article.js';
-import { archiveMediaAssets, type FetchAsset } from './media-archiver.js';
+import type { FetchAsset } from './media-archiver.js';
 import { RunnerFailures } from './runner-failures.js';
 import { VerificationRequired } from './verification-required.js';
 
@@ -146,22 +140,6 @@ it('resumes from a verified media list and never claims success for an inaccessi
   ]);
   expect(fetchImpl).not.toHaveBeenCalled();
 });
-it('keeps oversized video and Live Photo motion local and shares the 25 MiB cover', async () => {
-  fetchAsset
-    .mockResolvedValueOnce({ hash, byteSize: MAX_CLOUD_BLOB_BYTES, mimeType: 'image/png' })
-    .mockResolvedValueOnce({ hash, byteSize: MAX_CLOUD_BLOB_BYTES + 1, mimeType: 'video/mp4' });
-  const work: MediaAsset[] = [
-    { id: 'm1', kind: 'video', sourceUrl: movie, posterUrl: still, status: 'pending' },
-    { id: 'm2', kind: 'live_photo', sourceUrl: still, motionUrl: movie, status: 'pending' },
-  ];
-  const result = await archiveMediaAssets(work, fetchAsset, url, settings(), scope().signal);
-  expect(result.manifest).toMatchObject([
-    { id: 'm1', status: 'remote_only', posterBlobHash: hash, blobHash: null },
-    { id: 'm2', status: 'local', blobHash: hash, motionBlobHash: null },
-  ]);
-  expect(result.mappings.map((m) => m.id)).toEqual(['m1', 'motion:m2']);
-  expect(fetchAsset).toHaveBeenCalledTimes(2);
-});
 it('only reports a gate and never submits the restricted HTML', async () => {
   const claimed = claim();
   capture.mockRejectedValue(new VerificationRequired('login_required', '登录后继续'));
@@ -231,10 +209,6 @@ it('rejects a different owner or account before capture', async () => {
     response({ claimed: { ...claimed, job: { ...claimed.job, userId: 'bob' } } }),
   );
   await expect(client.claim(scope())).rejects.toThrow('不属于本机');
-});
-it('enforces the limit on a body without content-length', async () => {
-  const iterator = boundedMediaBody(new Response(image), image.length - 1, scope().signal);
-  await expect(iterator.next()).rejects.toThrow('过大');
 });
 function manualFixture() {
   vi.useFakeTimers();

@@ -186,8 +186,17 @@ export function mergeMediaItemWithCloudVerification(
     }
   }
 
-  if (current.kind === 'live_photo' && patch.archiveState === 'failed')
-    next.archiveState = 'failed';
+  if (current.kind === 'live_photo') {
+    if (patch.archiveState === 'failed') next.archiveState = 'failed';
+    if (patch.archiveState === 'archived' || next.archiveState === 'archived') {
+      const complete =
+        next.blobHash &&
+        verifiedCloudHashes.has(next.blobHash.toLowerCase()) &&
+        next.motionBlobHash &&
+        verifiedCloudHashes.has(next.motionBlobHash.toLowerCase());
+      next.archiveState = complete ? 'archived' : 'failed';
+    }
+  }
   return next;
 }
 

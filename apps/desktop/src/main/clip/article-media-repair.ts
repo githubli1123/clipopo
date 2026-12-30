@@ -71,6 +71,10 @@ async function fetchRepairToCas(
     onFailure(fetchFailure ?? { reason: 'network_error', attempts: 1 });
     return null;
   }
+  if (allowVideo && !fetched.mimeType.startsWith('video/')) {
+    onFailure({ reason: 'invalid_mime', attempts: 1 });
+    return null;
+  }
   const ingested = await deps.casStore.ingest({
     kind: 'byte_stream',
     mimeType: fetched.mimeType,
@@ -104,8 +108,8 @@ async function recordMediaRepairTrace(
   let failed = 0;
   let remoteOnly = 0;
   for (const item of params.mediaManifest) {
-    if (item.status === 'local') local += 1;
-    else if (item.status === 'failed') failed += 1;
+    if (item.status === 'failed' || item.archiveState === 'failed') failed += 1;
+    else if (item.status === 'local') local += 1;
     else if (item.status === 'remote_only') remoteOnly += 1;
   }
   const outcome = params.failedError
@@ -181,8 +185,8 @@ export async function runArticleMediaRepair(
   });
 
   const refererUrl = doc.sourceUrl && isSafeExternalUrl(doc.sourceUrl) ? doc.sourceUrl : undefined;
-  const replacements = new Map<string, string>();
-  const patchedById = new Map<string, MediaAsset>();
+  const patchedById = new Map<string, Pick<MediaAsset, 'blobHash' | 'motionBlobHash'>>();
+  const originals = new Map(targets.map((item) => [item.id, item]));
   const mediaFailures: MediaArchiveFailureItem[] = [];
   let recoveredCount = 0;
   let stillFailedCount = 0;
@@ -209,8 +213,7 @@ export async function runArticleMediaRepair(
         );
         if (hash) {
           recoveredCount += 1;
-          replacements.set(item.sourceUrl, formatBlobUri(hash));
-          patchedById.set(item.id, { ...item, blobHash: hash, status: 'local' });
+          patchedById.set(item.id, { blobHash: hash });
         } else {
           stillFailedCount += 1;
         }
@@ -221,13 +224,11 @@ export async function runArticleMediaRepair(
         let photoHash = item.blobHash ?? null;
         let motionHash = item.motionBlobHash ?? null;
         let itemRecovered = false;
-        let itemFailed = false;
         if (!photoHash && isSafeExternalUrl(item.sourceUrl)) {
           photoHash = await fetchRepairToCas(deps, item.sourceUrl, refererUrl, false, (d) =>
             pushFailure(item.sourceUrl, 'live_photo', d),
           );
           if (photoHash) itemRecovered = true;
-          else itemFailed = true;
         }
         if (item.motionUrl && !motionHash && isSafeExternalUrl(item.motionUrl) && !signal.aborted) {
           const motionUrl = item.motionUrl;
@@ -235,20 +236,12 @@ export async function runArticleMediaRepair(
             pushFailure(motionUrl, 'live_photo_motion', d),
           );
           if (motionHash) itemRecovered = true;
-          else itemFailed = true;
         }
         if (itemRecovered) {
           recoveredCount += 1;
-          patchedById.set(item.id, {
-            ...item,
-            blobHash: photoHash,
-            posterBlobHash: photoHash,
-            motionBlobHash: motionHash,
-            status: photoHash ? 'local' : 'failed',
-          });
-        } else if (itemFailed) {
-          stillFailedCount += 1;
+          patchedById.set(item.id, { blobHash: photoHash, motionBlobHash: motionHash });
         }
+        if (!photoHash || !motionHash) stillFailedCount += 1;
       }
     }
   }
@@ -285,12 +278,36 @@ export async function runArticleMediaRepair(
   }
 
   const updated = await deps.documents.update(doc.id, (latest) => {
-    const nextManifest = latest.mediaManifest.map((m) => {
+    const replacements = new Map<string, string>();
+    const nextManifest = latest.mediaManifest.map((m): MediaAsset => {
       const patch = patchedById.get(m.id);
-      return patch?.sourceUrl === m.sourceUrl && needsMediaRepair(m) ? patch : m;
+      const original = originals.get(m.id);
+      if (
+        !patch ||
+        original?.sourceUrl !== m.sourceUrl ||
+        original.kind !== m.kind ||
+        original.motionUrl !== m.motionUrl ||
+        !needsMediaRepair(m)
+      )
+        return m;
+      if (m.kind === 'image' && patch.blobHash) {
+        replacements.set(m.sourceUrl, formatBlobUri(patch.blobHash));
+        return { ...m, blobHash: patch.blobHash, status: 'local' };
+      }
+      const blobHash = m.blobHash ?? patch.blobHash;
+      const motionBlobHash = m.motionBlobHash ?? patch.motionBlobHash;
+      return {
+        ...m,
+        blobHash,
+        posterBlobHash: blobHash,
+        motionBlobHash,
+        status: blobHash ? 'local' : 'failed',
+        archiveState: blobHash && motionBlobHash ? 'archived' : 'failed',
+      };
     });
+    const contentMd = rewriteImageUrls(latest.contentMd, replacements);
     return {
-      contentMd: rewriteImageUrls(latest.contentMd, replacements),
+      ...(contentMd !== latest.contentMd ? { contentMd } : {}),
       mediaManifest: nextManifest,
     };
   });
