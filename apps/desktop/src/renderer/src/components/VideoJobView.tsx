@@ -41,7 +41,7 @@ function sourceKindLabel(job: VideoJobDto): string {
     case 'embedded_backfill':
       return '内嵌视频回填';
     case 'regenerate_note':
-      return job.reparseMode === 'full_reparse' ? '完整重新解析视频' : '重新生成 AI 笔记';
+      return job.reparseMode === 'full_reparse' ? '完整重新解析视频' : '用已有字幕整理笔记';
   }
 }
 
@@ -50,26 +50,27 @@ function stepsForKind(kind: VideoJobDto['sourceKind']): readonly StageStepDef[] 
     case 'regenerate_note':
       return [
         { label: '排队等待', stages: ['queued'] },
-        { label: '探测与字幕', stages: ['probing', 'subtitles', 'extracting'] },
-        { label: '语音转写', stages: ['transcribing'] },
-        { label: 'AI 总结', stages: ['summarizing'] },
+        { label: '探测与字幕', stages: ['probing', 'subtitles'] },
         { label: '关键帧抽帧', stages: ['screenshotting', 'archiving'] },
       ];
     case 'local_file':
       return [
         { label: '排队等待', stages: ['queued'] },
         { label: '探测与归档', stages: ['probing', 'archiving'] },
-        { label: '字幕与转写', stages: ['subtitles', 'extracting', 'transcribing'] },
-        { label: 'AI 总结', stages: ['summarizing'] },
+        { label: '提取字幕', stages: ['subtitles'] },
         { label: '关键帧抽帧', stages: ['screenshotting'] },
       ];
-    case 'url':
     case 'embedded_backfill':
       return [
         { label: '排队等待', stages: ['queued'] },
+        { label: '探测视频来源', stages: ['probing'] },
+        { label: '下载与归档', stages: ['downloading', 'archiving', 'screenshotting'] },
+      ];
+    case 'url':
+      return [
+        { label: '排队等待', stages: ['queued'] },
         { label: '探测元数据', stages: ['probing'] },
-        { label: '字幕与音轨', stages: ['subtitles', 'downloading', 'extracting', 'transcribing'] },
-        { label: 'AI 总结', stages: ['summarizing'] },
+        { label: '字幕与下载', stages: ['subtitles', 'downloading'] },
         { label: '抽帧与归档', stages: ['screenshotting', 'archiving'] },
       ];
   }
@@ -207,13 +208,15 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
                   <Button icon={TrashIcon} onClick={() => onDismiss(job.id)}>
                     移除任务
                   </Button>
-                  <Button
-                    variant="primary"
-                    icon={ArrowCounterClockwiseIcon}
-                    onClick={() => onRetry(job.id)}
-                  >
-                    重新运行
-                  </Button>
+                  {!job.expired && (
+                    <Button
+                      variant="primary"
+                      icon={ArrowCounterClockwiseIcon}
+                      onClick={() => onRetry(job.id)}
+                    >
+                      重新运行
+                    </Button>
+                  )}
                 </>
               ) : (
                 <Button icon={XCircleIcon} onClick={() => onCancel(job.id)}>

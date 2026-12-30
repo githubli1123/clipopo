@@ -67,9 +67,7 @@ export class DocumentMutations implements DocumentWriter {
   ) {}
 
   private scope(): WriteScope {
-    const session = this.store.getAuthSession();
-    if (!session) throwAppError('UNAUTHORIZED', '请先登录，联网后才能保存文档');
-    return { session, signal: this.store.workspaceSignal };
+    return { session: this.store.requireAuthSession(), signal: this.store.workspaceSignal };
   }
 
   private current(id: string): LocalDocument {
@@ -176,11 +174,6 @@ export class DocumentMutations implements DocumentWriter {
   }
 
   async create(input: CreateLocalDocumentInput): Promise<LocalDocument> {
-    if (
-      input.syncPolicy === 'local_only' ||
-      (input.syncPolicy === 'inherit' && this.store.getDefaultSyncPolicy() === 'local_only')
-    )
-      throwAppError('FORBIDDEN', '请先确认将新文档保存到云端');
     return requireSaved(await this.push(this.scope(), { ...input, id: randomUUID() }, 0));
   }
 

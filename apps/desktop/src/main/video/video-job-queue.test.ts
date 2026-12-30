@@ -1,3 +1,5 @@
+import { user } from '../sync/test-device.js';
+import { workspaceKey } from '../db/workspace.js';
 import type { LoggerPort } from '@clipopo/core';
 import { createAppError, err, ok } from '@clipopo/shared';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,7 +13,11 @@ import {
   INTERRUPTED_JOB_ERROR,
   VIDEO_JOB_QUEUE_KV_KEY,
 } from './video-job-store.js';
-import { buildCanonicalVideoSourceKey, normalizeVideoUrlForKey } from './video-key-normalizer.js';
+import {
+  buildCanonicalVideoSourceKey,
+  normalizeLocalPathForKey,
+  normalizeVideoUrlForKey,
+} from './video-key-normalizer.js';
 
 function createNoopLogger(): LoggerPort {
   const logger: LoggerPort = {
@@ -41,7 +47,6 @@ function makeDoc(id: string, title: string): LocalDocument {
     wordCount: 0,
     assetHashes: [],
     mediaManifest: [],
-    syncPolicy: 'local_only',
     syncStatus: 'local',
     baseVersion: 0,
     localRev: 1,
@@ -74,6 +79,7 @@ describe('VideoJobQueue', () => {
     });
     try {
       expect(queue.listJobs()).toEqual([]);
+      store.setAuthSession(user('alice'));
       queue.enqueueLocalFiles({ filePaths: ['private.mp4', 'queued.mp4'] });
       const signal = importLocalFile.mock.calls[0]?.[1]?.signal;
       const date = '2026-12-01T00:00:00Z';
@@ -105,6 +111,57 @@ describe('VideoJobQueue', () => {
       store.close();
     }
   });
+  it('never resumes guest or legacy jobs, even after retrying or restarting', () => {
+    const store = new LocalStore(':memory:');
+    const persistence = createKvVideoJobStore(store);
+    const importLocalFile = vi.fn().mockResolvedValue(ok(makeDoc('new', 'private.mp4')));
+    const jobs = ['local_only', 'inherit'].map((syncPolicy, index) => ({
+      id: syncPolicy,
+      dedupeKey: 'file:' + normalizeLocalPathForKey('private.mp4'),
+      sourceKind: 'local_file',
+      filePath: 'private.mp4',
+      syncPolicy,
+      status: index ? 'failed' : 'queued',
+      stage: 'transcribing',
+    }));
+    const account = user('alice');
+    const key = workspaceKey(VIDEO_JOB_QUEUE_KV_KEY, account);
+    store.setKv(workspaceKey(VIDEO_JOB_QUEUE_KV_KEY, null), JSON.stringify(jobs));
+    expect(persistence.load()).toEqual([]);
+    store.setAuthSession(account);
+    store.setKv(key, JSON.stringify(jobs));
+    const queue = new VideoJobQueue({
+      localImporter: { importLocalFile },
+      persistence,
+      logger: createNoopLogger(),
+    });
+    try {
+      expect(queue.listJobs()).toHaveLength(2);
+      for (const job of queue.listJobs()) {
+        expect(job).toMatchObject({
+          status: 'failed',
+          stage: 'queued',
+          expired: true,
+        });
+        expect(job.error).toContain('重新添加');
+        expect(job).not.toHaveProperty('syncPolicy');
+        expect(() => queue.retryJob(job.id)).toThrow();
+      }
+      queue.dismissJob('local_only');
+      expect(store.getKv(key)).not.toContain('syncPolicy');
+      queue.resetWorkspace();
+      expect(() => queue.retryJob('inherit')).toThrow();
+      expect(importLocalFile).not.toHaveBeenCalled();
+      const added = queue.enqueueLocalFiles({ filePaths: ['private.mp4'] });
+      expect(added.skippedDuplicates).toBe(0);
+      expect(added.enqueued).toHaveLength(1);
+      expect(importLocalFile).toHaveBeenCalledTimes(1);
+    } finally {
+      queue.dispose();
+      store.close();
+    }
+  });
+
   it('deduplicates active paths and processes jobs sequentially in FIFO order', async () => {
     const order: string[] = [];
     const resolvers: Array<() => void> = [];
@@ -125,7 +182,6 @@ describe('VideoJobQueue', () => {
 
     const res = queue.enqueueLocalFiles({
       filePaths: ['C:\\v\\a.mp4', 'C:\\v\\b.mp4', 'C:\\v\\a.mp4'],
-      syncPolicy: 'local_only',
     });
     expect(res.enqueued).toHaveLength(2);
     expect(res.skippedDuplicates).toBe(1);
@@ -224,7 +280,7 @@ describe('VideoJobQueue', () => {
     expect(emb1).not.toBeNull();
     expect(embDup).toBeNull();
 
-    const reg1 = queue.enqueueRegenerateNote({ docId: 'd1', noteStyle: 'detailed' });
+    const reg1 = queue.enqueueRegenerateNote({ docId: 'd1' });
     const regDup = queue.enqueueRegenerateNote({ docId: 'd1' });
     expect(reg1).not.toBeNull();
     expect(regDup).toBeNull();
@@ -275,9 +331,10 @@ describe('VideoJobQueue', () => {
   it('persists queued/running jobs across restart, downgrades interrupted running to failed, and normalizes URL dedupe keys', async () => {
     const store = new LocalStore(':memory:');
     try {
+      store.setAuthSession(user('alice'));
       const persistence = createKvVideoJobStore(store);
       store.setKv(
-        VIDEO_JOB_QUEUE_KV_KEY + ':guest',
+        workspaceKey(VIDEO_JOB_QUEUE_KV_KEY, user('alice')),
         JSON.stringify([
           {
             id: 'int-1',
@@ -286,7 +343,6 @@ describe('VideoJobQueue', () => {
             filePath: 'C:\\v\\crash.mp4',
             sourceLabel: 'crash.mp4',
             displayTitle: 'crash.mp4',
-            syncPolicy: 'local_only',
             status: 'running',
             stage: 'downloading',
             message: 'downloading...',
@@ -301,7 +357,6 @@ describe('VideoJobQueue', () => {
             filePath: 'C:\\v\\resume.mp4',
             sourceLabel: 'resume.mp4',
             displayTitle: 'resume.mp4',
-            syncPolicy: 'local_only',
             status: 'queued',
             stage: 'queued',
             message: 'queued',

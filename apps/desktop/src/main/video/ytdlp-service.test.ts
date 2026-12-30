@@ -231,7 +231,6 @@ describe('YtDlpService', () => {
       expect((await service.dumpMetadata(target)).ok).toBe(false);
       expect((await service.downloadSubtitles(target, rootDir, 't')).ok).toBe(false);
       expect((await service.downloadVideo(target, rootDir, 't', '720p')).ok).toBe(false);
-      expect((await service.downloadAudio(target, rootDir, 't')).ok).toBe(false);
     }
     expect(run).not.toHaveBeenCalled();
   });

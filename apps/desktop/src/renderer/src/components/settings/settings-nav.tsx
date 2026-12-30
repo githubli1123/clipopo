@@ -2,7 +2,6 @@ import {
   FoldersIcon,
   GlobeIcon,
   PaletteIcon,
-  SparkleIcon,
   UserIcon,
   VideoIcon,
   WrenchIcon,
@@ -10,7 +9,7 @@ import {
 import type { JSX } from 'react';
 
 export type SettingsSectionId =
-  'appearance' | 'account' | 'sync' | 'browser' | 'video' | 'ai' | 'toolchain';
+  'appearance' | 'account' | 'sync' | 'browser' | 'video' | 'toolchain';
 
 export interface NavItemMeta {
   readonly id: SettingsSectionId;
@@ -45,14 +44,6 @@ export const NAV_ITEMS: readonly NavItemMeta[] = [
     description: '设置采集预设、资源使用限制、字幕缓存和网络代理。',
     keywords: '预设 画质 代理 proxy 字幕 缓存 阈值 安全阀',
     icon: <VideoIcon size={16} aria-hidden="true" />,
-  },
-  {
-    id: 'ai',
-    group: 'capture',
-    label: 'AI 与转写',
-    description: 'BYOK 摘要与语音转写，支持阿里云百炼和 OpenAI 兼容服务。',
-    keywords: 'llm asr api key 密钥 百炼 dashscope openai 模型 转写 摘要',
-    icon: <SparkleIcon size={16} aria-hidden="true" />,
   },
   {
     id: 'sync',

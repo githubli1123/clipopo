@@ -2,9 +2,9 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  throwAppError,
   type CloudDocument,
   type DocumentKind,
-  type EffectiveSyncPolicy,
   type SiteSpec,
 } from '@clipopo/shared';
 import { rememberLocalMediaInDb, withLocalMedia } from './local-media.js';
@@ -167,6 +167,11 @@ export class LocalStore {
   getAuthSession(): DesktopAuthSession | null {
     return this.kv.getAuthSession();
   }
+  requireAuthSession(): DesktopAuthSession {
+    const session = this.getAuthSession();
+    if (!session) throwAppError('UNAUTHORIZED', '请先登录再使用工作区');
+    return session;
+  }
   setAuthSession(session: DesktopAuthSession | null): void {
     const previous = this.getAuthSession();
     this.kv.setAuthSession(session);
@@ -191,14 +196,6 @@ export class LocalStore {
     const session = this.kv.getAuthSession();
     this.kv.setSyncCursor(cursor, session?.user.id, session?.serverUrl);
   }
-  getDefaultSyncPolicy(): EffectiveSyncPolicy {
-    return this.kv.getDefaultSyncPolicy();
-  }
-
-  setDefaultSyncPolicy(policy: EffectiveSyncPolicy): void {
-    this.kv.setDefaultSyncPolicy(policy);
-  }
-
   getMirrorConfig(): MirrorConfig {
     return this.kv.getMirrorConfig();
   }

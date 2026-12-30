@@ -7,6 +7,11 @@ import {
   ClipProgressEventSchema,
   ClipEnqueueInputSchema,
   DocsCreateNoteInputSchema,
+  DocsUpdateInputSchema,
+  VideoEnqueueUrlsInputSchema,
+  VideoEnqueueLocalInputSchema,
+  VideoUpdateSettingsInputSchema,
+  VideoRegenerateNoteInputSchema,
   IPC_CHANNELS,
   MAX_INGEST_IMAGE_BYTES,
   parseAckEnvelope,
@@ -63,6 +68,34 @@ describe('desktop IPC contracts', () => {
     const note = DocsCreateNoteInputSchema.parse({ title: 'Quick Idea' });
     expect(note.contentMd).toBe('');
     expect(note.tags).toEqual([]);
+  });
+
+  it('rejects retired private-write requests instead of turning them into cloud writes', () => {
+    const legacy = { syncPolicy: 'local_only' };
+    expect(DocsCreateNoteInputSchema.safeParse({ ...legacy, title: 'Draft' }).success).toBe(false);
+    expect(DocsUpdateInputSchema.safeParse({ ...legacy, id: 'a', tags: [] }).success).toBe(false);
+    expect(
+      VideoEnqueueLocalInputSchema.safeParse({ ...legacy, filePaths: ['a.mp4'] }).success,
+    ).toBe(false);
+    expect(
+      VideoEnqueueUrlsInputSchema.safeParse({ ...legacy, urls: ['https://example.org/movie'] })
+        .success,
+    ).toBe(false);
+  });
+
+  it('exposes capture settings and subtitles without accepting provider credentials', () => {
+    expect(VideoUpdateSettingsInputSchema.parse({ proxyUrl: '', toolOverrides: {} })).toEqual({
+      proxyUrl: '',
+      toolOverrides: {},
+    });
+    expect(VideoUpdateSettingsInputSchema.safeParse({ aiProviders: {} }).success).toBe(false);
+    expect(
+      VideoRegenerateNoteInputSchema.safeParse({ docId: 'a', reparseMode: 'summary_only' }).success,
+    ).toBe(false);
+    expect(
+      VideoRegenerateNoteInputSchema.safeParse({ docId: 'a', reparseMode: 'subtitles_only' })
+        .success,
+    ).toBe(true);
   });
 
   it('validates BlobsIngestImageInputSchema and BlobsIngestImageResultSchema', () => {

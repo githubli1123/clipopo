@@ -1,10 +1,8 @@
 import type {
   DeviceInfo,
   DocumentKind,
-  EffectiveSyncPolicy,
   MediaAsset,
   SiteSpec,
-  SyncPolicy,
   SyncStatus,
   UserProfile,
 } from '@clipopo/shared';
@@ -24,7 +22,6 @@ export interface LocalDocument {
   readonly wordCount: number;
   readonly assetHashes: readonly string[];
   readonly mediaManifest: readonly MediaAsset[];
-  readonly syncPolicy: SyncPolicy;
   readonly syncStatus: SyncStatus;
   readonly baseVersion: number;
   readonly syncSeq?: number;
@@ -52,7 +49,6 @@ export interface CreateLocalDocumentInput {
   readonly wordCount?: number;
   readonly assetHashes?: readonly string[];
   readonly mediaManifest?: readonly MediaAsset[];
-  readonly syncPolicy?: SyncPolicy;
 }
 
 export interface UpdateLocalDocumentPatch {
@@ -92,5 +88,3 @@ export interface CachedSiteSpecsState {
   readonly version: string;
   readonly specs: readonly SiteSpec[];
 }
-
-export type DefaultSyncPolicySetting = EffectiveSyncPolicy;

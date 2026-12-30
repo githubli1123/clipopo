@@ -22,8 +22,8 @@ DesktopRunner 或 CloudRunner 采集 → Server 验证并保存快照 → Server
 | 采集       | 桌面保留 `clip/electron-capturer.ts`、浏览器会话和人工验证。云端在 `apps/cloud-runner` 用 Playwright 执行同一套 `packages/capture-engine` 脚本          | 1.5.3 已移除桌面 `ClipService`。桌面跟踪服务端任务，成功后拉取文档                                                                           |
 | 清洗       | 保留 `packages/clip-engine` 和 `apps/server/src/routes/clip.ts`。队列和已有 `/v1/clean` 在服务端复用 `clipDocument` 与站点规则                          | 1.5.3 已删除桌面端清洗分支和清洗包依赖。CloudRunner 从第一版起就不导入清洗包                                                                 |
 | 写入与同步 | 保留 `apps/server/src/repositories/pg-document-repository.ts` 的用户隔离、事务和游标。桌面 SQLite、CAS、搜索和 `mirror/md-mirror.ts` 继续服务读取和导出 | 1.5.2 已移除撤云、自动冲突副本和后台推送。旧记录可备份                                                                                       |
-| 视频与 AI  | 保留桌面 `video/resolvers/`、`ffmpeg-service.ts`、`ytdlp-service.ts` 和 `packages/core/src/video/` 纯函数。服务端负责付费调用                           | 撤下桌面 BYOK 配置、`video/bailian-defaults.ts` 和客户端直连供应商的调用点。保留采集预设、工具链及登录令牌存储                               |
-| 客户端     | 保留桌面阅读器、编辑器、内置浏览器、诊断和更新。手机在 `apps/mobile` 使用共享契约和独立的原生分享入口                                                   | 桌面移除未登录工作区、仅本地开关及其 IPC。手机不依赖 Electron 或桌面源文件                                                                   |
+| 视频与 AI  | 保留桌面 `video/resolvers/`、`ffmpeg-service.ts`、`ytdlp-service.ts` 和 `packages/core/src/video/` 纯函数。服务端负责付费调用                           | 1.5.4 已撤下桌面 BYOK 配置、`video/bailian-defaults.ts` 和客户端直连供应商的调用点。保留采集预设、工具链及登录令牌存储                       |
+| 客户端     | 保留桌面阅读器、编辑器、内置浏览器、诊断和更新。手机在 `apps/mobile` 使用共享契约和独立的原生分享入口                                                   | 1.5.4 已移除未登录工作区、仅本地开关及其 IPC。手机不依赖 Electron 或桌面源文件                                                               |
 
 ## 2. Phase 1.1 共享契约
 
@@ -76,7 +76,7 @@ DesktopRunner 或 CloudRunner 采集 → Server 验证并保存快照 → Server
 
 验收通过 `apps/cloud-runner` 真实无头 Playwright Chromium 集成测试（公开图文与封面上传并即删临时目录、挑战页/登录墙进入 `waiting_human` 保留标题与来源、携带已验证检查点续跑 0 次重开页面、SSRF 拦截）及 `apps/server` 真实 PostgreSQL 集成测试（离线桌面下 `CloudRunner` 查重上传 Blob、同事务入库并经短时签名链接回读）。
 
-### 1.5 桌面切换到服务端写入（进行中：已完成 1.5.3）
+### 1.5 桌面切换到服务端写入（已实施）
 
 - **1.5.1（已实施）**：
   - 完成桌面 SQLite V4 `folder_path` 迁移与 `CoreSyncEngine` 同步字段透传，升级 `MdMirrorService` 按 `folderPath`（最多 3 层）组织物理子目录并在移动/删除后保持相对 `assets/` 链接有效、清理空管理目录。
@@ -90,7 +90,10 @@ DesktopRunner 或 CloudRunner 采集 → Server 验证并保存快照 → Server
   - 桌面网页和全文重抓统一提交至 `/v1/clip-jobs`。新任务暂指定 CloudRunner 执行，2.1 接入桌面领单后再启用多电脑调度。任务按账号分页读取，活跃任务移出首页后仍按 ID 跟踪。
   - 发现已收藏链接时，用户可打开原文，或用 `overwriteDocId` 明确覆盖，或用 `saveAsNew` 另存一篇。覆盖保留目录、标签和一版快照。批量提交仅保留失败链接供重试。
   - 补抓缺图只对已有内容补充附件，保留本机浏览器和媒体工具。独立视频入口及本地视频导入仍使用视频任务。
-- **1.5.4（待实施）** 移除未登录工作区、旧同步开关与桌面 BYOK 配置。
+- **1.5.4（已实施）**
+  - 未登录时只开放登录、注册、切换档案与未归属记录备份清理。会话失效后，未保存草稿仅能回到同一账号恢复。
+  - SQLite V6 在旧私有记录完成分类后移除同步策略和供应商配置。删除桌面直连、内置密钥和密钥表单。保留视频采集预设、工具链检测、代理、已有字幕及无时间轴时的可用预览帧。
+  - 镜像路径仅在本机配置。设置页提示避免多台电脑共用网盘中的同一目录。
 
 验收覆盖导出/清空/再导入往返、超 3 层目录归并、新建、编辑、移动、删除、恢复、切换账号与离线读取。桌面 UI 按仓库视觉规范验证双主题、键盘、紧凑窗口和缩放。
 
@@ -112,6 +115,6 @@ Android 手机和 iPad 各跑一轮分享、回到原应用、任务完成通知
 
 [旧流程图](../flows/article-clip-two-phase.mmd)仅用于解释升级前的版本。当前桌面代码使用[服务端任务流程](../flows/cloud-clip-job.mmd)。桌面包依赖和 ESLint 例外已经删除，边界测试也覆盖原文件路径。服务端失败时保留失败原因，不在本地生成文档。
 
-旧版未归属记录、账号私有文档、冲突副本和未上传草稿只允许用户显式备份、确认清空或主动导入。1.5.4 仍须保留旧数据处理入口。
+旧版未归属记录、账号私有文档、冲突副本和未上传草稿只允许用户显式备份、确认清空或主动导入。登录页提供未归属记录的备份入口，登录后可从设置处理本账号的旧文档。
 
 每步运行 `pnpm check`。改桌面后追加构建和相应场景验证。结构整理与功能切换分开提交。

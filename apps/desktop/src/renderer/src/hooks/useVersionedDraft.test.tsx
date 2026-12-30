@@ -22,7 +22,6 @@ function doc(version: number): DesktopDocDto {
     wordCount: 2,
     baseVersion: version,
     syncSeq: version,
-    syncPolicy: 'cloud_sync',
     syncStatus: 'synced',
     conflictOf: null,
     createdAt: 'yesterday',

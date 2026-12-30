@@ -1,4 +1,4 @@
-import { VideoClipSettingsSchema, VideoNoteStyleSchema } from '@clipopo/shared';
+import { VideoClipSettingsSchema } from '@clipopo/shared';
 import { z } from 'zod';
 
 export const VideoJobStageSchema = z.enum([
@@ -6,11 +6,8 @@ export const VideoJobStageSchema = z.enum([
   'probing',
   'subtitles',
   'downloading',
-  'transcribing',
-  'summarizing',
   'screenshotting',
   'archiving',
-  'extracting',
 ]);
 
 export type VideoJobStage = z.infer<typeof VideoJobStageSchema>;
@@ -28,7 +25,7 @@ export const VideoJobTraceEntrySchema = z.object({
 
 export type VideoJobTraceEntry = z.infer<typeof VideoJobTraceEntrySchema>;
 
-export const VideoReparseModeSchema = z.enum(['summary_only', 'full_reparse']);
+export const VideoReparseModeSchema = z.enum(['subtitles_only', 'full_reparse']);
 
 export type VideoReparseMode = z.infer<typeof VideoReparseModeSchema>;
 
@@ -41,8 +38,8 @@ export const VideoJobDtoSchema = z.object({
   targetMode: z.enum(['overwrite', 'copy']).optional(),
   sourceLabel: z.string().min(1),
   displayTitle: z.string().min(1),
-  syncPolicy: z.enum(['inherit', 'local_only', 'cloud_sync']),
   status: VideoJobStatusSchema,
+  expired: z.boolean().optional(),
   stage: VideoJobStageSchema,
   message: z.string().min(1),
   steps: z.array(VideoJobTraceEntrySchema).default([]),
@@ -61,16 +58,14 @@ export const VideoPickFilesResultSchema = z.object({
 
 export type VideoPickFilesResult = z.infer<typeof VideoPickFilesResultSchema>;
 
-export const VideoEnqueueLocalInputSchema = z.object({
+export const VideoEnqueueLocalInputSchema = z.strictObject({
   filePaths: z.array(z.string().min(1).max(1000)).min(1).max(20),
-  syncPolicy: z.enum(['inherit', 'local_only', 'cloud_sync']).default('inherit'),
 });
 
 export type VideoEnqueueLocalInput = z.infer<typeof VideoEnqueueLocalInputSchema>;
 
-export const VideoEnqueueUrlsInputSchema = z.object({
+export const VideoEnqueueUrlsInputSchema = z.strictObject({
   urls: z.array(z.string().min(1).max(2000)).min(1).max(20),
-  syncPolicy: z.enum(['inherit', 'local_only', 'cloud_sync']).default('inherit'),
 });
 
 export type VideoEnqueueUrlsInput = z.infer<typeof VideoEnqueueUrlsInputSchema>;
@@ -90,9 +85,8 @@ export const VideoAttachLocalMediaInputSchema = z.object({
 
 export type VideoAttachLocalMediaInput = z.infer<typeof VideoAttachLocalMediaInputSchema>;
 
-export const VideoRegenerateNoteInputSchema = z.object({
+export const VideoRegenerateNoteInputSchema = z.strictObject({
   docId: z.string().min(1).max(128),
-  noteStyle: VideoNoteStyleSchema.optional(),
   reparseMode: VideoReparseModeSchema.optional(),
   targetMode: z.enum(['overwrite', 'copy']).optional(),
 });
@@ -141,97 +135,21 @@ export const VideoToolOverridesSchema = z.object({
 
 export type VideoToolOverrides = z.infer<typeof VideoToolOverridesSchema>;
 
-export const AiLlmPublicConfigSchema = z.object({
-  enabled: z.boolean(),
-  baseUrl: z.string(),
-  model: z.string(),
-  hasApiKey: z.boolean(),
-  usingBuiltInKey: z.boolean().optional(),
-});
-
-export const AsrProtocolSchema = z.enum(['openai_compatible', 'dashscope']);
-
-export type AsrProtocol = z.infer<typeof AsrProtocolSchema>;
-
-export const AiAsrPublicConfigSchema = z.object({
-  enabled: z.boolean(),
-  protocol: AsrProtocolSchema.default('openai_compatible'),
-  baseUrl: z.string(),
-  model: z.string(),
-  language: z.string(),
-  hasApiKey: z.boolean(),
-  usingBuiltInKey: z.boolean().optional(),
-});
-
-export const AiProvidersPublicDtoSchema = z.object({
-  llm: AiLlmPublicConfigSchema,
-  asr: AiAsrPublicConfigSchema,
-});
-
-export type AiProvidersPublicDto = z.infer<typeof AiProvidersPublicDtoSchema>;
-
-export const AiLlmUpdateInputSchema = z.object({
-  enabled: z.boolean(),
-  baseUrl: z.string().max(500),
-  model: z.string().max(200),
-  apiKey: z.string().max(500).optional(),
-  clearApiKey: z.boolean().optional(),
-  restoreDefault: z.boolean().optional(),
-});
-
-export const AiAsrUpdateInputSchema = z.object({
-  enabled: z.boolean(),
-  protocol: AsrProtocolSchema.optional(),
-  baseUrl: z.string().max(500),
-  model: z.string().max(200),
-  language: z.string().max(32).optional(),
-  apiKey: z.string().max(500).optional(),
-  clearApiKey: z.boolean().optional(),
-  restoreDefault: z.boolean().optional(),
-});
-
-export const AiProvidersUpdateInputSchema = z.object({
-  llm: AiLlmUpdateInputSchema.optional(),
-  asr: AiAsrUpdateInputSchema.optional(),
-});
-
-export type AiProvidersUpdateInput = z.infer<typeof AiProvidersUpdateInputSchema>;
-
 export const VideoSettingsDtoSchema = z.object({
   settings: VideoClipSettingsSchema,
   toolOverrides: VideoToolOverridesSchema,
   proxyUrl: z.string(),
-  aiProviders: AiProvidersPublicDtoSchema,
 });
 
 export type VideoSettingsDto = z.infer<typeof VideoSettingsDtoSchema>;
 
-export const VideoUpdateSettingsInputSchema = z.object({
+export const VideoUpdateSettingsInputSchema = z.strictObject({
   settings: VideoClipSettingsSchema.optional(),
   toolOverrides: VideoToolOverridesSchema.optional(),
   proxyUrl: z.string().max(500).optional(),
-  aiProviders: AiProvidersUpdateInputSchema.optional(),
 });
 
 export type VideoUpdateSettingsInput = z.infer<typeof VideoUpdateSettingsInputSchema>;
-
-export const AiTestConnectionInputSchema = z.object({
-  kind: z.enum(['llm', 'asr']),
-  protocol: AsrProtocolSchema.optional(),
-  baseUrl: z.string().max(500).optional(),
-  model: z.string().max(200).optional(),
-  apiKey: z.string().max(500).optional(),
-});
-
-export type AiTestConnectionInput = z.infer<typeof AiTestConnectionInputSchema>;
-
-export const AiTestConnectionResultSchema = z.object({
-  ok: z.boolean(),
-  message: z.string(),
-  latencyMs: z.number().int().nonnegative(),
-});
-
-export type AiTestConnectionResult = z.infer<typeof AiTestConnectionResultSchema>;
 
 export const TranscriptCacheStatsSchema = z.object({
   count: z.number().int().nonnegative(),

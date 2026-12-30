@@ -1,7 +1,7 @@
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, extname, join } from 'node:path';
-import type { AsrPort, LlmPort, LoggerPort } from '@clipopo/core';
+import type { LoggerPort } from '@clipopo/core';
 import {
   createAppError,
   err,
@@ -9,7 +9,6 @@ import {
   type AppError,
   type MediaAsset,
   type Result,
-  type SyncPolicy,
 } from '@clipopo/shared';
 import { mutationSignal } from '../document-mutations.js';
 import type { VideoJobStage } from '../../shared/ipc.js';
@@ -21,21 +20,13 @@ import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import { guessMimeFromPath } from '../storage/mime.js';
 import type { FfmpegService, ProbedMediaInfo } from './ffmpeg-service.js';
 import { extractLocalVideoTranscript } from './local-subtitle-extractor.js';
-import { createAsrAdapter } from './asr-factory.js';
-import {
-  OpenAiCompatibleLlmAdapter,
-  type OpenAiAsrConfig,
-  type OpenAiLlmConfig,
-} from './openai-providers.js';
 import type { VideoTraceCallback } from './resolvers/registry.js';
-import type { VideoSettingsStore } from './video-settings-store.js';
 import type { VideoTranscriptCache } from './video-transcript-cache.js';
 import { buildVideoNoteContent, type ResolvedTranscript } from './video-transcript-resolver.js';
 
 export interface LocalVideoImportInput {
   readonly taskId: string;
   readonly filePath: string;
-  readonly syncPolicy?: SyncPolicy;
   readonly title?: string;
 }
 
@@ -53,12 +44,6 @@ export interface LocalVideoImporterDeps {
   readonly logger: LoggerPort;
   readonly tempDir?: string;
   readonly transcriptCache?: Pick<VideoTranscriptCache, 'get' | 'set'>;
-  readonly settingsStore?: Pick<
-    VideoSettingsStore,
-    'getSettings' | 'getResolvedLlmConfig' | 'getResolvedAsrConfig'
-  >;
-  readonly createLlm?: (config: OpenAiLlmConfig) => LlmPort;
-  readonly createAsr?: (config: OpenAiAsrConfig) => AsrPort;
 }
 
 function defaultTitleFromPath(filePath: string): string {
@@ -207,30 +192,20 @@ export class LocalVideoImporter {
     }
 
     const title = input.title?.trim() || defaultTitleFromPath(input.filePath);
-    const settings = this.deps.settingsStore?.getSettings();
-    const llmConfig = this.deps.settingsStore?.getResolvedLlmConfig(true) ?? null;
-    const asrConfig = this.deps.settingsStore?.getResolvedAsrConfig(true) ?? null;
-    const createLlm =
-      this.deps.createLlm ??
-      ((cfg) => new OpenAiCompatibleLlmAdapter(cfg, undefined, this.deps.logger));
-    const createAsr = this.deps.createAsr ?? ((cfg) => createAsrAdapter(cfg));
-
     let transcript: ResolvedTranscript = { source: 'none', language: null, segments: [] };
-    if (this.deps.transcriptCache && this.deps.settingsStore && !signal.aborted) {
+    if (this.deps.transcriptCache && !signal.aborted) {
       transcript = await extractLocalVideoTranscript(
         {
           taskId: input.taskId,
           filePath: input.filePath,
           cacheKey: `media:${mediaHash}`,
           probed,
-          asrConfig,
           signal,
           onProgress,
         },
         {
           ffmpegService: this.deps.ffmpegService,
           transcriptCache: this.deps.transcriptCache,
-          createAsr,
           logger: this.deps.logger,
           tempDir: this.tempDir,
         },
@@ -244,18 +219,13 @@ export class LocalVideoImporter {
         mediaId: 'v1',
         durationSec: probed?.durationSec,
         transcript,
-        noteStyle: settings?.noteStyle ?? 'concise',
         videoFilePath: isVideo ? input.filePath : null,
-        llmConfig,
         signal,
         onProgress,
-        onTrace,
       },
       {
         casStore: this.deps.casStore,
         ffmpegService: this.deps.ffmpegService,
-        createLlm,
-        logger: this.deps.logger,
         tempDir: this.tempDir,
       },
     );
@@ -280,7 +250,6 @@ export class LocalVideoImporter {
       status: 'local',
     };
 
-    const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
     const doc = await this.deps.documents.create({
       kind: 'video_note',
       title,
@@ -290,7 +259,6 @@ export class LocalVideoImporter {
       clipRule: 'video:local',
       assetHashes: [...new Set(assetHashes)],
       mediaManifest: [asset],
-      syncPolicy: requestedPolicy,
     });
 
     return ok(doc);

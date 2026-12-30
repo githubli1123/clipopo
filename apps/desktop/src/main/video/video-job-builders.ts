@@ -1,13 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import {
-  createAppError,
-  err,
-  type AppError,
-  type Result,
-  type SyncPolicy,
-  type VideoNoteStyle,
-} from '@clipopo/shared';
+import { createAppError, err, type AppError, type Result } from '@clipopo/shared';
 import type {
   ReparseTargetMode,
   VideoJobDto,
@@ -25,17 +18,16 @@ export interface MutableVideoJob {
   readonly id: string;
   readonly sourceKind: 'local_file' | 'url' | 'embedded_backfill' | 'regenerate_note';
   readonly dedupeKey: string;
+  readonly expired?: boolean;
   readonly filePath?: string;
   readonly url?: string;
   readonly docId?: string;
   readonly mediaId?: string;
   readonly forceArchive?: boolean;
-  readonly noteStyle?: VideoNoteStyle;
   readonly reparseMode?: VideoReparseMode;
   readonly targetMode?: ReparseTargetMode;
   readonly sourceLabel: string;
   readonly displayTitle: string;
-  readonly syncPolicy: SyncPolicy;
   status: VideoJobStatus;
   stage: VideoJobStage;
   message: string;
@@ -50,13 +42,13 @@ export function toVideoJobDto(job: MutableVideoJob): VideoJobDto {
   return {
     id: job.id,
     sourceKind: job.sourceKind,
+    ...(job.expired ? { expired: true } : {}),
     ...(job.docId ? { docId: job.docId } : {}),
     ...(job.mediaId ? { mediaId: job.mediaId } : {}),
     ...(job.reparseMode ? { reparseMode: job.reparseMode } : {}),
     ...(job.targetMode ? { targetMode: job.targetMode } : {}),
     sourceLabel: job.sourceLabel,
     displayTitle: job.displayTitle,
-    syncPolicy: job.syncPolicy,
     status: job.status,
     stage: job.stage,
     message: job.message,
@@ -79,7 +71,6 @@ function shortUrlLabel(rawUrl: string): string {
 
 export function buildLocalFileJobs(
   filePaths: readonly string[],
-  syncPolicy: SyncPolicy,
   activeKeys: Set<string>,
 ): { readonly created: MutableVideoJob[]; readonly skippedDuplicates: number } {
   const created: MutableVideoJob[] = [];
@@ -102,7 +93,6 @@ export function buildLocalFileJobs(
       filePath: normalized,
       sourceLabel: name,
       displayTitle: name,
-      syncPolicy,
       status: 'queued',
       stage: 'queued',
       message: '排队等待导入...',
@@ -118,7 +108,6 @@ export function buildLocalFileJobs(
 
 export function buildVideoUrlJobs(
   urls: readonly string[],
-  syncPolicy: SyncPolicy,
   activeKeys: Set<string>,
 ): { readonly created: MutableVideoJob[]; readonly skippedDuplicates: number } {
   const created: MutableVideoJob[] = [];
@@ -141,7 +130,6 @@ export function buildVideoUrlJobs(
       url: normalized,
       sourceLabel: label,
       displayTitle: label,
-      syncPolicy,
       status: 'queued',
       stage: 'queued',
       message: '排队等待解析视频...',
@@ -172,7 +160,6 @@ export function buildEmbeddedBackfillJob(input: {
     forceArchive: input.forceArchive,
     sourceLabel: label,
     displayTitle: input.forceArchive ? `离线保存：${label}` : `回填视频：${label}`,
-    syncPolicy: 'inherit',
     status: 'queued',
     stage: 'queued',
     message: '排队等待处理内嵌视频...',
@@ -188,7 +175,6 @@ export function buildRegenerateNoteJob(input: {
   readonly docId: string;
   readonly displayTitle?: string;
   readonly sourceUrl?: string | null;
-  readonly noteStyle?: VideoNoteStyle;
   readonly reparseMode?: VideoReparseMode;
   readonly targetMode?: ReparseTargetMode;
 }): MutableVideoJob {
@@ -200,12 +186,10 @@ export function buildRegenerateNoteJob(input: {
     sourceKind: 'regenerate_note',
     dedupeKey: `regen:${input.docId}`,
     docId: input.docId,
-    ...(input.noteStyle ? { noteStyle: input.noteStyle } : {}),
     ...(input.reparseMode ? { reparseMode: input.reparseMode } : {}),
     ...(input.targetMode ? { targetMode: input.targetMode } : {}),
     sourceLabel: input.sourceUrl?.trim() || label,
-    displayTitle: isFullReparse ? `重新解析：${label}` : `重新总结：${label}`,
-    syncPolicy: 'inherit',
+    displayTitle: isFullReparse ? `重新解析：${label}` : `重新生成字幕笔记：${label}`,
     status: 'queued',
     stage: 'queued',
     message: isFullReparse ? '排队等待完整重新解析视频...' : '排队等待重新生成笔记...',
@@ -254,7 +238,7 @@ export function dispatchVideoJob(
 ): Promise<Result<LocalDocument, AppError>> {
   if (job.sourceKind === 'local_file') {
     return deps.localImporter.importLocalFile(
-      { taskId: job.id, filePath: job.filePath ?? '', syncPolicy: job.syncPolicy },
+      { taskId: job.id, filePath: job.filePath ?? '' },
       runOpts,
     );
   }
@@ -264,17 +248,13 @@ export function dispatchVideoJob(
     );
   }
   if (job.sourceKind === 'url') {
-    return deps.remoteRunner.clipVideoUrl(
-      { taskId: job.id, url: job.url ?? '', syncPolicy: job.syncPolicy },
-      runOpts,
-    );
+    return deps.remoteRunner.clipVideoUrl({ taskId: job.id, url: job.url ?? '' }, runOpts);
   }
   if (job.sourceKind === 'regenerate_note') {
     return deps.remoteRunner.regenerateVideoNote(
       {
         taskId: job.id,
         docId: job.docId ?? '',
-        noteStyle: job.noteStyle,
         reparseMode: job.reparseMode,
         targetMode: job.targetMode,
       },

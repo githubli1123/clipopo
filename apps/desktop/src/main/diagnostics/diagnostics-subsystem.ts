@@ -1,11 +1,6 @@
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
-import {
-  resolveEffectiveSyncPolicy,
-  type AppError,
-  type ClipTraceRecord,
-  type Result,
-} from '@clipopo/shared';
+import { type AppError, type ClipTraceRecord, type Result } from '@clipopo/shared';
 import type { VideoJobDto } from '../../shared/ipc.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
@@ -62,17 +57,11 @@ export function createDiagnosticsSubsystem(deps: {
 
     handleVideoJobFinished(event): void {
       const scope = deps.localStore.workspaceSignal;
-      const policy = event.job.docId
-        ? (deps.localStore.getDocument(event.job.docId)?.syncPolicy ?? 'local_only')
-        : event.job.syncPolicy;
-      const effectivePolicy = resolveEffectiveSyncPolicy(
-        policy,
-        deps.localStore.getDefaultSyncPolicy(),
-      );
+      const cloudDocument = !event.job.docId || deps.localStore.getCloudDocument(event.job.docId);
       const record = buildVideoClipTraceRecord({
         job: event.job,
         result: event.result,
-        effectivePolicy,
+        effectivePolicy: cloudDocument ? 'cloud_sync' : 'local_only',
         durationMs: event.durationMs,
         canceled: event.canceled,
       });

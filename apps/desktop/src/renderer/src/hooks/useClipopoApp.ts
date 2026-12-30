@@ -1,20 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
-  DesktopAuthState,
   DesktopDocDto,
   DesktopDocSummaryDto,
   DesktopSettingsDto,
   DocsCreateNoteInput,
-  SavedAuthProfileDto,
   SettingsSetMirrorConfigInput,
   SyncStatusDto,
 } from '../../../shared/ipc.js';
 import { acceptCurrentDocument, documentActions, useCloudReadOnly } from './useCloudDocuments.js';
-import { createAuthActionHandlers } from './clipopoAuthActions.js';
+import { useAccountActions, type DesktopSession } from './useDesktopSession.js';
 import {
   executeCleanupOrphanBlobs,
-  executeDeleteAuthProfile,
-  executeLogout,
   executeMirrorAll,
   executePickMirrorDir,
   executeRefreshDocList,
@@ -32,21 +28,19 @@ import {
 
 export type { ClipopoAppState, DocFilterKind };
 
-export function useClipopoApp(editMode: boolean): ClipopoAppState {
+export function useClipopoApp(editMode: boolean, session: DesktopSession): ClipopoAppState {
+  const { authState, checkSession } = session;
   const [docs, setDocs] = useState<DesktopDocSummaryDto[]>([]);
   const [activeId, changeActiveId] = useState<string | null>(null);
   const [activeDoc, setActiveDoc] = useState<DesktopDocDto | null>(null);
   const [filterKind, setFilterKind] = useState<DocFilterKind>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [authState, setAuthState] = useState<DesktopAuthState | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatusDto | null>(null);
   const [settings, setSettings] = useState<DesktopSettingsDto | null>(null);
-  const [authProfiles, setAuthProfiles] = useState<SavedAuthProfileDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const workspace = useRef(0);
   const activeIdRef = useRef<string | null>(null);
   const searchQueryRef = useRef('');
   const searchMountedRef = useRef(false);
@@ -68,13 +62,12 @@ export function useClipopoApp(editMode: boolean): ClipopoAppState {
   const dismissToast = useCallback(() => setToastMessage(null), []);
 
   const refreshAll = useCallback(() => {
-    const generation = workspace.current;
     const selected = activeIdRef.current;
     return executeRefreshWorkspace({
       bridge: requireBridge(),
       query: searchQueryRef.current,
       activeId: selected,
-      isCurrent: () => generation === workspace.current,
+      checkSession,
       setDocs: (next) => setDocs((prev) => preserveIfUnchanged(prev, next)),
       setActiveId: (next) => {
         if (selected === activeIdRef.current && !(selected && editing.current)) setActiveId(next);
@@ -83,39 +76,22 @@ export function useClipopoApp(editMode: boolean): ClipopoAppState {
         if (next) acceptDocument(next);
         else if (!activeIdRef.current) setActiveDoc(null);
       },
-      setAuthState: (next) => setAuthState((prev) => preserveIfUnchanged(prev, next)),
       setSyncStatus: (next) => setSyncStatus((prev) => preserveIfUnchanged(prev, next)),
       setSettings: (next) => setSettings((prev) => preserveIfUnchanged(prev, next)),
-      setAuthProfiles: (next) => setAuthProfiles((prev) => preserveIfUnchanged(prev, next)),
     });
-  }, [acceptDocument, setActiveId]);
+  }, [acceptDocument, checkSession, setActiveId]);
 
   const refreshDocList = useCallback(() => {
-    const generation = workspace.current;
     return executeRefreshDocList({
       bridge: requireBridge(),
       query: searchQueryRef.current,
       setDocs: (next) => {
-        if (generation === workspace.current) setDocs((prev) => preserveIfUnchanged(prev, next));
+        setDocs((prev) => preserveIfUnchanged(prev, next));
       },
     });
   }, []);
 
-  const reloadAccount = useCallback(() => {
-    workspace.current += 1;
-    setDocs([]);
-    setActiveId(null);
-    setActiveDoc(null);
-    setSyncStatus(null);
-    setSearchQuery('');
-    searchQueryRef.current = '';
-    return refreshAll();
-  }, [refreshAll, setActiveId]);
-
-  const { register, login, loginWithProfile } = useMemo(
-    () => createAuthActionHandlers({ setAuthState, refreshAll: reloadAccount, showToast }),
-    [reloadAccount, showToast],
-  );
+  const account = useAccountActions(session, showToast);
 
   useEffect(() => {
     void refreshAll()
@@ -150,13 +126,12 @@ export function useClipopoApp(editMode: boolean): ClipopoAppState {
       return undefined;
     }
     let cancelled = false;
-    const generation = workspace.current;
     const timer = window.setTimeout(() => {
       const q = searchQuery.trim();
       void requireBridge()
         .listDocs(q ? { query: q } : undefined)
         .then((res) => {
-          if (!cancelled && generation === workspace.current && res.ok) setDocs(res.value);
+          if (!cancelled && res.ok) setDocs(res.value);
         })
         .catch(() => undefined);
     }, 150);
@@ -167,12 +142,11 @@ export function useClipopoApp(editMode: boolean): ClipopoAppState {
   }, [searchQuery]);
 
   useEffect(() => {
-    if (!authState?.authenticated) return undefined;
     const timer = window.setInterval(() => {
       void refreshAll().catch(() => undefined);
     }, 10_000);
     return () => window.clearInterval(timer);
-  }, [authState?.authenticated, refreshAll]);
+  }, [refreshAll]);
 
   useEffect(() => {
     document.title = settings?.instanceName ? `Clipopo [${settings.instanceName}]` : 'Clipopo';
@@ -217,17 +191,6 @@ export function useClipopoApp(editMode: boolean): ClipopoAppState {
         showToast,
       ),
     [refreshAll, showToast],
-  );
-
-  const deleteAuthProfile = useCallback(
-    (profileId: string) =>
-      executeDeleteAuthProfile({ bridge: requireBridge(), profileId, refreshAll, showToast }),
-    [refreshAll, showToast],
-  );
-
-  const logout = useCallback(
-    () => executeLogout({ bridge: requireBridge(), refreshAll: reloadAccount, showToast }),
-    [reloadAccount, showToast],
   );
 
   const syncNow = useCallback(async () => {
@@ -292,7 +255,7 @@ export function useClipopoApp(editMode: boolean): ClipopoAppState {
     authState,
     syncStatus,
     settings,
-    authProfiles,
+    ...account,
     loading,
     syncing,
     toastMessage,
@@ -306,11 +269,6 @@ export function useClipopoApp(editMode: boolean): ClipopoAppState {
     readOnly,
     ...writes,
     deleteDoc,
-    register,
-    login,
-    loginWithProfile,
-    deleteAuthProfile,
-    logout,
     syncNow,
     setMirrorConfig,
     pickMirrorDir,

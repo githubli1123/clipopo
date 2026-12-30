@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
+import { DraftSource } from './useInterruptedDrafts.js';
 import { useEditor, useEditorState, type Editor, type JSONContent } from '@tiptap/react';
 import {
   docJsonToMarkdown,
@@ -130,6 +140,16 @@ export function useMarkdownDocumentEditor(
     }
     return docJsonToMarkdown(ed.getJSON());
   }, []);
+
+  const draftSource = useContext(DraftSource);
+  useImperativeHandle(
+    draftSource,
+    () => () =>
+      dirtyRef.current
+        ? { docId, title: draftTitleRef.current, contentMd: getLiveMarkdown() }
+        : null,
+    [docId, getLiveMarkdown],
+  );
 
   const runFlushOnce = useCallback(async (): Promise<boolean> => {
     if (!dirtyRef.current) return true;

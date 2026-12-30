@@ -1,71 +1,43 @@
 sequenceDiagram
     autonumber
-    participant Renderer
-    participant ArticleQueue as ClipQueueService
-    participant VideoQueue as VideoJobQueue
-    participant VideoRunner as LocalVideoRunner
-    participant Toolchain as yt-dlp / ffmpeg / js-runtime
-    participant Session as persist:webclip
-    participant Providers as AsrPort / LlmPort (BYOK)
-    participant LocalStore as LocalCAS + SQLite
-    participant SyncMirror as MDMirror + CoreSyncEngine
-    Note over Renderer,SyncMirror: Legacy desktop behavior only. See ADR-0012 for new jobs.
+    participant UI as 桌面
+    participant Queue as VideoJobQueue
+    participant Tools as 本机工具与字幕缓存
+    participant Writer as DocumentMutations
+    participant Server as apps/server
+    participant Cache as SQLite 与 Markdown 镜像
 
-    alt Article clip or explicit archive of embedded media
-        alt Article capture
-            Renderer->>ArticleQueue: Submit article URL
-            ArticleQueue->>LocalStore: Save article with inline media references and covers
-            ArticleQueue->>VideoQueue: Enqueue resolved content videos by media ID
-        else Manual archive
-            Renderer->>VideoQueue: Archive selected media ID with forceArchive
+    UI->>Queue: 登录后提交视频任务
+    Note over UI,Writer: 绑定当前服务器与账号，切换工作区时中止旧任务
+    alt 文章内视频归档
+        Queue->>Tools: 按 docId 和 mediaId 探测来源及封面
+        opt 预设允许归档或用户手动下载
+            Queue->>Tools: 检查下载限制，按需请求用户确认
+            Tools-->>Queue: 本机文件与资源引用
         end
-        VideoQueue->>VideoRunner: Dispatch embedded backfill job
-        VideoRunner->>Toolchain: Probe metadata
-        VideoRunner->>VideoRunner: Apply archive preset and limits, or manual download request
-        opt Download authorized
-            VideoRunner->>Toolchain: Download video file
+        Queue->>Writer: 只更新指定媒体及附件引用
+        Note over Queue,Writer: 不取字幕，不转写，不改文章正文
+    else 独立视频链接、本机文件或重新生成笔记
+        Queue->>Tools: 探测元数据，按预设和用户确认处理文件
+        Queue->>Tools: 复用缓存或读取可用的平台、文件字幕
+        opt 没有有效时间轴且文件和时长可用
+            Queue->>Tools: 用 ffmpeg 提取预览帧
         end
-        VideoRunner->>LocalStore: Update asset references, poster and archive state by media ID
-        Note over VideoRunner,LocalStore: No subtitles, ASR, LLM or article body edits
-    else Standalone video note
-        Renderer->>VideoQueue: Submit URL or file, regenerate a note or complete an initial placeholder
-        VideoQueue->>VideoRunner: Dispatch video_note job
-        VideoRunner->>VideoRunner: Apply video note preset and safety limits
-        alt Local video file
-            VideoRunner->>LocalStore: Stream video into LocalCAS (sha256)
-            VideoRunner->>Toolchain: ffprobe metadata + ffmpeg cover & mono audio
-        else Remote video URL
-            VideoRunner->>Session: Resolve cookies, UA & parent Referer (Bilibili subtitles)
-            VideoRunner->>Toolchain: yt-dlp (--ignore-config, --ffmpeg-location, --js-runtimes)
-            Note over VideoRunner,Toolchain: lightweight: --dump-json --write-subs --skip-download
-            opt archive or download_and_discard (confirmed)
-                VideoRunner->>Toolchain: Download video/audio (H.264, <=720p default, taskId temp file)
-            end
+        Note over Queue,Tools: 桌面不调用 AI 或 ASR 供应商
+        break 重新生成时既没有字幕也没有可用画面
+            Queue-->>UI: 报告原因并保留原笔记
         end
-
-        alt Cache hit in video_transcript_cache or platform subtitle ready
-            VideoRunner->>VideoRunner: Skip audio download & ASR
-        else No subtitle and AsrPort configured
-            VideoRunner->>Toolchain: ffmpeg extract mono audio
-            VideoRunner->>Providers: AsrPort.transcribe() -> VideoTranscriptSegment[]
-            VideoRunner->>LocalStore: Write video_transcript_cache (local-only SQLite v3)
-        end
-
-        alt LlmPort configured (BYOK)
-            VideoRunner->>Providers: Chunked summarizeVideoTranscript() ([MM:SS](#t=sec))
-            opt Keyframes requested and video source available
-                VideoRunner->>Toolchain: ffmpeg extract keyframes at [Screenshot-MM:SS]
-                VideoRunner->>LocalStore: Ingest keyframes -> replace with blob://<sha256>
-            end
-        else No LLM configured
-            VideoRunner->>VideoRunner: buildOfflineVideoNoteMarkdown() fallback
-        end
-
-        opt notes_only preset
-            VideoRunner->>VideoRunner: Delete temporary downloaded source video
-        end
-
-        VideoRunner->>LocalStore: Save/update contentMd + mediaManifest + assetHashes
+        Queue->>Writer: 提交独立笔记及媒体清单
+        Note over Queue,Writer: 自动补全仅适用于未编辑的初始视频笔记
     end
-    LocalStore->>SyncMirror: Mirror readable .md & sync <=25MB assets (>25MB stays local)
-    VideoQueue-->>Renderer: Emit progress / completion (or needs_confirm / metadata_only card)
+    Writer->>Server: 查重并上传不超过 25 MiB 的附件
+    Note over Writer,Server: 大视频只在下载设备保存，云端保留 remote_only 及可用封面和来源
+    Writer->>Server: 提交局部媒体更新或视频笔记
+    alt 服务端确认
+        Server-->>Writer: 返回版本及写入顺序
+        Writer->>Cache: 按账号更新缓存和本机文件映射，按设置单向导出
+        Queue-->>UI: 显示结果
+    else 提交失败
+        Server-->>Writer: 返回错误
+        Queue-->>UI: 显示失败原因
+    end

@@ -88,7 +88,7 @@ export async function runEmbeddedVideoBackfill(
   }
 
   const signal = mutationSignal(rt.deps.localStore, runOptions?.signal);
-  const { onProgress, onTrace } = runOptions ?? {};
+  const { onProgress } = runOptions ?? {};
   const updateAsset = async (
     patch: Partial<MediaAsset>,
     noteContentMd?: string,
@@ -201,7 +201,6 @@ export async function runEmbeddedVideoBackfill(
         `${input.taskId}-emb`,
         settings.safetyValves.qualityCap,
         { ...ytDlpOpts, maxFilesizeBytes: downloadMaxBytes },
-        true,
         onProgress,
       );
       tempVideoPath = dl.tempPath;
@@ -233,7 +232,6 @@ export async function runEmbeddedVideoBackfill(
         url: asset.sourceUrl,
         platform: route.kind === 'video' ? route.platform : (asset.provider ?? 'generic'),
         videoId: route.kind === 'video' ? route.videoId : undefined,
-        allowAsr: true,
         ytDlpOpts,
         signal,
         onProgress,
@@ -256,18 +254,13 @@ export async function runEmbeddedVideoBackfill(
             durationSec: meta.durationSec,
             sourceUrl: asset.sourceUrl,
             transcript,
-            noteStyle: settings.noteStyle,
             videoFilePath: tempVideoPath,
-            llmConfig: rt.deps.settingsStore.getResolvedLlmConfig(true),
             signal,
             onProgress,
-            onTrace,
           },
           {
             casStore: rt.deps.casStore,
             ffmpegService: rt.deps.ffmpegService,
-            createLlm: rt.createLlm,
-            logger: rt.deps.logger,
             tempDir: rt.tempDir,
           },
         );

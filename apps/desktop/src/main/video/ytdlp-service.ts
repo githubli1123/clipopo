@@ -259,32 +259,6 @@ export class YtDlpService {
     );
   }
 
-  downloadAudio(
-    url: string,
-    outDir: string,
-    taskId: string,
-    opts: YtDlpRequestOptions = {},
-  ): Promise<Result<string, AppError>> {
-    return this.runMediaDownload(
-      url,
-      outDir,
-      taskId,
-      [
-        '-f',
-        'bestaudio[ext=m4a]/bestaudio/best',
-        '--extract-audio',
-        '--audio-format',
-        'mp3',
-        '--audio-quality',
-        '64K',
-        '--output',
-        join(outDir, `${taskId}.%(ext)s`),
-      ],
-      opts,
-      '音频提取下载',
-    );
-  }
-
   private runMediaDownload(
     url: string,
     outDir: string,

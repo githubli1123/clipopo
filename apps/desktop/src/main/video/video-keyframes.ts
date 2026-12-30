@@ -1,66 +1,14 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseScreenshotMarkers, replaceScreenshotMarkers } from '@clipopo/core';
 import { formatBlobUri, formatVideoTimestamp, formatVideoTimestampLink } from '@clipopo/shared';
 import type { VideoJobStage } from '../../shared/ipc.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { FfmpegService } from './ffmpeg-service.js';
 
-export const MAX_KEYFRAMES = 10;
-
 export interface KeyframeDeps {
   readonly casStore: Pick<CasBlobStore, 'ingest'>;
   readonly ffmpegService: Pick<FfmpegService, 'extractKeyframeAt'>;
   readonly tempDir: string;
-}
-
-export async function extractAndReplaceKeyframes(
-  params: {
-    readonly taskId: string;
-    readonly summaryMd: string;
-    readonly videoFilePath: string;
-    readonly signal?: AbortSignal;
-    readonly onProgress?: (stage: VideoJobStage, message: string) => void;
-  },
-  deps: KeyframeDeps,
-): Promise<{ readonly summaryMd: string; readonly extraAssetHashes: string[] }> {
-  const markers = parseScreenshotMarkers(params.summaryMd).slice(0, MAX_KEYFRAMES);
-  if (markers.length === 0) {
-    return { summaryMd: params.summaryMd, extraAssetHashes: [] };
-  }
-  params.onProgress?.('screenshotting', `正在抽取 ${String(markers.length)} 张关键帧截图...`);
-  await mkdir(deps.tempDir, { recursive: true });
-  const blobBySecond = new Map<number, string>();
-  const extraAssetHashes: string[] = [];
-
-  for (const marker of markers) {
-    if (params.signal?.aborted) break;
-    const framePath = join(deps.tempDir, `${params.taskId}-kf-${String(marker.seconds)}.jpg`);
-    try {
-      const frameRes = await deps.ffmpegService.extractKeyframeAt(
-        params.videoFilePath,
-        marker.seconds,
-        framePath,
-        params.signal,
-      );
-      if (!frameRes.ok) continue;
-      const ingested = await deps.casStore.ingest({
-        kind: 'file_path',
-        path: framePath,
-        mimeType: 'image/jpeg',
-      });
-      if (!ingested.ok) continue;
-      blobBySecond.set(marker.seconds, ingested.value.hash);
-      extraAssetHashes.push(ingested.value.hash);
-    } finally {
-      await rm(framePath, { force: true }).catch(() => undefined);
-    }
-  }
-
-  return {
-    summaryMd: replaceScreenshotMarkers(params.summaryMd, blobBySecond),
-    extraAssetHashes,
-  };
 }
 
 export async function extractUniformPreviewFrames(

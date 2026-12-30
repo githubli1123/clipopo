@@ -35,7 +35,6 @@ function toDocSummaryDto(doc: LocalDocumentSummary): DesktopDocSummaryDto {
     clipRule: doc.clipRule,
     wordCount: doc.wordCount,
     assetHashes: [...doc.assetHashes],
-    syncPolicy: doc.syncPolicy,
     syncStatus: doc.syncStatus,
     baseVersion: doc.baseVersion,
     syncSeq: doc.syncSeq,
@@ -69,14 +68,16 @@ export function registerDocAndClipHandlers(deps: {
     channel: IPC_CHANNELS.DOCS_LIST,
     logger,
     inputSchema: DocsListInputSchema,
-    handler: ({ input }) =>
-      localStore
+    handler: ({ input }) => {
+      localStore.requireAuthSession();
+      return localStore
         .listDocumentSummaries({
           kind: input?.kind,
           query: input?.query,
           deletedOnly: input?.deletedOnly,
         })
-        .map(toDocSummaryDto),
+        .map(toDocSummaryDto);
+    },
   });
 
   registerSafeIpcHandler({
@@ -84,6 +85,7 @@ export function registerDocAndClipHandlers(deps: {
     logger,
     inputSchema: DocsGetInputSchema,
     handler: ({ input }) => {
+      localStore.requireAuthSession();
       const doc = localStore.getDocument(input.id);
       return doc ? toDocDto(doc) : null;
     },
@@ -190,6 +192,7 @@ export function registerDocAndClipHandlers(deps: {
     logger,
     inputSchema: BlobsIngestImageInputSchema,
     handler: async ({ input }) => {
+      localStore.requireAuthSession();
       const res = await casStore.ingest({
         kind: 'byte_stream',
         mimeType: input.mimeType,

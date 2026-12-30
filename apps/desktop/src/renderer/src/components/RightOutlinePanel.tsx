@@ -138,7 +138,7 @@ function DocumentInspector({
         {doc.syncStatus === 'conflict' && (
           <div className={styles.conflictAlert} role="alert">
             <WarningIcon size={14} aria-hidden="true" />
-            <span>这是多端同步保留的冲突副本，请比对后决定保留或删除。</span>
+            <span>这是旧版冲突副本，可在设置中导出 Markdown 备份。</span>
           </div>
         )}
         <dl className={styles.properties}>
@@ -177,7 +177,7 @@ function DocumentInspector({
           <dt>更新于</dt>
           <dd>{formatDocFullTime(doc.updatedAt)}</dd>
           <dt>同步状态</dt>
-          <dd>{syncBadgeText(doc).label}</dd>
+          <dd>{syncBadgeText(doc)}</dd>
         </dl>
       </AccordionSection>
 

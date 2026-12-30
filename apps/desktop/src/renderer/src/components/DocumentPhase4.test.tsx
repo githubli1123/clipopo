@@ -25,7 +25,6 @@ function makeDoc(overrides?: Partial<DesktopDocDto>): DesktopDocDto {
     clipRule: 'generic',
     wordCount: 900,
     assetHashes: ['a'.repeat(64)],
-    syncPolicy: 'inherit',
     syncStatus: 'synced',
     baseVersion: 3,
     conflictOf: null,
@@ -218,7 +217,6 @@ describe('Phase 4 reading & editing experience', () => {
         <RightOutlinePanel
           doc={doc}
           settings={{
-            defaultSyncPolicy: 'cloud_sync',
             mirrorEnabled: true,
             mirrorTargetDir: '/tmp/mirror',
             serverUrl: 'https://api.example.com',

@@ -134,7 +134,6 @@ describe('Desktop cloud cache', () => {
         kind: 'note',
         title: 'private copy',
         contentMd: 'secret',
-        syncPolicy: 'local_only',
       });
       expect(store.getCloudDocument('same')).toBeNull();
       store.applyRemoteDocument(cloud());

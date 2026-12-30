@@ -1,8 +1,9 @@
+import { user } from '../sync/test-device.js';
 import { testDocumentWriter } from '../test-document-writer.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { LlmPort, LoggerPort } from '@clipopo/core';
+import type { LoggerPort } from '@clipopo/core';
 import { createAppError, err, ok, VideoClipSettingsSchema } from '@clipopo/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestLocalStore } from '../db/test-local-store.js';
@@ -24,7 +25,7 @@ function createNoopLogger(): LoggerPort {
   return logger;
 }
 
-describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
+describe('Video re-parse (subtitles_only overwrite & full_reparse)', () => {
   let rootDir: string;
   let localStore: TestLocalStore;
   let casStore: CasBlobStore;
@@ -33,8 +34,9 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
   beforeEach(async () => {
     rootDir = await mkdtemp(join(tmpdir(), 'clipopo-video-reparse-'));
     localStore = new TestLocalStore(join(rootDir, 'test.db'));
+    localStore.setAuthSession(user('alice'));
     casStore = new CasBlobStore(join(rootDir, 'blobs'), localStore);
-    transcriptCache = new VideoTranscriptCache(localStore.getDatabase());
+    transcriptCache = new VideoTranscriptCache(localStore);
   });
 
   afterEach(async () => {
@@ -42,7 +44,7 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
     await rm(rootDir, { recursive: true, force: true });
   });
 
-  it('overwrites video_note in place in summary_only mode and tolerates tag edits during generation', async () => {
+  it('overwrites video_note in place in subtitles_only mode and tolerates tag edits during generation', async () => {
     const ingested = await casStore.ingest({
       kind: 'byte_stream',
       mimeType: 'video/mp4',
@@ -79,14 +81,6 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
           archiveState: 'archived',
         },
       ],
-      syncPolicy: 'local_only',
-    });
-
-    const complete = vi.fn<LlmPort['complete']>().mockImplementation(async () => {
-      await Promise.resolve();
-      // Tag edit during generation must not abort overwrite
-      localStore.updateDocument(doc.id, { tags: ['初始标签', '新加标签'] });
-      return ok({ content: '## 详尽笔记\n\n更新后的完整总结 [00:05](#t=5)', model: 'llm-1' });
     });
 
     const runner = new RemoteVideoRunner({
@@ -97,44 +91,35 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
         dumpMetadata: vi.fn(),
         downloadSubtitles: vi.fn(),
         downloadVideo: vi.fn(),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn() },
       transcriptCache,
       settingsStore: {
-        getSettings: () => VideoClipSettingsSchema.parse({ noteStyle: 'concise' }),
+        getSettings: () => VideoClipSettingsSchema.parse({}),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => ({
-          baseUrl: 'https://api.example.com/v1',
-          apiKey: 'sk-test',
-          model: 'llm-1',
-        }),
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
-      createLlm: () => ({ complete }),
     });
 
-    const res = await runner.regenerateVideoNote({
+    const pending = runner.regenerateVideoNote({
       taskId: 'regen-overwrite',
       docId: doc.id,
-      noteStyle: 'detailed',
-      reparseMode: 'summary_only',
+      reparseMode: 'subtitles_only',
       targetMode: 'overwrite',
     });
+    localStore.updateDocument(doc.id, { tags: ['初始标签', '新加标签'] });
+    const res = await pending;
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.value.id).toBe(doc.id);
     expect(res.value.tags).toEqual(['初始标签', '新加标签']);
-    expect(res.value.contentMd).toContain('更新后的完整总结');
+    expect(res.value.contentMd).toContain('[00:05](#t=5) 第一段字幕内容');
     expect(res.value.mediaManifest[0]?.blobHash).toBe(vHash);
     expect(localStore.listDocuments()).toHaveLength(1);
   });
@@ -178,7 +163,6 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
           archiveState: 'archived',
         },
       ],
-      syncPolicy: 'local_only',
     });
 
     const downloadSubtitles = vi.fn().mockResolvedValue(
@@ -205,13 +189,10 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
         downloadVideo: vi
           .fn()
           .mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip video download'))),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
@@ -219,30 +200,16 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
       settingsStore: {
         getSettings: () => VideoClipSettingsSchema.parse({ preset: 'notes_only' }),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => ({
-          baseUrl: 'https://api.example.com/v1',
-          apiKey: 'sk-test',
-          model: 'llm-1',
-        }),
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
       exportNetscapeCookies: () => Promise.resolve(null),
       getCookieHeader: () => Promise.resolve(''),
-      createLlm: () => ({
-        complete: vi
-          .fn()
-          .mockResolvedValue(
-            ok({ content: '## 一句话核心摘要\n\n完整复活后的 AI 总结', model: 'llm-1' }),
-          ),
-      }),
     });
 
     const res = await runner.regenerateVideoNote({
       taskId: 'full-reparse-1',
       docId: doc.id,
-      noteStyle: 'timeline',
       reparseMode: 'full_reparse',
       targetMode: 'overwrite',
     });
@@ -252,7 +219,6 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
     expect(res.value.id).toBe(doc.id);
     expect(res.value.title).toBe('Revived Full Video');
     expect(res.value.tags).toEqual(['收藏']);
-    expect(res.value.contentMd).toContain('完整复活后的 AI 总结');
     expect(res.value.contentMd).toContain('登录后的全新完整字幕');
     expect(res.value.contentMd).not.toContain('STALE_BROKEN_TRANSCRIPT');
     expect(res.value.mediaManifest[0]?.blobHash).toBe(existingBlobHash);
@@ -296,7 +262,6 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
           archiveState: 'archived',
         },
       ],
-      syncPolicy: 'local_only',
     });
 
     const extractEmbeddedSubtitle = vi
@@ -318,13 +283,10 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
         dumpMetadata: vi.fn(),
         downloadSubtitles: vi.fn(),
         downloadVideo: vi.fn(),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle,
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn().mockResolvedValue(
           ok({
             durationSec: 60,
@@ -337,10 +299,8 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
       imageFetcher: { fetchImage: vi.fn() },
       transcriptCache,
       settingsStore: {
-        getSettings: () => VideoClipSettingsSchema.parse({ noteStyle: 'concise' }),
+        getSettings: () => VideoClipSettingsSchema.parse({}),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => null,
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -383,7 +343,6 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
         docId: 'vid-q1',
         displayTitle: 'Demo Video',
         sourceUrl: 'https://www.bilibili.com/video/BV1xx411c7mD',
-        noteStyle: 'timeline',
         reparseMode: 'full_reparse',
         targetMode: 'overwrite',
       });
@@ -395,7 +354,6 @@ describe('Video re-parse (summary_only overwrite & full_reparse)', () => {
       expect(regenerateVideoNote).toHaveBeenCalledWith(
         expect.objectContaining({
           docId: 'vid-q1',
-          noteStyle: 'timeline',
           reparseMode: 'full_reparse',
           targetMode: 'overwrite',
         }),

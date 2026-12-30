@@ -12,7 +12,6 @@ import { useVideoSettings } from '../../hooks/useVideoSettings.js';
 import { MirrorSettingsTab } from '../MirrorSettingsTab.js';
 import { Button, Dialog, IconButton } from '../ui/index.js';
 import { AccountSettingsSection } from './AccountSettingsSection.js';
-import { AiProvidersSettingsSection } from './AiProvidersSettingsSection.js';
 import { AppearanceSettings, type AppearanceProps } from './AppearanceSettings.js';
 import { BrowserSettingsSection } from './BrowserSettingsSection.js';
 import type { SettingsDirtyGuard } from './settings-draft.js';
@@ -53,6 +52,7 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
   const [search, setSearch] = useState('');
   const [mobileView, setMobileView] = useState<'nav' | 'detail'>('detail');
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+  const [accountBusy, setAccountBusy] = useState(false);
   const [savingGuard, setSavingGuard] = useState(false);
   const dirtyGuardRef = useRef<SettingsDirtyGuard | null>(null);
   const videoState = useVideoSettings();
@@ -80,6 +80,7 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
   }
 
   function requestAction(action: PendingAction): void {
+    if (accountBusy) return;
     if (action.kind === 'switch' && action.id === section) {
       setMobileView('detail');
       return;
@@ -121,7 +122,7 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
       toast={props.toast}
     >
       <div className={styles.shell} data-mobile-view={mobileView}>
-        <aside className={styles.nav} aria-label="设置导航">
+        <aside className={styles.nav} aria-label="设置导航" inert={accountBusy}>
           <div className={styles.searchWrap}>
             <MagnifyingGlassIcon size={14} className={styles.searchIcon} aria-hidden="true" />
             <input
@@ -193,6 +194,7 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
                 variant="ghost"
                 icon={CaretLeftIcon}
                 className={styles.backBtn}
+                disabled={accountBusy}
                 onClick={() => setMobileView('nav')}
               >
                 返回分类
@@ -203,6 +205,7 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
             <IconButton
               onClick={() => requestAction({ kind: 'close' })}
               className={styles.close}
+              disabled={accountBusy}
               label="关闭设置"
               icon={XIcon}
             />
@@ -216,11 +219,11 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
                   onAppearanceChange={props.onAppearanceChange}
                 />
               )}
-              {section === 'account' && (
+              {section === 'account' && props.authState && (
                 <AccountSettingsSection
                   authState={props.authState}
-                  settings={props.settings}
                   authProfiles={props.authProfiles}
+                  onBusyChange={setAccountBusy}
                   onClose={() => requestAction({ kind: 'close' })}
                   onRegister={props.onRegister}
                   onLogin={props.onLogin}
@@ -245,9 +248,6 @@ export function SettingsPage(props: SettingsPageProps): JSX.Element {
               {section === 'browser' && <BrowserSettingsSection />}
               {section === 'video' && (
                 <VideoSettingsSection state={videoState} dirtyGuardRef={dirtyGuardRef} />
-              )}
-              {section === 'ai' && (
-                <AiProvidersSettingsSection state={videoState} dirtyGuardRef={dirtyGuardRef} />
               )}
               {section === 'toolchain' && (
                 <ToolchainSettingsSection state={videoState} dirtyGuardRef={dirtyGuardRef} />

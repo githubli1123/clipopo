@@ -1,12 +1,17 @@
 import { createAppError, err, type AppError, type Result } from '@clipopo/shared';
 import { isSafeExternalUrl } from '../clip/capturer-security.js';
+import { mutationSignal } from '../document-mutations.js';
 import type { LocalDocument } from '../db/types.js';
-import { runClipVideoUrl, type ClipVideoUrlRuntime } from './remote-video-clipper.js';
-import { buildSourceKey, type RemoteVideoRunOptions } from './remote-video-embedded.js';
+import { runClipVideoUrl } from './remote-video-clipper.js';
+import {
+  buildSourceKey,
+  type RemoteVideoRunOptions,
+  type RemoteVideoRuntime,
+} from './remote-video-embedded.js';
 import { runRegenerateVideoNote, type RegenerateVideoNoteInput } from './video-note-regenerator.js';
 
 export async function runFullReparseVideoNote(
-  rt: ClipVideoUrlRuntime,
+  rt: RemoteVideoRuntime,
   input: RegenerateVideoNoteInput,
   runOptions?: RemoteVideoRunOptions,
 ): Promise<Result<LocalDocument, AppError>> {
@@ -31,8 +36,6 @@ export async function runFullReparseVideoNote(
       {
         taskId: input.taskId,
         url: remoteUrl,
-        syncPolicy: doc.syncPolicy,
-        noteStyle: input.noteStyle,
         bypassTranscriptCache: true,
         commitTarget: {
           docId: doc.id,
@@ -44,9 +47,13 @@ export async function runFullReparseVideoNote(
     );
   }
 
+  const signal = mutationSignal(rt.deps.localStore, runOptions?.signal);
   const localPath = asset?.blobHash
     ? await rt.deps.casStore.getExistingBlobFilePath(asset.blobHash)
     : null;
+  if (signal.aborted) {
+    return err(createAppError('FORBIDDEN', '重新解析已取消', { retryable: true }));
+  }
   if (!asset?.blobHash || !localPath) {
     return err(
       createAppError(
@@ -63,7 +70,7 @@ export async function runFullReparseVideoNote(
     rt,
     {
       ...input,
-      reparseMode: 'summary_only',
+      reparseMode: 'subtitles_only',
       targetMode,
     },
     runOptions,

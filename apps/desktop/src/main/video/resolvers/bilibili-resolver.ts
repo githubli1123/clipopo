@@ -50,7 +50,7 @@ export const bilibiliResolver: VideoSourceResolver = {
       );
       return result;
     }
-    ctx.onTrace?.('subtitles', 'bili_api_miss', '未命中 B 站直连字幕，继续回退 yt-dlp/ASR');
+    ctx.onTrace?.('subtitles', 'bili_api_miss', '未命中 B 站直连字幕，继续尝试 yt-dlp');
     return null;
   },
 };

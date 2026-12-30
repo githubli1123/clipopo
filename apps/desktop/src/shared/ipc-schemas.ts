@@ -8,17 +8,10 @@ import {
   MAX_CLOUD_BLOB_BYTES,
   MediaAssetSchema,
   type ResultEnvelope,
-  type SyncPolicy,
   type SyncStatus,
   UserProfileSchema,
 } from '@clipopo/shared';
 import { z } from 'zod';
-
-const DesktopSyncPolicySchema: z.ZodType<SyncPolicy> = z.enum([
-  'inherit',
-  'local_only',
-  'cloud_sync',
-]);
 
 const DesktopSyncStatusSchema: z.ZodType<SyncStatus> = z.enum([
   'local',
@@ -43,7 +36,6 @@ export const DesktopDocDtoSchema = z.object({
   wordCount: z.number().int().nonnegative(),
   assetHashes: z.array(BlobHashHexSchema),
   mediaManifest: z.array(MediaAssetSchema).optional(),
-  syncPolicy: DesktopSyncPolicySchema,
   syncStatus: DesktopSyncStatusSchema,
   baseVersion: z.number().int().nonnegative(),
   syncSeq: z.int().nonnegative().optional(),
@@ -71,7 +63,7 @@ export const DocsGetInputSchema = z.object({
   id: z.string().min(1).max(128),
 });
 
-export const DocsCreateNoteInputSchema = z.object({
+export const DocsCreateNoteInputSchema = z.strictObject({
   copyFromId: z.string().min(1).max(128).optional(),
   title: z.string().min(1).max(500),
   contentMd: z.string().max(5_000_000).default(''),
@@ -82,7 +74,7 @@ export const DocsCreateNoteInputSchema = z.object({
 export type DocsCreateNoteInput = z.infer<typeof DocsCreateNoteInputSchema>;
 
 export const DocsUpdateInputSchema = z
-  .object({
+  .strictObject({
     baseVersion: z.int().nonnegative().optional(),
     forceOverwrite: z.boolean().optional(),
     id: z.string().min(1).max(128),
@@ -191,7 +183,6 @@ export const SyncRunSummarySchema = z.object({
 export type SyncRunSummaryDto = z.infer<typeof SyncRunSummarySchema>;
 
 export const DesktopSettingsDtoSchema = z.object({
-  defaultSyncPolicy: z.enum(['local_only', 'cloud_sync']),
   mirrorEnabled: z.boolean(),
   mirrorTargetDir: z.string(),
   serverUrl: z.string(),

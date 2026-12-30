@@ -1,4 +1,3 @@
-import type { SyncPolicy } from '@clipopo/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DesktopDocDto, VideoJobDto, VideoRegenerateNoteInput } from '../../../shared/ipc.js';
 import { requireBridge, runGuarded } from './clipopoAppActions.js';
@@ -14,8 +13,8 @@ export interface VideoQueueState {
   readonly activeJobId: string | null;
   readonly activeJob: VideoJobDto | null;
   readonly setActiveJobId: (id: string | null) => void;
-  readonly pickAndImportLocalVideos: (syncPolicy: SyncPolicy) => Promise<boolean>;
-  readonly enqueueVideoUrls: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
+  readonly pickAndImportLocalVideos: () => Promise<boolean>;
+  readonly enqueueVideoUrls: (urls: string[]) => Promise<boolean>;
   readonly archiveVideoMedia: (docId: string, mediaId: string) => Promise<boolean>;
   readonly releaseVideoMedia: (docId: string, mediaId: string) => Promise<DesktopDocDto | null>;
   readonly attachLocalVideoMedia: (docId: string, mediaId: string) => Promise<DesktopDocDto | null>;
@@ -91,7 +90,7 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
   }, []);
 
   const pickAndImportLocalVideos = useCallback(
-    async (syncPolicy: SyncPolicy): Promise<boolean> =>
+    async (): Promise<boolean> =>
       runGuarded(
         async () => {
           const bridge = requireBridge();
@@ -105,7 +104,6 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
           }
           const res = await bridge.enqueueLocalVideos({
             filePaths: picked.value.filePaths,
-            syncPolicy,
           });
           if (!res.ok) {
             showToast(res.error.message);
@@ -131,10 +129,10 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
   );
 
   const enqueueVideoUrls = useCallback(
-    async (urls: string[], syncPolicy: SyncPolicy): Promise<boolean> =>
+    async (urls: string[]): Promise<boolean> =>
       runGuarded(
         async () => {
-          const res = await requireBridge().enqueueVideoUrls({ urls, syncPolicy });
+          const res = await requireBridge().enqueueVideoUrls({ urls });
           if (!res.ok) {
             showToast(res.error.message);
             return false;
@@ -236,7 +234,7 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
             return true;
           }
           const actionLabel =
-            input.reparseMode === 'full_reparse' ? '完整重新解析视频' : '重新生成 AI 笔记';
+            input.reparseMode === 'full_reparse' ? '完整重新解析视频' : '用已有字幕整理笔记';
           const targetLabel =
             input.targetMode === 'overwrite' ? '完成后将更新当前文档' : '完成后将另存为新副本';
           showToast(`已加入队列（${actionLabel}），${targetLabel}`);

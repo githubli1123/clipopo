@@ -1,5 +1,5 @@
-import type { ClipTraceRecord, VideoNoteStyle } from '@clipopo/shared';
-import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
+import type { ClipTraceRecord } from '@clipopo/shared';
+import { useCallback, useMemo, useState, type RefObject } from 'react';
 import type {
   ArticleReparseMode,
   ClipTaskDto,
@@ -35,7 +35,6 @@ export interface UseReparseActionsParams {
   }) => Promise<boolean>;
   readonly regenerateVideoNote: (input: {
     readonly docId: string;
-    readonly noteStyle?: VideoNoteStyle;
     readonly reparseMode?: VideoReparseMode;
     readonly targetMode?: ReparseTargetMode;
   }) => Promise<boolean>;
@@ -48,7 +47,6 @@ export interface UseReparseActionsParams {
 
 export interface ReparseActionsState {
   readonly modalTarget: ReparseDialogTarget | null;
-  readonly defaultNoteStyle: VideoNoteStyle;
   readonly activeDocReparse: ActiveReparseStatus | null;
   readonly openReparseForDoc: (
     doc: DesktopDocDto,
@@ -69,7 +67,6 @@ export interface ReparseActionsState {
     readonly docId: string;
     readonly reparseMode: VideoReparseMode;
     readonly targetMode: ReparseTargetMode;
-    readonly noteStyle: VideoNoteStyle;
   }) => Promise<boolean>;
   readonly quickRepairArticleMedia: (docId: string) => void;
   readonly inspectActiveReparse: (status: ActiveReparseStatus) => void;
@@ -94,28 +91,11 @@ export function useReparseActions(params: UseReparseActionsParams): ReparseActio
   } = params;
 
   const [modalTarget, setModalTarget] = useState<ReparseDialogTarget | null>(null);
-  const [defaultNoteStyle, setDefaultNoteStyle] = useState<VideoNoteStyle>('concise');
 
   const activeDocReparse = useMemo(
     () => findActiveReparseForDoc(activeDoc?.id, clipTasks, videoJobs),
     [activeDoc?.id, clipTasks, videoJobs],
   );
-
-  useEffect(() => {
-    if (!modalTarget || modalTarget.doc.kind !== 'video_note') return undefined;
-    let cancelled = false;
-    void window.clipopoBridge
-      ?.getVideoSettings()
-      .then((res) => {
-        if (!cancelled && res.ok) {
-          setDefaultNoteStyle(res.value.settings.noteStyle);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [modalTarget]);
 
   const loadTraceAndOpen = useCallback(
     (
@@ -222,7 +202,6 @@ export function useReparseActions(params: UseReparseActionsParams): ReparseActio
       readonly docId: string;
       readonly reparseMode: VideoReparseMode;
       readonly targetMode: ReparseTargetMode;
-      readonly noteStyle: VideoNoteStyle;
     }): Promise<boolean> => {
       const inPlace = input.targetMode === 'overwrite';
       if (!(await guardInPlaceEditConflict(input.docId, inPlace))) {
@@ -258,7 +237,6 @@ export function useReparseActions(params: UseReparseActionsParams): ReparseActio
 
   return {
     modalTarget,
-    defaultNoteStyle,
     activeDocReparse,
     openReparseForDoc: loadTraceAndOpen,
     openReparseById,

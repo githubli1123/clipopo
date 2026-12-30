@@ -62,7 +62,6 @@ function buildSettingsDto(
   const mirror = localStore.getMirrorConfig();
   const session = localStore.getAuthSession();
   return {
-    defaultSyncPolicy: 'cloud_sync',
     mirrorEnabled: mirror.enabled,
     mirrorTargetDir: mirror.targetDir,
     serverUrl: session?.serverUrl ?? defaultServerUrl,
@@ -82,6 +81,13 @@ function finalizeAuthSuccess(deps: {
   readonly rememberPassword: boolean;
   readonly syncReason: string;
 }): DesktopAuthState {
+  deps.authProfileStore.save({
+    serverUrl: deps.serverUrl,
+    email: deps.authValue.user.email,
+    deviceName: deps.deviceName,
+    password: deps.password,
+    rememberPassword: deps.rememberPassword,
+  });
   deps.localStore.setDeviceIdForEmail(
     deps.authValue.user.email,
     deps.authValue.device.id,
@@ -92,13 +98,6 @@ function finalizeAuthSuccess(deps: {
     accessToken: deps.authValue.accessToken,
     user: deps.authValue.user,
     device: deps.authValue.device,
-  });
-  deps.authProfileStore.save({
-    serverUrl: deps.serverUrl,
-    email: deps.authValue.user.email,
-    deviceName: deps.deviceName,
-    password: deps.password,
-    rememberPassword: deps.rememberPassword,
   });
   void deps.syncEngine.syncNow(deps.syncReason);
   return buildAuthState(deps.localStore, deps.defaultServerUrl);
@@ -140,6 +139,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
     inputSchema: AuthRegisterInputSchema,
     handler: async ({ input }) => {
       const serverUrl = input.serverUrl ?? defaultServerUrl;
+      const scope = localStore.workspaceSignal;
       const res = await cloudClient.register(serverUrl, {
         email: input.email,
         password: input.password,
@@ -150,6 +150,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
       if (!res.ok) {
         throw toAppException(res.error);
       }
+      scope.throwIfAborted();
       return finalizeAuthSuccess({
         localStore,
         authProfileStore,
@@ -172,6 +173,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
     handler: async ({ input }) => {
       const serverUrl = input.serverUrl ?? defaultServerUrl;
       const existingDeviceId = localStore.getDeviceIdForEmail(input.email, serverUrl) ?? undefined;
+      const scope = localStore.workspaceSignal;
       const res = await cloudClient.login(serverUrl, {
         email: input.email,
         password: input.password,
@@ -182,6 +184,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
       if (!res.ok) {
         throw toAppException(res.error);
       }
+      scope.throwIfAborted();
       return finalizeAuthSuccess({
         localStore,
         authProfileStore,
@@ -230,6 +233,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
       }
       const existingDeviceId =
         localStore.getDeviceIdForEmail(creds.email, creds.serverUrl) ?? undefined;
+      const scope = localStore.workspaceSignal;
       const res = await cloudClient.login(creds.serverUrl, {
         email: creds.email,
         password: creds.password,
@@ -240,6 +244,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
       if (!res.ok) {
         throw toAppException(res.error);
       }
+      scope.throwIfAborted();
       return finalizeAuthSuccess({
         localStore,
         authProfileStore,
@@ -291,6 +296,7 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
     logger,
     inputSchema: SettingsSetMirrorConfigInputSchema,
     handler: ({ input }) => {
+      localStore.requireAuthSession();
       localStore.setMirrorConfig({
         enabled: input.enabled,
         targetDir: input.targetDir.trim(),
@@ -318,7 +324,10 @@ export function registerAuthSyncAndSettingsHandlers(deps: {
     channel: IPC_CHANNELS.SETTINGS_MIRROR_ALL,
     logger,
     inputSchema: EmptyIpcInputSchema,
-    handler: () => mdMirror.mirrorAll(),
+    handler: () => {
+      localStore.requireAuthSession();
+      return mdMirror.mirrorAll();
+    },
   });
 
   registerSafeIpcHandler({

@@ -267,13 +267,14 @@ it('keeps the failed group of a mixed submission and retries only those links', 
   fill(input, 'https://example.com/page\n' + video);
   await submitCapture();
   expect(props.onEnqueueClips).toHaveBeenCalledWith(['https://example.com/page']);
-  expect(props.onEnqueueVideoUrls).toHaveBeenCalledWith([video], 'cloud_sync');
+  expect(props.onEnqueueVideoUrls).toHaveBeenCalledExactlyOnceWith([video]);
   expect(props.onClose).not.toHaveBeenCalled();
   expect(input.value).toBe(video);
   expect(input.getAttribute('aria-invalid')).toBe('true');
   props.onEnqueueVideoUrls.mockResolvedValue(true);
   await submitCapture();
   expect(props.onEnqueueClips).toHaveBeenCalledOnce();
+  expect(props.onEnqueueVideoUrls).toHaveBeenNthCalledWith(2, [video]);
   expect(props.onEnqueueVideoUrls).toHaveBeenCalledTimes(2);
   expect(props.onClose).toHaveBeenCalledOnce();
 });
@@ -314,7 +315,6 @@ it('opens a cancellable confirmation for the current document before deleting', 
           clipRule: null,
           wordCount: 0,
           assetHashes: [],
-          syncPolicy: 'inherit',
           syncStatus: 'local',
           baseVersion: 0,
           conflictOf: null,

@@ -1,13 +1,5 @@
 import type { LoggerPort } from '@clipopo/core';
-import {
-  createAppError,
-  err,
-  throwAppError,
-  type AppError,
-  type Result,
-  type SyncPolicy,
-  type VideoNoteStyle,
-} from '@clipopo/shared';
+import { createAppError, err, throwAppError, type AppError, type Result } from '@clipopo/shared';
 import type {
   ReparseTargetMode,
   VideoEnqueueLocalResult,
@@ -30,7 +22,7 @@ import {
   toVideoJobDto,
   type MutableVideoJob,
 } from './video-job-builders.js';
-import type { VideoJobPersistencePort } from './video-job-store.js';
+import { EXPIRED_JOB_ERROR, type VideoJobPersistencePort } from './video-job-store.js';
 
 export interface VideoJobFinishedEvent {
   readonly job: VideoJobDto;
@@ -109,13 +101,9 @@ export class VideoJobQueue {
     void this.pump();
   }
 
-  enqueueLocalFiles(input: {
-    readonly filePaths: readonly string[];
-    readonly syncPolicy?: SyncPolicy;
-  }): VideoEnqueueLocalResult {
+  enqueueLocalFiles(input: { readonly filePaths: readonly string[] }): VideoEnqueueLocalResult {
     const { created, skippedDuplicates } = buildLocalFileJobs(
       input.filePaths,
-      input.syncPolicy ?? 'inherit',
       this.activeDedupeKeys(),
     );
     if (created.length === 0 && skippedDuplicates === 0) {
@@ -125,18 +113,11 @@ export class VideoJobQueue {
     return { enqueued: created.map(toVideoJobDto), skippedDuplicates };
   }
 
-  enqueueVideoUrls(input: {
-    readonly urls: readonly string[];
-    readonly syncPolicy?: SyncPolicy;
-  }): VideoEnqueueLocalResult {
+  enqueueVideoUrls(input: { readonly urls: readonly string[] }): VideoEnqueueLocalResult {
     if (!this.deps.remoteRunner) {
       throwAppError('INTERNAL_ERROR', '远程视频处理器未初始化', { retryable: false });
     }
-    const { created, skippedDuplicates } = buildVideoUrlJobs(
-      input.urls,
-      input.syncPolicy ?? 'inherit',
-      this.activeDedupeKeys(),
-    );
+    const { created, skippedDuplicates } = buildVideoUrlJobs(input.urls, this.activeDedupeKeys());
     if (created.length === 0 && skippedDuplicates === 0) {
       throwAppError('INVALID_INPUT', '未识别到有效的视频链接', { retryable: false });
     }
@@ -161,7 +142,6 @@ export class VideoJobQueue {
     readonly docId: string;
     readonly displayTitle?: string;
     readonly sourceUrl?: string | null;
-    readonly noteStyle?: VideoNoteStyle;
     readonly reparseMode?: VideoReparseMode;
     readonly targetMode?: ReparseTargetMode;
   }): VideoJobDto | null {
@@ -202,6 +182,9 @@ export class VideoJobQueue {
   retryJob(jobId: string): VideoJobDto | null {
     const index = this.jobs.findIndex((j) => j.id === jobId && j.status === 'failed');
     if (index === -1) return null;
+    if (this.jobs[index]?.expired) {
+      throwAppError('INVALID_INPUT', EXPIRED_JOB_ERROR, { retryable: false });
+    }
     const [job] = this.jobs.splice(index, 1);
     if (!job) return null;
     job.status = 'queued';

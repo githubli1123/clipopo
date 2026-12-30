@@ -5,7 +5,6 @@ import {
   FolderPathSchema,
   type CloudDocument,
   type DocumentKind,
-  type SyncPolicy,
   type SyncStatus,
 } from '@clipopo/shared';
 import { parseMediaManifestJson } from './blob-refs.js';
@@ -15,13 +14,6 @@ import type { LocalDocument } from './types.js';
 export function toDocumentKind(raw: string): DocumentKind {
   const parsed = DocumentKindSchema.safeParse(raw);
   return parsed.success ? parsed.data : 'article_clip';
-}
-
-export function toSyncPolicy(raw: string): SyncPolicy {
-  if (raw === 'local_only' || raw === 'cloud_sync' || raw === 'inherit') {
-    return raw;
-  }
-  return 'inherit';
 }
 
 export function toSyncStatus(raw: string): SyncStatus {
@@ -61,7 +53,6 @@ export function mapDocumentRow(row: Record<string, SQLOutputValue>): LocalDocume
     wordCount: asNumber(row['word_count']),
     assetHashes: asStringArray(row['asset_hashes_json']),
     mediaManifest: parseMediaManifestJson(row['media_manifest_json']),
-    syncPolicy: toSyncPolicy(asString(row['sync_policy'], 'inherit')),
     syncStatus: toSyncStatus(asString(row['sync_status'], 'local')),
     baseVersion: asNumber(row['base_version']),
     ...(typeof row['sync_seq'] === 'number' ? { syncSeq: row['sync_seq'] } : {}),
@@ -84,9 +75,9 @@ export function applyRemoteDocumentInDb(
       `INSERT INTO documents (
         cache_key, workspace, id, owner_user_id, kind, title, content_md, folder_path, tags_json,
         source_url, author, published_at, clip_rule, word_count, asset_hashes_json,
-        media_manifest_json, sync_policy, sync_status, base_version, sync_seq, has_previous_snapshot,
+        media_manifest_json, sync_status, base_version, sync_seq, has_previous_snapshot,
         created_at, updated_at, deleted_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cloud_sync', ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(workspace, id) WHERE sync_seq IS NOT NULL DO UPDATE SET
         kind = excluded.kind, title = excluded.title, content_md = excluded.content_md,
         folder_path = excluded.folder_path, tags_json = excluded.tags_json,

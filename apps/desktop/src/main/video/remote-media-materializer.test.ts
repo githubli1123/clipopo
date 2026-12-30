@@ -1,8 +1,9 @@
+import { user } from '../sync/test-device.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort, ToolchainResolverPort } from '@clipopo/core';
-import { createAppError, err, ok } from '@clipopo/shared';
+import { ok } from '@clipopo/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocalStore } from '../db/local-store.js';
 import { CasBlobStore } from '../storage/cas-blob-store.js';
@@ -35,8 +36,9 @@ describe('processCapturedVideoSource', () => {
   beforeEach(async () => {
     rootDir = await mkdtemp(join(tmpdir(), 'clipopo-mat-'));
     localStore = new LocalStore(':memory:');
+    localStore.setAuthSession(user('alice'));
     casStore = new CasBlobStore(join(rootDir, 'blobs'), localStore);
-    transcriptCache = new VideoTranscriptCache(localStore.getDatabase());
+    transcriptCache = new VideoTranscriptCache(localStore);
   });
 
   afterEach(async () => {
@@ -58,8 +60,6 @@ describe('processCapturedVideoSource', () => {
         },
         sourceKey: 'url:1',
         shouldArchive: true,
-        allowAsr: false,
-        asrConfig: null,
         onTrace: (_s, m) => traces.push(m),
       },
       {
@@ -69,11 +69,8 @@ describe('processCapturedVideoSource', () => {
           probeMedia: vi
             .fn()
             .mockResolvedValue(ok({ hasVideo: true, hasAudio: true, durationSec: 90 })),
-          extractMonoAudio: vi.fn(),
-          splitAudioIntoChunks: vi.fn(),
         },
         transcriptCache,
-        createAsr: vi.fn(),
         logger: createNoopLogger(),
         fetchImpl: createFakeFetch(new Uint8Array([1, 2, 3, 4])),
       },
@@ -97,8 +94,6 @@ describe('processCapturedVideoSource', () => {
         },
         sourceKey: 'url:2',
         shouldArchive: true,
-        allowAsr: true,
-        asrConfig: { baseUrl: 'https://a.example/v1', apiKey: 'k', model: 'm' },
         onTrace: (_s, m) => traces.push(m),
       },
       {
@@ -108,11 +103,8 @@ describe('processCapturedVideoSource', () => {
           probeMedia: vi
             .fn()
             .mockResolvedValue(ok({ hasVideo: true, hasAudio: false, durationSec: 90 })),
-          extractMonoAudio: vi.fn(),
-          splitAudioIntoChunks: vi.fn(),
         },
         transcriptCache,
-        createAsr: vi.fn(),
         logger: createNoopLogger(),
         fetchImpl: createFakeFetch(new Uint8Array([1, 2, 3, 4])),
       },
@@ -159,20 +151,15 @@ describe('processCapturedVideoSource', () => {
         },
         sourceKey: 'url:3',
         shouldArchive: true,
-        allowAsr: false,
-        asrConfig: null,
       },
       {
         tempDir: join(rootDir, 'tmp'),
         casStore,
         ffmpegService: {
           probeMedia,
-          extractMonoAudio: vi.fn(),
-          splitAudioIntoChunks: vi.fn(),
         },
         toolchain,
         transcriptCache,
-        createAsr: vi.fn(),
         logger: createNoopLogger(),
         fetchImpl: createFakeFetch(new Uint8Array([5, 6, 7, 8])),
       },
@@ -183,41 +170,35 @@ describe('processCapturedVideoSource', () => {
     expect(res.probed?.hasAudio).toBe(true);
   });
 
-  it('preserves extractMonoAudio failure diagnostic instead of returning empty none', async () => {
+  it('uses captured subtitles without downloading any media for a lightweight note', async () => {
+    const fetchImpl = vi.fn();
+    const segments = [{ startSec: 2, endSec: 6, text: '浏览器字幕' }];
     const res = await processCapturedVideoSource(
       {
-        taskId: 't-audio-err',
+        taskId: 't-caption',
         meta: {
           normalizedUrl: 'https://www.douyin.com/video/4',
           platform: 'douyin',
-          title: 'Extract Fail',
+          title: 'Captions',
           directVideoUrl: 'https://v26-web.douyinvod.com/muxed.mp4',
+          capturedSubtitles: { language: 'zh', segments },
         },
         sourceKey: 'url:4',
-        shouldArchive: true,
-        allowAsr: true,
-        asrConfig: { baseUrl: 'https://a.example/v1', apiKey: 'k', model: 'm' },
+        shouldArchive: false,
       },
       {
         tempDir: join(rootDir, 'tmp'),
         casStore,
-        ffmpegService: {
-          probeMedia: vi
-            .fn()
-            .mockResolvedValue(ok({ hasVideo: true, hasAudio: true, durationSec: 30 })),
-          extractMonoAudio: vi
-            .fn()
-            .mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'codec not supported'))),
-          splitAudioIntoChunks: vi.fn(),
-        },
+        ffmpegService: { probeMedia: vi.fn() },
         transcriptCache,
-        createAsr: vi.fn(),
         logger: createNoopLogger(),
-        fetchImpl: createFakeFetch(new Uint8Array([9, 8, 7, 6])),
+        fetchImpl,
       },
     );
-    expect(res.archiveState).toBe('archived');
-    expect(res.transcript.diagnostic).toBe('音轨提取失败：codec not supported');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(res.archiveState).toBe('metadata_only');
+    expect(res.transcript.segments).toEqual(segments);
+    expect(transcriptCache.get('url:4')?.segments).toEqual(segments);
   });
 
   it('pairs video-only directVideoUrl with audio-only fallbackVideoUrls[0] via ffmpeg remux', async () => {
@@ -256,20 +237,15 @@ describe('processCapturedVideoSource', () => {
         },
         sourceKey: 'url:dy-pair',
         shouldArchive: true,
-        allowAsr: false,
-        asrConfig: null,
       },
       {
         tempDir: join(rootDir, 'tmp'),
         casStore,
         ffmpegService: {
           probeMedia,
-          extractMonoAudio: vi.fn(),
-          splitAudioIntoChunks: vi.fn(),
         },
         toolchain,
         transcriptCache,
-        createAsr: vi.fn(),
         logger: createNoopLogger(),
         fetchImpl: createFakeFetch(new Uint8Array([1, 2, 3])),
       },
@@ -318,20 +294,15 @@ describe('processCapturedVideoSource', () => {
         },
         sourceKey: 'url:dy-rev',
         shouldArchive: true,
-        allowAsr: false,
-        asrConfig: null,
       },
       {
         tempDir: join(rootDir, 'tmp'),
         casStore,
         ffmpegService: {
           probeMedia,
-          extractMonoAudio: vi.fn(),
-          splitAudioIntoChunks: vi.fn(),
         },
         toolchain,
         transcriptCache,
-        createAsr: vi.fn(),
         logger: createNoopLogger(),
         fetchImpl: createFakeFetch(new Uint8Array([4, 5, 6])),
       },
@@ -343,14 +314,8 @@ describe('processCapturedVideoSource', () => {
     expect(res.probed?.hasAudio).toBe(true);
   });
 
-  it('Option B: uses audio-only capture for ASR without archiving it as a fake video/mp4', async () => {
+  it('rejects audio-only capture as an incomplete video', async () => {
     const traces: string[] = [];
-    const transcribe = vi.fn().mockResolvedValue(
-      ok({
-        language: 'zh',
-        segments: [{ startSec: 0, endSec: 5, text: '纯音频转写内容' }],
-      }),
-    );
     const res = await processCapturedVideoSource(
       {
         taskId: 't-audio-only-opt-b',
@@ -362,8 +327,6 @@ describe('processCapturedVideoSource', () => {
         },
         sourceKey: 'url:audio-only',
         shouldArchive: true,
-        allowAsr: true,
-        asrConfig: { baseUrl: 'https://a.example/v1', apiKey: 'k', model: 'm' },
         onTrace: (_s, m) => traces.push(m),
       },
       {
@@ -373,14 +336,8 @@ describe('processCapturedVideoSource', () => {
           probeMedia: vi
             .fn()
             .mockResolvedValue(ok({ hasVideo: false, hasAudio: true, durationSec: 30 })),
-          extractMonoAudio: vi.fn().mockImplementation(async (_in: string, outPath: string) => {
-            await writeFile(outPath, Buffer.from('mono-mp3'));
-            return ok(outPath);
-          }),
-          splitAudioIntoChunks: vi.fn(),
         },
         transcriptCache,
-        createAsr: () => ({ transcribe }),
         logger: createNoopLogger(),
         fetchImpl: createFakeFetch(new Uint8Array([7, 8, 9])),
       },
@@ -389,9 +346,9 @@ describe('processCapturedVideoSource', () => {
     expect(res.mediaBlobHash).toBeNull();
     expect(res.tempMediaPath).toBeNull();
     expect(traces).toContain('l2_audio_only');
-    expect(transcribe).toHaveBeenCalledTimes(1);
-    expect(res.transcript.source).toBe('asr');
-    expect(res.transcript.segments[0]?.text).toBe('纯音频转写内容');
+    expect(res.transcript.source).toBe('none');
+    expect(res.transcript.segments).toEqual([]);
+    expect(res.transcript.diagnostic).toContain('仅捕获到纯音频流');
   });
 
   it('downgrades captured video download to needs_confirm when soft auto limit is exceeded', async () => {
@@ -406,8 +363,6 @@ describe('processCapturedVideoSource', () => {
         },
         sourceKey: 'url:huge',
         shouldArchive: true,
-        allowAsr: false,
-        asrConfig: null,
         maxDownloadBytes: 100,
         isSoftAutoLimit: true,
       },
@@ -416,11 +371,8 @@ describe('processCapturedVideoSource', () => {
         casStore,
         ffmpegService: {
           probeMedia: vi.fn(),
-          extractMonoAudio: vi.fn(),
-          splitAudioIntoChunks: vi.fn(),
         },
         transcriptCache,
-        createAsr: vi.fn(),
         logger: createNoopLogger(),
         fetchImpl: vi.fn(() =>
           Promise.resolve(

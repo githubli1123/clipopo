@@ -5,8 +5,6 @@ import {
   type AppError,
   type MediaAsset,
   type Result,
-  type SyncPolicy,
-  type VideoSafetyValves,
 } from '@clipopo/shared';
 import type { ReparseTargetMode } from '../../shared/ipc.js';
 import type { LocalDocument } from '../db/types.js';
@@ -74,16 +72,6 @@ export async function resolveVideoSourceWithFallback(
   return metaRes;
 }
 
-export function isWithinNotesOnlyValves(
-  meta: Pick<ResolvedVideoSource, 'filesizeApprox' | 'durationSec'>,
-  valves: VideoSafetyValves,
-): boolean {
-  return (
-    (meta.filesizeApprox === undefined || meta.filesizeApprox <= valves.maxAutoArchiveBytes) &&
-    (meta.durationSec === undefined || meta.durationSec <= valves.maxAutoArchiveDurationSec)
-  );
-}
-
 export function buildClippedVideoAsset(params: {
   readonly mediaId?: string;
   readonly meta: ResolvedVideoSource;
@@ -133,12 +121,11 @@ export async function commitClippedVideoDocument(
     readonly contentMd: string;
     readonly asset: MediaAsset;
     readonly assetHashes: readonly string[];
-    readonly requestedPolicy: SyncPolicy;
     readonly commitTarget?: VideoCommitTarget;
+    readonly signal: AbortSignal;
   },
 ): Promise<Result<LocalDocument, AppError>> {
-  const { url, meta, platform, contentMd, asset, assetHashes, requestedPolicy, commitTarget } =
-    params;
+  const { url, meta, platform, contentMd, asset, assetHashes, commitTarget } = params;
 
   if (!commitTarget) {
     const doc = await rt.deps.documents.create({
@@ -151,7 +138,6 @@ export async function commitClippedVideoDocument(
       clipRule: `video:${platform}`,
       assetHashes,
       mediaManifest: [asset],
-      syncPolicy: requestedPolicy,
     });
     return ok(doc);
   }
@@ -180,7 +166,6 @@ export async function commitClippedVideoDocument(
       clipRule: `video:${platform}`,
       assetHashes,
       mediaManifest: [asset],
-      syncPolicy: existing.syncPolicy,
     });
     return ok(copy);
   }
@@ -190,6 +175,7 @@ export async function commitClippedVideoDocument(
   const existingAsset = existing.mediaManifest[0];
   if (!asset.blobHash && existingAsset?.blobHash) {
     const preservedPath = await rt.deps.casStore.getExistingBlobFilePath(existingAsset.blobHash);
+    params.signal.throwIfAborted();
     if (preservedPath) {
       finalAsset = {
         ...asset,

@@ -1,4 +1,5 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { LocalStore } from '../db/local-store.js';
+import { documentScope } from '../db/workspace.js';
 import {
   VideoTranscriptSegmentSchema,
   VideoTranscriptSourceSchema,
@@ -32,12 +33,20 @@ export class VideoTranscriptCache {
   private readonly now: () => number;
 
   constructor(
-    private readonly db: DatabaseSync,
+    private readonly store: Pick<LocalStore, 'getDatabase' | 'requireAuthSession'>,
     options?: VideoTranscriptCacheOptions,
   ) {
     this.maxEntries = options?.maxEntries ?? DEFAULT_TRANSCRIPT_CACHE_MAX_ENTRIES;
     this.ttlMs = options?.ttlMs ?? DEFAULT_TRANSCRIPT_CACHE_TTL_MS;
     this.now = options?.now ?? Date.now;
+  }
+
+  private get db() {
+    return this.store.getDatabase();
+  }
+
+  private get prefix(): string {
+    return documentScope(this.store.requireAuthSession()) + ':';
   }
 
   get(sourceKey: string): CachedVideoTranscript | null {
@@ -47,9 +56,9 @@ export class VideoTranscriptCache {
     }
     const row = this.db
       .prepare(
-        'SELECT source_key, source_type, language, segments_json, created_at FROM video_transcript_cache WHERE source_key = ?',
+        'SELECT source_type, language, segments_json, created_at FROM video_transcript_cache WHERE source_key = ?',
       )
-      .get(key);
+      .get(this.prefix + key);
     if (!row) {
       return null;
     }
@@ -72,7 +81,7 @@ export class VideoTranscriptCache {
         return null;
       }
       return {
-        sourceKey: typeof row['source_key'] === 'string' ? row['source_key'] : key,
+        sourceKey: key,
         sourceType: parsedType.data,
         language: typeof row['language'] === 'string' ? row['language'] : null,
         segments: parsedSegments.data,
@@ -104,7 +113,13 @@ export class VideoTranscriptCache {
            segments_json = excluded.segments_json,
            created_at = excluded.created_at`,
       )
-      .run(key, entry.sourceType, entry.language ?? null, JSON.stringify(entry.segments), nowIso);
+      .run(
+        this.prefix + key,
+        entry.sourceType,
+        entry.language ?? null,
+        JSON.stringify(entry.segments),
+        nowIso,
+      );
     if (this.ttlMs > 0) {
       const cutoffIso = new Date(this.now() - this.ttlMs).toISOString();
       this.db.prepare('DELETE FROM video_transcript_cache WHERE created_at < ?').run(cutoffIso);
@@ -114,12 +129,12 @@ export class VideoTranscriptCache {
         .prepare(
           `DELETE FROM video_transcript_cache
            WHERE source_key IN (
-             SELECT source_key FROM video_transcript_cache
+             SELECT source_key FROM video_transcript_cache WHERE instr(source_key, ?) = 1
              ORDER BY created_at DESC
              LIMIT -1 OFFSET ?
            )`,
         )
-        .run(this.maxEntries);
+        .run(this.prefix, this.maxEntries);
     }
   }
 
@@ -128,15 +143,17 @@ export class VideoTranscriptCache {
     if (!key) {
       return;
     }
-    this.db.prepare('DELETE FROM video_transcript_cache WHERE source_key = ?').run(key);
+    this.db
+      .prepare('DELETE FROM video_transcript_cache WHERE source_key = ?')
+      .run(this.prefix + key);
   }
 
   getStats(): { readonly count: number; readonly totalBytes: number } {
     const row = this.db
       .prepare(
-        'SELECT COUNT(*) AS cnt, COALESCE(SUM(LENGTH(segments_json)), 0) AS bytes FROM video_transcript_cache',
+        'SELECT COUNT(*) AS cnt, COALESCE(SUM(LENGTH(segments_json)), 0) AS bytes FROM video_transcript_cache WHERE instr(source_key, ?) = 1',
       )
-      .get();
+      .get(this.prefix);
     const count = typeof row?.['cnt'] === 'number' ? row['cnt'] : Number(row?.['cnt'] ?? 0);
     const totalBytes =
       typeof row?.['bytes'] === 'number' ? row['bytes'] : Number(row?.['bytes'] ?? 0);
@@ -147,7 +164,9 @@ export class VideoTranscriptCache {
   }
 
   clearAll(): number {
-    const result = this.db.prepare('DELETE FROM video_transcript_cache').run();
+    const result = this.db
+      .prepare('DELETE FROM video_transcript_cache WHERE instr(source_key, ?) = 1')
+      .run(this.prefix);
     return Number(result.changes ?? 0);
   }
 }

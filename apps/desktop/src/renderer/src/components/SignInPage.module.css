@@ -1,0 +1,44 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--window);
+}
+
+.drag {
+  flex: none;
+  height: 44px;
+  -webkit-app-region: drag;
+}
+
+.scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: auto;
+  padding: var(--space-4) var(--space-5) var(--space-8);
+}
+
+.content {
+  container: settings-body / inline-size;
+  width: min(100%, 520px);
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: var(--space-4);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--font-heading);
+  line-height: 28px;
+  font-weight: 600;
+}
+
+.subtitle {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  font-size: var(--font-label);
+  line-height: 20px;
+}

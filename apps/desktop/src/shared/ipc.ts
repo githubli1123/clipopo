@@ -72,8 +72,6 @@ import type {
 } from './transfer-ipc-schemas.js';
 import type { ApplyUpdateResult, AppUpdateStatusDto } from './updater-ipc-schemas.js';
 import type {
-  AiTestConnectionInput,
-  AiTestConnectionResult,
   ClearTranscriptCacheResult,
   TranscriptCacheStats,
   VideoAttachLocalMediaInput,
@@ -145,7 +143,6 @@ export const IPC_CHANNELS = {
   VIDEO_GET_SETTINGS: 'clipopo:video:get-settings',
   VIDEO_UPDATE_SETTINGS: 'clipopo:video:update-settings',
   VIDEO_PROBE_TOOLCHAIN: 'clipopo:video:probe-toolchain',
-  VIDEO_TEST_AI_CONNECTION: 'clipopo:video:test-ai-connection',
   VIDEO_GET_TRANSCRIPT_CACHE_STATS: 'clipopo:video:get-transcript-cache-stats',
   VIDEO_CLEAR_TRANSCRIPT_CACHE: 'clipopo:video:clear-transcript-cache',
   BROWSER_LIST_COOKIE_SITES: 'clipopo:browser:list-cookie-sites',
@@ -245,7 +242,6 @@ export interface ClipopoDesktopBridge {
   getVideoSettings(): Promise<ResultEnvelope<VideoSettingsDto>>;
   updateVideoSettings(input: VideoUpdateSettingsInput): Promise<ResultEnvelope<VideoSettingsDto>>;
   probeVideoToolchain(): Promise<ResultEnvelope<ToolchainStatus>>;
-  testAiConnection(input: AiTestConnectionInput): Promise<ResultEnvelope<AiTestConnectionResult>>;
   getTranscriptCacheStats(): Promise<ResultEnvelope<TranscriptCacheStats>>;
   clearTranscriptCache(): Promise<ResultEnvelope<ClearTranscriptCacheResult>>;
   listBrowserCookieSites(): Promise<ResultEnvelope<BrowserCookieSite[]>>;

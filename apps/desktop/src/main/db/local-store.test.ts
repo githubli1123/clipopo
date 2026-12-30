@@ -51,14 +51,12 @@ describe('TestLocalStore (node:sqlite)', () => {
 
     const store1 = new TestLocalStore(dbPath);
     store1.setSyncCursor(42);
-    store1.setDefaultSyncPolicy('local_only');
     store1.setMirrorConfig({ enabled: true, targetDir: 'D:\\Obsidian\\Clipopo' });
     store1.close();
 
     const store2 = new TestLocalStore(dbPath);
     try {
       expect(store2.getSyncCursor()).toBe(42);
-      expect(store2.getDefaultSyncPolicy()).toBe('local_only');
       expect(store2.getMirrorConfig()).toEqual({
         enabled: true,
         targetDir: 'D:\\Obsidian\\Clipopo',
@@ -109,7 +107,7 @@ describe('TestLocalStore (node:sqlite)', () => {
     const checkDb = new DatabaseSync(dbPath);
     const uv = checkDb.prepare('PRAGMA user_version').get();
     checkDb.close();
-    expect(uv?.['user_version']).toBe(5);
+    expect(uv?.['user_version']).toBe(6);
   });
 
   it('isolates old records, cursors and device IDs by server and account', () => {
@@ -118,9 +116,6 @@ describe('TestLocalStore (node:sqlite)', () => {
       store.setAuthSession(makeSession('user-a', 'a@example.com'));
       store.setSyncCursor(15);
       store.createDocument({ id: 'a', kind: 'note', title: 'A', contentMd: 'body' });
-      store.setDefaultSyncPolicy('local_only');
-      expect(store.getDocument('a')?.syncStatus).toBe('local');
-      store.setDefaultSyncPolicy('cloud_sync');
       expect(store.getDocument('a')?.syncStatus).toBe('local');
       store.setAuthSession(makeSession('user-b', 'b@example.com'));
       expect(store.listDocuments()).toHaveLength(0);
@@ -357,7 +352,6 @@ describe('TestLocalStore (node:sqlite)', () => {
         author: null,
         publishedAt: null,
         clipRule: 'generic',
-        syncPolicy: 'cloud_sync',
       });
 
       const updated = store.updateDocumentAtomic(created.id, () => ({

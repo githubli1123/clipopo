@@ -7,9 +7,7 @@ import {
   type AppError,
   type MediaAsset,
   type Result,
-  type SyncPolicy,
   type VideoAutoArchiveAction,
-  type VideoNoteStyle,
 } from '@clipopo/shared';
 import { mutationSignal } from '../document-mutations.js';
 import { isSafeExternalUrl } from '../clip/capturer-security.js';
@@ -25,52 +23,22 @@ import { processCapturedVideoSource } from './remote-media-materializer.js';
 import {
   buildClippedVideoAsset,
   commitClippedVideoDocument,
-  isWithinNotesOnlyValves,
   resolveVideoSourceWithFallback,
   type VideoCommitTarget,
 } from './remote-video-asset.js';
-import type { VideoTraceCallback } from './resolvers/registry.js';
 import { DEFAULT_HARD_MEDIA_DOWNLOAD_BYTES } from './safe-media-fetch.js';
-import {
-  buildVideoNoteContent,
-  type ResolvedTranscript,
-  type VideoProgressCallback,
-} from './video-transcript-resolver.js';
-import type { YtDlpRequestOptions } from './ytdlp-service.js';
+import { buildVideoNoteContent, type ResolvedTranscript } from './video-transcript-resolver.js';
 
 export interface ClipVideoUrlInput {
   readonly taskId: string;
   readonly url: string;
-  readonly syncPolicy?: SyncPolicy;
   readonly forceArchive?: boolean;
-  readonly noteStyle?: VideoNoteStyle;
   readonly bypassTranscriptCache?: boolean;
   readonly commitTarget?: VideoCommitTarget;
 }
 
-export interface ClipVideoUrlRuntime extends RemoteVideoRuntime {
-  readonly buildYtDlpOptsWithProgress: (
-    url: string,
-    refererUrl?: string,
-    signal?: AbortSignal,
-    onProgress?: VideoProgressCallback,
-  ) => Promise<YtDlpRequestOptions>;
-  readonly resolveTranscriptWithTrace: (params: {
-    readonly taskId: string;
-    readonly url: string;
-    readonly platform: string;
-    readonly videoId?: string;
-    readonly durationSec?: number;
-    readonly allowAsr: boolean;
-    readonly ytDlpOpts: YtDlpRequestOptions;
-    readonly signal?: AbortSignal;
-    readonly onProgress?: VideoProgressCallback;
-    readonly onTrace?: VideoTraceCallback;
-  }) => Promise<ResolvedTranscript>;
-}
-
 export async function runClipVideoUrl(
-  rt: ClipVideoUrlRuntime,
+  rt: RemoteVideoRuntime,
   input: ClipVideoUrlInput,
   runOptions?: RemoteVideoRunOptions,
 ): Promise<Result<LocalDocument, AppError>> {
@@ -84,9 +52,7 @@ export async function runClipVideoUrl(
   const { onProgress, onTrace } = runOptions ?? {};
   const route = classifyClipUrl(url);
   const settings = rt.deps.settingsStore.getSettings();
-  const llmConfig = rt.deps.settingsStore.getResolvedLlmConfig(true);
-  const asrConfig = rt.deps.settingsStore.getResolvedAsrConfig(true);
-  const ytDlpOpts = await rt.buildYtDlpOptsWithProgress(url, undefined, signal, onProgress);
+  const ytDlpOpts = await rt.buildYtDlpOpts(url, undefined, signal, onProgress);
 
   onProgress?.('probing', '正在探测媒体元数据...');
   const metaRes = await resolveVideoSourceWithFallback(rt, {
@@ -98,6 +64,8 @@ export async function runClipVideoUrl(
     onTrace,
   });
   if (!metaRes.ok) return metaRes;
+  if (signal.aborted)
+    return err(createAppError('FORBIDDEN', '视频剪藏已取消', { retryable: true }));
   const meta = metaRes.value;
   const platform = meta.platform;
   const videoId = meta.videoId;
@@ -162,8 +130,6 @@ export async function runClipVideoUrl(
           meta,
           sourceKey,
           shouldArchive: decision.action === 'archive',
-          allowAsr: settings.preset !== 'lightweight' || Boolean(input.forceArchive),
-          asrConfig,
           maxDownloadBytes,
           isSoftAutoLimit,
           signal,
@@ -173,10 +139,7 @@ export async function runClipVideoUrl(
         {
           tempDir: rt.tempDir,
           casStore: rt.deps.casStore,
-          ffmpegService: rt.deps.ffmpegService,
           transcriptCache: rt.deps.transcriptCache,
-          createAsr: rt.createAsr,
-          logger: rt.deps.logger,
         },
       );
       tempMediaPath = audioOut.tempMediaPath;
@@ -191,8 +154,6 @@ export async function runClipVideoUrl(
           meta,
           sourceKey,
           shouldArchive: decision.action === 'archive',
-          allowAsr: settings.preset !== 'lightweight' || Boolean(input.forceArchive),
-          asrConfig,
           maxDownloadBytes,
           isSoftAutoLimit,
           signal,
@@ -205,7 +166,6 @@ export async function runClipVideoUrl(
           ffmpegService: rt.deps.ffmpegService,
           toolchain: rt.deps.toolchain,
           transcriptCache: rt.deps.transcriptCache,
-          createAsr: rt.createAsr,
           logger: rt.deps.logger,
         },
       );
@@ -223,42 +183,35 @@ export async function runClipVideoUrl(
         ...ytDlpOpts,
         ...(meta.refererUrl ? { refererUrl: meta.refererUrl } : {}),
       };
-      transcript = await rt.resolveTranscriptWithTrace({
+      transcript = await rt.resolveTranscriptForUrl({
         taskId: input.taskId,
         url: ytTargetUrl,
         platform,
         videoId,
-        durationSec: meta.durationSec,
-        allowAsr: settings.preset !== 'lightweight' || Boolean(input.forceArchive),
         ytDlpOpts: ytWithReferer,
         signal,
         onProgress,
         onTrace,
       });
 
-      const withinNotesOnlyValves = isWithinNotesOnlyValves(meta, settings.safetyValves);
-      const shouldDownloadVideo =
-        decision.action === 'archive' ||
-        (decision.action === 'download_and_discard' &&
-          withinNotesOnlyValves &&
-          Boolean(llmConfig) &&
-          transcript.segments.length > 0);
-      if (shouldDownloadVideo && !signal.aborted) {
+      if (decision.action === 'archive' && !signal.aborted) {
         const dl = await rt.downloadAndIngestVideo(
           ytTargetUrl,
           `${input.taskId}-video`,
           settings.safetyValves.qualityCap,
           { ...ytWithReferer, maxFilesizeBytes: maxDownloadBytes },
-          decision.action === 'archive',
           onProgress,
         );
         tempMediaPath = dl.tempPath;
-        if (decision.action === 'archive') {
-          mediaBlobHash = dl.blobHash;
-          archiveState = dl.blobHash ? 'archived' : 'failed';
-        }
+        mediaBlobHash = dl.blobHash;
+        archiveState = dl.blobHash ? 'archived' : 'failed';
         if (mediaBlobHash) ingestedHashes.push(mediaBlobHash);
-        if (mediaBlobHash && transcript.segments.length > 0 && transcript.source !== 'none') {
+        if (
+          !signal.aborted &&
+          mediaBlobHash &&
+          transcript.segments.length > 0 &&
+          transcript.source !== 'none'
+        ) {
           rt.deps.transcriptCache.set({
             sourceKey: `media:${mediaBlobHash}`,
             sourceType: transcript.source,
@@ -283,18 +236,13 @@ export async function runClipVideoUrl(
         durationSec: effectiveDurationSec,
         sourceUrl: meta.webpageUrl ?? effectiveUrl,
         transcript,
-        noteStyle: input.noteStyle ?? settings.noteStyle,
         videoFilePath: meta.isAudioOnly ? null : tempMediaPath,
-        llmConfig,
         signal,
         onProgress,
-        onTrace,
       },
       {
         casStore: rt.deps.casStore,
         ffmpegService: rt.deps.ffmpegService,
-        createLlm: rt.createLlm,
-        logger: rt.deps.logger,
         tempDir: rt.tempDir,
       },
     );
@@ -316,7 +264,6 @@ export async function runClipVideoUrl(
       posterBlobHash,
     });
     const assetHashes = [...new Set(ingestedHashes)];
-    const requestedPolicy: SyncPolicy = input.syncPolicy ?? 'inherit';
     const committedRes = await commitClippedVideoDocument(rt, {
       url,
       meta,
@@ -324,8 +271,8 @@ export async function runClipVideoUrl(
       contentMd,
       asset,
       assetHashes,
-      requestedPolicy,
       commitTarget: input.commitTarget,
+      signal,
     });
     if (!committedRes.ok) {
       await reclaimIngested();

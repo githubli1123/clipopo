@@ -4,7 +4,6 @@ import type { SettingsSectionId } from './settings/SettingsPage.js';
 import styles from './Sidebar.module.css';
 
 export function SidebarFooter({
-  signedOut,
   syncStatus,
   instanceName,
   syncing,
@@ -12,7 +11,6 @@ export function SidebarFooter({
   onSyncNow,
   conflicts,
 }: {
-  signedOut: boolean;
   syncStatus: SyncStatusDto | null;
   instanceName?: string | null;
   syncing: boolean;
@@ -21,20 +19,9 @@ export function SidebarFooter({
   conflicts: number;
 }) {
   const busySync = syncing || syncStatus?.state === 'syncing';
-  const hasSyncError = !signedOut && !busySync && syncStatus?.state === 'error';
+  const hasSyncError = !busySync && syncStatus?.state === 'error';
 
-  let syncLabel = '登录账号';
-  let syncTone: 'muted' | 'accent' = 'muted';
-  let syncAction: () => void = () => onOpenSettings('account');
-
-  if (busySync) {
-    syncLabel = '同步中';
-    syncTone = 'accent';
-    syncAction = onSyncNow;
-  } else if (!signedOut) {
-    syncAction = onSyncNow;
-    syncLabel = syncStatus?.lastSyncedAt ? '已同步' : '立即同步';
-  }
+  const syncLabel = busySync ? '同步中' : syncStatus?.lastSyncedAt ? '已同步' : '立即同步';
 
   return (
     <div className={styles.footerWrap}>
@@ -73,10 +60,10 @@ export function SidebarFooter({
           <button
             type="button"
             className={styles.footerBtn}
-            data-tone={syncTone}
+            data-tone={busySync ? 'accent' : 'muted'}
             disabled={busySync}
-            onClick={syncAction}
-            title={signedOut ? '登录账号' : '点击立即同步'}
+            onClick={onSyncNow}
+            title="点击立即同步"
           >
             {busySync ? (
               <ArrowsClockwiseIcon size={14} className={styles.spin} aria-hidden="true" />

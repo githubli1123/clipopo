@@ -1,4 +1,4 @@
-import { FolderOpenIcon, TrashIcon } from '@phosphor-icons/react';
+import { FolderOpenIcon, TrashIcon, WarningIcon } from '@phosphor-icons/react';
 import { useCallback, useMemo, useState, type JSX, type RefObject } from 'react';
 import type { DesktopSettingsDto, SettingsSetMirrorConfigInput } from '../../../shared/ipc.js';
 import { useDiagnosticsSettings } from '../hooks/useDiagnostics.js';
@@ -74,12 +74,16 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
     <div className={styles.stack}>
       <section className={styles.groupSection}>
         <h3 className={styles.groupTitle}>Markdown 单向镜像</h3>
+        <div className={styles.notice} data-tone="warning" role="note">
+          <WarningIcon size={16} aria-hidden="true" />
+          <span>请勿将多台电脑的镜像目录指向同一个网盘同步文件夹。</span>
+        </div>
         <div className={styles.card}>
           <div className={styles.row}>
             <div className={styles.rowText}>
               <div className={styles.rowTitle}>在本地文件夹保留 Markdown 副本</div>
               <div className={styles.rowHint}>
-                单机本地配置，不会跨设备同步目录路径，请勿将多台电脑指向同一第三方网盘同步目录。副本按文档目录结构跟随应用内更新与删除。
+                镜像仅在本机生效，目录路径不会同步，其他电脑默认关闭。应用内更新或删除文档时，本机副本也会随之更新或删除。
               </div>
             </div>
             <Switch
@@ -156,8 +160,7 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
             <div className={styles.rowText}>
               <div className={styles.rowTitle}>自动上报剪藏失败与降级案例</div>
               <div className={styles.rowHint}>
-                仅已登录且云同步任务生效，自动脱敏 Token /
-                Cookie，绝不上报仅本地内容、个人笔记与本地视频。
+                上报前会隐藏登录凭据和 Cookie，不上报旧版本地文档、个人笔记与本地视频。
               </div>
             </div>
             <Switch

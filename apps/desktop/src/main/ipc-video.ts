@@ -1,8 +1,7 @@
 import type { LoggerPort } from '@clipopo/core';
-import { toAppException } from '@clipopo/shared';
+import { throwAppError, toAppException } from '@clipopo/shared';
 import { dialog } from 'electron';
 import {
-  AiTestConnectionInputSchema,
   EmptyIpcInputSchema,
   IPC_CHANNELS,
   VideoAttachLocalMediaInputSchema,
@@ -13,14 +12,11 @@ import {
   VideoRegenerateNoteInputSchema,
   VideoUpdateSettingsInputSchema,
   type Ack,
-  type AiTestConnectionResult,
   type VideoSettingsDto,
 } from '../shared/ipc.js';
 import type { LocalStore } from './db/local-store.js';
 import { toDocDto } from './ipc-docs.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
-import { createAsrAdapter } from './video/asr-factory.js';
-import { OpenAiCompatibleLlmAdapter } from './video/openai-providers.js';
 import type { RemoteVideoRunner } from './video/remote-video-runner.js';
 import type { ToolchainResolver } from './video/toolchain-resolver.js';
 import type { VideoJobQueue } from './video/video-job-queue.js';
@@ -32,13 +28,15 @@ function toVideoSettingsDto(store: VideoSettingsStore): VideoSettingsDto {
     settings: store.getSettings(),
     toolOverrides: store.getToolOverrides(),
     proxyUrl: store.getProxyUrl(),
-    aiProviders: store.getAiProvidersPublic(),
   };
 }
 
 export function registerVideoHandlers(deps: {
   readonly logger: LoggerPort;
-  readonly localStore: Pick<LocalStore, 'getDocument' | 'workspaceSignal'>;
+  readonly localStore: Pick<
+    LocalStore,
+    'getCloudDocument' | 'requireAuthSession' | 'workspaceSignal'
+  >;
   readonly videoQueue: VideoJobQueue;
   readonly remoteVideoRunner: RemoteVideoRunner;
   readonly videoSettingsStore: VideoSettingsStore;
@@ -55,11 +53,19 @@ export function registerVideoHandlers(deps: {
     transcriptCache,
   } = deps;
 
+  function videoDocument(id: string) {
+    localStore.requireAuthSession();
+    const doc = localStore.getCloudDocument(id);
+    if (!doc || doc.deletedAt) throwAppError('NOT_FOUND', '找不到可编辑的云端文档');
+    return doc;
+  }
+
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.VIDEO_PICK_LOCAL_FILES,
     logger,
     inputSchema: EmptyIpcInputSchema,
     handler: async () => {
+      localStore.requireAuthSession();
       const scope = localStore.workspaceSignal;
       const picked = await dialog.showOpenDialog({
         properties: ['openFile', 'multiSelections'],
@@ -94,22 +100,20 @@ export function registerVideoHandlers(deps: {
     channel: IPC_CHANNELS.VIDEO_ENQUEUE_LOCAL,
     logger,
     inputSchema: VideoEnqueueLocalInputSchema,
-    handler: ({ input }) =>
-      videoQueue.enqueueLocalFiles({
-        filePaths: input.filePaths,
-        syncPolicy: input.syncPolicy,
-      }),
+    handler: ({ input }) => {
+      localStore.requireAuthSession();
+      return videoQueue.enqueueLocalFiles(input);
+    },
   });
 
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.VIDEO_ENQUEUE_URLS,
     logger,
     inputSchema: VideoEnqueueUrlsInputSchema,
-    handler: ({ input }) =>
-      videoQueue.enqueueVideoUrls({
-        urls: input.urls,
-        syncPolicy: input.syncPolicy,
-      }),
+    handler: ({ input }) => {
+      localStore.requireAuthSession();
+      return videoQueue.enqueueVideoUrls(input);
+    },
   });
 
   registerSafeIpcHandler({
@@ -117,11 +121,11 @@ export function registerVideoHandlers(deps: {
     logger,
     inputSchema: VideoMediaActionInputSchema,
     handler: ({ input }) => {
-      const displayTitle = localStore.getDocument(input.docId)?.title;
+      const doc = videoDocument(input.docId);
       return videoQueue.enqueueEmbeddedBackfill({
         docId: input.docId,
         mediaId: input.mediaId,
-        ...(displayTitle ? { displayTitle } : {}),
+        displayTitle: doc.title,
         forceArchive: true,
       });
     },
@@ -132,6 +136,7 @@ export function registerVideoHandlers(deps: {
     logger,
     inputSchema: VideoMediaActionInputSchema,
     handler: async ({ input }) => {
+      videoDocument(input.docId);
       const res = await remoteVideoRunner.releaseArchivedVideo({
         docId: input.docId,
         mediaId: input.mediaId,
@@ -148,6 +153,7 @@ export function registerVideoHandlers(deps: {
     logger,
     inputSchema: VideoAttachLocalMediaInputSchema,
     handler: async ({ input }) => {
+      videoDocument(input.docId);
       const res = await remoteVideoRunner.attachLocalMedia({
         docId: input.docId,
         mediaId: input.mediaId,
@@ -165,13 +171,11 @@ export function registerVideoHandlers(deps: {
     logger,
     inputSchema: VideoRegenerateNoteInputSchema,
     handler: ({ input }) => {
-      const doc = localStore.getDocument(input.docId);
-      const displayTitle = doc?.title;
+      const doc = videoDocument(input.docId);
       return videoQueue.enqueueRegenerateNote({
         docId: input.docId,
-        ...(displayTitle ? { displayTitle } : {}),
-        ...(doc?.sourceUrl ? { sourceUrl: doc.sourceUrl } : {}),
-        noteStyle: input.noteStyle,
+        displayTitle: doc.title,
+        ...(doc.sourceUrl ? { sourceUrl: doc.sourceUrl } : {}),
         reparseMode: input.reparseMode,
         targetMode: input.targetMode,
       });
@@ -199,7 +203,10 @@ export function registerVideoHandlers(deps: {
     channel: IPC_CHANNELS.VIDEO_RETRY_JOB,
     logger,
     inputSchema: VideoJobIdInputSchema,
-    handler: ({ input }) => videoQueue.retryJob(input.jobId),
+    handler: ({ input }) => {
+      localStore.requireAuthSession();
+      return videoQueue.retryJob(input.jobId);
+    },
   });
 
   registerSafeIpcHandler({
@@ -233,9 +240,6 @@ export function registerVideoHandlers(deps: {
       if (input.proxyUrl !== undefined) {
         videoSettingsStore.setProxyUrl(input.proxyUrl);
       }
-      if (input.aiProviders) {
-        videoSettingsStore.updateAiProviders(input.aiProviders);
-      }
       return toVideoSettingsDto(videoSettingsStore);
     },
   });
@@ -245,35 +249,6 @@ export function registerVideoHandlers(deps: {
     logger,
     inputSchema: EmptyIpcInputSchema,
     handler: () => toolchainResolver.probeAll(),
-  });
-
-  registerSafeIpcHandler({
-    channel: IPC_CHANNELS.VIDEO_TEST_AI_CONNECTION,
-    logger,
-    inputSchema: AiTestConnectionInputSchema,
-    handler: async ({ input }): Promise<AiTestConnectionResult> => {
-      const config = videoSettingsStore.getConnectionTestConfig(input);
-      const isLlm = input.kind === 'llm';
-      const label = isLlm ? 'LLM' : 'ASR';
-      if (!config) {
-        return {
-          ok: false,
-          message: `请先填写完整的 ${label} Base URL、模型与 API Key`,
-          latencyMs: 0,
-        };
-      }
-      const provider = isLlm
-        ? new OpenAiCompatibleLlmAdapter(config, undefined, logger)
-        : createAsrAdapter(config);
-      const res = await provider.testConnection();
-      return res.ok
-        ? {
-            ok: true,
-            message: `${label} 连接成功（${res.value.model}）`,
-            latencyMs: res.value.latencyMs,
-          }
-        : { ok: false, message: res.error.message, latencyMs: 0 };
-    },
   });
 
   registerSafeIpcHandler({

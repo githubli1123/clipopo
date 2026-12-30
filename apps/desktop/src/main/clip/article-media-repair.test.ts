@@ -76,7 +76,6 @@ describe('Article media repair', () => {
             status: 'failed',
           },
         ],
-        syncPolicy: 'local_only',
       });
 
       imageFetcher.fetchImage.mockResolvedValueOnce(null as unknown as never);

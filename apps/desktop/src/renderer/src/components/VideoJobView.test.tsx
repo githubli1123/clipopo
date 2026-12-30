@@ -9,11 +9,10 @@ function createJob(overrides: Partial<VideoJobDto> = {}): VideoJobDto {
     sourceKind: 'regenerate_note',
     docId: 'doc-1',
     sourceLabel: 'merged',
-    displayTitle: '重新总结：merged',
-    syncPolicy: 'inherit',
+    displayTitle: '重新整理 merged',
     status: 'running',
-    stage: 'summarizing',
-    message: 'AI 思考中（已思考 320 字）...',
+    stage: 'subtitles',
+    message: '正在读取已有字幕',
     steps: [
       {
         stage: 'subtitles',
@@ -31,7 +30,7 @@ function createJob(overrides: Partial<VideoJobDto> = {}): VideoJobDto {
 }
 
 describe('VideoJobView', () => {
-  it('renders live streaming progress, stage steps, and return button for running regenerate job', () => {
+  it('renders subtitle progress, stage steps, and return button for running regenerate job', () => {
     const html = renderToStaticMarkup(
       <VideoJobView
         job={createJob()}
@@ -43,15 +42,31 @@ describe('VideoJobView', () => {
       />,
     );
 
-    expect(html).toContain('重新生成 AI 笔记');
-    expect(html).toContain('重新总结：merged');
+    expect(html).toContain('用已有字幕整理笔记');
+    expect(html).toContain('重新整理 merged');
     expect(html).toContain('处理中');
-    expect(html).toContain('AI 思考中（已思考 320 字）...');
+    expect(html).toContain('正在读取已有字幕');
     expect(html).toContain('执行轨迹');
     expect(html).toContain('cache_hit');
-    expect(html).toContain('AI 总结');
+    expect(html).toContain('探测与字幕');
+    expect(html).not.toContain('AI 总结');
     expect(html).toContain('返回原文档');
     expect(html).toContain('取消任务');
+  });
+
+  it('lets the user remove a legacy private task without offering to run it as a cloud job', () => {
+    const html = renderToStaticMarkup(
+      <VideoJobView
+        job={createJob({ status: 'failed', expired: true, error: '请重新添加' })}
+        onCancel={vi.fn()}
+        onRetry={vi.fn()}
+        onDismiss={vi.fn()}
+        onCopySource={vi.fn()}
+      />,
+    );
+    expect(html).toContain('请重新添加');
+    expect(html).toContain('移除任务');
+    expect(html).not.toContain('重新运行');
   });
 
   it('renders error details with retry and dismiss actions when job fails', () => {
@@ -63,8 +78,8 @@ describe('VideoJobView', () => {
           sourceLabel: 'demo.mp4',
           displayTitle: 'demo.mp4',
           status: 'failed',
-          stage: 'transcribing',
-          error: 'ASR 转写超时（超过 180 秒）',
+          stage: 'probing',
+          error: '无法读取视频文件',
         })}
         onCancel={vi.fn()}
         onRetry={vi.fn()}
@@ -75,7 +90,7 @@ describe('VideoJobView', () => {
 
     expect(html).toContain('本地视频导入');
     expect(html).toContain('任务失败');
-    expect(html).toContain('ASR 转写超时（超过 180 秒）');
+    expect(html).toContain('无法读取视频文件');
     expect(html).toContain('移除任务');
     expect(html).toContain('重新运行');
     expect(html).not.toContain('返回原文档');

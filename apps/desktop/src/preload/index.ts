@@ -2,7 +2,6 @@ import { parseSystemHealthEnvelope, ToolchainStatusSchema } from '@clipopo/share
 import { contextBridge, ipcRenderer } from 'electron';
 import { z } from 'zod';
 import {
-  AiTestConnectionResultSchema,
   BlobsIngestImageResultSchema,
   CleanupBlobsResultSchema,
   ClearTranscriptCacheResultSchema,
@@ -244,11 +243,6 @@ const bridge: ClipopoDesktopBridge = {
     parseTypedEnvelope(
       ToolchainStatusSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PROBE_TOOLCHAIN),
-    ),
-  testAiConnection: async (input) =>
-    parseTypedEnvelope(
-      AiTestConnectionResultSchema,
-      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_TEST_AI_CONNECTION, input),
     ),
   getTranscriptCacheStats: async () =>
     parseTypedEnvelope(

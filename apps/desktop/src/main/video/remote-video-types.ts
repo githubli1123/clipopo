@@ -1,4 +1,4 @@
-import type { AsrPort, LlmPort, LoggerPort, ToolchainResolverPort } from '@clipopo/core';
+import type { LoggerPort, ToolchainResolverPort } from '@clipopo/core';
 import type { AppError, Result } from '@clipopo/shared';
 import type { VideoJobStage } from '../../shared/ipc.js';
 import type { ImageFetcher } from '../clip/clip-session.js';
@@ -7,7 +7,6 @@ import type { DocumentWriter } from '../document-mutations.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { BrowserCapturedVideo } from './browser-video-capture.js';
 import type { FfmpegService } from './ffmpeg-service.js';
-import type { OpenAiAsrConfig, OpenAiLlmConfig } from './openai-providers.js';
 import type { VideoSettingsStore } from './video-settings-store.js';
 import type { VideoTranscriptCache } from './video-transcript-cache.js';
 import type { ResolvedTranscript, VideoProgressCallback } from './video-transcript-resolver.js';
@@ -17,17 +16,10 @@ export interface RemoteVideoRunnerDeps {
   readonly localStore: LocalStore;
   readonly casStore: CasBlobStore;
   readonly documents: DocumentWriter;
-  readonly ytDlp: Pick<
-    YtDlpService,
-    'dumpMetadata' | 'downloadSubtitles' | 'downloadVideo' | 'downloadAudio'
-  >;
+  readonly ytDlp: Pick<YtDlpService, 'dumpMetadata' | 'downloadSubtitles' | 'downloadVideo'>;
   readonly ffmpegService: Pick<
     FfmpegService,
-    | 'extractKeyframeAt'
-    | 'extractEmbeddedSubtitle'
-    | 'extractMonoAudio'
-    | 'splitAudioIntoChunks'
-    | 'probeMedia'
+    'extractKeyframeAt' | 'extractEmbeddedSubtitle' | 'probeMedia'
   > &
     Partial<Pick<FfmpegService, 'extractCoverFrame'>>;
   readonly toolchain?: ToolchainResolverPort;
@@ -39,28 +31,22 @@ export interface RemoteVideoRunnerDeps {
   readonly imageFetcher: Pick<ImageFetcher, 'fetchImage'>;
   readonly transcriptCache: Pick<VideoTranscriptCache, 'get' | 'set'> &
     Partial<Pick<VideoTranscriptCache, 'remove'>>;
-  readonly settingsStore: Pick<
-    VideoSettingsStore,
-    'getSettings' | 'getProxyUrl' | 'getResolvedLlmConfig' | 'getResolvedAsrConfig'
-  >;
+  readonly settingsStore: Pick<VideoSettingsStore, 'getSettings' | 'getProxyUrl'>;
   readonly logger: LoggerPort;
   readonly tempDir?: string;
   readonly getCookieHeader?: (url: string) => Promise<string>;
   readonly exportNetscapeCookies?: (url: string) => Promise<string | null>;
-  readonly createLlm?: (config: OpenAiLlmConfig) => LlmPort;
-  readonly createAsr?: (config: OpenAiAsrConfig) => AsrPort;
 }
 
 export interface RemoteVideoRuntime {
   readonly deps: RemoteVideoRunnerDeps;
   readonly tempDir: string;
   readonly getCookieHeader: (url: string) => Promise<string>;
-  readonly createLlm: (config: OpenAiLlmConfig) => LlmPort;
-  readonly createAsr: (config: OpenAiAsrConfig) => AsrPort;
   readonly buildYtDlpOpts: (
     url: string,
     refererUrl?: string,
     signal?: AbortSignal,
+    onProgress?: VideoProgressCallback,
   ) => Promise<YtDlpRequestOptions>;
   readonly archivePoster: (
     thumbnailUrl: string | undefined,
@@ -71,22 +57,20 @@ export interface RemoteVideoRuntime {
     filePrefix: string,
     qualityCap: '720p' | '1080p' | 'best',
     ytDlpOpts: YtDlpRequestOptions,
-    shouldIngest: boolean,
     onProgress?: VideoProgressCallback,
   ) => Promise<{
     readonly tempPath: string | null;
     readonly blobHash: string | null;
-    readonly failed: boolean;
   }>;
   readonly resolveTranscriptForUrl: (params: {
     readonly taskId: string;
     readonly url: string;
     readonly platform: string;
     readonly videoId?: string;
-    readonly allowAsr: boolean;
     readonly ytDlpOpts: YtDlpRequestOptions;
     readonly signal?: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
+    readonly onTrace?: RemoteVideoRunOptions['onTrace'];
   }) => Promise<ResolvedTranscript>;
 }
 

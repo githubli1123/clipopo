@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import type { SyncPolicy } from '@clipopo/shared';
 import { mergeDocumentAssetHashes } from './blob-refs.js';
 import { LocalStore } from './local-store.js';
 import { normalizeOptionalFolderPath } from './local-store-sync.js';
@@ -13,7 +12,6 @@ export class TestLocalStore extends LocalStore {
     const now = new Date().toISOString();
     const id = input.id ?? randomUUID();
     const session = this.getAuthSession();
-    const policy: SyncPolicy = input.syncPolicy ?? 'inherit';
     const wordCount = input.wordCount ?? input.contentMd.replace(/\s+/g, '').length;
     const mediaManifest = input.mediaManifest ?? [];
     const assetHashes = mergeDocumentAssetHashes(input.assetHashes, input.contentMd, mediaManifest);
@@ -23,9 +21,9 @@ export class TestLocalStore extends LocalStore {
       .prepare(
         `INSERT INTO documents (
           cache_key, workspace, id, owner_user_id, kind, title, content_md, folder_path, tags_json, source_url, author, published_at,
-          clip_rule, word_count, asset_hashes_json, media_manifest_json, sync_policy, sync_status,
+          clip_rule, word_count, asset_hashes_json, media_manifest_json, sync_status,
           base_version, local_rev, conflict_of, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local', 0, 1, NULL, ?, ?, NULL)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local', 0, 1, NULL, ?, ?, NULL)`,
       )
       .run(
         randomUUID(),
@@ -44,7 +42,6 @@ export class TestLocalStore extends LocalStore {
         wordCount,
         JSON.stringify(assetHashes),
         JSON.stringify(mediaManifest),
-        policy,
         now,
         now,
       );

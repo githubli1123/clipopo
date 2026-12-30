@@ -35,6 +35,9 @@ vi.mock('./appearance/bootstrap.js', () => {
   const snapshot = { theme: 'light', preferences: { hoverPreview: false } };
   return { appearance: { getSnapshot: () => snapshot, subscribe: () => () => undefined } };
 });
+vi.mock('./hooks/useDesktopSession.js', () => ({
+  useDesktopSession: () => ({ accountKey: account }),
+}));
 vi.mock('./hooks/useClipopoApp.js', () => ({
   useClipopoApp() {
     const [activeId, setActiveId] = useState('0');

@@ -222,24 +222,6 @@ export function runDocEnvelopeAction(deps: {
   );
 }
 
-export function runAuthEnvelopeAction(deps: {
-  readonly action: () => Promise<ResultEnvelope<DesktopAuthState>>;
-  readonly setAuthState: (state: DesktopAuthState) => void;
-  readonly refreshAll: () => Promise<void>;
-  readonly showToast: (message: string) => void;
-  readonly successPrefix: string;
-}): Promise<boolean> {
-  return runEnvelopeBoolAction(
-    deps.action,
-    async (state) => {
-      deps.setAuthState(state);
-      await deps.refreshAll();
-      deps.showToast(`${deps.successPrefix}${state.user?.email ?? ''}`);
-    },
-    deps.showToast,
-  );
-}
-
 export async function executeDeleteAuthProfile(deps: {
   readonly bridge: ClipopoDesktopBridge;
   readonly profileId: string;
@@ -262,27 +244,26 @@ export async function executeDeleteAuthProfile(deps: {
 }
 
 export async function executeRefreshWorkspace(deps: {
-  readonly isCurrent?: () => boolean;
+  readonly checkSession: (state: DesktopAuthState) => boolean;
   readonly bridge: ClipopoDesktopBridge;
   readonly query: string;
   readonly activeId: string | null;
   readonly setDocs: (docs: DesktopDocSummaryDto[]) => void;
   readonly setActiveId: (id: string | null) => void;
   readonly setActiveDoc: (doc: DesktopDocDto | null) => void;
-  readonly setAuthState: (state: DesktopAuthState) => void;
   readonly setSyncStatus: (status: SyncStatusDto) => void;
   readonly setSettings: (settings: DesktopSettingsDto) => void;
-  readonly setAuthProfiles: (profiles: SavedAuthProfileDto[]) => void;
 }): Promise<void> {
   const q = deps.query.trim();
-  const [docsEnv, authEnv, syncEnv, settingsEnv, profilesEnv] = await Promise.all([
+  const authEnv = await deps.bridge.getAuthState();
+  if (!authEnv.ok) throw new Error(authEnv.error.message);
+  if (!deps.checkSession(authEnv.value)) return;
+  const [docsEnv, syncEnv, settingsEnv] = await Promise.all([
     deps.bridge.listDocs(q ? { query: q } : undefined),
-    deps.bridge.getAuthState(),
     deps.bridge.getSyncStatus(),
     deps.bridge.getSettings(),
-    deps.bridge.listAuthProfiles(),
   ]);
-  if (deps.isCurrent && !deps.isCurrent()) return;
+  if (!deps.checkSession(authEnv.value)) return;
   if (docsEnv.ok) {
     deps.setDocs(docsEnv.value);
     const prevId = deps.activeId;
@@ -293,16 +274,13 @@ export async function executeRefreshWorkspace(deps: {
     deps.setActiveId(nextId);
     if (nextId === prevId && nextId !== null) {
       const docEnv = await deps.bridge.getDoc(nextId);
-      if (deps.isCurrent && !deps.isCurrent()) return;
       if (docEnv.ok) deps.setActiveDoc(docEnv.value);
     } else if (nextId === null) {
       deps.setActiveDoc(null);
     }
   }
-  if (authEnv.ok) deps.setAuthState(authEnv.value);
   if (syncEnv.ok) deps.setSyncStatus(syncEnv.value);
   if (settingsEnv.ok) deps.setSettings(settingsEnv.value);
-  if (profilesEnv.ok) deps.setAuthProfiles(profilesEnv.value);
 }
 
 export async function executeMirrorAll(deps: {

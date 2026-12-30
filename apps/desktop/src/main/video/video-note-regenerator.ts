@@ -1,11 +1,4 @@
-import {
-  createAppError,
-  err,
-  ok,
-  type AppError,
-  type Result,
-  type VideoNoteStyle,
-} from '@clipopo/shared';
+import { createAppError, err, ok, type AppError, type Result } from '@clipopo/shared';
 import type { ReparseTargetMode, VideoReparseMode } from '../../shared/ipc.js';
 import { mutationSignal } from '../document-mutations.js';
 import type { LocalDocument } from '../db/types.js';
@@ -23,7 +16,6 @@ import { buildVideoNoteContent, type ResolvedTranscript } from './video-transcri
 export interface RegenerateVideoNoteInput {
   readonly taskId: string;
   readonly docId: string;
-  readonly noteStyle?: VideoNoteStyle;
   readonly reparseMode?: VideoReparseMode;
   readonly targetMode?: ReparseTargetMode;
 }
@@ -45,12 +37,13 @@ export async function runRegenerateVideoNote(
   }
 
   const signal = mutationSignal(rt.deps.localStore, runOptions?.signal);
-  const { onProgress, onTrace } = runOptions ?? {};
-  const settings = rt.deps.settingsStore.getSettings();
-  const noteStyle: VideoNoteStyle = input.noteStyle ?? settings.noteStyle;
+  const { onProgress } = runOptions ?? {};
   const videoFilePath = asset.blobHash
     ? await rt.deps.casStore.getExistingBlobFilePath(asset.blobHash)
     : null;
+
+  if (signal.aborted)
+    return err(createAppError('FORBIDDEN', '重新生成视频笔记已取消', { retryable: true }));
 
   const candidateKeys: string[] = [];
   if (asset.blobHash) {
@@ -92,7 +85,6 @@ export async function runRegenerateVideoNote(
         filePath: videoFilePath,
         cacheKey: asset.blobHash ? `media:${asset.blobHash}` : `doc:${doc.id}`,
         probed,
-        asrConfig: rt.deps.settingsStore.getResolvedAsrConfig(true),
         allowSidecar: false,
         signal,
         onProgress,
@@ -100,7 +92,6 @@ export async function runRegenerateVideoNote(
       {
         ffmpegService: rt.deps.ffmpegService,
         transcriptCache: rt.deps.transcriptCache,
-        createAsr: rt.createAsr,
         logger: rt.deps.logger,
         tempDir: rt.tempDir,
       },
@@ -113,7 +104,6 @@ export async function runRegenerateVideoNote(
       taskId: input.taskId,
       url: asset.sourceUrl,
       platform: asset.provider ?? 'generic',
-      allowAsr: true,
       ytDlpOpts,
       signal,
       onProgress,
@@ -138,7 +128,6 @@ export async function runRegenerateVideoNote(
   let extraAssetHashes: string[] = [];
   let committed = false;
   try {
-    const llmConfig = rt.deps.settingsStore.getResolvedLlmConfig(true);
     const built = await buildVideoNoteContent(
       {
         taskId: input.taskId,
@@ -147,25 +136,20 @@ export async function runRegenerateVideoNote(
         durationSec: effectiveDurationSec,
         sourceUrl: doc.sourceUrl,
         transcript,
-        noteStyle,
         videoFilePath,
-        llmConfig,
         signal,
         onProgress,
-        onTrace,
       },
       {
         casStore: rt.deps.casStore,
         ffmpegService: rt.deps.ffmpegService,
-        createLlm: rt.createLlm,
-        logger: rt.deps.logger,
         tempDir: rt.tempDir,
       },
     );
     extraAssetHashes = built.extraAssetHashes;
 
     if (signal.aborted) {
-      return err(createAppError('FORBIDDEN', '重新总结已取消', { retryable: true }));
+      return err(createAppError('FORBIDDEN', '重新生成视频笔记已取消', { retryable: true }));
     }
     const latest = rt.deps.localStore.getDocument(doc.id);
     if (!latest || latest.deletedAt || latest.contentMd !== doc.contentMd) {
@@ -180,12 +164,6 @@ export async function runRegenerateVideoNote(
         }),
       );
     }
-    if (llmConfig && transcript.segments.length > 0 && !built.summaryMd?.trim()) {
-      return err(
-        createAppError('INTERNAL_ERROR', 'AI 总结失败，原笔记已保留', { retryable: true }),
-      );
-    }
-
     const targetMode: ReparseTargetMode = input.targetMode ?? 'copy';
     if (targetMode === 'overwrite') {
       const previousAssetHashes = [...doc.assetHashes];
@@ -233,7 +211,6 @@ export async function runRegenerateVideoNote(
       author: doc.author,
       publishedAt: doc.publishedAt,
       clipRule: doc.clipRule,
-      syncPolicy: latest.syncPolicy,
       mediaManifest: [{ ...asset, durationSec: effectiveDurationSec }],
       assetHashes: extraAssetHashes,
     });
@@ -241,13 +218,17 @@ export async function runRegenerateVideoNote(
     return ok(copy);
   } catch (error: unknown) {
     if (signal.aborted) {
-      return err(createAppError('FORBIDDEN', '重新总结已取消', { retryable: true }));
+      return err(createAppError('FORBIDDEN', '重新生成视频笔记已取消', { retryable: true }));
     }
     return err(
-      createAppError('INTERNAL_ERROR', error instanceof Error ? error.message : '重新总结失败', {
-        retryable: true,
-        cause: error,
-      }),
+      createAppError(
+        'INTERNAL_ERROR',
+        error instanceof Error ? error.message : '重新生成视频笔记失败',
+        {
+          retryable: true,
+          cause: error,
+        },
+      ),
     );
   } finally {
     if (!committed) {

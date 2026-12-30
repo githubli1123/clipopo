@@ -1,5 +1,3 @@
-import { readdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { LoggerPort, ToolchainResolverPort } from '@clipopo/core';
 import { createAppError, err, ok, type AppError, type Result } from '@clipopo/shared';
 import { runProcess } from './process-runner.js';
@@ -217,34 +215,6 @@ export class FfmpegService {
     return ok(outputPath);
   }
 
-  async extractMonoAudio(
-    inputPath: string,
-    outputPath: string,
-    signal?: AbortSignal,
-  ): Promise<Result<string, AppError>> {
-    const binRes = await this.deps.toolchain.resolveToolPath('ffmpeg');
-    if (!binRes.ok) {
-      return binRes;
-    }
-    const res = await this.run({
-      command: binRes.value,
-      args: ['-y', '-i', inputPath, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', outputPath],
-      timeoutMs: 10 * 60_000,
-      signal,
-    });
-    if (res.aborted) {
-      return err(createAppError('FORBIDDEN', '音频提取已取消', { retryable: true }));
-    }
-    if (res.timedOut || res.exitCode !== 0) {
-      return err(
-        createAppError('INTERNAL_ERROR', res.stderr.trim() || 'ffmpeg audio extraction failed', {
-          retryable: false,
-        }),
-      );
-    }
-    return ok(outputPath);
-  }
-
   async extractEmbeddedSubtitle(
     inputPath: string,
     streamIndex: number,
@@ -281,55 +251,5 @@ export class FfmpegService {
       );
     }
     return ok(outputVttPath);
-  }
-
-  async splitAudioIntoChunks(
-    inputPath: string,
-    outputDir: string,
-    prefix: string,
-    segmentSec: number,
-    signal?: AbortSignal,
-  ): Promise<Result<string[], AppError>> {
-    const binRes = await this.deps.toolchain.resolveToolPath('ffmpeg');
-    if (!binRes.ok) {
-      return binRes;
-    }
-    const pattern = join(outputDir, `${prefix}-%03d.mp3`);
-    const res = await this.run({
-      command: binRes.value,
-      args: [
-        '-y',
-        '-i',
-        inputPath,
-        '-f',
-        'segment',
-        '-segment_time',
-        String(Math.max(60, Math.floor(segmentSec))),
-        '-c',
-        'copy',
-        pattern,
-      ],
-      timeoutMs: 5 * 60_000,
-      signal,
-    });
-    if (res.aborted) {
-      return err(createAppError('FORBIDDEN', '音频分段已取消', { retryable: true }));
-    }
-    if (res.timedOut || res.exitCode !== 0) {
-      return err(
-        createAppError('INTERNAL_ERROR', res.stderr.trim() || 'ffmpeg audio split failed', {
-          retryable: false,
-        }),
-      );
-    }
-    const entries = await readdir(outputDir).catch(() => []);
-    const matched = entries
-      .filter((name) => name.startsWith(`${prefix}-`) && name.endsWith('.mp3'))
-      .sort()
-      .map((name) => join(outputDir, name));
-    if (matched.length === 0) {
-      return err(createAppError('INTERNAL_ERROR', '音频分段未生成输出文件', { retryable: false }));
-    }
-    return ok(matched);
   }
 }

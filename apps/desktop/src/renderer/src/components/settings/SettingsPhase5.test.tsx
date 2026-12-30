@@ -54,7 +54,6 @@ describe('Phase 5 SettingsPage', () => {
           onAppearanceChange={vi.fn()}
           authState={null}
           settings={{
-            defaultSyncPolicy: 'cloud_sync',
             mirrorEnabled: false,
             mirrorTargetDir: '',
             serverUrl: 'https://api.example.com',
@@ -164,18 +163,14 @@ describe('Phase 5 SettingsPage', () => {
       settings: VideoClipSettingsSchema.parse({}),
       toolOverrides: {},
       proxyUrl: '',
-      aiProviders: null,
       toolchain: null,
       transcriptCacheStats: null,
       loading: false,
       probing: false,
       saving: false,
-      testingKind: null,
-      testResults: {},
       error: null,
       saveAllSettings: vi.fn(() => Promise.resolve(true)),
       reprobeToolchain: vi.fn(() => Promise.resolve()),
-      testAiConnection: vi.fn(() => Promise.resolve()),
       clearTranscriptCache: vi.fn(() => Promise.resolve(0)),
     };
 
@@ -289,7 +284,6 @@ describe('Phase 5 SettingsPage', () => {
           onAppearanceChange={vi.fn()}
           authState={null}
           settings={{
-            defaultSyncPolicy: 'cloud_sync',
             mirrorEnabled: false,
             mirrorTargetDir: '',
             serverUrl: 'https://api.example.com',
@@ -313,6 +307,10 @@ describe('Phase 5 SettingsPage', () => {
       await Promise.resolve();
     });
 
+    expect(host.textContent).toContain('目录路径不会同步，其他电脑默认关闭');
+    expect(host.querySelector('[role="note"][data-tone="warning"]')?.textContent).toContain(
+      '请勿将多台电脑的镜像目录指向同一个网盘同步文件夹',
+    );
     expect(host.textContent).toContain('检测到 3 篇旧版本地文档');
 
     // Trigger folder import -> shows flattened 3-level summary

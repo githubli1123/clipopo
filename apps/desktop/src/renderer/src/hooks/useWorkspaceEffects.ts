@@ -1,24 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import type { DesktopAuthState, DesktopDocSummaryDto } from '../../../shared/ipc.js';
-
-export function useCaptureState(auth: DesktopAuthState | null, readOnly: boolean) {
-  const accountKey =
-    auth?.authenticated && auth.user ? JSON.stringify([auth.serverUrl, auth.user.id]) : null;
-  const [owner, setOwner] = useState<string | null>(null);
-  const openCapture = useCallback(() => {
-    if (!readOnly) setOwner(accountKey);
-  }, [accountKey, readOnly]);
-  const closeCapture = () => setOwner((current) => (current === accountKey ? null : current));
-  useEffect(() => {
-    setOwner(null);
-  }, [accountKey]);
-  return {
-    accountKey,
-    captureOpen: owner !== null && owner === accountKey,
-    openCapture,
-    closeCapture,
-  };
-}
+import type { DesktopDocSummaryDto } from '../../../shared/ipc.js';
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -49,7 +30,8 @@ export function useWorkspaceShortcuts(options: {
   } = options;
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent): void {
-      if (event.isComposing || event.defaultPrevented) return;
+      if (event.isComposing || event.defaultPrevented || document.querySelector('dialog[open]'))
+        return;
       const mod = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
       if (mod && !event.shiftKey && !event.altKey && key === 'k') {

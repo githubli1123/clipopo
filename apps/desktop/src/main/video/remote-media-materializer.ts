@@ -1,10 +1,8 @@
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
-import type { AsrPort, LoggerPort, ToolchainResolverPort } from '@clipopo/core';
+import type { LoggerPort, ToolchainResolverPort } from '@clipopo/core';
 import type { MediaAsset } from '@clipopo/shared';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { FfmpegService, ProbedMediaInfo } from './ffmpeg-service.js';
-import type { OpenAiAsrConfig } from './openai-providers.js';
 import { materializeCapturedMedia } from './remote-media-selector.js';
 import {
   buildSourceFromBrowserCapture,
@@ -14,7 +12,6 @@ import {
 import type { ResolvedVideoSource, VideoTraceCallback } from './resolvers/registry.js';
 import type { VideoTranscriptCache } from './video-transcript-cache.js';
 import {
-  transcribeAudioFileWithChunking,
   type ResolvedTranscript,
   type VideoProgressCallback,
 } from './video-transcript-resolver.js';
@@ -36,8 +33,6 @@ export async function processCapturedVideoSource(
     readonly meta: ResolvedVideoSource;
     readonly sourceKey: string;
     readonly shouldArchive: boolean;
-    readonly allowAsr: boolean;
-    readonly asrConfig: OpenAiAsrConfig | null;
     readonly signal?: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
     readonly onTrace?: VideoTraceCallback;
@@ -47,13 +42,9 @@ export async function processCapturedVideoSource(
   deps: {
     readonly tempDir: string;
     readonly casStore: Pick<CasBlobStore, 'ingest'>;
-    readonly ffmpegService: Pick<
-      FfmpegService,
-      'probeMedia' | 'extractMonoAudio' | 'splitAudioIntoChunks'
-    >;
+    readonly ffmpegService: Pick<FfmpegService, 'probeMedia'>;
     readonly toolchain?: ToolchainResolverPort;
     readonly transcriptCache: Pick<VideoTranscriptCache, 'get' | 'set'>;
-    readonly createAsr: (config: OpenAiAsrConfig) => AsrPort;
     readonly logger: LoggerPort;
     readonly fetchImpl?: typeof fetch;
   },
@@ -64,17 +55,8 @@ export async function processCapturedVideoSource(
   readonly transcript: ResolvedTranscript;
   readonly probed?: ProbedMediaInfo | null;
 }> {
-  const {
-    taskId,
-    meta,
-    sourceKey,
-    shouldArchive,
-    allowAsr,
-    asrConfig,
-    signal,
-    onProgress,
-    onTrace,
-  } = params;
+  const { taskId, meta, sourceKey, shouldArchive, signal, onProgress, onTrace } = params;
+  signal?.throwIfAborted();
   let transcript: ResolvedTranscript = { source: 'none', language: null, segments: [] };
   if (meta.capturedSubtitles && meta.capturedSubtitles.segments.length > 0) {
     transcript = {
@@ -95,9 +77,7 @@ export async function processCapturedVideoSource(
     );
   }
 
-  const needVideo =
-    shouldArchive || (transcript.segments.length === 0 && allowAsr && Boolean(asrConfig));
-  if (!needVideo || signal?.aborted || (!meta.dashPair && !meta.directVideoUrl)) {
+  if (!shouldArchive || signal?.aborted || (!meta.dashPair && !meta.directVideoUrl)) {
     return {
       tempMediaPath: null,
       mediaBlobHash: null,
@@ -117,41 +97,6 @@ export async function processCapturedVideoSource(
       ? transcript
       : { source: 'none', language: null, segments: [], diagnostic };
 
-  const runAsrOnFile = async (
-    mediaPath: string,
-    extraCacheKey?: string,
-  ): Promise<ResolvedTranscript> => {
-    if (transcript.segments.length > 0 || !allowAsr || !asrConfig || signal?.aborted) {
-      return transcript;
-    }
-    const audioPath = join(deps.tempDir, `${taskId}-cap-mono.mp3`);
-    try {
-      const audioRes = await deps.ffmpegService.extractMonoAudio(mediaPath, audioPath, signal);
-      const durationSec = meta.durationSec ?? materialized.probed?.durationSec;
-      if (audioRes.ok) {
-        return await transcribeAudioFileWithChunking(
-          {
-            taskId,
-            audioFilePath: audioPath,
-            cacheKeys: [sourceKey, ...(extraCacheKey ? [extraCacheKey] : [])],
-            asrConfig,
-            ...(durationSec !== undefined ? { durationSec } : {}),
-            signal,
-            onProgress,
-          },
-          deps,
-        );
-      }
-      deps.logger.warn('captured video mono audio extraction failed', {
-        taskId,
-        message: audioRes.error.message,
-      });
-      return failEmpty(`音轨提取失败：${audioRes.error.message}`);
-    } finally {
-      await safeRemove(audioPath);
-    }
-  };
-
   if (materialized.kind === 'video_only') {
     deps.logger.warn('captured video lacks audio track, refusing to archive as complete mp4', {
       taskId,
@@ -165,55 +110,40 @@ export async function processCapturedVideoSource(
     return {
       tempMediaPath: null,
       mediaBlobHash: null,
-      archiveState: shouldArchive ? 'failed' : 'metadata_only',
+      archiveState: 'failed',
       transcript: failEmpty(NO_AUDIO_DIAGNOSTIC),
       probed: materialized.probed,
     };
   }
 
   if (materialized.kind === 'audio_only' && materialized.path) {
-    deps.logger.warn('captured stream is audio-only without video track; using for ASR only', {
+    deps.logger.warn('captured stream is audio-only without video track', {
       taskId,
       url: meta.normalizedUrl,
     });
-    onTrace?.(
-      'downloading',
-      'l2_audio_only',
-      '仅捕获到纯音频流（未匹配到画面轨），将用于语音转写与 AI 总结，不按完整视频归档',
-    );
-    try {
-      if (transcript.segments.length === 0 && allowAsr && asrConfig && !signal?.aborted) {
-        transcript = await runAsrOnFile(materialized.path);
-      } else {
-        transcript = failEmpty(AUDIO_ONLY_DIAGNOSTIC);
-      }
-    } finally {
-      await safeRemove(materialized.path);
-    }
+    onTrace?.('downloading', 'l2_audio_only', AUDIO_ONLY_DIAGNOSTIC);
+    await safeRemove(materialized.path);
     return {
       tempMediaPath: null,
       mediaBlobHash: null,
-      archiveState: shouldArchive ? 'failed' : 'metadata_only',
-      transcript,
+      archiveState: 'failed',
+      transcript: failEmpty(AUDIO_ONLY_DIAGNOSTIC),
       probed: materialized.probed,
     };
   }
 
   if (materialized.kind === 'none' || !materialized.path) {
-    const needsConfirm =
-      Boolean(materialized.exceededMaxBytes) && Boolean(params.isSoftAutoLimit) && shouldArchive;
+    const needsConfirm = Boolean(materialized.exceededMaxBytes) && Boolean(params.isSoftAutoLimit);
     return {
       tempMediaPath: null,
       mediaBlobHash: null,
-      archiveState: needsConfirm ? 'needs_confirm' : shouldArchive ? 'failed' : 'metadata_only',
+      archiveState: needsConfirm ? 'needs_confirm' : 'failed',
       transcript: failEmpty(materialized.errorMessage ?? '媒体流下载失败'),
       probed: materialized.probed,
     };
   }
 
   const tempMediaPath = materialized.path;
-  let mediaBlobHash: string | null = null;
-  let archiveState: MediaAsset['archiveState'] = 'metadata_only';
   onTrace?.(
     'downloading',
     materialized.method,
@@ -221,22 +151,16 @@ export async function processCapturedVideoSource(
       ? '已获取完整有声 MP4（ffprobe 已校验含画面与音轨）'
       : '已下载捕获 MP4',
   );
-  if (shouldArchive) {
-    const ingested = await deps.casStore.ingest({
-      kind: 'file_path',
-      path: tempMediaPath,
-      mimeType: 'video/mp4',
-    });
-    if (ingested.ok) {
-      mediaBlobHash = ingested.value.hash;
-      archiveState = 'archived';
-    } else {
-      archiveState = 'failed';
-    }
-  }
-  transcript = await runAsrOnFile(
+  const ingested = await deps.casStore.ingest({
+    kind: 'file_path',
+    path: tempMediaPath,
+    mimeType: 'video/mp4',
+  });
+  return {
     tempMediaPath,
-    mediaBlobHash ? `media:${mediaBlobHash}` : undefined,
-  );
-  return { tempMediaPath, mediaBlobHash, archiveState, transcript, probed: materialized.probed };
+    mediaBlobHash: ingested.ok ? ingested.value.hash : null,
+    archiveState: ingested.ok ? 'archived' : 'failed',
+    transcript,
+    probed: materialized.probed,
+  };
 }

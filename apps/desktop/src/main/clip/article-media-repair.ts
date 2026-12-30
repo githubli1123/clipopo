@@ -6,7 +6,6 @@ import {
   extractSafeDomain,
   formatBlobUri,
   ok,
-  resolveEffectiveSyncPolicy,
   rewriteImageUrls,
   sanitizeDiagnosticUrl,
   type AppError,
@@ -101,10 +100,6 @@ async function recordMediaRepairTrace(
   const rawUrl = params.doc.sourceUrl ?? 'https://local.clipopo.invalid/';
   const safeUrl = sanitizeDiagnosticUrl(rawUrl);
   const domain = extractSafeDomain(rawUrl);
-  const effective = resolveEffectiveSyncPolicy(
-    params.doc.syncPolicy,
-    deps.localStore.getDefaultSyncPolicy(),
-  );
   let local = 0;
   let failed = 0;
   let remoteOnly = 0;
@@ -126,7 +121,7 @@ async function recordMediaRepairTrace(
     documentId: params.doc.id,
     taskKind: 'article_clip',
     outcome,
-    syncPolicyEffective: effective,
+    syncPolicyEffective: params.doc.syncSeq === undefined ? 'local_only' : 'cloud_sync',
     domain,
     inputUrl: safeUrl,
     finalUrl: safeUrl,

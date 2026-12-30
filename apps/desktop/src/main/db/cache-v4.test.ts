@@ -151,3 +151,29 @@ it('upgrades V4 offline, refreshes the cursor once and keeps unsent drafts and l
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('classifies inherited private rows before deleting old defaults and provider secrets', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'clipopo-private-'));
+  const path = join(dir, 'desktop.sqlite');
+  seedV4(path);
+  const old = new DatabaseSync(path);
+  old.exec(`
+    INSERT INTO kv_state VALUES ('default_sync_policy', 'local_only', '2026-12-14');
+    INSERT INTO kv_state VALUES ('video_ai_providers', 'old encrypted config', '2026-12-14');
+    INSERT INTO kv_state VALUES ('video_proxy_url', 'http://localhost:1234', '2026-12-14');
+  `);
+  old.close();
+  const store = new LocalStore(path);
+  try {
+    expect(store.getCloudDocument('cached')).toBeNull();
+    expect(store.getDocument('cached')?.syncStatus).toBe('local');
+    expect(listLegacyLocalDocuments(store).some((doc) => doc.id === 'cached')).toBe(true);
+    expect(store.getKv('default_sync_policy')).toBeNull();
+    expect(store.getKv('video_ai_providers')).toBeNull();
+    expect(store.getKv('video_proxy_url')).toBe('http://localhost:1234');
+    expect(store.getAuthSession()?.user.id).toBe(user.id);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -9,39 +9,47 @@ import {
   SIDEBAR_MIN,
 } from './appearance/workspace-layout.js';
 import { HeaderBar } from './components/HeaderBar.js';
+import { InterruptedDraftNotice } from './components/InterruptedDraftNotice.js';
 import { ReadOnlyNotice } from './components/ReadOnlyNotice.js';
 import { ResizeHandle } from './components/ResizeHandle.js';
 import { RightOutlinePanel } from './components/RightOutlinePanel.js';
 import type { SettingsSectionId } from './components/settings/SettingsPage.js';
+import { SignInPage } from './components/SignInPage.js';
 import { Sidebar } from './components/Sidebar.js';
 import { WorkspaceMain } from './components/WorkspaceMain.js';
 import { WorkspaceModals } from './components/WorkspaceModals.js';
 import { useAppUpdate } from './hooks/useAppUpdate.js';
 import { useClipopoApp } from './hooks/useClipopoApp.js';
 import { useClipQueue } from './hooks/useClipQueue.js';
+import { useDesktopSession, type DesktopSession } from './hooks/useDesktopSession.js';
 import { useDocHistory } from './hooks/useDocHistory.js';
 import { useGlobalErrorReporter } from './hooks/useGlobalErrorReporter.js';
+import { DraftSource } from './hooks/useInterruptedDrafts.js';
 import { useReparseActions } from './hooks/useReparseActions.js';
 import { useVideoQueue } from './hooks/useVideoQueue.js';
-import {
-  useCaptureState,
-  useCopyText,
-  useWorkspaceShortcuts,
-} from './hooks/useWorkspaceEffects.js';
+import { useCopyText, useWorkspaceShortcuts } from './hooks/useWorkspaceEffects.js';
 import { useWorkspaceLayout } from './hooks/useWorkspaceLayout.js';
 
 export function App(): JSX.Element {
   useGlobalErrorReporter();
+  const session = useDesktopSession();
+  if (!session.accountKey) return <SignInPage session={session} />;
+  return (
+    <DraftSource value={session.source}>
+      <Workspace key={session.accountKey} session={session} />
+    </DraftSource>
+  );
+}
+
+function Workspace({ session }: { session: DesktopSession }): JSX.Element {
   const [editMode, setEditMode] = useState(false);
-  const app = useClipopoApp(editMode);
+  const app = useClipopoApp(editMode, session);
   const readOnly = app.readOnly || Boolean(app.activeDoc && app.activeDoc.syncStatus !== 'synced');
   const appUpdate = useAppUpdate(app.showToast);
-  const { accountKey, captureOpen, openCapture, closeCapture } = useCaptureState(
-    app.authState,
-    app.readOnly,
-  );
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const openCapture = useCallback(() => setCaptureOpen(!app.readOnly), [app.readOnly]);
   const clipQueue = useClipQueue({
-    accountKey,
+    accountKey: session.accountKey,
     hasActiveDoc: app.activeDoc !== null,
     onTaskCompleted: (docId, title, shouldSelect) => {
       if (shouldSelect && !editMode) app.setActiveId(docId);
@@ -173,17 +181,9 @@ export function App(): JSX.Element {
     showToast: app.showToast,
   });
 
-  const toast = app.toastMessage && (
-    <div role="status" className="toast-banner" onClick={app.dismissToast}>
-      <span className="status-dot toast-dot" />
-      <span>{app.toastMessage}</span>
-    </div>
-  );
-
   const hasDockedSidebar = ws.layout.sidebarVisible && !ws.layout.sidebarOverlay;
   const sidebarNode = (
     <Sidebar
-      key={app.authState?.user?.id}
       docs={app.docs}
       readOnly={app.readOnly}
       onMoveDoc={(id, folderPath) => app.updateMetadata({ id, folderPath })}
@@ -194,7 +194,6 @@ export function App(): JSX.Element {
       activeTaskId={clipQueue.activeTaskId}
       activeVideoJobId={videoQueue.activeJobId}
       filterKind={app.filterKind}
-      authState={app.authState}
       syncStatus={app.syncStatus}
       settings={app.settings}
       syncing={app.syncing}
@@ -268,7 +267,8 @@ export function App(): JSX.Element {
         onApplyUpdate={() => void appUpdate.applyUpdate()}
       />
 
-      <ReadOnlyNotice app={app} onLogin={() => setSettingsSection('account')} />
+      <InterruptedDraftNotice session={session} />
+      <ReadOnlyNotice app={app} />
       <div className="workspace-row">
         {ws.layout.sidebarVisible && ws.layout.sidebarOverlay && (
           <button
@@ -352,10 +352,9 @@ export function App(): JSX.Element {
         searchOpen={searchOpen}
         captureOpen={captureOpen}
         settingsSection={settingsSection}
-        toast={toast}
         onUpdateAppearance={updateAppearance}
         onCloseSearch={() => setSearchOpen(false)}
-        onCloseCapture={closeCapture}
+        onCloseCapture={() => setCaptureOpen(false)}
         onCloseSettings={() => setSettingsSection(null)}
         onSelectDoc={handleSelectDoc}
         onEnterEdit={() => setEditMode(true)}

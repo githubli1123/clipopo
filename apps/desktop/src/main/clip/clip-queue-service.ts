@@ -50,9 +50,7 @@ export class ClipQueueService {
   }
   private account(): ClipJobAccount {
     const { localStore } = this.deps;
-    const session = localStore.getAuthSession();
-    if (!session) throwAppError('UNAUTHORIZED', '请先登录再剪藏。');
-    return { session, signal: localStore.workspaceSignal };
+    return { session: localStore.requireAuthSession(), signal: localStore.workspaceSignal };
   }
 
   start() {

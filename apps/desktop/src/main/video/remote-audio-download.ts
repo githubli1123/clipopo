@@ -1,16 +1,12 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AsrPort, LoggerPort } from '@clipopo/core';
 import { createAppError, err, ok, type MediaAsset } from '@clipopo/shared';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
-import type { FfmpegService } from './ffmpeg-service.js';
-import type { OpenAiAsrConfig } from './openai-providers.js';
 import type { ResolvedVideoSource, VideoTraceCallback } from './resolvers/registry.js';
 import { fetchSafeExternal, writeResponseBodyToFile } from './safe-media-fetch.js';
 import type { MediaStreamResult } from './remote-media-stream.js';
 import type { VideoTranscriptCache } from './video-transcript-cache.js';
 import {
-  transcribeAudioFileWithChunking,
   type ResolvedTranscript,
   type VideoProgressCallback,
 } from './video-transcript-resolver.js';
@@ -98,8 +94,6 @@ export async function processDirectAudioSource(
     readonly meta: ResolvedVideoSource;
     readonly sourceKey: string;
     readonly shouldArchive: boolean;
-    readonly allowAsr: boolean;
-    readonly asrConfig: OpenAiAsrConfig | null;
     readonly signal?: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
     readonly onTrace?: VideoTraceCallback;
@@ -109,10 +103,7 @@ export async function processDirectAudioSource(
   deps: {
     readonly tempDir: string;
     readonly casStore: Pick<CasBlobStore, 'ingest'>;
-    readonly ffmpegService: Pick<FfmpegService, 'splitAudioIntoChunks'>;
     readonly transcriptCache: Pick<VideoTranscriptCache, 'get' | 'set'>;
-    readonly createAsr: (config: OpenAiAsrConfig) => AsrPort;
-    readonly logger: LoggerPort;
   },
 ): Promise<{
   readonly tempMediaPath: string | null;
@@ -120,18 +111,9 @@ export async function processDirectAudioSource(
   readonly archiveState: MediaAsset['archiveState'];
   readonly transcript: ResolvedTranscript;
 }> {
-  const {
-    taskId,
-    meta,
-    sourceKey,
-    shouldArchive,
-    allowAsr,
-    asrConfig,
-    signal,
-    onProgress,
-    onTrace,
-  } = params;
+  const { taskId, meta, sourceKey, shouldArchive, signal, onProgress, onTrace } = params;
   let transcript: ResolvedTranscript = { source: 'none', language: null, segments: [] };
+  signal?.throwIfAborted();
   const cached = deps.transcriptCache.get(sourceKey);
   if (cached && cached.segments.length > 0) {
     onTrace?.('subtitles', 'cache_hit', `命中本地字幕缓存（${String(cached.segments.length)} 段）`);
@@ -142,15 +124,8 @@ export async function processDirectAudioSource(
     };
   }
 
-  let tempMediaPath: string | null = null;
-  let mediaBlobHash: string | null = null;
-  let archiveState: MediaAsset['archiveState'] = 'metadata_only';
-  const needAudio =
-    Boolean(meta.directAudioUrl) &&
-    (shouldArchive || (transcript.segments.length === 0 && allowAsr && Boolean(asrConfig)));
-
-  if (!needAudio || !meta.directAudioUrl || signal?.aborted) {
-    return { tempMediaPath, mediaBlobHash, archiveState, transcript };
+  if (!shouldArchive || !meta.directAudioUrl || signal?.aborted) {
+    return { tempMediaPath: null, mediaBlobHash: null, archiveState: 'metadata_only', transcript };
   }
 
   onProgress?.('downloading', '正在下载播客音频...');
@@ -163,49 +138,28 @@ export async function processDirectAudioSource(
     maxBytes: params.maxDownloadBytes,
   });
   if (!audioDl.ok) {
-    const needsConfirm =
-      Boolean(audioDl.exceededMaxBytes) && Boolean(params.isSoftAutoLimit) && shouldArchive;
+    const needsConfirm = audioDl.exceededMaxBytes && params.isSoftAutoLimit;
     return {
-      tempMediaPath,
-      mediaBlobHash,
-      archiveState: needsConfirm ? 'needs_confirm' : shouldArchive ? 'failed' : 'metadata_only',
-      transcript: {
-        source: 'none',
-        language: null,
-        segments: [],
-        diagnostic: audioDl.error.message,
-      },
+      tempMediaPath: null,
+      mediaBlobHash: null,
+      archiveState: needsConfirm ? 'needs_confirm' : 'failed',
+      transcript: transcript.segments.length
+        ? transcript
+        : { ...transcript, diagnostic: audioDl.error.message },
     };
   }
 
-  tempMediaPath = audioDl.value;
+  const tempMediaPath = audioDl.value;
   onTrace?.('downloading', 'direct_audio', '播客音频下载完成');
-  if (shouldArchive) {
-    const ingested = await deps.casStore.ingest({
-      kind: 'file_path',
-      path: tempMediaPath,
-      mimeType: tempMediaPath.endsWith('.m4a') ? 'audio/mp4' : 'audio/mpeg',
-    });
-    if (ingested.ok) {
-      mediaBlobHash = ingested.value.hash;
-      archiveState = 'archived';
-    } else {
-      archiveState = 'failed';
-    }
-  }
-  if (transcript.segments.length === 0 && asrConfig && !signal?.aborted) {
-    transcript = await transcribeAudioFileWithChunking(
-      {
-        taskId,
-        audioFilePath: tempMediaPath,
-        cacheKeys: [sourceKey, ...(mediaBlobHash ? [`media:${mediaBlobHash}`] : [])],
-        asrConfig,
-        ...(meta.durationSec !== undefined ? { durationSec: meta.durationSec } : {}),
-        signal,
-        onProgress,
-      },
-      deps,
-    );
-  }
-  return { tempMediaPath, mediaBlobHash, archiveState, transcript };
+  const ingested = await deps.casStore.ingest({
+    kind: 'file_path',
+    path: tempMediaPath,
+    mimeType: tempMediaPath.endsWith('.m4a') ? 'audio/mp4' : 'audio/mpeg',
+  });
+  return {
+    tempMediaPath,
+    mediaBlobHash: ingested.ok ? ingested.value.hash : null,
+    archiveState: ingested.ok ? 'archived' : 'failed',
+    transcript,
+  };
 }

@@ -92,6 +92,7 @@
 }
 
 .rowTitle {
+  overflow-wrap: anywhere;
   font-size: var(--font-label);
   line-height: 20px;
   font-weight: 500;
@@ -176,6 +177,10 @@
 .inputGrow {
   flex: 1;
   min-width: 180px;
+}
+
+.submit {
+  display: grid;
 }
 
 .actions {
@@ -275,6 +280,7 @@
 }
 
 .notice {
+  overflow-wrap: anywhere;
   display: flex;
   align-items: flex-start;
   gap: 6px;
@@ -390,6 +396,7 @@
   .presetGrid {
     grid-template-columns: 1fr;
   }
+  .listItem,
   .row {
     flex-direction: column;
     align-items: stretch;

@@ -1,30 +1,20 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AsrPort, LlmPort } from '@clipopo/core';
 import type { AppError, Result } from '@clipopo/shared';
 import {
   exportClipSessionNetscapeCookies,
   getClipSessionCookieHeader,
 } from '../clip/clip-cookies.js';
 import type { LocalDocument } from '../db/types.js';
-import { createAsrAdapter } from './asr-factory.js';
 import { captureVideoViaBrowser } from './browser-video-capture.js';
-import {
-  OpenAiCompatibleLlmAdapter,
-  type OpenAiAsrConfig,
-  type OpenAiLlmConfig,
-} from './openai-providers.js';
-import {
-  runClipVideoUrl,
-  type ClipVideoUrlInput,
-  type ClipVideoUrlRuntime,
-} from './remote-video-clipper.js';
+import { runClipVideoUrl, type ClipVideoUrlInput } from './remote-video-clipper.js';
 import {
   archiveRemotePoster,
   buildSourceKey,
   runEmbeddedVideoBackfill,
   runReleaseArchivedVideo,
   type BackfillEmbeddedVideoInput,
+  type RemoteVideoRuntime,
   type RemoteVideoRunnerDeps,
   type RemoteVideoRunOptions,
 } from './remote-video-embedded.js';
@@ -53,17 +43,12 @@ export class RemoteVideoRunner {
   private readonly tempDir: string;
   private readonly getCookieHeader: (url: string) => Promise<string>;
   private readonly exportNetscapeCookies: (url: string) => Promise<string | null>;
-  private readonly createLlm: (config: OpenAiLlmConfig) => LlmPort;
-  private readonly createAsr: (config: OpenAiAsrConfig) => AsrPort;
-  private readonly runtime: ClipVideoUrlRuntime;
+  private readonly runtime: RemoteVideoRuntime;
 
   constructor(private readonly deps: RemoteVideoRunnerDeps) {
     this.tempDir = deps.tempDir ?? join(tmpdir(), 'clipopo-video-remote');
     this.getCookieHeader = deps.getCookieHeader ?? getClipSessionCookieHeader;
     this.exportNetscapeCookies = deps.exportNetscapeCookies ?? exportClipSessionNetscapeCookies;
-    this.createLlm =
-      deps.createLlm ?? ((cfg) => new OpenAiCompatibleLlmAdapter(cfg, undefined, deps.logger));
-    this.createAsr = deps.createAsr ?? ((cfg) => createAsrAdapter(cfg));
     const captureViaBrowser =
       deps.captureViaBrowser ??
       ((params) => captureVideoViaBrowser(params, { logger: deps.logger }));
@@ -71,17 +56,13 @@ export class RemoteVideoRunner {
       deps: { ...deps, captureViaBrowser },
       tempDir: this.tempDir,
       getCookieHeader: this.getCookieHeader,
-      createLlm: this.createLlm,
-      createAsr: this.createAsr,
-      buildYtDlpOpts: (url, refererUrl, signal) => this.buildYtDlpOpts(url, refererUrl, signal),
-      buildYtDlpOptsWithProgress: (url, refererUrl, signal, onProgress) =>
+      buildYtDlpOpts: (url, refererUrl, signal, onProgress) =>
         this.buildYtDlpOpts(url, refererUrl, signal, onProgress),
       archivePoster: (thumb, referer) =>
         archiveRemotePoster(deps.imageFetcher, deps.casStore, thumb, referer),
-      downloadAndIngestVideo: (url, prefix, qualityCap, opts, shouldIngest, onProgress) =>
-        this.downloadAndIngestVideo(url, prefix, qualityCap, opts, shouldIngest, onProgress),
+      downloadAndIngestVideo: (url, prefix, qualityCap, opts, onProgress) =>
+        this.downloadAndIngestVideo(url, prefix, qualityCap, opts, onProgress),
       resolveTranscriptForUrl: (params) => this.resolveTranscriptForUrl(params),
-      resolveTranscriptWithTrace: (params) => this.resolveTranscriptForUrl(params),
     };
   }
 
@@ -122,12 +103,10 @@ export class RemoteVideoRunner {
     filePrefix: string,
     qualityCap: '720p' | '1080p' | 'best',
     ytDlpOpts: YtDlpRequestOptions,
-    shouldIngest: boolean,
     onProgress?: VideoProgressCallback,
   ): Promise<{
     readonly tempPath: string | null;
     readonly blobHash: string | null;
-    readonly failed: boolean;
   }> {
     onProgress?.('downloading', '正在下载视频流...');
     const dlRes = await this.deps.ytDlp.downloadVideo(
@@ -143,10 +122,7 @@ export class RemoteVideoRunner {
         code: dlRes.error.code,
         message: dlRes.error.message,
       });
-      return { tempPath: null, blobHash: null, failed: true };
-    }
-    if (!shouldIngest) {
-      return { tempPath: dlRes.value, blobHash: null, failed: false };
+      return { tempPath: null, blobHash: null };
     }
     onProgress?.('archiving', '正在流式归档视频至本地 CAS...');
     const ingested = await this.deps.casStore.ingest({
@@ -155,8 +131,8 @@ export class RemoteVideoRunner {
       mimeType: 'video/mp4',
     });
     return ingested.ok
-      ? { tempPath: dlRes.value, blobHash: ingested.value.hash, failed: false }
-      : { tempPath: dlRes.value, blobHash: null, failed: true };
+      ? { tempPath: dlRes.value, blobHash: ingested.value.hash }
+      : { tempPath: dlRes.value, blobHash: null };
   }
 
   private resolveTranscriptForUrl(params: {
@@ -164,8 +140,6 @@ export class RemoteVideoRunner {
     readonly url: string;
     readonly platform: string;
     readonly videoId?: string;
-    readonly durationSec?: number;
-    readonly allowAsr: boolean;
     readonly ytDlpOpts: YtDlpRequestOptions;
     readonly signal?: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
@@ -177,9 +151,6 @@ export class RemoteVideoRunner {
         url: params.url,
         sourceKey: buildSourceKey(params.url, params.platform, params.videoId),
         isBilibili: params.platform === 'bilibili',
-        allowAsr: params.allowAsr,
-        asrConfig: this.deps.settingsStore.getResolvedAsrConfig(true),
-        ...(params.durationSec !== undefined ? { durationSec: params.durationSec } : {}),
         ytDlpOpts: params.ytDlpOpts,
         signal: params.signal,
         onProgress: params.onProgress,
@@ -187,10 +158,8 @@ export class RemoteVideoRunner {
       },
       {
         ytDlp: this.deps.ytDlp,
-        ffmpegService: this.deps.ffmpegService,
         transcriptCache: this.deps.transcriptCache,
         getCookieHeader: this.getCookieHeader,
-        createAsr: this.createAsr,
         logger: this.deps.logger,
         tempDir: this.tempDir,
       },

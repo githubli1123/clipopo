@@ -2,7 +2,6 @@ import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import type { ImageFetcher } from '../clip/clip-session.js';
 import type { LocalStore } from '../db/local-store.js';
-import type { SecretCodec } from '../db/secret-codec.js';
 import type { DocumentWriter } from '../document-mutations.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import { FfmpegService } from './ffmpeg-service.js';
@@ -23,7 +22,6 @@ export interface VideoSubsystemDeps {
   readonly resourcesPath: string;
   readonly toolOverrides: Partial<Record<ExternalToolName, string>>;
   readonly localStore: LocalStore;
-  readonly secretCodec: SecretCodec;
   readonly casStore: CasBlobStore;
   readonly documents: DocumentWriter;
   readonly imageFetcher: ImageFetcher;
@@ -41,7 +39,7 @@ export interface VideoSubsystem {
 }
 
 export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
-  const videoSettingsStore = new VideoSettingsStore(deps.localStore, deps.secretCodec);
+  const videoSettingsStore = new VideoSettingsStore(deps.localStore);
   const toolchainResolver = new ToolchainResolver({
     userDataBinDir: join(deps.userDataDir, 'bin'),
     bundledBinDir: join(deps.resourcesPath, 'bin', `${process.platform}-${process.arch}`),
@@ -59,7 +57,7 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
     logger: deps.logger,
     tempDir: tmpVideoDir,
   });
-  const transcriptCache = new VideoTranscriptCache(deps.localStore.getDatabase());
+  const transcriptCache = new VideoTranscriptCache(deps.localStore);
   const localVideoImporter = new LocalVideoImporter({
     localStore: deps.localStore,
     casStore: deps.casStore,
@@ -68,7 +66,6 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
     logger: deps.logger,
     tempDir: tmpVideoDir,
     transcriptCache,
-    settingsStore: videoSettingsStore,
   });
   const remoteVideoRunner = new RemoteVideoRunner({
     localStore: deps.localStore,

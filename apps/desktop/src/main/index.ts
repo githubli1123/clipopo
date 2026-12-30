@@ -240,7 +240,6 @@ void app
       resourcesPath: app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources'),
       toolOverrides: env.toolOverrides,
       localStore,
-      secretCodec,
       casStore,
       documents,
       imageFetcher,

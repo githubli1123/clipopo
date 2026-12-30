@@ -66,11 +66,13 @@ export function useMarkdownTransfer(onDocumentsChanged?: () => void): MarkdownTr
     if (!bridge?.getLegacyLocalDataSummary) return;
     try {
       const res = await bridge.getLegacyLocalDataSummary();
-      if (res.ok) {
-        setLegacySummary(res.value);
-      }
-    } catch {
-      // Ignore bridge unavailability in isolated tests
+      if (!res.ok) throw new Error(res.error.message);
+      setLegacySummary(res.value);
+    } catch (error: unknown) {
+      setFeedback({
+        tone: 'danger',
+        message: error instanceof Error ? error.message : '读取旧版本地文档失败',
+      });
     }
   }, []);
 
@@ -174,6 +176,7 @@ export function useMarkdownTransfer(onDocumentsChanged?: () => void): MarkdownTr
     const bridge = window.clipopoBridge;
     if (!bridge?.clearLegacyLocalData || !pendingLegacyClear || busyAction) return;
     setBusyAction('legacy_clear');
+    setFeedback(null);
     try {
       const res = await bridge.clearLegacyLocalData({
         exportedDocIds: [...pendingLegacyClear.exportedDocIds],

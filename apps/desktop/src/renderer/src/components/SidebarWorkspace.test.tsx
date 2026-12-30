@@ -23,7 +23,6 @@ function makeDoc(
     clipRule: null,
     wordCount: 120,
     assetHashes: [],
-    syncPolicy: 'inherit',
     syncStatus: 'synced',
     baseVersion: 1,
     conflictOf: null,
@@ -73,12 +72,6 @@ describe('Sidebar workspace', () => {
             filterKind="all"
             settings={null}
             syncing={false}
-            authState={{
-              authenticated: true,
-              serverUrl: 'https://example.com',
-              user: null,
-              device: null,
-            }}
             syncStatus={{
               state,
               lastSyncedAt: '2026-12-20T01:00:00Z',
@@ -248,7 +241,6 @@ describe('Sidebar workspace', () => {
           activeTaskId={null}
           activeVideoJobId={null}
           filterKind="all"
-          authState={null}
           syncStatus={null}
           settings={null}
           syncing={false}
@@ -276,7 +268,7 @@ describe('Sidebar workspace', () => {
 
     expect(host.textContent).toContain('今天');
     expect(host.textContent).toContain('昨天');
-    expect(host.textContent).toContain('登录账号');
+    expect(host.textContent).toContain('立即同步');
 
     // Open menu on row B and delete confirm — active doc A must not be switched.
     const menuTriggerB = host.querySelector<HTMLButtonElement>(

@@ -1,6 +1,6 @@
 import { DownloadSimpleIcon, FileTextIcon, FolderOpenIcon, TrashIcon } from '@phosphor-icons/react';
 import type { JSX } from 'react';
-import { useMarkdownTransfer } from '../hooks/useMarkdownTransfer.js';
+import { useMarkdownTransfer, type MarkdownTransferState } from '../hooks/useMarkdownTransfer.js';
 import styles from './settings/SettingsShared.module.css';
 import { Button, Dialog } from './ui/index.js';
 
@@ -12,22 +12,6 @@ interface MarkdownTransferSectionProps {
 export function MarkdownTransferSection(props: MarkdownTransferSectionProps): JSX.Element {
   const transfer = useMarkdownTransfer(props.onDocumentsChanged);
   const busy = transfer.busyAction !== null;
-  const legacy = transfer.legacySummary;
-
-  const legacyBreakdown: string[] = [];
-  if (legacy && legacy.unownedCount > 0) {
-    legacyBreakdown.push(`未归属账号 ${String(legacy.unownedCount)} 篇`);
-  }
-  if (legacy && legacy.localOnlyCount > 0) {
-    legacyBreakdown.push(`仅本地 ${String(legacy.localOnlyCount)} 篇`);
-  }
-  if (legacy && legacy.conflictCount > 0) {
-    legacyBreakdown.push(`冲突副本 ${String(legacy.conflictCount)} 篇`);
-  }
-  if (legacy && legacy.pendingRevokeCount > 0) {
-    legacyBreakdown.push(`待撤云 ${String(legacy.pendingRevokeCount)} 篇`);
-  }
-
   return (
     <>
       <section className={styles.groupSection}>
@@ -57,7 +41,7 @@ export function MarkdownTransferSection(props: MarkdownTransferSectionProps): JS
               <div className={styles.rowHint}>
                 兼容本应用导出目录、Obsidian 与 Notion 导出的 Markdown 及相对图片；超过 3
                 层的子文件夹会自动迁移归入第 3 层目录。
-                {props.readOnly ? '联网并登录后可导入。' : '导入会将文档及图片上传到当前账号。'}
+                {props.readOnly ? '联网后可导入。' : '导入会将文档及图片上传到当前账号。'}
               </div>
             </div>
             <div className={styles.inlineRow}>
@@ -79,23 +63,49 @@ export function MarkdownTransferSection(props: MarkdownTransferSectionProps): JS
               </Button>
             </div>
           </div>
-
-          {transfer.feedback && (
-            <div className={styles.rowBlock}>
-              <div
-                className={styles.notice}
-                data-tone={
-                  transfer.feedback.tone === 'neutral' ? undefined : transfer.feedback.tone
-                }
-                role={transfer.feedback.tone === 'danger' ? 'alert' : 'status'}
-              >
-                {transfer.feedback.message}
-              </div>
-            </div>
-          )}
         </div>
       </section>
 
+      <LegacyBackupSection transfer={transfer} />
+    </>
+  );
+}
+
+export function LegacyBackupSection({
+  transfer,
+  disabled,
+}: {
+  transfer: MarkdownTransferState;
+  disabled?: boolean;
+}): JSX.Element {
+  const busy = disabled || transfer.busyAction !== null;
+  const legacy = transfer.legacySummary;
+
+  const legacyBreakdown: string[] = [];
+  if (legacy && legacy.unownedCount > 0) {
+    legacyBreakdown.push(`未归属账号 ${String(legacy.unownedCount)} 篇`);
+  }
+  if (legacy && legacy.localOnlyCount > 0) {
+    legacyBreakdown.push(`仅本地 ${String(legacy.localOnlyCount)} 篇`);
+  }
+  if (legacy && legacy.conflictCount > 0) {
+    legacyBreakdown.push(`冲突副本 ${String(legacy.conflictCount)} 篇`);
+  }
+  if (legacy && legacy.pendingRevokeCount > 0) {
+    legacyBreakdown.push(`待撤云 ${String(legacy.pendingRevokeCount)} 篇`);
+  }
+
+  const feedback = transfer.feedback && (
+    <div
+      className={styles.notice}
+      data-tone={transfer.feedback.tone === 'neutral' ? undefined : transfer.feedback.tone}
+      role={transfer.feedback.tone === 'danger' ? 'alert' : 'status'}
+    >
+      {transfer.feedback.message}
+    </div>
+  );
+  return (
+    <>
       {legacy && legacy.totalCount > 0 && (
         <section className={styles.groupSection}>
           <h3 className={styles.groupTitle}>旧版本地数据迁移备份</h3>
@@ -106,8 +116,8 @@ export function MarkdownTransferSection(props: MarkdownTransferSectionProps): JS
                   检测到 {String(legacy.totalCount)} 篇旧版本地文档
                 </div>
                 <div className={styles.rowHint}>
-                  包含：{legacyBreakdown.join('、')}。先完整导出为标准 Markdown
-                  并校验落盘，确认后再清空旧本地记录（绝不自动上传仅本地内容）。
+                  {legacyBreakdown.join('、')}。这些文档不会自动上传。先导出标准 Markdown
+                  并检查备份，确认后才会清空本机旧记录。
                 </div>
               </div>
               <Button
@@ -123,6 +133,7 @@ export function MarkdownTransferSection(props: MarkdownTransferSectionProps): JS
         </section>
       )}
 
+      {!transfer.pendingLegacyClear && feedback}
       {transfer.pendingLegacyClear && (
         <Dialog
           label="确认清空旧本地记录"
@@ -141,8 +152,9 @@ export function MarkdownTransferSection(props: MarkdownTransferSectionProps): JS
             <div className={styles.monoHint}>{transfer.pendingLegacyClear.targetDir}</div>
             <p className={styles.rowHint}>
               确认清空应用内的这 {String(transfer.pendingLegacyClear.exportedCount)}{' '}
-              篇旧本地记录吗？导出目录中的 Markdown 文件会永久保留，后续随时可以重新导入。
+              篇旧本地记录吗？清空不会删除已导出的文件。需要时可在设置中重新导入。
             </p>
+            {feedback}
             <div className={styles.actions}>
               <Button
                 data-initial-focus

@@ -143,7 +143,7 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
   }
   const editLabel = editMode ? '阅读' : '编辑';
   const EditIcon = editMode ? EyeIcon : PencilSimpleIcon;
-  const statusLabel = doc?.syncStatus === 'conflict' ? '冲突副本' : '待移除云端';
+  const statusLabel = doc?.syncStatus === 'conflict' ? '旧版冲突副本' : '旧版移除请求未完成';
 
   return (
     <header className={styles.header} data-compact={compact || undefined}>

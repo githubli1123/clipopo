@@ -2,7 +2,6 @@ import { PlusIcon, TrayIcon, TrashIcon } from '@phosphor-icons/react';
 import { useMemo, useState, type JSX } from 'react';
 import type {
   ClipTaskDto,
-  DesktopAuthState,
   DesktopDocSummaryDto,
   DesktopSettingsDto,
   SyncStatusDto,
@@ -37,7 +36,6 @@ interface SidebarProps {
   readonly activeTaskId: string | null;
   readonly activeVideoJobId: string | null;
   readonly filterKind: DocFilterKind;
-  readonly authState: DesktopAuthState | null;
   readonly syncStatus: SyncStatusDto | null;
   readonly settings: DesktopSettingsDto | null;
   readonly syncing: boolean;
@@ -84,7 +82,6 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     activeTaskId,
     activeVideoJobId,
     filterKind,
-    authState,
     syncStatus,
     settings,
     syncing,
@@ -156,7 +153,6 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     clipTasks.filter((t) => t.status === 'running' || t.status === 'queued').length +
     videoJobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
 
-  const signedOut = !authState?.authenticated;
   return (
     <>
       {visible && (
@@ -205,7 +201,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                   </button>
                 );
               })}
-              {props.onRestored && !signedOut && (
+              {props.onRestored && (
                 <button
                   className={styles.catRow}
                   type="button"
@@ -254,7 +250,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                     hoverPreview={hoverPreview}
                     onSelect={onSelectVideoJob}
                     onCancel={onCancelVideoJob}
-                    onRetry={onRetryVideoJob}
+                    onRetry={job.expired ? undefined : onRetryVideoJob}
                     onDismiss={onDismissVideoJob}
                   />
                 ))}
@@ -295,7 +291,6 @@ export function Sidebar(props: SidebarProps): JSX.Element {
           </div>
 
           <SidebarFooter
-            signedOut={signedOut}
             syncStatus={syncStatus}
             instanceName={settings?.instanceName}
             syncing={syncing}

@@ -19,7 +19,6 @@ function createDoc(contentMd: string, mediaManifest?: MediaAsset[]): DesktopDocD
     wordCount: 42,
     assetHashes: [],
     mediaManifest,
-    syncPolicy: 'inherit',
     syncStatus: 'local',
     baseVersion: 0,
     conflictOf: null,

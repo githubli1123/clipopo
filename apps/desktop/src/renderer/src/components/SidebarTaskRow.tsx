@@ -32,8 +32,6 @@ const stages: Record<Task['stage'], string> = {
   probing: '正在读取媒体信息',
   subtitles: '正在提取字幕',
   downloading: '正在下载',
-  transcribing: '正在转写',
-  summarizing: '正在生成摘要',
   screenshotting: '正在提取关键帧',
 };
 

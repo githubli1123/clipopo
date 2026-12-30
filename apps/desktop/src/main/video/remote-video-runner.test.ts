@@ -1,8 +1,9 @@
+import { user } from '../sync/test-device.js';
 import { testDocumentWriter } from '../test-document-writer.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { LlmPort, LoggerPort } from '@clipopo/core';
+import type { LoggerPort } from '@clipopo/core';
 import { createAppError, err, ok, VideoClipSettingsSchema, type MediaAsset } from '@clipopo/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestLocalStore } from '../db/test-local-store.js';
@@ -31,8 +32,9 @@ describe('RemoteVideoRunner', () => {
   beforeEach(async () => {
     rootDir = await mkdtemp(join(tmpdir(), 'clipopo-remote-video-'));
     localStore = new TestLocalStore(':memory:');
+    localStore.setAuthSession(user('alice'));
     casStore = new CasBlobStore(join(rootDir, 'blobs'), localStore);
-    transcriptCache = new VideoTranscriptCache(localStore.getDatabase());
+    transcriptCache = new VideoTranscriptCache(localStore);
   });
 
   afterEach(async () => {
@@ -64,13 +66,10 @@ describe('RemoteVideoRunner', () => {
           }),
         ),
         downloadVideo,
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: {
@@ -83,8 +82,6 @@ describe('RemoteVideoRunner', () => {
       settingsStore: {
         getSettings: () => VideoClipSettingsSchema.parse({ preset: 'lightweight' }),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => null,
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -95,7 +92,6 @@ describe('RemoteVideoRunner', () => {
     const res = await runner.clipVideoUrl({
       taskId: 'task-light',
       url: 'https://www.youtube.com/watch?v=abc123',
-      syncPolicy: 'local_only',
     });
 
     expect(res.ok).toBe(true);
@@ -109,17 +105,50 @@ describe('RemoteVideoRunner', () => {
     expect(res.value.mediaManifest[0]?.posterBlobHash).toBeTruthy();
   });
 
-  it('archives video and replaces LLM [Screenshot-MM:SS] markers in full_archive mode', async () => {
+  it('ignores late subtitles after the signed-in account changes', async () => {
+    const documents = testDocumentWriter(localStore);
+    const create = vi.spyOn(documents, 'create');
+    const runner = new RemoteVideoRunner({
+      localStore,
+      casStore,
+      documents,
+      ytDlp: {
+        dumpMetadata: vi.fn().mockResolvedValue(ok({ id: 'late', title: 'Late video' })),
+        downloadSubtitles: vi.fn().mockImplementation(() => {
+          localStore.setAuthSession(user('bob'));
+          return Promise.resolve(
+            ok({ language: 'zh', segments: [{ startSec: 0, endSec: 1, text: '旧账号字幕' }] }),
+          );
+        }),
+        downloadVideo: vi.fn(),
+      },
+      ffmpegService: {
+        extractKeyframeAt: vi.fn(),
+        extractEmbeddedSubtitle: vi.fn(),
+        probeMedia: vi.fn(),
+      },
+      imageFetcher: { fetchImage: vi.fn() },
+      transcriptCache,
+      settingsStore: {
+        getSettings: () => VideoClipSettingsSchema.parse({ preset: 'lightweight' }),
+        getProxyUrl: () => '',
+      },
+      logger: createNoopLogger(),
+      tempDir: rootDir,
+      exportNetscapeCookies: () => Promise.resolve(null),
+    });
+    const result = await runner.clipVideoUrl({
+      taskId: 'late',
+      url: 'https://www.youtube.com/watch?v=late',
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
+    expect(create).not.toHaveBeenCalled();
+    expect(transcriptCache.getStats().count).toBe(0);
+  });
+
+  it('archives video and preserves the platform subtitle timeline in full_archive mode', async () => {
     const fakeVideoPath = join(rootDir, 'dl.mp4');
     await writeFile(fakeVideoPath, Buffer.from('mp4-bytes'));
-    const llm: LlmPort = {
-      complete: vi.fn().mockResolvedValue(
-        ok({
-          content: '## Summary\n\nKey point at [00:15](#t=15).\n\n[Screenshot-00:15]',
-          model: 'gpt-4o-mini',
-        }),
-      ),
-    };
 
     const runner = new RemoteVideoRunner({
       localStore,
@@ -141,7 +170,6 @@ describe('RemoteVideoRunner', () => {
           }),
         ),
         downloadVideo: vi.fn().mockResolvedValue(ok(fakeVideoPath)),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi
@@ -151,8 +179,6 @@ describe('RemoteVideoRunner', () => {
             return ok(outPath);
           }),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
@@ -160,33 +186,24 @@ describe('RemoteVideoRunner', () => {
       settingsStore: {
         getSettings: () => VideoClipSettingsSchema.parse({ preset: 'full_archive' }),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => ({
-          baseUrl: 'https://api.example.com/v1',
-          apiKey: 'sk-test',
-          model: 'gpt-4o-mini',
-        }),
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
       exportNetscapeCookies: () => Promise.resolve(null),
       getCookieHeader: () => Promise.resolve(''),
-      createLlm: () => llm,
     });
 
     const res = await runner.clipVideoUrl({
       taskId: 'task-full',
       url: 'https://www.youtube.com/watch?v=vid-full',
-      syncPolicy: 'local_only',
     });
 
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.value.mediaManifest[0]?.archiveState).toBe('archived');
     expect(res.value.mediaManifest[0]?.blobHash).toBeTruthy();
-    expect(res.value.contentMd).not.toContain('[Screenshot-00:15]');
-    expect(res.value.contentMd).toContain('![关键帧 00:15](blob://');
-    expect(res.value.assetHashes).toHaveLength(2);
+    expect(res.value.contentMd).toContain('[00:15](#t=15) Architecture diagram');
+    expect(res.value.assetHashes).toHaveLength(1);
   });
 
   it('marks standalone video as needs_confirm when duration exceeds safety valve', async () => {
@@ -205,13 +222,10 @@ describe('RemoteVideoRunner', () => {
         ),
         downloadSubtitles: vi.fn().mockResolvedValue(ok(null)),
         downloadVideo,
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
@@ -219,8 +233,6 @@ describe('RemoteVideoRunner', () => {
       settingsStore: {
         getSettings: () => VideoClipSettingsSchema.parse({ preset: 'full_archive' }),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => null,
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -231,7 +243,6 @@ describe('RemoteVideoRunner', () => {
     const res = await runner.clipVideoUrl({
       taskId: 'task-long',
       url: 'https://vimeo.com/123456',
-      syncPolicy: 'local_only',
     });
 
     expect(res.ok).toBe(true);
@@ -245,7 +256,7 @@ describe('RemoteVideoRunner', () => {
     { preset: 'lightweight', forceArchive: true },
     { preset: 'notes_only', forceArchive: false },
   ] as const)(
-    'archives article assets without reading subtitles, ASR or LLM ($preset, force=$forceArchive)',
+    'archives article assets without reading subtitles or changing the body ($preset, force=$forceArchive)',
     async ({ preset, forceArchive }) => {
       const doc = localStore.createDocument({
         kind: 'article_clip',
@@ -260,7 +271,6 @@ describe('RemoteVideoRunner', () => {
             status: 'remote_only',
           },
         ],
-        syncPolicy: 'local_only',
       });
       const path = join(rootDir, 'demo.mp4');
       await writeFile(path, Buffer.from('video'));
@@ -271,18 +281,11 @@ describe('RemoteVideoRunner', () => {
         }),
       );
       const downloadVideo = vi.fn().mockResolvedValue(ok(path));
-      const downloadAudio = vi.fn();
-      const createAsr = vi.fn();
-      const createLlm = vi.fn();
-      const getResolvedAsrConfig = vi.fn(() => null);
-      const getResolvedLlmConfig = vi.fn(() => null);
       const runner = new RemoteVideoRunner({
         localStore,
         casStore,
         documents: testDocumentWriter(localStore),
         transcriptCache,
-        createAsr,
-        createLlm,
         ytDlp: {
           dumpMetadata: vi.fn().mockResolvedValue(
             ok({
@@ -293,14 +296,11 @@ describe('RemoteVideoRunner', () => {
             }),
           ),
           downloadSubtitles,
-          downloadAudio,
           downloadVideo,
         },
         ffmpegService: {
           extractKeyframeAt: vi.fn(),
           extractEmbeddedSubtitle: vi.fn(),
-          extractMonoAudio: vi.fn(),
-          splitAudioIntoChunks: vi.fn(),
           probeMedia: vi.fn(),
         },
         imageFetcher: {
@@ -311,8 +311,6 @@ describe('RemoteVideoRunner', () => {
         settingsStore: {
           getSettings: () => VideoClipSettingsSchema.parse({ preset }),
           getProxyUrl: () => '',
-          getResolvedLlmConfig,
-          getResolvedAsrConfig,
         },
         logger: createNoopLogger(),
         tempDir: rootDir,
@@ -326,15 +324,7 @@ describe('RemoteVideoRunner', () => {
       });
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      for (const call of [
-        downloadSubtitles,
-        downloadAudio,
-        createAsr,
-        createLlm,
-        getResolvedAsrConfig,
-        getResolvedLlmConfig,
-      ])
-        expect(call).not.toHaveBeenCalled();
+      expect(downloadSubtitles).not.toHaveBeenCalled();
       expect(result.value.contentMd).toBe(doc.contentMd);
       expect(result.value.mediaManifest[0]?.posterBlobHash).toBeTruthy();
       expect(result.value.mediaManifest[0]?.durationSec).toBe(42);
@@ -369,7 +359,6 @@ describe('RemoteVideoRunner', () => {
         mkEmbed('m2', 'https://www.youtube.com/watch?v=2'),
         mkEmbed('m3', 'https://www.youtube.com/watch?v=3'),
       ],
-      syncPolicy: 'local_only',
     });
 
     const dumpMetadata = vi
@@ -391,13 +380,10 @@ describe('RemoteVideoRunner', () => {
             ok({ language: 'en', segments: [{ startSec: 5, endSec: 10, text: 'Hi' }] }),
           ),
         downloadVideo: vi.fn().mockResolvedValue(ok(fakeVideoPath)),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
@@ -405,8 +391,6 @@ describe('RemoteVideoRunner', () => {
       settingsStore: {
         getSettings: () => VideoClipSettingsSchema.parse({ preset: 'full_archive' }),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => null,
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -473,7 +457,6 @@ describe('RemoteVideoRunner', () => {
           archiveState: 'archived',
         },
       ],
-      syncPolicy: 'local_only',
     });
 
     const localDoc = localStore.createDocument({
@@ -491,7 +474,6 @@ describe('RemoteVideoRunner', () => {
           archiveState: 'archived',
         },
       ],
-      syncPolicy: 'local_only',
     });
 
     const runner = new RemoteVideoRunner({
@@ -502,13 +484,10 @@ describe('RemoteVideoRunner', () => {
         dumpMetadata: vi.fn(),
         downloadSubtitles: vi.fn(),
         downloadVideo: vi.fn(),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn() },
@@ -516,8 +495,6 @@ describe('RemoteVideoRunner', () => {
       settingsStore: {
         getSettings: () => VideoClipSettingsSchema.parse({}),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => null,
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
     });
@@ -539,7 +516,7 @@ describe('RemoteVideoRunner', () => {
     }
   });
 
-  it('regenerates video_note using cached transcript and archived CAS blob without re-running ASR', async () => {
+  it('regenerates video_note using cached transcript and archived CAS blob and protects concurrent edits', async () => {
     const ingestedVideo = await casStore.ingest({
       kind: 'byte_stream',
       mimeType: 'video/mp4',
@@ -577,22 +554,9 @@ describe('RemoteVideoRunner', () => {
           archiveState: 'archived',
         },
       ],
-      syncPolicy: 'local_only',
     });
 
-    const complete = vi.fn<LlmPort['complete']>().mockResolvedValue(
-      ok({
-        content: '## 一句话核心摘要\n\n重新生成的笔记 [00:12](#t=12)\n\n[Screenshot-00:12]',
-        model: 'kimi-regen',
-      }),
-    );
-    const llm = { complete };
-    const extractKeyframeAt = vi
-      .fn()
-      .mockImplementation(async (_in: string, _sec: number, out: string) => {
-        await writeFile(out, Buffer.from('regen-kf'));
-        return ok(out);
-      });
+    const extractKeyframeAt = vi.fn();
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
@@ -601,60 +565,39 @@ describe('RemoteVideoRunner', () => {
         dumpMetadata: vi.fn(),
         downloadSubtitles: vi.fn(),
         downloadVideo: vi.fn(),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt,
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn() },
       transcriptCache,
       settingsStore: {
-        getSettings: () => VideoClipSettingsSchema.parse({ noteStyle: 'concise' }),
+        getSettings: () => VideoClipSettingsSchema.parse({}),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => ({
-          baseUrl: 'https://api.example.com/v1',
-          apiKey: 'sk-llm',
-          model: 'kimi-regen',
-        }),
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
-      createLlm: () => llm,
     });
 
     const res = await runner.regenerateVideoNote({
       taskId: 'regen-1',
       docId: doc.id,
-      noteStyle: 'timeline',
     });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.value.id).not.toBe(doc.id);
-    expect(res.value.syncPolicy).toBe('local_only');
     expect(res.value.assetHashes).toContain(vHash);
     expect(localStore.getDocument(doc.id)).toEqual(doc);
-    expect(res.value.contentMd).toContain('重新生成的笔记');
-    expect(res.value.contentMd).toContain('![关键帧 00:12](blob://');
-    expect(res.value.contentMd).toContain('<summary>原始字幕与时间轴（共 2 段）</summary>');
-    expect(extractKeyframeAt).toHaveBeenCalledTimes(1);
+    expect(res.value.contentMd).toContain('[00:12](#t=12) 缓存中的第一段字幕');
+    expect(res.value.contentMd).toContain('[01:00](#t=60) 缓存中的第二段字幕');
+    expect(extractKeyframeAt).not.toHaveBeenCalled();
 
-    complete.mockImplementationOnce(async () => {
-      await Promise.resolve();
-      localStore.updateDocument(doc.id, { contentMd: '手写批注' });
-      return ok({ content: 'AI 新总结', model: 'kimi-regen' });
-    });
-    const concurrent = await runner.regenerateVideoNote({ taskId: 'regen-race', docId: doc.id });
+    const pending = runner.regenerateVideoNote({ taskId: 'regen-race', docId: doc.id });
+    localStore.updateDocument(doc.id, { contentMd: '手写批注' });
+    const concurrent = await pending;
     expect(concurrent.ok).toBe(false);
-    expect(localStore.getDocument(doc.id)?.contentMd).toBe('手写批注');
-    expect(localStore.listDocuments()).toHaveLength(2);
-    complete.mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'model unavailable')));
-    const failed = await runner.regenerateVideoNote({ taskId: 'regen-fail', docId: doc.id });
-    expect(failed.ok).toBe(false);
     expect(localStore.listDocuments()).toHaveLength(2);
     expect(localStore.getDocument(doc.id)?.contentMd).toBe('手写批注');
   });
@@ -687,7 +630,6 @@ describe('RemoteVideoRunner', () => {
           archiveState: 'archived',
         },
       ],
-      syncPolicy: 'local_only',
     });
 
     const extractKeyframeAt = vi
@@ -708,22 +650,17 @@ describe('RemoteVideoRunner', () => {
         dumpMetadata: vi.fn(),
         downloadSubtitles: vi.fn(),
         downloadVideo: vi.fn(),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt,
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia,
       },
       imageFetcher: { fetchImage: vi.fn() },
       transcriptCache,
       settingsStore: {
-        getSettings: () => VideoClipSettingsSchema.parse({ noteStyle: 'concise' }),
+        getSettings: () => VideoClipSettingsSchema.parse({}),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => null,
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -735,11 +672,11 @@ describe('RemoteVideoRunner', () => {
     expect(probeMedia).toHaveBeenCalledTimes(1);
     expect(res.value.mediaManifest[0]?.durationSec).toBe(212);
     expect(res.value.contentMd).toContain('## 画面预览');
-    expect(res.value.contentMd).toContain('未启用 BYOK 语音转写');
+    expect(res.value.contentMd).toContain('未找到可用的内嵌字幕');
     expect(extractKeyframeAt).toHaveBeenCalledTimes(4);
   });
 
-  it('preserves local hasAudio=false diagnostic when remote fallback in regenerateVideoNote fails', async () => {
+  it('preserves the missing embedded subtitle diagnostic when remote fallback in regenerateVideoNote fails', async () => {
     const ingestedVideo = await casStore.ingest({
       kind: 'byte_stream',
       mimeType: 'video/mp4',
@@ -769,7 +706,6 @@ describe('RemoteVideoRunner', () => {
           archiveState: 'archived',
         },
       ],
-      syncPolicy: 'local_only',
     });
 
     const runner = new RemoteVideoRunner({
@@ -778,17 +714,14 @@ describe('RemoteVideoRunner', () => {
       documents: testDocumentWriter(localStore),
       ytDlp: {
         dumpMetadata: vi.fn(),
-        downloadSubtitles: vi.fn().mockResolvedValue(ok(null)),
-        downloadVideo: vi.fn(),
-        downloadAudio: vi
+        downloadSubtitles: vi
           .fn()
           .mockResolvedValue(err(createAppError('INTERNAL_ERROR', '该视频需要登录凭证'))),
+        downloadVideo: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi
           .fn()
           .mockResolvedValue(ok({ durationSec: 90, hasVideo: true, hasAudio: false })),
@@ -796,14 +729,8 @@ describe('RemoteVideoRunner', () => {
       imageFetcher: { fetchImage: vi.fn() },
       transcriptCache,
       settingsStore: {
-        getSettings: () => VideoClipSettingsSchema.parse({ noteStyle: 'concise' }),
+        getSettings: () => VideoClipSettingsSchema.parse({}),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => null,
-        getResolvedAsrConfig: () => ({
-          baseUrl: 'https://api.example.com/v1',
-          apiKey: 'sk-asr',
-          model: 'paraformer-v2',
-        }),
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -814,7 +741,7 @@ describe('RemoteVideoRunner', () => {
     const res = await runner.regenerateVideoNote({ taskId: 'regen-diag', docId: doc.id });
     expect(res.ok).toBe(false);
     if (res.ok) return;
-    expect(res.error.message).toContain('不包含音轨');
+    expect(res.error.message).toContain('未找到可用的内嵌字幕');
     expect(res.error.message).toContain('该视频需要登录凭证');
     expect(localStore.listDocuments()).toEqual([doc]);
   });
@@ -841,17 +768,8 @@ describe('RemoteVideoRunner', () => {
           status: 'remote_only',
         },
       ],
-      syncPolicy: 'local_only',
     });
 
-    const llm: LlmPort = {
-      complete: vi.fn().mockResolvedValue(
-        ok({
-          content: '## 一句话核心摘要\n\n离线保存时补全的 AI 总结。\n\n[Screenshot-00:10]',
-          model: 'kimi-test',
-        }),
-      ),
-    };
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
@@ -867,7 +785,6 @@ describe('RemoteVideoRunner', () => {
           }),
         ),
         downloadVideo: vi.fn().mockResolvedValue(ok(fakeVideoPath)),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi
@@ -877,8 +794,6 @@ describe('RemoteVideoRunner', () => {
             return ok(out);
           }),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
@@ -886,18 +801,11 @@ describe('RemoteVideoRunner', () => {
       settingsStore: {
         getSettings: () => VideoClipSettingsSchema.parse({ preset: 'lightweight' }),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => ({
-          baseUrl: 'https://api.example.com/v1',
-          apiKey: 'sk-test',
-          model: 'kimi-test',
-        }),
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
       exportNetscapeCookies: () => Promise.resolve(null),
       getCookieHeader: () => Promise.resolve(''),
-      createLlm: () => llm,
     });
 
     const res = await runner.backfillEmbeddedVideo({
@@ -910,11 +818,11 @@ describe('RemoteVideoRunner', () => {
     if (!res.ok) return;
     expect(res.value.mediaManifest[0]?.archiveState).toBe('archived');
     expect(res.value.mediaManifest[0]?.blobHash).toBeTruthy();
-    expect(res.value.contentMd).toContain('离线保存时补全的 AI 总结。');
+    expect(res.value.contentMd).toContain('[00:10](#t=10) 补全的字幕内容');
     expect(res.value.contentMd).not.toContain('转写来源：暂无字幕');
     expect(res.value.contentMd).not.toContain('<summary>视频笔记与字幕：');
     expect(res.value.assetHashes).toContain(res.value.mediaManifest[0]?.blobHash);
-    expect(res.value.assetHashes).toHaveLength(2);
+    expect(res.value.assetHashes).toHaveLength(1);
     expect(
       transcriptCache.get(`media:${res.value.mediaManifest[0]?.blobHash ?? ''}`)?.segments,
     ).toHaveLength(1);
@@ -943,7 +851,6 @@ describe('RemoteVideoRunner', () => {
           status: 'remote_only',
         },
       ],
-      syncPolicy: 'local_only',
     });
 
     const downloadSubtitles = vi.fn();
@@ -957,13 +864,10 @@ describe('RemoteVideoRunner', () => {
           .mockResolvedValue(ok({ id: 'done1', title: 'Existing Note', durationSec: 120 })),
         downloadSubtitles,
         downloadVideo: vi.fn().mockResolvedValue(ok(fakeVideoPath)),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
@@ -971,8 +875,6 @@ describe('RemoteVideoRunner', () => {
       settingsStore: {
         getSettings: () => VideoClipSettingsSchema.parse({ preset: 'lightweight' }),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => null,
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -1016,13 +918,10 @@ describe('RemoteVideoRunner', () => {
         ),
         downloadSubtitles: vi.fn().mockResolvedValue(ok(null)),
         downloadVideo: vi.fn().mockResolvedValue(ok(fakeVideoPath)),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: {
@@ -1035,8 +934,6 @@ describe('RemoteVideoRunner', () => {
       settingsStore: {
         getSettings: () => VideoClipSettingsSchema.parse({ preset: 'full_archive' }),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => null,
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -1047,7 +944,6 @@ describe('RemoteVideoRunner', () => {
     const res = await runner.clipVideoUrl({
       taskId: 't-throw-reclaim',
       url: 'https://www.youtube.com/watch?v=throw-1',
-      syncPolicy: 'local_only',
     });
     expect(res.ok).toBe(false);
     if (!res.ok) {
@@ -1066,13 +962,10 @@ describe('RemoteVideoRunner', () => {
         dumpMetadata,
         downloadSubtitles: vi.fn(),
         downloadVideo: vi.fn(),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn(),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn() },
@@ -1080,8 +973,6 @@ describe('RemoteVideoRunner', () => {
       settingsStore: {
         getSettings: () => VideoClipSettingsSchema.parse({}),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => null,
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -1109,7 +1000,6 @@ describe('RemoteVideoRunner', () => {
           status: 'remote_only',
         },
       ],
-      syncPolicy: 'local_only',
     });
     const backRes = await runner.backfillEmbeddedVideo({
       taskId: 't-ssrf-emb',
@@ -1143,7 +1033,6 @@ describe('RemoteVideoRunner', () => {
           status: 'remote_only',
         },
       ],
-      syncPolicy: 'local_only',
     });
 
     const runner = new RemoteVideoRunner({
@@ -1177,13 +1066,10 @@ describe('RemoteVideoRunner', () => {
             ok({ language: 'zh', segments: [{ startSec: 1, endSec: 5, text: '字幕内容' }] }),
           ),
         downloadVideo: vi.fn(),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
@@ -1191,8 +1077,6 @@ describe('RemoteVideoRunner', () => {
       settingsStore: {
         getSettings: () => VideoClipSettingsSchema.parse({ preset: 'notes_only' }),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => null,
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -1234,13 +1118,10 @@ describe('RemoteVideoRunner', () => {
             ok({ language: 'en', segments: [{ startSec: 1, endSec: 5, text: 'hello' }] }),
           ),
         downloadVideo,
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
@@ -1248,26 +1129,16 @@ describe('RemoteVideoRunner', () => {
       settingsStore: {
         getSettings: () => VideoClipSettingsSchema.parse({ preset: 'notes_only' }),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => ({
-          baseUrl: 'https://api.example.com/v1',
-          apiKey: 'k',
-          model: 'm',
-        }),
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
       exportNetscapeCookies: () => Promise.resolve(null),
       getCookieHeader: () => Promise.resolve(''),
-      createLlm: () => ({
-        complete: vi.fn().mockResolvedValue(ok({ content: '## 摘要', model: 'm' })),
-      }),
     });
 
     const res = await runner.clipVideoUrl({
       taskId: 't-notes-valve',
       url: 'https://www.youtube.com/watch?v=huge-notes',
-      syncPolicy: 'local_only',
     });
     expect(res.ok).toBe(true);
     expect(downloadVideo).not.toHaveBeenCalled();
@@ -1287,13 +1158,10 @@ describe('RemoteVideoRunner', () => {
           .mockResolvedValue(err(createAppError('INTERNAL_ERROR', errorMessage))),
         downloadSubtitles: vi.fn(),
         downloadVideo: vi.fn(),
-        downloadAudio: vi.fn(),
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn(),
         extractEmbeddedSubtitle: vi.fn(),
-        extractMonoAudio: vi.fn(),
-        splitAudioIntoChunks: vi.fn(),
         probeMedia: vi.fn(),
       },
       imageFetcher: { fetchImage: vi.fn() },
@@ -1301,8 +1169,6 @@ describe('RemoteVideoRunner', () => {
       settingsStore: {
         getSettings: () => VideoClipSettingsSchema.parse({}),
         getProxyUrl: () => '',
-        getResolvedLlmConfig: () => null,
-        getResolvedAsrConfig: () => null,
       },
       logger: createNoopLogger(),
       tempDir: join(rootDir, 'tmp'),
@@ -1316,7 +1182,6 @@ describe('RemoteVideoRunner', () => {
       {
         taskId: 't-yt-fail',
         url: 'https://www.youtube.com/watch?v=HOWjHEr3j_w',
-        syncPolicy: 'local_only',
       },
       {
         onTrace: (stage, method, detail) => {

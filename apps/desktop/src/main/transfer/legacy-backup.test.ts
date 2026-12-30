@@ -20,7 +20,6 @@ describe('Confirmed legacy Markdown backup', () => {
       title,
       kind: 'note',
       contentMd: '![pic](blob://' + hash + ')',
-      syncPolicy: 'local_only',
     });
     await cas.ingest({ kind: 'byte_stream', mimeType: 'image/png', stream: toByteStream(image) });
   });

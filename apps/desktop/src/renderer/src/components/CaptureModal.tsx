@@ -1,4 +1,4 @@
-import { classifyClipUrl, type SyncPolicy } from '@clipopo/shared';
+import { classifyClipUrl } from '@clipopo/shared';
 import { VideoIcon, XIcon } from '@phosphor-icons/react';
 import { useState, type FormEvent, type JSX, type ReactNode } from 'react';
 import {
@@ -18,8 +18,8 @@ interface CaptureModalProps {
   readonly onClose: () => void;
   readonly onEnqueueClips: (urls: string[]) => Promise<ClipEnqueueResult>;
   readonly onResolveDuplicate: ResolveDuplicate;
-  readonly onEnqueueVideoUrls: (urls: string[], syncPolicy: SyncPolicy) => Promise<boolean>;
-  readonly onPickAndImportLocalVideos: (syncPolicy: SyncPolicy) => Promise<boolean>;
+  readonly onEnqueueVideoUrls: (urls: string[]) => Promise<boolean>;
+  readonly onPickAndImportLocalVideos: () => Promise<boolean>;
   readonly onCreateNote: (input: DocsCreateNoteInput) => Promise<boolean>;
 }
 
@@ -64,7 +64,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
     try {
       const [articles, videos] = await Promise.allSettled([
         articleUrls.length ? onEnqueueClips(articleUrls) : null,
-        videoUrls.length ? onEnqueueVideoUrls(videoUrls, 'cloud_sync') : true,
+        videoUrls.length ? onEnqueueVideoUrls(videoUrls) : true,
       ]);
       const result = articles.status === 'fulfilled' ? articles.value : null;
       const failed =
@@ -201,7 +201,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
                 icon={VideoIcon}
                 disabled={props.readOnly}
                 busy={submitting}
-                onClick={() => void submit(() => onPickAndImportLocalVideos('cloud_sync'))}
+                onClick={() => void submit(onPickAndImportLocalVideos)}
               >
                 选择视频或音频
               </Button>

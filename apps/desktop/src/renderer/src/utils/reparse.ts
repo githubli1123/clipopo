@@ -125,7 +125,7 @@ export function detectDocDegradedStatus(
     if (isVideoNotePlaceholder(doc)) {
       return {
         kind: 'placeholder_transcript',
-        message: '尚未提取到字幕或语音转写（可能受登录限制或当时未配置转写服务），可完整重新解析。',
+        message: '未找到字幕。可以在登录视频站点后重新解析，检查是否有可用字幕。',
         suggestedVideoMode: 'full_reparse',
       };
     }
@@ -133,8 +133,8 @@ export function detectDocDegradedStatus(
     if (trace?.outcome === 'degraded' || archiveFailed) {
       return {
         kind: 'degraded_video',
-        message: '上次视频解析存在降级项（如 AI 总结或媒体归档未完成），可重新生成或完整重新解析。',
-        suggestedVideoMode: archiveFailed ? 'full_reparse' : 'summary_only',
+        message: '上次未能获取全部内容。可以用已有字幕整理笔记，也可以重新解析视频。',
+        suggestedVideoMode: archiveFailed ? 'full_reparse' : 'subtitles_only',
       };
     }
   }
@@ -198,7 +198,7 @@ export function findActiveReparseForDoc(
       status: videoJob.status,
       message: videoJob.message,
       label:
-        videoJob.reparseMode === 'full_reparse' ? '正在完整重新解析视频' : '正在重新生成 AI 笔记',
+        videoJob.reparseMode === 'full_reparse' ? '正在完整重新解析视频' : '正在用已有字幕整理笔记',
     };
   }
   return null;

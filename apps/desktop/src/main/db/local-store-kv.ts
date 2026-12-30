@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
-import { SiteSpecSchema, type EffectiveSyncPolicy, type SiteSpec } from '@clipopo/shared';
+import { SiteSpecSchema, type SiteSpec } from '@clipopo/shared';
 import { createPlainSecretCodec, type SecretCodec } from './secret-codec.js';
 import type {
   CachedSiteSpecsState,
@@ -163,15 +163,6 @@ export class LocalStoreKvAndBlobs {
       return;
     }
     this.setKv(key, deviceId.trim());
-  }
-
-  getDefaultSyncPolicy(): EffectiveSyncPolicy {
-    const raw = this.getKv('default_sync_policy');
-    return raw === 'local_only' ? 'local_only' : 'cloud_sync';
-  }
-
-  setDefaultSyncPolicy(policy: EffectiveSyncPolicy): void {
-    this.setKv('default_sync_policy', policy);
   }
 
   getMirrorConfig(): MirrorConfig {

@@ -29,7 +29,7 @@ const PRESET_CARDS: readonly PresetCardMeta[] = [
     id: 'notes_only',
     title: '笔记提取',
     badge: '省空间',
-    desc: '拉流提取字幕/转写并抽取关键帧，完成后自动清理临时原片。',
+    desc: '提取可用字幕和关键帧，完成后自动清理临时原片。',
   },
   {
     id: 'full_archive',
@@ -247,7 +247,7 @@ export function VideoSettingsSection(props: {
               <div className={styles.rowHint}>
                 {state.transcriptCacheStats
                   ? `已缓存 ${String(state.transcriptCacheStats.count)} 条字幕，约 ${(state.transcriptCacheStats.totalBytes / 1024).toFixed(1)} KB。`
-                  : '用于避免重复调用语音转写接口。'}
+                  : '重新整理视频笔记时可复用本机已提取的字幕。'}
               </div>
             </div>
             <Button

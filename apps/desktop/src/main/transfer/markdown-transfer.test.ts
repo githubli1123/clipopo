@@ -78,7 +78,6 @@ describe('Markdown portable export, >3-level folder flattening import, and legac
         folderPath: '随笔',
         contentMd: 'Local only private thoughts.',
         tags: ['private'],
-        syncPolicy: 'local_only',
       });
       const cloudSynced = store.applyRemoteDocument({
         id: '33333333-0000-0000-0000-000000000003',

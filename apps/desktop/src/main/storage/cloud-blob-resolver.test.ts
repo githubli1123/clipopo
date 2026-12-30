@@ -130,7 +130,6 @@ describe('CloudBlobResolver', () => {
         title: 'Local Only',
         contentMd: `![img](blob://${hash})`,
         assetHashes: [hash],
-        syncPolicy: 'local_only',
       });
       expect(await resolver.ensureLocal(hash)).toEqual({
         ok: false,
@@ -255,7 +254,6 @@ describe('CloudBlobResolver', () => {
         title: 'Local 1',
         contentMd: `![priv](blob://${hLocal})`,
         assetHashes: [hLocal],
-        syncPolicy: 'local_only',
       });
 
       const onDocRecovered = vi.fn(() => Promise.resolve());

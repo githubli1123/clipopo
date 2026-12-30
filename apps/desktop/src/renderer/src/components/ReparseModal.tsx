@@ -1,4 +1,4 @@
-import type { ClipTraceRecord, VideoNoteStyle } from '@clipopo/shared';
+import type { ClipTraceRecord } from '@clipopo/shared';
 import { ArrowCounterClockwiseIcon, GlobeIcon, WarningIcon, XIcon } from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
 import type {
@@ -24,7 +24,6 @@ export interface ReparseModalProps {
   readonly trace?: ClipTraceRecord | null;
   readonly initialArticleMode?: ArticleReparseMode;
   readonly initialVideoMode?: VideoReparseMode;
-  readonly defaultNoteStyle?: VideoNoteStyle;
   readonly onClose: () => void;
   readonly onOpenBrowser?: (url: string) => void;
   readonly onSubmitArticle: (input: {
@@ -36,15 +35,8 @@ export interface ReparseModalProps {
     readonly docId: string;
     readonly reparseMode: VideoReparseMode;
     readonly targetMode: ReparseTargetMode;
-    readonly noteStyle: VideoNoteStyle;
   }) => Promise<boolean>;
 }
-
-const NOTE_STYLE_OPTIONS: readonly (readonly [VideoNoteStyle, string])[] = [
-  ['concise', '精简总结'],
-  ['detailed', '详尽笔记'],
-  ['timeline', '时间轴拆解'],
-];
 
 const TARGET_MODE_OPTIONS: readonly (readonly [ReparseTargetMode, string])[] = [
   ['overwrite', '覆盖当前文档'],
@@ -57,7 +49,6 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
     trace = null,
     initialArticleMode,
     initialVideoMode,
-    defaultNoteStyle = 'concise',
     onClose,
     onOpenBrowser,
     onSubmitArticle,
@@ -79,17 +70,14 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
       : 'repair_media');
 
   const defaultVideoMode: VideoReparseMode =
-    initialVideoMode ?? degraded?.suggestedVideoMode ?? 'summary_only';
+    initialVideoMode ?? degraded?.suggestedVideoMode ?? 'subtitles_only';
 
   const [articleMode, setArticleMode] = useState<ArticleReparseMode>(defaultArticleMode);
   const [videoMode, setVideoMode] = useState<VideoReparseMode>(defaultVideoMode);
-  const [selectedNoteStyle, setSelectedNoteStyle] = useState<VideoNoteStyle | null>(null);
   const [targetMode, setTargetMode] = useState<ReparseTargetMode>(() =>
     getDefaultReparseTargetMode(doc, degraded),
   );
   const [submitting, setSubmitting] = useState(false);
-
-  const noteStyle: VideoNoteStyle = selectedNoteStyle ?? defaultNoteStyle;
 
   const domain = domainLabelFromUrl(doc.sourceUrl, doc.kind);
   const isArticle = doc.kind === 'article_clip';
@@ -116,7 +104,6 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
             docId: doc.id,
             reparseMode: videoMode,
             targetMode,
-            noteStyle,
           });
       if (ok) {
         onClose();
@@ -176,26 +163,15 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
                 value={videoMode}
                 onChange={setVideoMode}
                 options={[
-                  ['summary_only', '仅重新生成 AI 笔记'],
+                  ['subtitles_only', '用已有字幕整理笔记'],
                   ['full_reparse', '完整重新解析视频'],
                 ]}
               />
               <p className={styles.fieldDesc}>
                 {videoMode === 'full_reparse'
-                  ? '忽略旧字幕缓存，重新嗅探视频源、提取字幕或语音转写并生成笔记，适合补登录或新配转写密钥后修复。'
-                  : '优先复用已有字幕或转写缓存，快速切换总结风格或重新调用大模型，不重新下载视频。'}
+                  ? '重新检查视频来源，提取可用的字幕和关键帧。没有字幕时不会自动转写。'
+                  : '用本机已保存的字幕生成时间轴，不重新下载视频。'}
               </p>
-            </div>
-
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>AI 笔记风格</span>
-              <SegmentedControl
-                label="AI 笔记风格"
-                stretch
-                value={noteStyle}
-                onChange={setSelectedNoteStyle}
-                options={NOTE_STYLE_OPTIONS}
-              />
             </div>
 
             {!hasVideoSource && (

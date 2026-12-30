@@ -121,13 +121,11 @@ describe('SyncEngine reads back cloud writes into SQLite, local assets and the M
       kind: 'note',
       title: 'Private',
       contentMd: 'Never upload',
-      syncPolicy: 'local_only',
     });
     store.createDocument({
       kind: 'note',
       title: 'Pending',
       contentMd: 'Legacy draft',
-      syncPolicy: 'cloud_sync',
     });
     await engine.syncNow('login');
     await engine.syncNow('poll');

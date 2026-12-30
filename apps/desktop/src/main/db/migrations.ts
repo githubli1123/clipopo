@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { migrateLocalMedia } from './local-media.js';
 import { accountScope } from './workspace.js';
 
-export const CURRENT_SCHEMA_VERSION = 5;
+export const CURRENT_SCHEMA_VERSION = 6;
 
 function readUserVersion(db: DatabaseSync): number {
   const row = db.prepare('PRAGMA user_version').get();
@@ -210,7 +210,17 @@ export function runLocalStoreMigrations(db: DatabaseSync): void {
   if (version < 4) {
     runMigration(db, 4, () => applyV4(db));
   }
+  if (version < 5) {
+    runMigration(db, 5, () => applyV5(db));
+  }
   if (version < CURRENT_SCHEMA_VERSION) {
-    runMigration(db, CURRENT_SCHEMA_VERSION, () => applyV5(db));
+    runMigration(db, CURRENT_SCHEMA_VERSION, () => {
+      // V5 must classify inherited private drafts before removing the old preference.
+      db.exec(`
+        DELETE FROM kv_state WHERE key IN ('default_sync_policy', 'video_ai_providers');
+        UPDATE documents SET sync_status = 'local' WHERE sync_seq IS NULL AND sync_status = 'synced';
+        ALTER TABLE documents DROP COLUMN sync_policy;
+      `);
+    });
   }
 }

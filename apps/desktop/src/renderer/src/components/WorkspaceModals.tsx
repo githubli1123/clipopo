@@ -1,4 +1,4 @@
-import type { JSX, ReactNode, RefObject } from 'react';
+import type { JSX, RefObject } from 'react';
 import type { Appearance } from '../appearance/preferences.js';
 import type { useClipopoApp } from '../hooks/useClipopoApp.js';
 import type { useClipQueue } from '../hooks/useClipQueue.js';
@@ -21,7 +21,6 @@ interface WorkspaceModalsProps {
   readonly searchOpen: boolean;
   readonly captureOpen: boolean;
   readonly settingsSection: SettingsSectionId | null;
-  readonly toast: ReactNode;
   readonly onUpdateAppearance: (patch: Partial<Appearance>) => void;
   readonly onCloseSearch: () => void;
   readonly onCloseCapture: () => void;
@@ -43,7 +42,6 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
     searchOpen,
     captureOpen,
     settingsSection,
-    toast,
     onUpdateAppearance,
     onCloseSearch,
     onCloseCapture,
@@ -52,9 +50,16 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
     onEnterEdit,
   } = props;
 
+  const toast = app.toastMessage && (
+    <div role="status" className="toast-banner" onClick={app.dismissToast}>
+      <span className="status-dot toast-dot" />
+      <span>{app.toastMessage}</span>
+    </div>
+  );
+
   async function canChangeAccount() {
     if (!editMode) return true;
-    if (flushEditRef.current && !(await flushEditRef.current())) {
+    if (!(await flushEditRef.current?.())) {
       onCloseSettings();
       app.showToast('草稿还没保存，请处理后再切换账号。');
       return false;
@@ -158,7 +163,6 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
           trace={reparse.modalTarget.trace}
           initialArticleMode={reparse.modalTarget.articleMode}
           initialVideoMode={reparse.modalTarget.videoMode}
-          defaultNoteStyle={reparse.defaultNoteStyle}
           onClose={reparse.closeModal}
           onOpenBrowser={reparse.openSourceBrowser}
           onSubmitArticle={reparse.submitArticleReparse}

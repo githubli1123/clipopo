@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import { RECYCLE_BIN_RETENTION_DAYS, type DocumentKind } from '@clipopo/shared';
 import { asNullableString, asNumber, asString, asStringArray } from './local-store-kv.js';
-import { toDocumentKind, toSyncPolicy, toSyncStatus } from './local-store-sync.js';
+import { toDocumentKind, toSyncStatus } from './local-store-sync.js';
 import type { LocalDocumentSummary } from './types.js';
 
 export interface DocumentSearchFilter {
@@ -23,7 +23,7 @@ export const VISIBLE_DOCUMENT = `
 
 const SUMMARY_COLUMNS = `
   d.id, d.owner_user_id, d.kind, d.title, d.folder_path, d.tags_json, d.source_url, d.author,
-  d.published_at, d.clip_rule, d.word_count, d.asset_hashes_json, d.sync_policy,
+  d.published_at, d.clip_rule, d.word_count, d.asset_hashes_json,
   d.sync_status, d.base_version, d.sync_seq, d.has_previous_snapshot, d.local_rev, d.conflict_of, d.created_at,
   d.updated_at, d.deleted_at
 `;
@@ -42,7 +42,6 @@ export function mapDocumentSummaryRow(row: Record<string, SQLOutputValue>): Loca
     clipRule: asNullableString(row['clip_rule']),
     wordCount: asNumber(row['word_count']),
     assetHashes: asStringArray(row['asset_hashes_json']),
-    syncPolicy: toSyncPolicy(asString(row['sync_policy'], 'inherit')),
     syncStatus: toSyncStatus(asString(row['sync_status'], 'local')),
     baseVersion: asNumber(row['base_version']),
     ...(typeof row['sync_seq'] === 'number' ? { syncSeq: row['sync_seq'] } : {}),

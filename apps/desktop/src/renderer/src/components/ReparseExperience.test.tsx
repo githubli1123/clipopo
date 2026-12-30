@@ -26,7 +26,6 @@ function makeDoc(overrides?: Partial<DesktopDocDto>): DesktopDocDto {
     wordCount: 320,
     assetHashes: [],
     mediaManifest: [],
-    syncPolicy: 'inherit',
     syncStatus: 'local',
     baseVersion: 0,
     localRev: 1,
@@ -50,7 +49,6 @@ function makeSummary(doc: DesktopDocDto): DesktopDocSummaryDto {
     clipRule: doc.clipRule,
     wordCount: doc.wordCount,
     assetHashes: doc.assetHashes,
-    syncPolicy: doc.syncPolicy,
     syncStatus: doc.syncStatus,
     baseVersion: doc.baseVersion,
     localRev: doc.localRev,
@@ -147,7 +145,7 @@ describe('Document re-parse experience', () => {
         />,
       ),
     );
-    expect(host.textContent).toContain('尚未提取到字幕或语音转写');
+    expect(host.textContent).toContain('未找到字幕');
     const reparseBtn = Array.from(host.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('重新解析...'),
     );
@@ -258,7 +256,6 @@ describe('Document re-parse experience', () => {
         <ReparseModal
           key="vid-2"
           doc={placeholderVideo}
-          defaultNoteStyle="detailed"
           onClose={onClose}
           onSubmitArticle={onSubmitArticle}
           onSubmitVideo={onSubmitVideo}
@@ -285,7 +282,6 @@ describe('Document re-parse experience', () => {
       docId: 'vid-2',
       reparseMode: 'full_reparse',
       targetMode: 'overwrite',
-      noteStyle: 'detailed',
     });
   });
 

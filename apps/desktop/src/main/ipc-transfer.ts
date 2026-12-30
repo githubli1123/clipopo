@@ -1,5 +1,4 @@
 import type { LoggerPort } from '@clipopo/core';
-import { throwAppError } from '@clipopo/shared';
 import { dialog } from 'electron';
 import {
   ClearLegacyLocalInputSchema,
@@ -42,6 +41,7 @@ export function registerTransferHandlers(deps: {
     inputSchema: ExportMarkdownInputSchema,
     handler: async ({ input }): Promise<MarkdownExportResultDto> => {
       const scope = localStore.workspaceSignal;
+      if (input.scope !== 'legacy_local') localStore.requireAuthSession();
       let targetDir = input.targetDir?.trim();
       if (!targetDir) {
         const picked = await dialog.showOpenDialog({
@@ -95,7 +95,7 @@ export function registerTransferHandlers(deps: {
     inputSchema: ImportMarkdownInputSchema,
     handler: async ({ input }): Promise<MarkdownImportResultDto> => {
       const scope = localStore.workspaceSignal;
-      if (!localStore.getAuthSession()) throwAppError('UNAUTHORIZED', '请先登录再导入 Markdown');
+      localStore.requireAuthSession();
       let paths = input.paths;
       if (!paths || paths.length === 0) {
         const picked = await dialog.showOpenDialog({

@@ -157,7 +157,6 @@ describe('Phase 6 task & media feedback states', () => {
       sourceKind: 'url',
       sourceLabel: 'https://example.com/video',
       displayTitle: '视频任务',
-      syncPolicy: 'inherit',
       status: 'failed',
       stage: 'downloading',
       message: '下载失败',
