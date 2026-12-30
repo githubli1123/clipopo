@@ -7,10 +7,10 @@ import {
   type DevicePlatform,
   type ReportClipJobGateRequest,
 } from '@clipopo/shared';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 import type { ServerDb } from '../db/client.js';
 import { clipJobs, devices, documents } from '../db/schema.js';
-import { hasNextCascadeRunner, type SchedulableJob } from '../jobs/runner-scheduler.js';
+import { hasNextCascadeRunner } from '../jobs/runner-scheduler.js';
 import { matchEgressPolicy } from '../jobs/url-canonicalizer.js';
 import {
   assertActiveLease,
@@ -19,22 +19,10 @@ import {
   loadJobCheckpoints,
   reapExpiredLeases,
   toClipJobDto,
-  type ClipJobRow,
+  toSchedulableJob,
 } from './pg-clip-job-helpers.js';
-import { allocateUserSyncSeq, lockUserRow } from './pg-document-helpers.js';
+import { allocateUserSyncSeq, lockUserRow, type DbTransaction } from './pg-document-helpers.js';
 import type { RunnerClaimCaller } from './types.js';
-
-function toSchedulableJob(row: ClipJobRow): SchedulableJob {
-  return {
-    id: row.id,
-    userId: row.userId,
-    targetRunner: row.targetRunner as 'auto' | 'desktop' | 'cloud',
-    targetDeviceId: row.targetDeviceId,
-    failedDeviceIds: row.failedDeviceIds,
-    updatedAt: row.updatedAt,
-    createdAt: row.createdAt,
-  };
-}
 
 export async function reportJobGateTx(
   db: ServerDb,
@@ -141,12 +129,12 @@ export async function takeoverWaitingJobTx(
   now: Date,
 ): Promise<ClaimedClipJob> {
   return db.transaction(async (tx) => {
-    await reapExpiredLeases(tx, now, userId);
     const targetDev = (
       await tx
         .select()
         .from(devices)
         .where(and(eq(devices.id, deviceId), eq(devices.userId, userId)))
+        .for('share')
         .limit(1)
     )[0];
     if (!targetDev || !isDesktopPlatform(targetDev.platform as DevicePlatform)) {
@@ -155,6 +143,7 @@ export async function takeoverWaitingJobTx(
       });
     }
 
+    await reapExpiredLeases(tx, now, userId);
     const row = (
       await tx
         .select()
@@ -203,42 +192,54 @@ export async function takeoverWaitingJobTx(
 }
 
 export async function releaseDeviceLeasesTx(
-  db: ServerDb,
+  tx: DbTransaction,
   userId: string,
   deviceId: string,
   now: Date,
 ): Promise<number> {
-  return db.transaction(async (tx) => {
-    const ownerId = `device:${deviceId}`;
-    const activeRows = await tx
-      .select()
-      .from(clipJobs)
-      .where(
-        and(
-          eq(clipJobs.userId, userId),
-          eq(clipJobs.leaseOwnerId, ownerId),
-          inArray(clipJobs.status, ['leased', 'capturing']),
+  const ownerId = `device:${deviceId}`;
+  const activeRows = await tx
+    .select()
+    .from(clipJobs)
+    .where(
+      and(
+        eq(clipJobs.userId, userId),
+        or(
+          and(
+            eq(clipJobs.leaseOwnerId, ownerId),
+            inArray(clipJobs.status, ['leased', 'capturing']),
+          ),
+          and(eq(clipJobs.targetDeviceId, deviceId), eq(clipJobs.status, 'queued')),
         ),
-      );
+      ),
+    )
+    .for('update');
 
-    for (const row of activeRows) {
-      const nextFailed = row.failedDeviceIds.includes(deviceId)
-        ? row.failedDeviceIds
-        : [...row.failedDeviceIds, deviceId];
-      await tx
-        .update(clipJobs)
-        .set({
-          status: row.humanTakeover ? 'waiting_human' : 'queued',
-          leaseId: null,
-          leaseOwnerId: null,
-          leaseExpiresAt: null,
-          humanTakeover: false,
-          targetDeviceId: row.targetDeviceId === deviceId ? null : row.targetDeviceId,
-          failedDeviceIds: nextFailed,
-          updatedAt: now,
-        })
-        .where(eq(clipJobs.id, row.id));
-    }
-    return activeRows.length;
-  });
+  for (const row of activeRows) {
+    const pinned = !row.humanTakeover && row.targetDeviceId === deviceId;
+    const nextFailed = row.failedDeviceIds.includes(deviceId)
+      ? row.failedDeviceIds
+      : [...row.failedDeviceIds, deviceId];
+    await tx
+      .update(clipJobs)
+      .set({
+        status: row.humanTakeover ? 'waiting_human' : pinned ? 'failed' : 'queued',
+        ...(pinned
+          ? {
+              errorCode: 'NOT_FOUND',
+              failedStage: 'loading',
+              errorMessage: '指定的电脑已移除，请重新提交。',
+            }
+          : {}),
+        leaseId: null,
+        leaseOwnerId: null,
+        leaseExpiresAt: null,
+        humanTakeover: false,
+        ...(row.humanTakeover ? { targetDeviceId: null } : {}),
+        failedDeviceIds: nextFailed,
+        updatedAt: now,
+      })
+      .where(eq(clipJobs.id, row.id));
+  }
+  return activeRows.filter((row) => row.leaseOwnerId === ownerId).length;
 }

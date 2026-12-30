@@ -194,7 +194,6 @@ export function createServerApp(logger: LoggerPort, deps?: ServerAppDeps): Serve
       createDeviceRoutes({
         mobilePush: deps.repos.mobilePush,
         authRepo: deps.repos.auth,
-        clipJobRepo: deps.repos.clipJobs,
         authMiddleware,
         onlineTtlMs: schedulerConfig.deviceOnlineTtlMs,
         clock,

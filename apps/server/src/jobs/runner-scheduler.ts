@@ -72,11 +72,11 @@ export function canDesktopClaimJob(params: {
   if (job.targetRunner === 'cloud') {
     return false;
   }
-  if (job.targetDeviceId !== null) {
-    return job.targetDeviceId === device.id;
-  }
   if (!device.runnerEnabled || device.runnerOrder === null) {
     return false;
+  }
+  if (job.targetDeviceId !== null) {
+    return job.targetDeviceId === device.id;
   }
   if (job.failedDeviceIds.includes(device.id)) {
     return false;
@@ -131,7 +131,7 @@ export function canCloudClaimJob(params: {
 export function hasNextCascadeRunner(params: {
   readonly job: SchedulableJob;
   readonly failingRunnerId: string;
-  readonly gateReason: ClipJobGateReason;
+  readonly gateReason?: ClipJobGateReason;
   readonly userDevices: readonly SchedulableDevice[];
   readonly now: Date;
   readonly onlineTtlMs: number;

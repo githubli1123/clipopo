@@ -59,7 +59,7 @@ export interface AuthRepository {
   }): Promise<{ user: UserProfile; device: DeviceInfo }>;
   upsertDevice(input: {
     userId: string;
-    deviceId: string;
+    deviceId?: string;
     deviceName: string;
     platform: DevicePlatform;
     now?: Date;
@@ -80,7 +80,7 @@ export interface AuthRepository {
     now: Date,
     onlineTtlMs: number,
   ): Promise<DeviceInfo[]>;
-  revokeDevice(userId: string, deviceId: string): Promise<boolean>;
+  revokeDevice(userId: string, deviceId: string, now: Date): Promise<number | null>;
 }
 
 export interface DocumentRepository {
@@ -133,8 +133,12 @@ export type RunnerClaimCaller =
 
 export interface ClipJobRepository {
   submitJob(userId: string, input: SubmitClipJob, now: Date): Promise<SubmitClipJobResult>;
-  listJobsForUser(userId: string, query: ListClipJobsQuery): Promise<ListClipJobsResponse>;
-  getJobForUser(userId: string, jobId: string): Promise<ClipJobDto | null>;
+  listJobsForUser(
+    userId: string,
+    query: ListClipJobsQuery,
+    now: Date,
+  ): Promise<ListClipJobsResponse>;
+  getJobForUser(userId: string, jobId: string, now: Date): Promise<ClipJobDto | null>;
   verifyActiveLeaseOwner(
     jobId: string,
     caller: RunnerClaimCaller,
@@ -193,6 +197,7 @@ export interface ClipJobRepository {
     now: Date,
   ): Promise<ClaimedClipJob>;
   failJob(params: {
+    readonly onlineTtlMs: number;
     readonly jobId: string;
     readonly caller: RunnerClaimCaller;
     readonly leaseId: string;
@@ -201,7 +206,6 @@ export interface ClipJobRepository {
     readonly errorMessage?: string;
     readonly now: Date;
   }): Promise<ClipJobDto>;
-  releaseLeasesForRevokedDevice(userId: string, deviceId: string, now: Date): Promise<number>;
 }
 
 export interface StoredDiagnosticReport {

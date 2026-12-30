@@ -77,10 +77,15 @@ export async function submitClipJobTx(
           .select()
           .from(devices)
           .where(and(eq(devices.id, input.targetDeviceId), eq(devices.userId, userId)))
+          .for('share')
           .limit(1)
       )[0];
-      if (!target || !isDesktopPlatform(target.platform as DevicePlatform)) {
-        throwAppError('INVALID_INPUT', 'targetDeviceId must be an owned desktop device', {
+      if (
+        !target ||
+        !target.runnerEnabled ||
+        !isDesktopPlatform(target.platform as DevicePlatform)
+      ) {
+        throwAppError('INVALID_INPUT', '指定的电脑不存在或已关闭接单，请检查设备设置。', {
           retryable: false,
         });
       }

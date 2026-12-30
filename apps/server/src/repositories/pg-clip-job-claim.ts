@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { throwAppError, type ClaimedClipJob } from '@clipopo/shared';
+import {
+  isDesktopPlatform,
+  throwAppError,
+  type ClaimedClipJob,
+  type DevicePlatform,
+} from '@clipopo/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { ServerDb } from '../db/client.js';
 import { clipJobs, devices } from '../db/schema.js';
@@ -8,7 +13,6 @@ import {
   canDesktopClaimJob,
   type JobSchedulerConfig,
   type SchedulableDevice,
-  type SchedulableJob,
 } from '../jobs/runner-scheduler.js';
 import { matchEgressPolicy } from '../jobs/url-canonicalizer.js';
 import {
@@ -17,21 +21,9 @@ import {
   loadJobCheckpoints,
   reapExpiredLeases,
   toClipJobDto,
-  type ClipJobRow,
+  toSchedulableJob,
 } from './pg-clip-job-helpers.js';
 import type { RunnerClaimCaller } from './types.js';
-
-function toSchedulableJob(row: ClipJobRow): SchedulableJob {
-  return {
-    id: row.id,
-    userId: row.userId,
-    targetRunner: row.targetRunner as 'auto' | 'desktop' | 'cloud',
-    targetDeviceId: row.targetDeviceId,
-    failedDeviceIds: row.failedDeviceIds,
-    updatedAt: row.updatedAt,
-    createdAt: row.createdAt,
-  };
-}
 
 export async function claimNextClipJobTx(
   db: ServerDb,
@@ -41,8 +33,6 @@ export async function claimNextClipJobTx(
   now: Date,
 ): Promise<ClaimedClipJob | null> {
   return db.transaction(async (tx) => {
-    await reapExpiredLeases(tx, now, caller.kind === 'desktop' ? caller.userId : undefined);
-
     let callerDevice: SchedulableDevice | undefined;
     if (caller.kind === 'desktop') {
       const [touched] = await tx
@@ -53,9 +43,14 @@ export async function claimNextClipJobTx(
       if (!touched) {
         throwAppError('UNAUTHORIZED', 'Device session has been revoked', { retryable: false });
       }
+      if (!isDesktopPlatform(touched.platform as DevicePlatform)) {
+        throwAppError('FORBIDDEN', 'Only desktop devices can claim jobs', { retryable: false });
+      }
+      if (!touched.runnerEnabled) return null;
       callerDevice = touched;
     }
 
+    await reapExpiredLeases(tx, now, caller.kind === 'desktop' ? caller.userId : undefined);
     const queuedRows = await tx
       .select()
       .from(clipJobs)

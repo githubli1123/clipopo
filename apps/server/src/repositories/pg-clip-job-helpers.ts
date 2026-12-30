@@ -16,6 +16,7 @@ import {
   siteEgressPolicies,
   type OkCleanResult,
 } from '../db/schema.js';
+import type { SchedulableJob } from '../jobs/runner-scheduler.js';
 import type { StoredEgressPolicy } from '../jobs/url-canonicalizer.js';
 import {
   collectVerifiedDocumentHashes,
@@ -25,6 +26,18 @@ import {
 import type { RunnerClaimCaller } from './types.js';
 
 export type ClipJobRow = typeof clipJobs.$inferSelect;
+
+export function toSchedulableJob(row: ClipJobRow): SchedulableJob {
+  return {
+    id: row.id,
+    userId: row.userId,
+    targetRunner: row.targetRunner as 'auto' | 'desktop' | 'cloud',
+    targetDeviceId: row.targetDeviceId,
+    failedDeviceIds: row.failedDeviceIds,
+    updatedAt: row.updatedAt,
+    createdAt: row.createdAt,
+  };
+}
 
 export function callerOwnerId(caller: RunnerClaimCaller): string {
   if (caller.kind === 'desktop') {

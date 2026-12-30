@@ -93,12 +93,16 @@ export function createUserClipJobRoutes(deps: {
     if (!query.success) {
       throwAppError('INVALID_INPUT', 'Invalid clip job list query', { retryable: false });
     }
-    return okEnvelope(c, await deps.clipJobRepo.listJobsForUser(userId, query.data));
+    return okEnvelope(c, await deps.clipJobRepo.listJobsForUser(userId, query.data, deps.clock()));
   });
 
   router.get('/:jobId', async (c) => {
     const authUser = requireAuthUser(c);
-    const job = await deps.clipJobRepo.getJobForUser(authUser.userId, c.req.param('jobId'));
+    const job = await deps.clipJobRepo.getJobForUser(
+      authUser.userId,
+      c.req.param('jobId'),
+      deps.clock(),
+    );
     if (!job) {
       throwAppError('NOT_FOUND', 'Clip job not found', { retryable: false });
     }
@@ -117,14 +121,16 @@ export function createUserClipJobRoutes(deps: {
 
   router.post('/:jobId/takeover', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
     const authUser = requireAuthUser(c);
-    const raw = await c.req.text();
-    const input = raw.trim()
-      ? TakeoverClipJobRequestSchema.parse(JSON.parse(raw))
-      : { deviceId: undefined };
+    const input = (await c.req.text()).trim()
+      ? await parseJsonBody(c, TakeoverClipJobRequestSchema)
+      : {};
+    if (input.deviceId && input.deviceId !== authUser.deviceId) {
+      throwAppError('FORBIDDEN', '请在需要验证的电脑上接管任务。', { retryable: false });
+    }
     const claimed = await deps.clipJobRepo.takeoverWaitingJob(
       authUser.userId,
       c.req.param('jobId'),
-      input.deviceId ?? authUser.deviceId,
+      authUser.deviceId,
       deps.schedulerConfig.humanLeaseTtlMs,
       deps.clock(),
     );
@@ -271,6 +277,7 @@ export function createRunnerJobRoutes(deps: {
     const caller = await resolveRunnerCaller(c, deps);
     const input = await parseJsonBody(c, FailClipJobRequestSchema);
     const job = await deps.clipJobRepo.failJob({
+      onlineTtlMs: deps.schedulerConfig.deviceOnlineTtlMs,
       jobId: c.req.param('jobId'),
       caller,
       leaseId: input.leaseId,

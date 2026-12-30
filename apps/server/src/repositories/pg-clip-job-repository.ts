@@ -16,15 +16,16 @@ import {
 } from '@clipopo/shared';
 import { and, desc, eq, lt, or } from 'drizzle-orm';
 import type { ServerDb } from '../db/client.js';
-import { clipJobCheckpoints, clipJobs } from '../db/schema.js';
-import type { JobSchedulerConfig } from '../jobs/runner-scheduler.js';
+import { clipJobCheckpoints, clipJobs, devices } from '../db/schema.js';
+import { hasNextCascadeRunner, type JobSchedulerConfig } from '../jobs/runner-scheduler.js';
 import { claimNextClipJobTx } from './pg-clip-job-claim.js';
+import { reportJobGateTx, takeoverWaitingJobTx } from './pg-clip-job-gates.js';
 import {
-  releaseDeviceLeasesTx,
-  reportJobGateTx,
-  takeoverWaitingJobTx,
-} from './pg-clip-job-gates.js';
-import { assertActiveLease, toClipJobDto } from './pg-clip-job-helpers.js';
+  assertActiveLease,
+  reapExpiredLeases,
+  toClipJobDto,
+  toSchedulableJob,
+} from './pg-clip-job-helpers.js';
 import { completeJobArticleTx, recordJobSnapshotAndClean } from './pg-clip-job-lifecycle.js';
 import { submitClipJobTx } from './pg-clip-job-submit.js';
 import type { ClipJobRepository, RunnerClaimCaller } from './types.js';
@@ -39,7 +40,9 @@ export class PgClipJobRepository implements ClipJobRepository {
   async listJobsForUser(
     userId: string,
     { cursor, limit }: ListClipJobsQuery,
+    now: Date,
   ): Promise<ListClipJobsResponse> {
+    await this.db.transaction((tx) => reapExpiredLeases(tx, now, userId));
     let beforeCursor;
     if (cursor) {
       const [anchor] = await this.db
@@ -64,7 +67,8 @@ export class PgClipJobRepository implements ClipJobRepository {
     return { jobs, nextCursor: rows.length > limit ? jobs[limit - 1]!.id : null };
   }
 
-  async getJobForUser(userId: string, jobId: string): Promise<ClipJobDto | null> {
+  async getJobForUser(userId: string, jobId: string, now: Date): Promise<ClipJobDto | null> {
+    await this.db.transaction((tx) => reapExpiredLeases(tx, now, userId));
     const row = await this.db.query.clipJobs.findFirst({
       columns: { cleanedResult: false, leaseId: false },
       where: and(eq(clipJobs.id, jobId), eq(clipJobs.userId, userId)),
@@ -134,6 +138,9 @@ export class PgClipJobRepository implements ClipJobRepository {
         await tx.select().from(clipJobs).where(eq(clipJobs.id, jobId)).for('update').limit(1)
       )[0];
       const active = assertActiveLease(row, caller, leaseId, now);
+      if (active.humanTakeover) {
+        throwAppError('CONFLICT', '人工验证时间不能延长，请重新接管。', { retryable: false });
+      }
       const expiresAt = new Date(now.getTime() + leaseTtlMs);
       await tx
         .update(clipJobs)
@@ -230,6 +237,7 @@ export class PgClipJobRepository implements ClipJobRepository {
   }
 
   async failJob(params: {
+    readonly onlineTtlMs: number;
     readonly jobId: string;
     readonly caller: RunnerClaimCaller;
     readonly leaseId: string;
@@ -244,10 +252,21 @@ export class PgClipJobRepository implements ClipJobRepository {
         await tx.select().from(clipJobs).where(eq(clipJobs.id, jobId)).for('update').limit(1)
       )[0];
       const active = assertActiveLease(row, caller, leaseId, now);
+      const cascade =
+        caller.kind === 'desktop' &&
+        !active.humanTakeover &&
+        hasNextCascadeRunner({
+          job: toSchedulableJob(active),
+          failingRunnerId: caller.deviceId,
+          userDevices: await tx.select().from(devices).where(eq(devices.userId, active.userId)),
+          now,
+          onlineTtlMs: params.onlineTtlMs,
+        });
       const [failed] = await tx
         .update(clipJobs)
         .set({
-          status: 'failed',
+          status: cascade ? 'queued' : 'failed',
+          ...(cascade ? { failedDeviceIds: [...active.failedDeviceIds, caller.deviceId] } : {}),
           leaseId: null,
           leaseOwnerId: null,
           leaseExpiresAt: null,
@@ -261,9 +280,5 @@ export class PgClipJobRepository implements ClipJobRepository {
         .returning();
       return toClipJobDto(failed!);
     });
-  }
-
-  releaseLeasesForRevokedDevice(userId: string, deviceId: string, now: Date): Promise<number> {
-    return releaseDeviceLeasesTx(this.db, userId, deviceId, now);
   }
 }

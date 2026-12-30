@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   isDesktopPlatform,
   throwAppError,
@@ -10,6 +11,8 @@ import { and, asc, eq } from 'drizzle-orm';
 import type { ServerDb } from '../db/client.js';
 import { devices, users } from '../db/schema.js';
 import { isDeviceOnline } from '../jobs/runner-scheduler.js';
+import { releaseDeviceLeasesTx } from './pg-clip-job-gates.js';
+import { lockUserRow } from './pg-document-helpers.js';
 import type { AuthRepository, StoredUser } from './types.js';
 
 type DbTransaction = Parameters<Parameters<ServerDb['transaction']>[0]>[0];
@@ -147,7 +150,7 @@ export class PgAuthRepository implements AuthRepository {
 
   async upsertDevice(input: {
     userId: string;
-    deviceId: string;
+    deviceId?: string;
     deviceName: string;
     platform: DevicePlatform;
     now?: Date;
@@ -155,21 +158,21 @@ export class PgAuthRepository implements AuthRepository {
     const now = input.now ?? new Date();
     const isDesktop = isDesktopPlatform(input.platform);
     return this.db.transaction(async (tx) => {
-      const existing = await tx
-        .select()
-        .from(devices)
-        .where(and(eq(devices.id, input.deviceId), eq(devices.userId, input.userId)))
-        .limit(1);
-
-      if (existing[0]) {
+      await lockUserRow(tx, input.userId);
+      if (input.deviceId) {
         const [updated] = await tx
           .update(devices)
           .set({
             name: input.deviceName,
-            platform: input.platform,
             lastSeenAt: now,
           })
-          .where(and(eq(devices.id, input.deviceId), eq(devices.userId, input.userId)))
+          .where(
+            and(
+              eq(devices.id, input.deviceId),
+              eq(devices.userId, input.userId),
+              eq(devices.platform, input.platform),
+            ),
+          )
           .returning();
         if (updated) return toDeviceInfo(updated);
       }
@@ -178,7 +181,8 @@ export class PgAuthRepository implements AuthRepository {
       const [created] = await tx
         .insert(devices)
         .values({
-          id: input.deviceId,
+          // A removed device ID must never be reissued to a new session.
+          id: randomUUID(),
           userId: input.userId,
           name: input.deviceName,
           platform: input.platform,
@@ -267,6 +271,7 @@ export class PgAuthRepository implements AuthRepository {
     onlineTtlMs: number,
   ): Promise<DeviceInfo[]> {
     return this.db.transaction(async (tx) => {
+      await lockUserRow(tx, userId);
       const all = await tx
         .select()
         .from(devices)
@@ -316,15 +321,16 @@ export class PgAuthRepository implements AuthRepository {
     });
   }
 
-  async revokeDevice(userId: string, deviceId: string): Promise<boolean> {
+  async revokeDevice(userId: string, deviceId: string, now: Date): Promise<number | null> {
     return this.db.transaction(async (tx) => {
       const deleted = await tx
         .delete(devices)
         .where(and(eq(devices.id, deviceId), eq(devices.userId, userId)))
         .returning({ id: devices.id });
-      if (deleted.length === 0) return false;
+      if (deleted.length === 0) return null;
+      const released = await releaseDeviceLeasesTx(tx, userId, deviceId, now);
       await compactDesktopRunnerOrders(tx, userId);
-      return true;
+      return released;
     });
   }
 }

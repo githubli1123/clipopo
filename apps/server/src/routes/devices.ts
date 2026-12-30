@@ -7,18 +7,13 @@ import {
 } from '@clipopo/shared';
 import { Hono, type MiddlewareHandler } from 'hono';
 import type { ServerAppVariables } from '../http.js';
-import type {
-  AuthRepository,
-  ClipJobRepository,
-  MobilePushRepository,
-} from '../repositories/types.js';
+import type { AuthRepository, MobilePushRepository } from '../repositories/types.js';
 import { BODY_LIMITS, createBodyLimitMiddleware } from './body-limit.js';
 import { okEnvelope, parseJsonBody, requireAuthUser } from './helpers.js';
 
 export function createDeviceRoutes(deps: {
   readonly mobilePush: MobilePushRepository;
   readonly authRepo: AuthRepository;
-  readonly clipJobRepo: ClipJobRepository;
   readonly authMiddleware: MiddlewareHandler<{ Variables: ServerAppVariables }>;
   readonly onlineTtlMs: number;
   readonly clock: () => Date;
@@ -98,13 +93,8 @@ export function createDeviceRoutes(deps: {
     const authUser = requireAuthUser(c);
     const deviceId = c.req.param('deviceId');
     const now = deps.clock();
-    const releasedLeases = await deps.clipJobRepo.releaseLeasesForRevokedDevice(
-      authUser.userId,
-      deviceId,
-      now,
-    );
-    const revoked = await deps.authRepo.revokeDevice(authUser.userId, deviceId);
-    if (!revoked) {
+    const releasedLeases = await deps.authRepo.revokeDevice(authUser.userId, deviceId, now);
+    if (releasedLeases === null) {
       throwAppError('NOT_FOUND', 'Device not found', { retryable: false });
     }
     return okEnvelope(c, { deviceId, revoked: true, releasedLeases }, 200);

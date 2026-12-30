@@ -6,6 +6,17 @@ sequenceDiagram
     participant Runner as Primary #1 / Backup #2 / CloudRunner
     participant Engine as clip-engine in apps/server
     Note over Client,Engine: ADR-0012 + ADR-0013 target. Server cleans HTML. One runner executes at a time.
+    loop Signed-in desktop
+        Client->>Server: POST /v1/devices/heartbeat
+        Server-->>Client: Current device and runnerEnabled, or 401 if removed
+    end
+    opt User manages devices
+        Client->>Server: GET /v1/devices, PATCH name / runnerEnabled or PUT runner-order
+        Server-->>Client: Account devices or updated device with online state and order
+        Client->>Server: DELETE /v1/devices/:deviceId
+        Server->>DB: Revoke and release active leases atomically, compact desktop order
+        Note over Server,DB: Requeue automatic work, return manual work to waiting_human, fail jobs pinned to removed desktop
+    end
     Client->>Server: SubmitClipJob (url, targetRunner, optional targetDeviceId / overwriteDocId or saveAsNew / customInstruction)
     Server->>DB: Resolve canonical URL and verify targetDeviceId ownership
     alt Concurrent active duplicate with the same intent
@@ -39,7 +50,18 @@ sequenceDiagram
                 Server->>DB: Record failed_device_id and requeue for next runner in order
             else Cascade exhausted or pinned device blocked
                 Server->>DB: Pause as quiet waiting_human (no multi-desktop popup) with title/URL stub
-                Server-->>Client: waiting_human until user explicitly takes over on a chosen desktop
+                Server-->>Client: Quiet waiting_human with docId and source URL
+                opt User clicks take over on a desktop
+                    Client->>Server: POST /v1/clip-jobs/:jobId/takeover on this device
+                    Server->>DB: Verify owner, current desktop and waiting_human, lock job
+                    Server-->>Client: Exclusive human lease, 10 minutes, no renewal
+                    Client->>Client: Open built-in browser for user verification
+                    alt User finishes verification in time
+                        Client->>Runner: Continue snapshot on same desktop with current lease
+                    else Expired or removed
+                        Server->>DB: Return to waiting_human, reject late writes
+                    end
+                end
             end
         else Article snapshot ready
             Runner->>Server: Submit html_snapshot with current leaseId

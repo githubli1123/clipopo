@@ -116,10 +116,9 @@ export function createAuthRoutes(deps: {
       throwAppError('UNAUTHORIZED', 'Invalid email or password', { retryable: false });
     }
 
-    const deviceId = input.deviceId?.trim() || randomUUID();
     const device = await deps.authRepo.upsertDevice({
       userId: user.id,
-      deviceId,
+      deviceId: input.deviceId?.trim(),
       deviceName: input.deviceName,
       platform: input.platform,
       now: nowFn(),
