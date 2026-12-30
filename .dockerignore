@@ -13,9 +13,9 @@
 *.sqlite-*
 *.log
 *.tsbuildinfo
-.env
-.env.*
-!.env.example
+**/.env
+**/.env.*
+!**/.env.example
 apps/desktop/src
 apps/server/data
 blobs

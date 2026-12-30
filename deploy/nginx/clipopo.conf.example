@@ -21,18 +21,23 @@ server {
     # Allow 25MB blobs and 20MB sync push payloads with envelope/header headroom
     client_max_body_size 30m;
 
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_request_buffering off;
+    proxy_connect_timeout 10s;
+    proxy_send_timeout 60s;
+
+    # The server limits each paid step to ten minutes.
+    location ~ ^/v1/clip-jobs/[^/]+/ai$ {
+        proxy_pass http://127.0.0.1:8788;
+        proxy_read_timeout 630s;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:8788;
-        proxy_http_version 1.1;
-
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-
-        proxy_request_buffering off;
-        proxy_connect_timeout 10s;
-        proxy_send_timeout 60s;
         proxy_read_timeout 60s;
     }
 }

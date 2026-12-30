@@ -53,8 +53,9 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
 
 1. `postgres`（`postgres:18-alpine`）位于内部网络 `db_net`（`internal: true`），不暴露 5432 端口给公网，也不与 `cloud-runner` 互通。
 2. `server` 在容器内设置 `AUTO_RUN_MIGRATIONS=true`，会在开启 HTTP 端口前自动执行 `apps/server/drizzle/` 下的正式 SQL 迁移。
-3. `cloud-runner`（`Dockerfile.cloud-runner`，Playwright Chromium 无头浏览器）仅挂载在 `app_net`，以非 root 用户、独立内存/CPU 上限、`/dev/shm` 与临时目录隔离运行，完成即删临时文件、失败短 TTL 清理。
-4. 后端仅绑定宿主机回环地址 `127.0.0.1:8788`。
+3. Compose 只向 `cloud-runner` 传入运行环境、服务地址、Runner 令牌和明确列出的抓取设置。数据库、JWT 和供应商凭证留在对应服务。
+4. `cloud-runner`（`Dockerfile.cloud-runner`，Playwright Chromium 无头浏览器）仅挂载在 `app_net`，以非 root 用户、独立内存/CPU 上限、`/dev/shm` 与临时目录隔离运行，完成即删临时文件、失败短 TTL 清理。
+5. 后端仅绑定宿主机回环地址 `127.0.0.1:8788`。
 
 验证本机探针：
 
@@ -76,6 +77,7 @@ curl -fsS http://127.0.0.1:8788/ready
    - `client_max_body_size 30m;`（Nginx 默认 `1m` 会拦截 25MB Blob 上传）
    - `proxy_set_header X-Real-IP $remote_addr;`（配合后端 `TRUST_PROXY=true` 用于登录/注册限流）
    - `proxy_request_buffering off;`
+   - `/v1/clip-jobs/:jobId/ai` 单步处理上限为 10 分钟，单独设 `proxy_read_timeout 630s`。其他路径沿用 60 秒。
 3. 测试并重载 Nginx：
 
 ```bash
