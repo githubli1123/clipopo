@@ -29,12 +29,45 @@ const uploadSchema = z.object({
   }),
 });
 const taskSchema = z.object({ output: z.object({ task_id: z.string().regex(/^[\w-]+$/) }) });
+const diagnostic = { code: z.string().nullish(), message: z.string().nullish() };
 const pollSchema = z.object({
   output: z.object({
+    ...diagnostic,
     task_status: required,
-    results: z.array(z.object({ transcription_url: ossUrl.optional() })).optional(),
+    results: z
+      .array(
+        z.object({
+          ...diagnostic,
+          subtask_status: required.optional(),
+          transcription_url: ossUrl.nullish(),
+        }),
+      )
+      .optional(),
   }),
 });
+
+// Each request submits one file. A completed batch can still contain a failed file.
+function transcriptionUrl(output: z.infer<typeof pollSchema>['output']) {
+  const file = output.results?.length === 1 ? output.results[0] : undefined;
+  if (
+    output.task_status === 'SUCCEEDED' &&
+    file?.subtask_status === 'SUCCEEDED' &&
+    !output.code &&
+    !file.code &&
+    file.transcription_url
+  )
+    return file.transcription_url;
+  const reason = file?.code || file?.message ? file : output;
+  if (
+    reason.code === 'SUCCESS_WITH_NO_VALID_FRAGMENT' ||
+    reason.message?.includes('SUCCESS_WITH_NO_VALID_FRAGMENT')
+  )
+    throwAppError('INTERNAL_ERROR', '没有识别到有效语音。');
+  if (reason.code === 'InvalidFile.DownloadFailed')
+    throwAppError('INTERNAL_ERROR', '转写服务无法下载音频文件。');
+  throwAppError('INTERNAL_ERROR', '供应商未能完成语音转写。');
+}
+
 const sentence = z
   .object({
     begin_time: z.number().nonnegative(),
@@ -218,9 +251,7 @@ export class DashScope {
         await delay(2000, undefined, { signal });
         continue;
       }
-      const url = output.results?.[0]?.transcription_url;
-      if (output.task_status !== 'SUCCEEDED' || !url)
-        throwAppError('INTERNAL_ERROR', '供应商未能完成语音转写。');
+      const url = transcriptionUrl(output);
       const { transcripts } = await this.json(transcriptSchema, '获取转写结果', url, signal);
       const transcript = transcripts
         .flatMap((channel) =>

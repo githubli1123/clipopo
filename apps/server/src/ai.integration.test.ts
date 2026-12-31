@@ -1,17 +1,15 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   AuthSessionResponseSchema,
-  ClaimClipJobResponseSchema,
   ClipJobDtoSchema,
   JobAiResponseSchema,
   ListClipJobsResponseSchema,
   SubmitClipJobResultSchema,
   type AuthSessionResponse,
 } from '@clipopo/shared';
-import { z } from 'zod';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { DashScope } from './ai/dashscope.js';
 import { JobAiGateway } from './ai/gateway.js';
@@ -23,7 +21,9 @@ import { loadDotEnvFiles, loadServerEnv, loadTestDatabaseUrl, type AiConfig } fr
 import { createServerApp, type ServerApp } from './http.js';
 import { createPgRepositories } from './repositories/pg-repositories.js';
 import { LocalCloudBlobStorage } from './storage/local-blob-storage.js';
+import { claimVideo, upload, value } from './test/ai-requests.js';
 import {
+  failedTranscriptions,
   chatResponse as response,
   transcriptionResponses,
   uploadPolicy,
@@ -59,12 +59,6 @@ const summary = {
   instruction: '总结',
 };
 const ai = (id: string, body: object = summary) => call('clip-jobs/' + id + '/ai', body);
-async function value(res: Response) {
-  expect(res.ok).toBe(true);
-  return z
-    .object({ ok: z.literal(true), value: z.record(z.string(), z.unknown()) })
-    .parse(await res.json()).value;
-}
 function call(path: string, body?: object, token = session.accessToken) {
   return app.request('/v1/' + path, {
     method: body ? 'POST' : 'GET',
@@ -91,16 +85,6 @@ async function submit(url = 'https://youtu.be/' + randomUUID()) {
 }
 async function job(id: string) {
   return ClipJobDtoSchema.parse((await value(await call('clip-jobs/' + id))).job);
-}
-async function upload(bytes: Buffer, mime: string, owner = session) {
-  const hash = createHash('sha256').update(bytes).digest('hex');
-  const result = await app.request('/v1/blobs/' + hash, {
-    method: 'PUT',
-    body: new Uint8Array(bytes),
-    headers: { authorization: 'Bearer ' + owner.accessToken, 'Content-Type': mime },
-  });
-  expect(result.ok).toBe(true);
-  return hash;
 }
 beforeAll(async () => {
   loadDotEnvFiles();
@@ -141,7 +125,7 @@ afterAll(async () => {
 
 it('routes images, bills actual total tokens once, keeps steps independent and caps charges', async () => {
   const id = await submit();
-  const hash = await upload(Buffer.from('image'), 'image/png');
+  const hash = await upload(app, session, Buffer.from('image'), 'image/png');
   const pro = { ...summary, modelTier: 'pro', imageHashes: [hash] };
   network
     .mockResolvedValueOnce(response())
@@ -293,7 +277,7 @@ it('rejects implicit, misconfigured, cross-account or malformed analysis before 
   expect((await ai(article)).status).toBe(403);
   const id = await submit();
   const other = await register();
-  const hash = await upload(Buffer.from('other'), 'image/png', other);
+  const hash = await upload(app, other, Buffer.from('other'), 'image/png');
   expect((await call('clip-jobs/' + id + '/ai', summary, other.accessToken)).status).toBe(404);
   expect((await call('clip-jobs/' + id + '/ai', summary, runner)).status).toBe(401);
   expect((await ai(id, { ...summary, imageHashes: [hash] })).status).toBe(404);
@@ -306,31 +290,45 @@ it('rejects implicit, misconfigured, cross-account or malformed analysis before 
   expect(network).not.toHaveBeenCalled();
 });
 
-it('bills ASR per started MiB, protects credentials, and resumes paid checkpoints under a different lease', async () => {
+async function audioJob() {
   const id = await submit();
-  const claim = async (ownerId: string) =>
-    ClaimClipJobResponseSchema.parse(
-      await value(await call('runner/jobs/claim', { pools: ['video'], ownerId }, runner)),
-    ).claimed!;
-  const initial = await claim('cloud:first');
-  const save = (checkpoint: object, lease = initial.lease) =>
-    app.request('/v1/runner/jobs/' + id + '/checkpoint', {
-      method: 'POST',
-      headers: {
-        authorization: 'Bearer ' + runner,
-        'content-type': 'application/json',
-        'x-runner-owner': lease.ownerId,
-      },
-      body: JSON.stringify({
-        leaseId: lease.leaseId,
-        checkpoint: { jobId: id, mediaId: 'm2', ...checkpoint },
-      }),
-    });
+  const initial = await claimVideo(app, runner, 'cloud:first');
+  expect(initial.job.id).toBe(id);
+  const audioBlobKey = await upload(app, session, Buffer.alloc(1048577), 'audio/mpeg');
+  await value(await initial.save({ stepName: 'audio', audioBlobKey }));
+  return { id, initial, audioBlobKey, body: { stepName: 'transcript', mediaId: 'm2' } };
+}
+
+it.each(failedTranscriptions)('releases the ASR hold for $name', async ({ output, reason }) => {
+  const { id, body } = await audioJob();
+  for (const reply of transcriptionResponses(output)) network.mockResolvedValueOnce(reply);
+  const failure = await ai(id, body);
+  expect(failure.status).toBe(500);
+  expect(await failure.json()).toMatchObject({ error: { message: reason } });
+  expect(network).toHaveBeenCalledTimes(4);
+  expect(await job(id)).toMatchObject({
+    status: 'failed',
+    failedStage: 'transcript',
+    errorMessage: reason,
+    credits: { estimated: 2, reserved: 0, consumed: 0 },
+  });
+  expect(await conn.db.select().from(creditLedger)).toMatchObject([
+    { state: 'released', consumed: 0 },
+  ]);
+  expect(await conn.db.select().from(clipJobCheckpoints)).toMatchObject([{ stepName: 'audio' }]);
+  network.mockReset();
+  for (const reply of transcriptionResponses()) network.mockResolvedValueOnce(reply);
+  const retry = await value(await ai(id, body));
+  expect(await value(await ai(id, body))).toEqual(retry);
+  expect(network).toHaveBeenCalledTimes(5);
+  expect((await job(id)).credits).toEqual({ estimated: 2, reserved: 0, consumed: 2 });
+});
+
+it('bills ASR per started MiB, protects credentials, and resumes paid checkpoints under a different lease', async () => {
+  const { id, initial, audioBlobKey, body } = await audioJob();
+  const { save } = initial;
   expect((await save({ stepName: 'ai_summary', aiSummaryMd: '伪造' })).status).toBe(403);
   expect((await save({ stepName: 'transcript', transcript: [] })).status).toBe(403);
-  const audioBlobKey = await upload(Buffer.alloc(1048577), 'audio/mpeg');
-  await value(await save({ stepName: 'audio', audioBlobKey }));
-  const body = { stepName: 'transcript', mediaId: 'm2' };
   network.mockResolvedValueOnce(
     Response.json({ data: { ...uploadPolicy, upload_host: 'https://example.org' } }),
   );
@@ -346,10 +344,10 @@ it('bills ASR per started MiB, protects credentials, and resumes paid checkpoint
   expect(network.mock.calls[3]?.[1]?.body).toContain('paraformer-v2');
   expect((await job(id)).credits).toEqual({ estimated: 2, reserved: 0, consumed: 2 });
   expect((await save({ stepName: 'audio', audioBlobKey })).status).toBe(409);
-  const resumed = await claim('cloud:second');
+  const resumed = await claimVideo(app, runner, 'cloud:second');
   expect(resumed.lease.leaseId).not.toBe(initial.lease.leaseId);
   expect(resumed.checkpoints).toContainEqual(result.checkpoint);
-  const replacement = await save({ stepName: 'audio', audioBlobKey: 'different' }, resumed.lease);
+  const replacement = await resumed.save({ stepName: 'audio', audioBlobKey: 'different' });
   expect(replacement.status).toBe(409);
   expect(await value(await ai(id, body))).toEqual(result);
   expect(network).toHaveBeenCalledTimes(6);
