@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { copyFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { packager } from '@electron/packager';
+import { readProductionUrls } from '../src/main/env.ts';
 import { projectTmp } from '../../../scripts/project-tmp.mjs';
 import { cache, desktop, download, host, prepareTools, verifyTools } from './tools.mjs';
 import tools from './tools.lock.json' with { type: 'json' };
@@ -12,6 +13,7 @@ const { version: electronVersion } = require('electron/package.json');
 const checksums = require('electron/checksums.json');
 const { version, main, type } = require('../package.json');
 const out = join(desktop, 'dist');
+const clipopo = readProductionUrls(join(desktop, '../..'));
 
 async function build(target) {
   const [platform, arch] = target.split('-');
@@ -37,7 +39,7 @@ async function build(target) {
     await cp(join(desktop, 'out'), join(app, 'out'), { recursive: true });
     await writeFile(
       join(app, 'package.json'),
-      JSON.stringify({ name: 'clipopo', productName: 'Clipopo', main, type, version }),
+      JSON.stringify({ name: 'clipopo', productName: 'Clipopo', main, type, version, clipopo }),
     );
     const [bundle] = await packager({
       dir: app,

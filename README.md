@@ -41,7 +41,7 @@ CLIPOPO_SERVER_URL=https://dev.example.org
 
 **已登录的账号仍使用原来的服务器。** 更换时在账号设置中点「切换其他账号」或「退出登录」，核对地址后登录。连到正式服务器时，编辑、删除和同步都会影响真实账号。测试建议使用独立的账号或开发服务器。
 
-- 开发版首次使用 `Clipopo Workspace-dev` 时需重新登录。安装版保留 `Clipopo Workspace`，不加载项目 `.env`。两个目录各自保存账号、缓存和浏览器会话。
+- 开发版首次使用 `Clipopo Workspace-dev` 时需重新登录。安装版使用 `Clipopo Workspace`，首次登录预填 `https://clipopo.gulpwarm.cn`，可以修改，不加载项目 `.env`。两个目录各自保存账号、缓存和浏览器会话。
 - 同时开第二个测试客户端时，在另一个终端运行 `pnpm dev:desktop:instance reader-a https://dev.example.org`，它使用 `Clipopo Workspace-reader-a`。名字只区分目录，省略地址就沿用开发版默认值。原来叫 `local`、`cloud` 的目录仍可用相同名字打开。
 - 手机端直接在登录页填写服务地址，详见[手机端说明](apps/mobile/README.md)。
 
@@ -54,6 +54,8 @@ CLIPOPO_SERVER_URL=https://dev.example.org
 | 开发                   | [开发模板](.env.example)               | 根目录 `.env`。只运行桌面版时可省略                                  |
 | 开发后端的可选私有设置 | [服务端模板](apps/server/.env.example) | `apps/server/.env`。使用百炼、对象存储、推送凭证或桌面更新时按需配置 |
 | 云端部署               | [部署模板](deploy/prod.env.example)    | 服务器项目根目录 `.env.prod`，由 Docker Compose 载入                 |
+
+桌面打包使用生产配置。在打包机根目录的 `.env.prod` 里只需配置 `CLIPOPO_SERVER_URL`（登录）和 `CLIPOPO_UPDATE_SERVER_URL`（更新）。两项未设置时各自默认 `https://clipopo.gulpwarm.cn`。不要把服务器的私有配置复制到打包机。打包后修改配置需要重新打包，使用者无需配置环境文件。
 
 开发后端的读取顺序是系统变量、`apps/server/.env`、根目录 `.env`。抓取进程按相同顺序查找自己的配置，应用目录为 `apps/cloud-runner`。桌面与抓取进程只从文件提取各自支持的字段。不要在启动它们的终端里批量导出服务端密钥。
 

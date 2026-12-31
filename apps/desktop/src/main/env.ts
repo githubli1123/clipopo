@@ -10,10 +10,32 @@ const optionalFlag = z
   .pipe(z.enum(['0', '1', 'true', 'false']))
   .optional();
 
+const defaultService = 'https://clipopo.gulpwarm.cn';
+const httpsOrigin = z
+  .url({ protocol: /^https$/ })
+  .refine(
+    (url) => new URL(url).origin === url,
+    'Use an HTTPS origin without a path, credentials or trailing slash',
+  );
+const productionUrls = z.object({
+  CLIPOPO_SERVER_URL: httpsOrigin,
+  CLIPOPO_UPDATE_SERVER_URL: httpsOrigin,
+});
+
+// Only these two public values may enter the packaged application.
+export function readProductionUrls(root: string) {
+  const file = join(root, '.env.prod');
+  const config = existsSync(file) ? parseEnv(readFileSync(file, 'utf8')) : {};
+  return productionUrls.parse({
+    CLIPOPO_SERVER_URL: config['CLIPOPO_SERVER_URL'] ?? defaultService,
+    CLIPOPO_UPDATE_SERVER_URL: config['CLIPOPO_UPDATE_SERVER_URL'] ?? defaultService,
+  });
+}
+
 const DesktopEnvSchema = z.object({
   ELECTRON_RENDERER_URL: z.string().min(1).optional(),
   CLIPOPO_SERVER_URL: z.url({ protocol: /^https?$/ }).default('http://127.0.0.1:8788'),
-  CLIPOPO_UPDATE_SERVER_URL: z.string().min(1).default('https://clipopo.gulpwarm.cn'),
+  CLIPOPO_UPDATE_SERVER_URL: z.string().min(1).default(defaultService),
   CLIPOPO_ENABLE_DEV_UPDATER: optionalFlag,
   CLIPOPO_DEBUG_INSTANCE: z
     .string()
@@ -68,9 +90,9 @@ export function getWindowsSystemRoot(): string {
 
 export function loadDesktopEnv(
   rawEnv: Readonly<Record<string, string | undefined>> = process.env,
-  devRoot?: string,
+  source?: { devRoot: string } | { packagedRoot: string },
 ): DesktopEnv {
-  const file = devRoot && join(devRoot, '.env');
+  const file = source && 'devRoot' in source && join(source.devRoot, '.env');
   const defaults = file && existsSync(file) ? parseEnv(readFileSync(file, 'utf8')) : {};
   const settings: Record<string, string | undefined> = {};
   for (const key of Object.keys(DesktopEnvSchema.shape)) {
@@ -78,6 +100,11 @@ export function loadDesktopEnv(
     const fromLauncher = key === 'ELECTRON_RENDERER_URL' || key === 'CLIPOPO_DEBUG_INSTANCE';
     const value = rawEnv[key] ?? (fromLauncher ? undefined : defaults[key]);
     settings[key] = value?.trim() || undefined;
+  }
+  if (source && 'packagedRoot' in source) {
+    const pkg = readFileSync(join(source.packagedRoot, 'package.json'), 'utf8');
+    const { clipopo } = z.object({ clipopo: productionUrls }).parse(JSON.parse(pkg));
+    Object.assign(settings, clipopo);
   }
   const parsed = DesktopEnvSchema.parse(settings);
 

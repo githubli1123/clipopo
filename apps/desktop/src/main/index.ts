@@ -42,8 +42,12 @@ import { createUpdaterSubsystem } from './updater/updater-subsystem.js';
 import type { UpdateService } from './updater/update-service.js';
 import type { VideoJobQueue } from './video/video-job-queue.js';
 
-const devRoot = app.isPackaged ? undefined : resolve(app.getAppPath(), '../..');
-const env = loadDesktopEnv(undefined, devRoot);
+const env = loadDesktopEnv(
+  undefined,
+  app.isPackaged
+    ? { packagedRoot: app.getAppPath() }
+    : { devRoot: resolve(app.getAppPath(), '../..') },
+);
 const { profile, instanceName } = resolveDesktopProfile(app.isPackaged, env.debugInstance);
 const profileRoot = app.commandLine.getSwitchValue('user-data-dir') || app.getPath('appData');
 const profileDir = resolve(profileRoot, profile);
