@@ -26,11 +26,7 @@ export function acceptCurrentDocument(
   prev: DesktopDocDto | null,
   next: DesktopDocDto,
 ): DesktopDocDto {
-  return prev?.id === next.id &&
-    (prev.syncSeq ?? 0) >= (next.syncSeq ?? 0) &&
-    prev.syncSeq !== undefined
-    ? prev
-    : next;
+  return prev?.id === next.id && prev.syncSeq >= next.syncSeq ? prev : next;
 }
 
 export function documentActions({

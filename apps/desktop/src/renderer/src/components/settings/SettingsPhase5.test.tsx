@@ -200,51 +200,15 @@ describe('Phase 5 SettingsPage', () => {
     }
   });
 
-  it('handles Markdown export, >3-level folder import feedback, and legacy export-then-clear confirmation in MirrorSettingsTab', async () => {
-    const legacyThree = {
-      ok: true,
-      traceId: 't1',
-      value: {
-        unownedCount: 1,
-        localOnlyCount: 2,
-        conflictCount: 0,
-        pendingRevokeCount: 0,
-        totalCount: 3,
-      },
-    };
-    const getLegacyLocalDataSummary = vi
-      .fn()
-      .mockResolvedValueOnce(legacyThree)
-      .mockResolvedValueOnce(legacyThree)
-      .mockResolvedValue({
-        ok: true,
-        traceId: 't2',
-        value: {
-          unownedCount: 0,
-          localOnlyCount: 0,
-          conflictCount: 0,
-          pendingRevokeCount: 0,
-          totalCount: 0,
-        },
-      });
+  it('handles Markdown export and >3-level folder import feedback in MirrorSettingsTab', async () => {
     const exportMarkdown = vi.fn().mockResolvedValue({
       ok: true,
       traceId: 't3',
       value: {
         canceled: false,
-        targetDir: '/Users/demo/legacy-backup',
+        targetDir: '/Users/demo/export',
         exportedCount: 3,
         assetCount: 4,
-        exportedDocIds: ['d1', 'd2', 'd3'],
-      },
-    });
-    const clearLegacyLocalData = vi.fn().mockResolvedValue({
-      ok: true,
-      traceId: 't4',
-      value: {
-        deletedDocCount: 3,
-        freedBlobCount: 4,
-        freedBytes: 1024 * 1024,
       },
     });
     const importMarkdown = vi.fn().mockResolvedValue({
@@ -268,9 +232,7 @@ describe('Phase 5 SettingsPage', () => {
       getVideoSettings: unusedBridgeResult,
       probeVideoToolchain: unusedBridgeResult,
       getTranscriptCacheStats: unusedBridgeResult,
-      getLegacyLocalDataSummary,
       exportMarkdown,
-      clearLegacyLocalData,
       importMarkdown,
     });
     const onDocumentsChanged = vi.fn();
@@ -311,7 +273,6 @@ describe('Phase 5 SettingsPage', () => {
     expect(host.querySelector('[role="note"][data-tone="warning"]')?.textContent).toContain(
       '请勿将多台电脑的镜像目录指向同一个网盘同步文件夹',
     );
-    expect(host.textContent).toContain('检测到 3 篇旧版本地文档');
 
     // Trigger folder import -> shows flattened 3-level summary
     const importDirBtn = Array.from(host.querySelectorAll('button')).find((b) =>
@@ -325,32 +286,16 @@ describe('Phase 5 SettingsPage', () => {
     expect(host.textContent).toContain('其中 2 篇超过 3 层目录已自动归入第 3 层');
     expect(onDocumentsChanged).toHaveBeenCalledTimes(1);
 
-    // Trigger legacy export -> opens confirmation Dialog -> confirm clear
-    const legacyBtn = Array.from(host.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('导出备份并清理...'),
+    const exportBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('导出 Markdown...'),
     );
     await act(async () => {
-      legacyBtn?.click();
+      exportBtn?.click();
       await Promise.resolve();
     });
-    expect(exportMarkdown).toHaveBeenCalledWith({ scope: 'legacy_local' });
-    const confirmDialog = Array.from(host.querySelectorAll('dialog')).find(
-      (d) => d.getAttribute('aria-label') === '确认清空旧本地记录',
-    );
-    expect(confirmDialog).toBeDefined();
-    expect(confirmDialog?.textContent).toContain('/Users/demo/legacy-backup');
-
-    const confirmClearBtn = Array.from(confirmDialog!.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('确认清空旧本地记录'),
-    );
-    await act(async () => {
-      confirmClearBtn?.click();
-      await Promise.resolve();
-    });
-    expect(clearLegacyLocalData).toHaveBeenCalledWith({
-      exportedDocIds: ['d1', 'd2', 'd3'],
-      verifiedTargetDir: '/Users/demo/legacy-backup',
-    });
-    expect(host.textContent).toContain('已清空 3 篇旧本地记录');
+    expect(exportMarkdown).toHaveBeenCalledExactlyOnceWith({});
+    expect(host.textContent).toContain('已导出 3 篇文档（4 个附件）至 /Users/demo/export');
+    expect(host.textContent).not.toContain('清空旧本地记录');
+    expect(onDocumentsChanged).toHaveBeenCalledTimes(1);
   });
 });

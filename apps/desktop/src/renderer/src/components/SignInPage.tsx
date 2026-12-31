@@ -1,8 +1,6 @@
 import { WarningCircleIcon } from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
 import { useAccountActions, type DesktopSession } from '../hooks/useDesktopSession.js';
-import { useMarkdownTransfer } from '../hooks/useMarkdownTransfer.js';
-import { LegacyBackupSection } from './MarkdownTransferSection.js';
 import { AccountSettingsSection } from './settings/AccountSettingsSection.js';
 import shared from './settings/SettingsShared.module.css';
 import { Button } from './ui/index.js';
@@ -10,9 +8,7 @@ import styles from './SignInPage.module.css';
 
 function SignInForm({ session }: { session: DesktopSession }): JSX.Element | null {
   const [message, setMessage] = useState<string | null>(null);
-  const [authBusy, setAuthBusy] = useState(false);
   const account = useAccountActions(session, setMessage);
-  const transfer = useMarkdownTransfer();
   if (!session.authState) return null;
   return (
     <>
@@ -28,14 +24,11 @@ function SignInForm({ session }: { session: DesktopSession }): JSX.Element | nul
       <AccountSettingsSection
         authState={session.authState}
         authProfiles={account.authProfiles}
-        disabled={transfer.busyAction !== null}
-        onBusyChange={setAuthBusy}
         onRegister={account.register}
         onLogin={account.login}
         onLoginWithProfile={account.loginWithProfile}
         onDeleteAuthProfile={account.deleteAuthProfile}
       />
-      <LegacyBackupSection transfer={transfer} disabled={authBusy} />
     </>
   );
 }

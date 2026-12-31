@@ -1,10 +1,4 @@
-import {
-  ArrowCounterClockwiseIcon,
-  CopyIcon,
-  FolderOpenIcon,
-  WarningIcon,
-  XIcon,
-} from '@phosphor-icons/react';
+import { ArrowCounterClockwiseIcon, CopyIcon, FolderOpenIcon, XIcon } from '@phosphor-icons/react';
 import type { ClipTraceRecord } from '@clipopo/shared';
 import { useMemo, type JSX } from 'react';
 import type { DesktopDocDto, DesktopSettingsDto } from '../../../shared/ipc.js';
@@ -135,12 +129,6 @@ function DocumentInspector({
           </>
         }
       >
-        {doc.syncStatus === 'conflict' && (
-          <div className={styles.conflictAlert} role="alert">
-            <WarningIcon size={14} aria-hidden="true" />
-            <span>这是旧版冲突副本，可在设置中导出 Markdown 备份。</span>
-          </div>
-        )}
         <dl className={styles.properties}>
           {sourceUrl && (
             <>

@@ -22,7 +22,7 @@ import {
   toVideoJobDto,
   type MutableVideoJob,
 } from './video-job-builders.js';
-import { EXPIRED_JOB_ERROR, type VideoJobPersistencePort } from './video-job-store.js';
+import type { VideoJobPersistencePort } from './video-job-store.js';
 
 export interface VideoJobFinishedEvent {
   readonly job: VideoJobDto;
@@ -182,9 +182,6 @@ export class VideoJobQueue {
   retryJob(jobId: string): VideoJobDto | null {
     const index = this.jobs.findIndex((j) => j.id === jobId && j.status === 'failed');
     if (index === -1) return null;
-    if (this.jobs[index]?.expired) {
-      throwAppError('INVALID_INPUT', EXPIRED_JOB_ERROR, { retryable: false });
-    }
     const [job] = this.jobs.splice(index, 1);
     if (!job) return null;
     job.status = 'queued';

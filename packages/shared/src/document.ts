@@ -6,7 +6,6 @@ import { BlobHashHexSchema, HttpUrlSchema, type BlobHashHex } from './primitives
 export { BlobHashHexSchema, type BlobHashHex };
 
 export const SYNC_PUSH_MAX_DOCS = 100;
-export const SYNC_PUSH_MAX_REVOKES = 100;
 export const BLOB_CHECK_MAX_HASHES = 200;
 export const RECYCLE_BIN_RETENTION_DAYS = 30;
 
@@ -92,17 +91,9 @@ export const SyncPushDocSchema = z.object({
 
 export type SyncPushDoc = z.infer<typeof SyncPushDocSchema>;
 
-export const SyncRevokeItemSchema = z.object({
-  id: z.string().min(1).max(128),
-  baseVersion: z.number().int().positive(),
-});
-
-export type SyncRevokeItem = z.infer<typeof SyncRevokeItemSchema>;
-
-export const SyncPushRequestSchema = z.object({
+export const SyncPushRequestSchema = z.strictObject({
   deviceId: z.string().min(1).max(128).optional(),
-  docs: z.array(SyncPushDocSchema).max(SYNC_PUSH_MAX_DOCS).default([]),
-  revokes: z.array(SyncRevokeItemSchema).max(SYNC_PUSH_MAX_REVOKES).default([]),
+  docs: z.array(SyncPushDocSchema).max(SYNC_PUSH_MAX_DOCS),
 });
 
 export type SyncPushRequest = z.infer<typeof SyncPushRequestSchema>;
@@ -121,14 +112,6 @@ export const SyncConflictSchema = z.object({
 });
 
 export type SyncConflict = z.infer<typeof SyncConflictSchema>;
-
-export const SyncRevokeAckSchema = z.object({
-  id: z.string().min(1),
-  syncSeq: z.number().int().nonnegative(),
-  deletedAt: z.string().min(1),
-});
-
-export type SyncRevokeAck = z.infer<typeof SyncRevokeAckSchema>;
 
 export const SyncRejectedReasonSchema = z.enum([
   'INVALID_BASE_VERSION',
@@ -149,8 +132,7 @@ export type SyncRejected = z.infer<typeof SyncRejectedSchema>;
 export const SyncPushResponseSchema = z.object({
   synced: z.array(SyncPushAckSchema),
   conflicts: z.array(SyncConflictSchema),
-  revoked: z.array(SyncRevokeAckSchema),
-  rejected: z.array(SyncRejectedSchema).default([]),
+  rejected: z.array(SyncRejectedSchema),
 });
 
 export type SyncPushResponse = z.infer<typeof SyncPushResponseSchema>;

@@ -40,7 +40,6 @@ function toDocSummaryDto(doc: LocalDocumentSummary): DesktopDocSummaryDto {
     syncSeq: doc.syncSeq,
     hasPreviousSnapshot: doc.hasPreviousSnapshot,
     localRev: doc.localRev,
-    conflictOf: doc.conflictOf,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
     deletedAt: doc.deletedAt,

@@ -3,8 +3,7 @@ import { workspaceKey } from '../db/workspace.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { MutableVideoJob } from './video-job-builders.js';
 
-export const VIDEO_JOB_QUEUE_KV_KEY = 'video_job_queue_v1';
-export const EXPIRED_JOB_ERROR = '旧版任务已停止。若要保存到当前云端账号，请重新添加。';
+export const VIDEO_JOB_QUEUE_KV_KEY = 'video_job_queue';
 export const INTERRUPTED_JOB_ERROR = '应用上次退出或异常中断，任务未完成，请点击重试';
 
 export interface VideoJobPersistencePort {
@@ -26,8 +25,7 @@ function sanitizePersistedJob(raw: unknown): MutableVideoJob | null {
     return null;
   }
   const now = new Date().toISOString();
-  const expired = 'syncPolicy' in obj || obj['expired'] === true;
-  const reason = expired ? EXPIRED_JOB_ERROR : status === 'running' ? INTERRUPTED_JOB_ERROR : null;
+  const reason = status === 'running' ? INTERRUPTED_JOB_ERROR : null;
   const stage = VideoJobStageSchema.safeParse(obj['stage']);
   return {
     id,
@@ -46,7 +44,6 @@ function sanitizePersistedJob(raw: unknown): MutableVideoJob | null {
       : {}),
     sourceLabel: typeof obj['sourceLabel'] === 'string' ? obj['sourceLabel'] : id,
     displayTitle: typeof obj['displayTitle'] === 'string' ? obj['displayTitle'] : id,
-    ...(expired ? { expired: true } : {}),
     status: reason ? 'failed' : (status as MutableVideoJob['status']),
     stage: stage.success ? stage.data : 'queued',
     message: reason ?? (typeof obj['message'] === 'string' ? obj['message'] : ''),
@@ -98,7 +95,6 @@ export function createKvVideoJobStore(
           ...(j.targetMode !== undefined ? { targetMode: j.targetMode } : {}),
           sourceLabel: j.sourceLabel,
           displayTitle: j.displayTitle,
-          ...(j.expired ? { expired: true } : {}),
           status: j.status,
           stage: j.stage,
           message: j.message,

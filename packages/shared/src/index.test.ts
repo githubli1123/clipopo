@@ -10,20 +10,12 @@ import {
   ok,
   parseSystemHealth,
   parseSystemHealthEnvelope,
-  resolveEffectiveSyncPolicy,
   throwAppError,
   toAppException,
   toPublicAppError,
 } from './index.js';
 
 describe('@clipopo/shared', () => {
-  it('resolves inherited sync policy against type defaults', () => {
-    expect(resolveEffectiveSyncPolicy('inherit', 'local_only')).toBe('local_only');
-    expect(resolveEffectiveSyncPolicy('inherit', 'cloud_sync')).toBe('cloud_sync');
-    expect(resolveEffectiveSyncPolicy('cloud_sync', 'local_only')).toBe('cloud_sync');
-    expect(resolveEffectiveSyncPolicy('local_only', 'cloud_sync')).toBe('local_only');
-  });
-
   it('constructs ok, err, and strips cause in public error conversion', () => {
     expect(ok(42)).toEqual({ ok: true, value: 42 });
     const failure = err(

@@ -9,7 +9,7 @@ import type {
 
 export interface LocalDocument {
   readonly id: string;
-  readonly ownerUserId: string | null;
+  readonly ownerUserId: string;
   readonly kind: DocumentKind;
   readonly title: string;
   readonly contentMd: string;
@@ -24,10 +24,9 @@ export interface LocalDocument {
   readonly mediaManifest: readonly MediaAsset[];
   readonly syncStatus: SyncStatus;
   readonly baseVersion: number;
-  readonly syncSeq?: number;
+  readonly syncSeq: number;
   readonly hasPreviousSnapshot?: boolean;
   readonly localRev: number;
-  readonly conflictOf: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly deletedAt: string | null;

@@ -1,4 +1,4 @@
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ok } from '@clipopo/shared';
 import type { IpcMainInvokeEvent } from 'electron';
@@ -66,32 +66,43 @@ describe('desktop account boundary', () => {
     rmSync(device.root, { recursive: true, force: true });
   });
 
-  it('makes only the guest legacy backup accessible after logout', async () => {
+  it('blocks document access and Markdown transfer after logout', async () => {
     const { store, root, requests } = device;
     store.createDocument({ id: 'private', kind: 'note', title: 'Alice', contentMd: 'Private' });
     await invoke(IPC_CHANNELS.AUTH_LOGOUT);
-    store.createDocument({ id: 'guest', kind: 'note', title: 'Guest', contentMd: 'Unowned' });
     const targetDir = join(root, 'export');
     const denied = { ok: false, error: { code: 'UNAUTHORIZED' } };
     await expect(invoke(IPC_CHANNELS.DOCS_LIST)).resolves.toMatchObject(denied);
-    await expect(invoke(IPC_CHANNELS.DOCS_GET, { id: 'guest' })).resolves.toMatchObject(denied);
+    await expect(invoke(IPC_CHANNELS.DOCS_GET, { id: 'private' })).resolves.toMatchObject(denied);
     await expect(invoke(IPC_CHANNELS.DOCS_CREATE_NOTE, { title: 'Draft' })).resolves.toMatchObject(
       denied,
     );
     await expect(invoke(IPC_CHANNELS.SETTINGS_MIRROR_ALL)).resolves.toMatchObject(denied);
     await expect(
-      invoke(IPC_CHANNELS.TRANSFER_EXPORT_MARKDOWN, { scope: 'workspace', targetDir }),
+      invoke(IPC_CHANNELS.TRANSFER_EXPORT_MARKDOWN, { targetDir }),
     ).resolves.toMatchObject(denied);
-    await expect(invoke(IPC_CHANNELS.TRANSFER_GET_LEGACY_SUMMARY)).resolves.toMatchObject({
-      ok: true,
-      value: { totalCount: 1, unownedCount: 1 },
-    });
     await expect(
-      invoke(IPC_CHANNELS.TRANSFER_EXPORT_MARKDOWN, { scope: 'legacy_local', targetDir }),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: { exportedCount: 1, exportedDocIds: ['guest'] },
+      invoke(IPC_CHANNELS.TRANSFER_IMPORT_MARKDOWN, { mode: 'directory', paths: [targetDir] }),
+    ).resolves.toMatchObject(denied);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('stops transfers when the workspace changes while files are being read', async () => {
+    const { store, root, requests } = device;
+    store.createDocument({ kind: 'note', title: 'Alice', contentMd: 'Private' });
+    const file = join(root, 'note.md');
+    writeFileSync(file, '# Shared note');
+    const exporting = invoke(IPC_CHANNELS.TRANSFER_EXPORT_MARKDOWN, {
+      targetDir: join(root, 'export'),
     });
+    const importing = invoke(IPC_CHANNELS.TRANSFER_IMPORT_MARKDOWN, {
+      mode: 'files',
+      paths: [file],
+    });
+    store.setAuthSession(user('bob'));
+    await expect(exporting).resolves.toMatchObject({ ok: false });
+    await expect(importing).resolves.toMatchObject({ ok: false });
+    expect(store.listDocuments()).toEqual([]);
     expect(requests).toHaveLength(0);
   });
 

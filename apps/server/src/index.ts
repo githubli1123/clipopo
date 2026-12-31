@@ -3,7 +3,7 @@ import { DashScope } from './ai/dashscope.js';
 import { JobAiGateway } from './ai/gateway.js';
 import { createSiteSpecRegistry } from './clip/site-spec-registry.js';
 import { createPgDb } from './db/client.js';
-import { runServerMigrations } from './db/migrate.js';
+import { assertServerSchema, runServerMigrations } from './db/migrate.js';
 import { createDiagnosticsJanitor } from './diagnostics/diagnostics-janitor.js';
 import { loadDotEnvFiles, loadServerEnv } from './env.js';
 import { createServerApp } from './http.js';
@@ -21,11 +21,16 @@ async function main(): Promise<void> {
   const pgConn = createPgDb(env.databaseUrl, {
     onPoolError: (error) => logger.error('unexpected idle postgres pool error', { error }),
   });
-  logger.info('connected postgresql repository');
-
-  if (env.autoRunMigrations) {
-    await runServerMigrations(pgConn.db);
-    logger.info('database migrations applied');
+  try {
+    if (env.autoRunMigrations) {
+      await runServerMigrations(pgConn.db);
+    } else {
+      await assertServerSchema(pgConn.db);
+    }
+    logger.info('postgresql schema ready');
+  } catch (error) {
+    await pgConn.close();
+    throw error;
   }
 
   const repos = createPgRepositories(pgConn.db);

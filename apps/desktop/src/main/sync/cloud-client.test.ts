@@ -40,7 +40,7 @@ describe('CloudApiClient', () => {
             JSON.stringify({
               ok: true,
               traceId,
-              value: { synced: [], conflicts: [], revoked: [] },
+              value: { synced: [], conflicts: [], rejected: [] },
             }),
             { status: 200, headers: { 'content-type': 'application/json' } },
           ),
@@ -82,7 +82,7 @@ describe('CloudApiClient', () => {
       deviceName: 'Win',
       platform: 'desktop_win',
     });
-    await client.pushSync(session, { deviceId: 'd1', docs: [], revokes: [] });
+    await client.pushSync(session, { deviceId: 'd1', docs: [] });
     await client.uploadBlob(session, expectedHash, payload, 'image/png');
     const dl = await client.downloadBlob(session, expectedHash);
 

@@ -4,10 +4,32 @@ sequenceDiagram
     participant Server as apps/server
     participant DB as PostgreSQL
     participant B as Client B (Second Desktop or Mobile)
-    Note over A,B: ADR-0013 target. Server is sole write authority; offline cache is read-only.
+    participant Files as User-selected Markdown files
+    Server->>DB: Check migration journal against shipped SQL before serving requests
+    alt Empty database and automatic migrations enabled
+        Server->>DB: Initialize current schema including job notification trigger
+    else Unknown migration history, untracked data or unapplied manual migration
+        break Startup refused
+            Server->>Server: Report database mismatch or pending migration, keep old data intact
+        end
+    end
+    Note over A,B: Server owns writes. New desktop uses an isolated profile and cache. No old database is opened.
+    A->>Server: Register or sign in to selected server
+    opt Desktop user imports Markdown from old installation or another app
+        Files-->>A: Selected folder or files with relative images
+        loop Each readable Markdown document in the current workspace
+            A->>Server: Upload eligible images, then create new document with baseVersion 0
+            Server->>DB: Commit under current user, advance syncSeq
+            Server-->>A: Acknowledge write, client pulls committed document
+        end
+    end
+    opt Desktop user exports current library
+        A->>Files: Write non-deleted cached documents and local assets using relative paths
+        Note over A,Files: Missing attachment reports incomplete export. Source stays intact.
+    end
     alt Metadata-only edit (folderPath / tags) or Runner media backfill by mediaId
         A->>Server: Partial mutation (omits contentMd)
-        Server->>DB: Reject if deletedAt != null; else merge target fields and advance version + syncSeq
+        Server->>DB: Reject if deletedAt != null, else merge target fields and advance version + syncSeq
         Server-->>A: SyncPushAck (id, version, syncSeq, updatedAt)
     else Body edit (contentMd with baseVersion)
         A->>Server: Save document body with baseVersion
@@ -19,7 +41,7 @@ sequenceDiagram
             Server-->>A: SyncPushAck (id, version, syncSeq, updatedAt)
         else Concurrent edit advanced server version
             Server-->>A: Conflict (VERSION_MISMATCH with authoritative serverDoc)
-            Note over A,Server: Client pulls cloud truth first; user chooses overwrite (keeps 1 previous body snapshot) or save draft as new note
+            Note over A,Server: Client pulls cloud truth first. User chooses overwrite (keeps 1 previous body snapshot) or save draft as new note
         end
     end
     B->>Server: Pull since device cursor
@@ -27,8 +49,11 @@ sequenceDiagram
     opt Incoming syncSeq exceeds cached sequence for this document
         B->>B: Update local read cache (and local-only Markdown mirror if enabled on B)
     end
-    A->>Server: Soft-delete document
-    Server->>DB: Mark deletedAt and assign next syncSeq
+    A->>Server: POST /v1/sync/push with docs (deleted=true, baseVersion)
+    break Legacy revokes field or stale version
+        Server-->>A: Reject invalid request or report version conflict, leave document intact
+    end
+    Server->>DB: Mark deletedAt and advance version and syncSeq
     Note over Server,DB: Retention is deletedAt + 30 days. Late edits and media backfill cannot clear deletedAt.
     alt User restores within retention period
         A->>Server: Explicit restore

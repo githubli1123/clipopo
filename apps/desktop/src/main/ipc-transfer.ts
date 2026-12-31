@@ -1,20 +1,15 @@
 import type { LoggerPort } from '@clipopo/core';
 import { dialog } from 'electron';
 import {
-  ClearLegacyLocalInputSchema,
-  EmptyIpcInputSchema,
   ExportMarkdownInputSchema,
   ImportMarkdownInputSchema,
   IPC_CHANNELS,
-  type LegacyLocalClearResultDto,
   type MarkdownExportResultDto,
   type MarkdownImportResultDto,
 } from '../shared/ipc.js';
 import type { LocalStore } from './db/local-store.js';
-import { getLegacyLocalDataSummary } from './db/local-store-legacy.js';
 import { registerSafeIpcHandler } from './ipc-wrapper.js';
 import type { DocumentMutations } from './document-mutations.js';
-import { createLegacyBackup } from './transfer/legacy-backup.js';
 import type { CasBlobStore } from './storage/cas-blob-store.js';
 import { exportDocumentsToMarkdownDir } from './transfer/markdown-export.js';
 import { importMarkdownDirectory, importMarkdownFiles } from './transfer/markdown-import.js';
@@ -26,14 +21,6 @@ export function registerTransferHandlers(deps: {
   readonly documents: DocumentMutations;
 }): void {
   const { logger, localStore, casStore, documents } = deps;
-  const legacy = createLegacyBackup(localStore, casStore);
-
-  registerSafeIpcHandler({
-    channel: IPC_CHANNELS.TRANSFER_GET_LEGACY_SUMMARY,
-    logger,
-    inputSchema: EmptyIpcInputSchema,
-    handler: () => getLegacyLocalDataSummary(localStore),
-  });
 
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.TRANSFER_EXPORT_MARKDOWN,
@@ -41,14 +28,11 @@ export function registerTransferHandlers(deps: {
     inputSchema: ExportMarkdownInputSchema,
     handler: async ({ input }): Promise<MarkdownExportResultDto> => {
       const scope = localStore.workspaceSignal;
-      if (input.scope !== 'legacy_local') localStore.requireAuthSession();
+      localStore.requireAuthSession();
       let targetDir = input.targetDir?.trim();
       if (!targetDir) {
         const picked = await dialog.showOpenDialog({
-          title:
-            input.scope === 'legacy_local'
-              ? '选择旧本地数据 Markdown 备份目录'
-              : '选择 Markdown 导出目录',
+          title: '选择 Markdown 导出目录',
           properties: ['openDirectory', 'createDirectory'],
         });
         if (picked.canceled || !picked.filePaths[0]) {
@@ -57,36 +41,20 @@ export function registerTransferHandlers(deps: {
             targetDir: null,
             exportedCount: 0,
             assetCount: 0,
-            exportedDocIds: [],
           };
         }
         targetDir = picked.filePaths[0];
       }
 
       scope.throwIfAborted();
-      const result =
-        input.scope === 'legacy_local'
-          ? await legacy.backup(targetDir)
-          : await exportDocumentsToMarkdownDir({
-              docs: localStore.listDocuments({ includeDeleted: false }),
-              targetDir,
-              casStore,
-            });
-      return {
-        canceled: false,
-        targetDir: result.targetDir,
-        exportedCount: result.exportedCount,
-        assetCount: result.assetCount,
-        exportedDocIds: [...result.exportedDocIds],
-      };
+      const result = await exportDocumentsToMarkdownDir({
+        docs: localStore.listDocuments(),
+        targetDir,
+        casStore,
+        signal: scope,
+      });
+      return { canceled: false, ...result };
     },
-  });
-
-  registerSafeIpcHandler({
-    channel: IPC_CHANNELS.TRANSFER_CLEAR_LEGACY_LOCAL,
-    logger,
-    inputSchema: ClearLegacyLocalInputSchema,
-    handler: ({ input }): Promise<LegacyLocalClearResultDto> => legacy.clear(input),
   });
 
   registerSafeIpcHandler({
@@ -122,22 +90,16 @@ export function registerTransferHandlers(deps: {
         paths = picked.filePaths;
       }
 
-      const createDocument: DocumentMutations['create'] = (input) => {
-        scope.throwIfAborted();
-        return documents.create(input);
+      scope.throwIfAborted();
+      const transfer = {
+        casStore,
+        signal: scope,
+        createDocument: documents.create.bind(documents),
       };
       const result =
         input.mode === 'directory'
-          ? await importMarkdownDirectory({
-              rootDir: paths[0]!,
-              casStore,
-              createDocument,
-            })
-          : await importMarkdownFiles({
-              filePaths: paths,
-              casStore,
-              createDocument,
-            });
+          ? await importMarkdownDirectory({ rootDir: paths[0]!, ...transfer })
+          : await importMarkdownFiles({ filePaths: paths, ...transfer });
 
       return {
         canceled: false,

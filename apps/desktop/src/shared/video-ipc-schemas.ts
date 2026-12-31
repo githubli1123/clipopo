@@ -39,7 +39,6 @@ export const VideoJobDtoSchema = z.object({
   sourceLabel: z.string().min(1),
   displayTitle: z.string().min(1),
   status: VideoJobStatusSchema,
-  expired: z.boolean().optional(),
   stage: VideoJobStageSchema,
   message: z.string().min(1),
   steps: z.array(VideoJobTraceEntrySchema).default([]),

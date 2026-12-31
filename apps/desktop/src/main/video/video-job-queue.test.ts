@@ -13,11 +13,7 @@ import {
   INTERRUPTED_JOB_ERROR,
   VIDEO_JOB_QUEUE_KV_KEY,
 } from './video-job-store.js';
-import {
-  buildCanonicalVideoSourceKey,
-  normalizeLocalPathForKey,
-  normalizeVideoUrlForKey,
-} from './video-key-normalizer.js';
+import { buildCanonicalVideoSourceKey, normalizeVideoUrlForKey } from './video-key-normalizer.js';
 
 function createNoopLogger(): LoggerPort {
   const logger: LoggerPort = {
@@ -34,7 +30,7 @@ function createNoopLogger(): LoggerPort {
 function makeDoc(id: string, title: string): LocalDocument {
   return {
     id,
-    ownerUserId: null,
+    ownerUserId: 'alice',
     kind: 'video_note',
     title,
     contentMd: '',
@@ -47,10 +43,10 @@ function makeDoc(id: string, title: string): LocalDocument {
     wordCount: 0,
     assetHashes: [],
     mediaManifest: [],
-    syncStatus: 'local',
+    syncStatus: 'synced',
+    syncSeq: 1,
     baseVersion: 0,
     localRev: 1,
-    conflictOf: null,
     createdAt: '2026-12-22T00:00:00.000Z',
     updatedAt: '2026-12-22T00:00:00.000Z',
     deletedAt: null,
@@ -67,8 +63,9 @@ describe('VideoJobQueue', () => {
       await blocked.promise;
       return ok(makeDoc(input.taskId, input.filePath));
     });
+    const previousQueue = workspaceKey('video_job_queue_v1', user('alice'));
     store.setKv(
-      VIDEO_JOB_QUEUE_KV_KEY,
+      previousQueue,
       JSON.stringify([{ id: 'old', sourceKind: 'local_file', status: 'queued', dedupeKey: 'old' }]),
     );
     const queue = new VideoJobQueue({
@@ -80,6 +77,7 @@ describe('VideoJobQueue', () => {
     try {
       expect(queue.listJobs()).toEqual([]);
       store.setAuthSession(user('alice'));
+      expect(queue.listJobs()).toEqual([]);
       queue.enqueueLocalFiles({ filePaths: ['private.mp4', 'queued.mp4'] });
       const signal = importLocalFile.mock.calls[0]?.[1]?.signal;
       const date = '2026-12-01T00:00:00Z';
@@ -105,63 +103,12 @@ describe('VideoJobQueue', () => {
       );
       expect(done).not.toHaveBeenCalled();
       expect(importLocalFile).toHaveBeenCalledTimes(1);
-      expect(store.getKv(VIDEO_JOB_QUEUE_KV_KEY)).toContain('old');
+      expect(store.getKv(previousQueue)).toContain('old');
     } finally {
       queue.dispose();
       store.close();
     }
   });
-  it('never resumes guest or legacy jobs, even after retrying or restarting', () => {
-    const store = new LocalStore(':memory:');
-    const persistence = createKvVideoJobStore(store);
-    const importLocalFile = vi.fn().mockResolvedValue(ok(makeDoc('new', 'private.mp4')));
-    const jobs = ['local_only', 'inherit'].map((syncPolicy, index) => ({
-      id: syncPolicy,
-      dedupeKey: 'file:' + normalizeLocalPathForKey('private.mp4'),
-      sourceKind: 'local_file',
-      filePath: 'private.mp4',
-      syncPolicy,
-      status: index ? 'failed' : 'queued',
-      stage: 'transcribing',
-    }));
-    const account = user('alice');
-    const key = workspaceKey(VIDEO_JOB_QUEUE_KV_KEY, account);
-    store.setKv(workspaceKey(VIDEO_JOB_QUEUE_KV_KEY, null), JSON.stringify(jobs));
-    expect(persistence.load()).toEqual([]);
-    store.setAuthSession(account);
-    store.setKv(key, JSON.stringify(jobs));
-    const queue = new VideoJobQueue({
-      localImporter: { importLocalFile },
-      persistence,
-      logger: createNoopLogger(),
-    });
-    try {
-      expect(queue.listJobs()).toHaveLength(2);
-      for (const job of queue.listJobs()) {
-        expect(job).toMatchObject({
-          status: 'failed',
-          stage: 'queued',
-          expired: true,
-        });
-        expect(job.error).toContain('重新添加');
-        expect(job).not.toHaveProperty('syncPolicy');
-        expect(() => queue.retryJob(job.id)).toThrow();
-      }
-      queue.dismissJob('local_only');
-      expect(store.getKv(key)).not.toContain('syncPolicy');
-      queue.resetWorkspace();
-      expect(() => queue.retryJob('inherit')).toThrow();
-      expect(importLocalFile).not.toHaveBeenCalled();
-      const added = queue.enqueueLocalFiles({ filePaths: ['private.mp4'] });
-      expect(added.skippedDuplicates).toBe(0);
-      expect(added.enqueued).toHaveLength(1);
-      expect(importLocalFile).toHaveBeenCalledTimes(1);
-    } finally {
-      queue.dispose();
-      store.close();
-    }
-  });
-
   it('deduplicates active paths and processes jobs sequentially in FIFO order', async () => {
     const order: string[] = [];
     const resolvers: Array<() => void> = [];

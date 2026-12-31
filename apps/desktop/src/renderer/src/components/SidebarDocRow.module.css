@@ -66,12 +66,6 @@
   white-space: nowrap;
 }
 
-.conflictTag {
-  color: var(--danger);
-  font-weight: 500;
-  margin-inline-end: 4px;
-}
-
 .trailing {
   position: relative;
   width: 56px;

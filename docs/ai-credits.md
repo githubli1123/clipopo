@@ -6,7 +6,7 @@ Phase 2.2 提供按步骤调用的服务端接口。桌面和手机可以查看�
 
 1. 本地开发时，按 [服务端示例](../apps/server/.env.example) 把设置填入 `apps/server/.env`。根目录的 `.env` 也会被抓取进程读取，密钥只放在服务端。生产部署使用 [生产模板](../deploy/prod.env.example) 和 [VPS 指南](./deploy-vps.md)。
 2. 填入 `DASHSCOPE_API_KEY`。将 `AI_FLASH_MODEL` 和 `AI_PRO_MODEL` 分别设为账号开通的、支持文本和图片输入的百炼模型 ID。两档均走兼容模式的 Chat Completions 接口。转写默认用 `AI_ASR_MODEL=paraformer-v2`。默认地址为 `https://dashscope.aliyuncs.com`，只可使用可信的 HTTPS 服务地址。
-3. 本地执行 `pnpm --filter @clipopo/server db:migrate` 应用 `0005_ai_credits` 后重启服务。生产 Compose 启动时自动迁移。缺少密钥或某档模型名时，对应的新请求在预留积分前被拒绝。普通剪藏仍可用。
+3. 本地执行 `pnpm --filter @clipopo/server db:migrate` 在独立新库安装含积分表的 `0000_clipopo` 后重启服务。生产 Compose 启动时自动迁移。缺少密钥或某档模型名时，对应的新请求在预留积分前被拒绝。普通剪藏仍可用。
 
 ## 默认计费
 

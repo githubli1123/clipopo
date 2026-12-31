@@ -11,7 +11,6 @@ import {
   SidebarSimpleIcon,
   SunIcon,
   TrashIcon,
-  WarningIcon,
 } from '@phosphor-icons/react';
 import { useState, type JSX, type Ref } from 'react';
 import type { HeaderUpdateView } from '../hooks/useAppUpdate.js';
@@ -125,9 +124,6 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
     }
   }
 
-  const showAbnormalBadge =
-    doc?.syncStatus === 'conflict' || doc?.syncStatus === 'pending_cloud_revoke';
-
   const overflow: MenuAction[] = [];
   const foldNavigation = compact && !!doc;
   if (foldNavigation && onGoForward) {
@@ -143,7 +139,6 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
   }
   const editLabel = editMode ? '阅读' : '编辑';
   const EditIcon = editMode ? EyeIcon : PencilSimpleIcon;
-  const statusLabel = doc?.syncStatus === 'conflict' ? '旧版冲突副本' : '旧版移除请求未完成';
 
   return (
     <header className={styles.header} data-compact={compact || undefined}>
@@ -215,17 +210,6 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
               applyingUpdate={applyingUpdate}
               onApplyUpdate={onApplyUpdate}
             />
-          )}
-
-          {showAbnormalBadge && (
-            <span
-              className={styles.alertBadge}
-              title={compact ? statusLabel : undefined}
-              data-tone={doc.syncStatus === 'conflict' ? 'danger' : 'warning'}
-            >
-              <WarningIcon size={14} aria-hidden="true" />
-              <span className={compact ? 'sr-only' : undefined}>{statusLabel}</span>
-            </span>
           )}
 
           {doc &&

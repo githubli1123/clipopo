@@ -8,6 +8,7 @@ import {
   ClipEnqueueInputSchema,
   DocsCreateNoteInputSchema,
   DocsUpdateInputSchema,
+  ExportMarkdownInputSchema,
   VideoEnqueueUrlsInputSchema,
   VideoEnqueueLocalInputSchema,
   VideoUpdateSettingsInputSchema,
@@ -18,6 +19,11 @@ import {
 } from './ipc.js';
 
 describe('desktop IPC contracts', () => {
+  it('accepts ordinary exports and rejects obsolete scopes', () => {
+    expect(ExportMarkdownInputSchema.safeParse({}).success).toBe(true);
+    expect(ExportMarkdownInputSchema.safeParse({ scope: 'legacy' }).success).toBe(false);
+  });
+
   it('validates ClientErrorReportSchema and AckEnvelopeSchema', () => {
     const validReport = ClientErrorReportSchema.parse({
       source: 'error-boundary',

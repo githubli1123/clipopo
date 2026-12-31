@@ -37,7 +37,10 @@ interface ScannedDirectory {
   readonly filenameIndex: ReadonlyMap<string, readonly string[]>;
 }
 
-async function scanMarkdownDirectory(rootDir: string): Promise<ScannedDirectory> {
+async function scanMarkdownDirectory(
+  rootDir: string,
+  signal?: AbortSignal,
+): Promise<ScannedDirectory> {
   const realRoot = await realpath(rootDir);
   const visitedDirs = new Set<string>([realRoot]);
   const mdFiles: string[] = [];
@@ -49,6 +52,7 @@ async function scanMarkdownDirectory(rootDir: string): Promise<ScannedDirectory>
     entries.sort((a, b) => a.name.localeCompare(b.name));
 
     for (const entry of entries) {
+      signal?.throwIfAborted();
       if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) {
         continue;
       }
@@ -126,6 +130,7 @@ async function importSingleMarkdownFile(params: {
   readonly rawCategorySegments: readonly string[];
   readonly isSingleArticleBundle: boolean;
   readonly assetCtx: ImportAssetContext;
+  readonly signal?: AbortSignal;
   readonly createDocument: DocumentWriter['create'];
 }): Promise<{
   readonly flattened: boolean;
@@ -157,6 +162,7 @@ async function importSingleMarkdownFile(params: {
   );
   const kind: DocumentKind = fields.kind ?? (fields.sourceUrl ? 'article_clip' : 'note');
 
+  params.signal?.throwIfAborted();
   await params.createDocument({
     kind,
     title,
@@ -174,10 +180,11 @@ async function importSingleMarkdownFile(params: {
 
 export async function importMarkdownDirectory(params: {
   readonly rootDir: string;
+  readonly signal?: AbortSignal;
   readonly createDocument: DocumentWriter['create'];
   readonly casStore: CasBlobStore;
 }): Promise<MarkdownImportResult> {
-  const scanned = await scanMarkdownDirectory(params.rootDir);
+  const scanned = await scanMarkdownDirectory(params.rootDir, params.signal);
   const assetCtx: ImportAssetContext = {
     realImportRoot: scanned.realRoot,
     filenameIndex: scanned.filenameIndex,
@@ -192,6 +199,7 @@ export async function importMarkdownDirectory(params: {
   const errors: MarkdownImportErrorItem[] = [];
 
   for (const mdFilePath of scanned.mdFiles) {
+    params.signal?.throwIfAborted();
     const mdDir = dirname(mdFilePath);
     const isBundle =
       basename(mdFilePath).toLowerCase() === 'index.md' &&
@@ -208,6 +216,7 @@ export async function importMarkdownDirectory(params: {
         rawCategorySegments: rawSegments,
         isSingleArticleBundle: isBundle,
         assetCtx,
+        signal: params.signal,
         createDocument: params.createDocument,
       });
       if (res.skipped) {
@@ -218,6 +227,7 @@ export async function importMarkdownDirectory(params: {
         assetCount += res.assetCount;
       }
     } catch (error: unknown) {
+      params.signal?.throwIfAborted();
       errors.push({
         path: relative(scanned.realRoot, mdFilePath),
         message: error instanceof Error ? error.message : 'Failed to import markdown file',
@@ -225,11 +235,13 @@ export async function importMarkdownDirectory(params: {
     }
   }
 
+  params.signal?.throwIfAborted();
   return { importedCount, flattenedFolderCount, assetCount, skippedCount, errors };
 }
 
 export async function importMarkdownFiles(params: {
   readonly filePaths: readonly string[];
+  readonly signal?: AbortSignal;
   readonly createDocument: DocumentWriter['create'];
   readonly casStore: CasBlobStore;
 }): Promise<MarkdownImportResult> {
@@ -241,6 +253,7 @@ export async function importMarkdownFiles(params: {
   const errors: MarkdownImportErrorItem[] = [];
 
   for (const rawPath of params.filePaths) {
+    params.signal?.throwIfAborted();
     try {
       const realFile = await realpath(rawPath);
       if (!MARKDOWN_EXTS.has(extname(realFile).toLowerCase())) {
@@ -258,6 +271,7 @@ export async function importMarkdownFiles(params: {
         rawCategorySegments: [],
         isSingleArticleBundle: basename(realFile).toLowerCase() === 'index.md',
         assetCtx,
+        signal: params.signal,
         createDocument: params.createDocument,
       });
       if (res.skipped) {
@@ -268,6 +282,7 @@ export async function importMarkdownFiles(params: {
         assetCount += res.assetCount;
       }
     } catch (error: unknown) {
+      params.signal?.throwIfAborted();
       errors.push({
         path: basename(rawPath),
         message: error instanceof Error ? error.message : 'Failed to import markdown file',
@@ -275,5 +290,6 @@ export async function importMarkdownFiles(params: {
     }
   }
 
+  params.signal?.throwIfAborted();
   return { importedCount, flattenedFolderCount, assetCount, skippedCount, errors };
 }

@@ -54,21 +54,6 @@ describe('VideoJobView', () => {
     expect(html).toContain('取消任务');
   });
 
-  it('lets the user remove a legacy private task without offering to run it as a cloud job', () => {
-    const html = renderToStaticMarkup(
-      <VideoJobView
-        job={createJob({ status: 'failed', expired: true, error: '请重新添加' })}
-        onCancel={vi.fn()}
-        onRetry={vi.fn()}
-        onDismiss={vi.fn()}
-        onCopySource={vi.fn()}
-      />,
-    );
-    expect(html).toContain('请重新添加');
-    expect(html).toContain('移除任务');
-    expect(html).not.toContain('重新运行');
-  });
-
   it('renders error details with retry and dismiss actions when job fails', () => {
     const html = renderToStaticMarkup(
       <VideoJobView

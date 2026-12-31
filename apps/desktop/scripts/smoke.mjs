@@ -12,8 +12,8 @@ async function checkStartup(executable, profile) {
   const child = spawn(executable, ['--user-data-dir=' + profile], { stdio: 'inherit' });
   const closed = once(child, 'close');
   try {
-    const log = join(profile, 'logs', 'clipopo.log');
-    const expected = ['clipopo:docs:list', 'clipopo:auth:list-profiles', 'clipopo:settings:get'];
+    const log = join(profile, 'Clipopo Workspace', 'logs', 'clipopo.log');
+    const expected = ['clipopo:auth:get-session', 'clipopo:auth:list-profiles'];
     for (let attempt = 0; attempt < 120; attempt++) {
       await delay(250);
       if (child.exitCode !== null) throw new Error('Desktop exited during startup');
@@ -21,7 +21,7 @@ async function checkStartup(executable, profile) {
       const completed = lines.split('\n').filter((line) => line.includes('"ipc completed"'));
       if (expected.every((channel) => completed.some((line) => line.includes(channel)))) return;
     }
-    throw new Error('Desktop did not finish loading the library and account list');
+    throw new Error('Desktop did not finish loading the sign-in page and account list');
   } finally {
     child.kill();
     const timeout = setTimeout(() => child.kill('SIGKILL'), 5000);

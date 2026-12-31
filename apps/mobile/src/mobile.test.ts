@@ -116,10 +116,11 @@ describe('mobile HTTP boundary', () => {
     reply({
       synced: [],
       conflicts: [{ id: doc.id, reason: 'VERSION_MISMATCH', serverDoc: doc }],
-      revoked: [],
+      rejected: [],
     });
     await expect(api.remove(doc)).rejects.toThrow('刷新');
     expect(network.mock.lastCall?.[1].body).toContain('"baseVersion":1');
+    expect(network.mock.lastCall?.[1].body).toContain('"deleted":true');
     reply({ restored: [], notFound: ['d1'] });
     await expect(api.restore('d1')).rejects.toThrow('保留期');
   });

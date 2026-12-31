@@ -52,21 +52,14 @@ export function normalizeServerScope(serverUrl?: string): string | null {
   }
 }
 
-function buildSyncCursorKey(userId?: string, serverUrl?: string): string {
-  const scope = normalizeServerScope(serverUrl);
-  if (userId && scope) {
-    return `sync_cursor:${scope}:${userId}`;
-  }
-  return userId ? `sync_cursor:${userId}` : 'sync_cursor';
+function buildSyncCursorKey(userId: string, serverUrl: string): string {
+  return 'sync_cursor:' + JSON.stringify([normalizeServerScope(serverUrl), userId]);
 }
 
-function buildDeviceIdKey(email: string, serverUrl?: string): string | null {
+function buildDeviceIdKey(email: string, serverUrl: string): string | null {
   const normalized = email.trim().toLowerCase();
-  if (!normalized) {
-    return null;
-  }
   const scope = normalizeServerScope(serverUrl);
-  return scope ? `device_id:${scope}:${normalized}` : `device_id:${normalized}`;
+  return normalized && scope ? 'device_id:' + JSON.stringify([scope, normalized]) : null;
 }
 
 export class LocalStoreKvAndBlobs {
@@ -126,7 +119,7 @@ export class LocalStoreKvAndBlobs {
     this.setKv('auth_session', JSON.stringify(stored));
   }
 
-  getSyncCursor(userId?: string, serverUrl?: string): number {
+  getSyncCursor(userId: string, serverUrl: string): number {
     const key = buildSyncCursorKey(userId, serverUrl);
     const raw = this.getKv(key);
     if (!raw) {
@@ -136,28 +129,17 @@ export class LocalStoreKvAndBlobs {
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
   }
 
-  setSyncCursor(cursor: number, userId?: string, serverUrl?: string): void {
+  setSyncCursor(cursor: number, userId: string, serverUrl: string): void {
     const key = buildSyncCursorKey(userId, serverUrl);
     this.setKv(key, String(Math.max(0, Math.floor(cursor))));
   }
 
-  getDeviceIdForEmail(email: string, serverUrl?: string): string | null {
-    const scopedKey = buildDeviceIdKey(email, serverUrl);
-    if (!scopedKey) {
-      return null;
-    }
-    const scoped = this.getKv(scopedKey);
-    if (scoped !== null) {
-      return scoped;
-    }
-    const legacyKey = buildDeviceIdKey(email);
-    if (legacyKey && legacyKey !== scopedKey) {
-      return this.getKv(legacyKey);
-    }
-    return null;
+  getDeviceIdForEmail(email: string, serverUrl: string): string | null {
+    const key = buildDeviceIdKey(email, serverUrl);
+    return key ? this.getKv(key) : null;
   }
 
-  setDeviceIdForEmail(email: string, deviceId: string, serverUrl?: string): void {
+  setDeviceIdForEmail(email: string, deviceId: string, serverUrl: string): void {
     const key = buildDeviceIdKey(email, serverUrl);
     if (!key || !deviceId.trim()) {
       return;

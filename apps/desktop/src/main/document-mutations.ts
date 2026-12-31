@@ -72,7 +72,7 @@ export class DocumentMutations implements DocumentWriter {
 
   private current(id: string): LocalDocument {
     const doc = this.store.getCloudDocument(id);
-    if (!doc) throwAppError('NOT_FOUND', '找不到云端文档。旧版私有文档请先导出备份');
+    if (!doc) throwAppError('NOT_FOUND', '找不到云端文档');
     if (doc.deletedAt) throwAppError('CONFLICT', '文档已删除，请先从回收站恢复');
     return doc;
   }
@@ -139,7 +139,7 @@ export class DocumentMutations implements DocumentWriter {
     };
     signal.throwIfAborted();
     const response = valueOf(
-      await this.cloud.pushSync(session, { deviceId: session.device.id, docs: [doc], revokes: [] }),
+      await this.cloud.pushSync(session, { deviceId: session.device.id, docs: [doc] }),
     );
     signal.throwIfAborted();
     const rejected = response.rejected[0];

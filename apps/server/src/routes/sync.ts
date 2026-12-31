@@ -8,7 +8,6 @@ import {
   type SyncPushAck,
   type SyncPushResponse,
   type SyncRejected,
-  type SyncRevokeAck,
 } from '@clipopo/shared';
 import { Hono, type MiddlewareHandler } from 'hono';
 import type { ServerAppVariables } from '../http.js';
@@ -55,7 +54,6 @@ export function createSyncRoutes(deps: {
 
     const synced: SyncPushAck[] = [];
     const conflicts: SyncConflict[] = [];
-    const revoked: SyncRevokeAck[] = [];
     const rejected: SyncRejected[] = [];
 
     for (const doc of input.docs) {
@@ -78,14 +76,7 @@ export function createSyncRoutes(deps: {
       }
     }
 
-    for (const item of input.revokes) {
-      const ack = await deps.docRepo.revokeDoc(authUser.userId, item, now);
-      if (ack) {
-        revoked.push(ack);
-      }
-    }
-
-    const payload: SyncPushResponse = { synced, conflicts, revoked, rejected };
+    const payload: SyncPushResponse = { synced, conflicts, rejected };
     return okEnvelope(c, payload, 200);
   });
 

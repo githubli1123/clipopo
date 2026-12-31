@@ -26,8 +26,8 @@ function makeDoc(overrides?: Partial<DesktopDocDto>): DesktopDocDto {
     wordCount: 900,
     assetHashes: ['a'.repeat(64)],
     syncStatus: 'synced',
+    syncSeq: 1,
     baseVersion: 3,
-    conflictOf: null,
     createdAt: '2026-12-20T08:00:00.000Z',
     updatedAt: '2026-12-27T08:00:00.000Z',
     deletedAt: null,
@@ -259,14 +259,14 @@ describe('Phase 4 reading & editing experience', () => {
   it('skips an empty outline and keeps the close and reparse controls independent of the disclosure', () => {
     const close = vi.fn();
     const reparse = vi.fn();
-    const doc = makeDoc({ contentMd: '无标题正文', assetHashes: [], syncStatus: 'conflict' });
+    const doc = makeDoc({ contentMd: '无标题正文', assetHashes: [] });
     act(() =>
       root.render(<RightOutlinePanel doc={doc} overlay onClose={close} onOpenReparse={reparse} />),
     );
     const panel = host.querySelector('aside[data-overlay="true"]');
     expect(panel?.textContent).not.toContain('章节目录');
     expect(panel?.textContent).not.toContain('附件清单');
-    expect(panel?.querySelector('[role="alert"]')?.textContent).toContain('冲突副本');
+    expect(panel?.querySelector('[role="alert"]')?.textContent).toBeUndefined();
     act(() => panel?.querySelector<HTMLButtonElement>('[aria-label="重新解析..."]')?.click());
     expect(reparse).toHaveBeenCalledOnce();
     expect(panel?.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded')).toBe(

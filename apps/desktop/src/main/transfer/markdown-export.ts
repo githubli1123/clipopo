@@ -20,7 +20,6 @@ export interface MarkdownExportResult {
   readonly targetDir: string;
   readonly exportedCount: number;
   readonly assetCount: number;
-  readonly exportedDocIds: readonly string[];
 }
 
 function safeSlug(raw: string, max = 60): string {
@@ -99,17 +98,7 @@ async function reserveUniqueBundleDir(
   return fallback;
 }
 
-export interface ExportedFile {
-  path: string;
-  size: number;
-  mtimeMs: number;
-}
-
-async function writeVerifiedFile(
-  filePath: string,
-  content: string | Uint8Array,
-  files?: ExportedFile[],
-): Promise<void> {
+async function writeVerifiedFile(filePath: string, content: string | Uint8Array): Promise<void> {
   const tmpPath = `${filePath}.tmp-${randomUUID()}`;
   await writeFile(tmpPath, content);
   await rename(tmpPath, filePath);
@@ -119,29 +108,29 @@ async function writeVerifiedFile(
       retryable: false,
     });
   }
-  files?.push({ path: filePath, size: info.size, mtimeMs: info.mtimeMs });
 }
 
 export async function exportDocumentsToMarkdownDir(params: {
-  readonly backupFiles?: ExportedFile[];
+  readonly signal?: AbortSignal;
   readonly docs: readonly LocalDocument[];
   readonly targetDir: string;
   readonly casStore: CasBlobStore;
 }): Promise<MarkdownExportResult> {
+  params.signal?.throwIfAborted();
   const absRoot = resolve(params.targetDir);
   await mkdir(absRoot, { recursive: true });
 
   let assetCount = 0;
-  const exportedDocIds: string[] = [];
 
   for (const doc of params.docs) {
+    params.signal?.throwIfAborted();
     const shortId = doc.id.slice(0, 8).replace(/[^a-zA-Z0-9_-]/g, '_') || 'doc';
     const slug = `${safeSlug(doc.title)}-${shortId}`;
     const categorySegments = doc.folderPath ? doc.folderPath.split('/').filter(Boolean) : [];
     const bundleDir = await reserveUniqueBundleDir(absRoot, categorySegments, slug);
 
     const allHashes = new Set([
-      ...(params.backupFiles ? doc.assetHashes : []),
+      ...doc.assetHashes,
       ...extractBlobHashesFromMarkdown(doc.contentMd),
       ...extractBlobHashesFromMediaManifest(doc.mediaManifest),
     ]);
@@ -151,15 +140,15 @@ export async function exportDocumentsToMarkdownDir(params: {
     const assetsDir = join(bundleDir, 'assets');
     let assetsDirReady = false;
     for (const rawHash of allHashes) {
+      params.signal?.throwIfAborted();
       const hash = rawHash.toLowerCase();
       const blob = await params.casStore.readBytes(hash);
+      params.signal?.throwIfAborted();
       if (!blob || blob.data.byteLength === 0) {
-        if (params.backupFiles)
-          throwAppError(
-            'STORAGE_IO_ERROR',
-            '「' + doc.title + '」缺少本地附件，备份不完整。原文件已保留。',
-          );
-        continue;
+        throwAppError(
+          'STORAGE_IO_ERROR',
+          '「' + doc.title + '」缺少本地附件，导出不完整。请联网同步后重试。',
+        );
       }
       if (!assetsDirReady) {
         await mkdir(assetsDir, { recursive: true });
@@ -167,23 +156,23 @@ export async function exportDocumentsToMarkdownDir(params: {
       }
       const fileName = `${hash.slice(0, 12)}.${extFromMime(blob.mimeType)}`;
       const relPath = `assets/${fileName}`;
-      await writeVerifiedFile(join(assetsDir, fileName), blob.data, params.backupFiles);
+      await writeVerifiedFile(join(assetsDir, fileName), blob.data);
       replacements.set(`blob://${hash}`, relPath);
       blobRelByHash.set(hash, relPath);
       assetCount += 1;
     }
 
+    params.signal?.throwIfAborted();
     let bodyMd = rewriteImageUrls(doc.contentMd, replacements);
     bodyMd = rewriteExportMediaRefs(bodyMd, doc.mediaManifest, blobRelByHash);
     const fullMd = `${buildPortableFrontmatter(doc)}\n${bodyMd}\n`;
-    await writeVerifiedFile(join(bundleDir, 'index.md'), fullMd, params.backupFiles);
-    exportedDocIds.push(doc.id);
+    await writeVerifiedFile(join(bundleDir, 'index.md'), fullMd);
   }
 
+  params.signal?.throwIfAborted();
   return {
     targetDir: absRoot,
-    exportedCount: exportedDocIds.length,
+    exportedCount: params.docs.length,
     assetCount,
-    exportedDocIds,
   };
 }

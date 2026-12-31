@@ -6,7 +6,10 @@ const DesktopEnvSchema = z.object({
   CLIPOPO_SERVER_URL: z.string().min(1).default('http://127.0.0.1:8788'),
   CLIPOPO_UPDATE_SERVER_URL: z.string().min(1).default('https://clipopo.gulpwarm.cn'),
   CLIPOPO_ENABLE_DEV_UPDATER: z.enum(['0', '1', 'true', 'false']).optional(),
-  CLIPOPO_DEBUG_INSTANCE: z.string().min(1).optional(),
+  CLIPOPO_DEBUG_INSTANCE: z
+    .string()
+    .regex(/^[\w-]+$/)
+    .optional(),
   CLIPOPO_DEBUG_DUMP_CLIP: z.enum(['0', '1', 'true', 'false']).optional(),
   CLIPOPO_FFMPEG_PATH: z.string().min(1).optional(),
   CLIPOPO_FFPROBE_PATH: z.string().min(1).optional(),

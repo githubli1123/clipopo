@@ -208,15 +208,13 @@ export function VideoJobView(props: VideoJobViewProps): JSX.Element {
                   <Button icon={TrashIcon} onClick={() => onDismiss(job.id)}>
                     移除任务
                   </Button>
-                  {!job.expired && (
-                    <Button
-                      variant="primary"
-                      icon={ArrowCounterClockwiseIcon}
-                      onClick={() => onRetry(job.id)}
-                    >
-                      重新运行
-                    </Button>
-                  )}
+                  <Button
+                    variant="primary"
+                    icon={ArrowCounterClockwiseIcon}
+                    onClick={() => onRetry(job.id)}
+                  >
+                    重新运行
+                  </Button>
                 </>
               ) : (
                 <Button icon={XCircleIcon} onClick={() => onCancel(job.id)}>

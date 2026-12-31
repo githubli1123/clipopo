@@ -6,7 +6,7 @@ import { DocumentMutations } from './document-mutations.js';
 import { toByteStream } from './storage/cas-blob-store.js';
 import { createDevice, doc, user, hash, image } from './sync/test-device.js';
 
-const noWrites: SyncPushResponse = { synced: [], revoked: [], rejected: [], conflicts: [] };
+const noWrites: SyncPushResponse = { synced: [], rejected: [], conflicts: [] };
 
 describe('Desktop document writes', () => {
   let device: ReturnType<typeof createDevice>;

@@ -5,43 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1797228064525,
-      "tag": "0000_nosy_prodigy",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1797321068125,
-      "tag": "0001_add_document_media_manifest",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1798015857392,
-      "tag": "0002_add_clip_failure_reports",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1798555910792,
-      "tag": "0003_multi_device_clip_jobs_and_folders",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1798634602968,
-      "tag": "0004_mobile_push",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1798651398291,
-      "tag": "0005_ai_credits",
+      "when": 1798695639108,
+      "tag": "0000_clipopo",
       "breakpoints": true
     }
   ]

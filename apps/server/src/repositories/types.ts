@@ -24,8 +24,6 @@ import type {
   SyncPushAck,
   SyncPushDoc,
   SyncRejected,
-  SyncRevokeAck,
-  SyncRevokeItem,
   UpdateDeviceRequest,
   UserProfile,
 } from '@clipopo/shared';
@@ -93,7 +91,6 @@ export interface DocumentRepository {
     | { readonly kind: 'conflict'; readonly conflict: SyncConflict }
     | { readonly kind: 'rejected'; readonly rejected: SyncRejected }
   >;
-  revokeDoc(userId: string, item: SyncRevokeItem, now?: Date): Promise<SyncRevokeAck | null>;
   pullSince(userId: string, cursor: number, limit: number): Promise<SyncPullResponse>;
   patchMetadata(
     userId: string,

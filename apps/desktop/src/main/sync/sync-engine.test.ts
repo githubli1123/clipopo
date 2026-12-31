@@ -115,18 +115,9 @@ describe('SyncEngine reads back cloud writes into SQLite, local assets and the M
     expect(requests.filter((path) => path === `GET /v1/blobs/${hash}`)).toHaveLength(2);
   });
 
-  it('does not upload legacy rows on login, polling or manual refresh', async () => {
+  it('does not re-upload cached documents on login, polling or manual refresh', async () => {
     const { engine, store, requests } = device;
-    store.createDocument({
-      kind: 'note',
-      title: 'Private',
-      contentMd: 'Never upload',
-    });
-    store.createDocument({
-      kind: 'note',
-      title: 'Pending',
-      contentMd: 'Legacy draft',
-    });
+    store.applyRemoteDocument(doc(1));
     await engine.syncNow('login');
     await engine.syncNow('poll');
     await engine.syncNow('manual');

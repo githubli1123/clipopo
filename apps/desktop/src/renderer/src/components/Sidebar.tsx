@@ -118,19 +118,16 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     let articleClip = 0;
     let note = 0;
     let videoNote = 0;
-    let conflicts = 0;
     for (const doc of docs) {
       if (doc.kind === 'article_clip') articleClip += 1;
       else if (doc.kind === 'note') note += 1;
       else if (doc.kind === 'video_note') videoNote += 1;
-      if (doc.syncStatus === 'conflict') conflicts += 1;
     }
     return {
       all: docs.length,
       article_clip: articleClip,
       note,
       video_note: videoNote,
-      conflicts,
     };
   }, [docs]);
 
@@ -254,7 +251,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                     hoverPreview={hoverPreview}
                     onSelect={onSelectVideoJob}
                     onCancel={onCancelVideoJob}
-                    onRetry={job.expired ? undefined : onRetryVideoJob}
+                    onRetry={onRetryVideoJob}
                     onDismiss={onDismissVideoJob}
                   />
                 ))}
@@ -300,7 +297,6 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             syncing={syncing}
             onOpenSettings={onOpenSettings}
             onSyncNow={onSyncNow}
-            conflicts={counts.conflicts}
           />
         </aside>
       )}

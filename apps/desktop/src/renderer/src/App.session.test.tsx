@@ -27,13 +27,6 @@ function session(id: string | null, serverUrl = server) {
   };
 }
 const ok = <T,>(value: T) => ({ ok: true, value });
-const empty = {
-  totalCount: 0,
-  unownedCount: 0,
-  localOnlyCount: 0,
-  conflictCount: 0,
-  pendingRevokeCount: 0,
-};
 let current: ReturnType<typeof session>;
 const doc = () => ({
   id: 'same-id',
@@ -45,6 +38,7 @@ const doc = () => ({
   wordCount: 4,
   baseVersion: 1,
   syncStatus: 'synced',
+  syncSeq: 1,
   updatedAt: '2026-12-27T10:00:00Z',
 });
 function createBridge() {
@@ -61,10 +55,8 @@ function createBridge() {
       current = session(null);
       return Promise.resolve(ok({ accepted: true }));
     }),
-    getLegacyLocalDataSummary: vi.fn().mockResolvedValue(ok(empty)),
     exportMarkdown: vi.fn(),
     importMarkdown: vi.fn(),
-    clearLegacyLocalData: vi.fn(),
     listDocs: vi.fn().mockImplementation(() => Promise.resolve(ok([doc()]))),
     getDoc: vi.fn().mockImplementation(() => Promise.resolve(ok(doc()))),
     updateDoc: vi.fn().mockResolvedValue({ ok: false, error: { message: '未保存' } }),
@@ -210,42 +202,6 @@ it('retains the form on login failure, clears credentials on a server change and
     await deferred.promise;
   });
   expect(host.textContent).toContain('new 的笔记');
-});
-
-it('keeps legacy documents until a verified export is explicitly confirmed', async () => {
-  bridge.getLegacyLocalDataSummary.mockResolvedValueOnce(
-    ok({ ...empty, totalCount: 1, unownedCount: 1 }),
-  );
-  bridge.exportMarkdown
-    .mockResolvedValueOnce({ ok: false, error: { message: '备份失败' } })
-    .mockResolvedValue(
-      ok({
-        targetDir: '/backups',
-        exportedCount: 1,
-        assetCount: 2,
-        exportedDocIds: ['private'],
-      }),
-    );
-  bridge.clearLegacyLocalData.mockResolvedValue(ok({ deletedDocCount: 1, freedBytes: 0 }));
-  await render();
-  expect(host.textContent).toContain('检测到 1 篇旧版本地文档');
-  await click('导出备份并清理...');
-  expect(host.textContent).toContain('备份失败');
-  expect(host.querySelector('dialog')).toBeNull();
-  await click('导出备份并清理...');
-  expect(document.activeElement).toBe(button('暂不清空'));
-  await click('暂不清空');
-  expect(bridge.clearLegacyLocalData).not.toHaveBeenCalled();
-  await click('导出备份并清理...');
-  expect(bridge.exportMarkdown).toHaveBeenLastCalledWith({ scope: 'legacy_local' });
-  await click('确认清空旧本地记录');
-  expect(bridge.clearLegacyLocalData).toHaveBeenCalledExactlyOnceWith({
-    verifiedTargetDir: '/backups',
-    exportedDocIds: ['private'],
-  });
-  expect(host.textContent).toContain('已清空 1 篇旧本地记录');
-  expect(bridge.importMarkdown).not.toHaveBeenCalled();
-  expect(bridge.listDocs).not.toHaveBeenCalled();
 });
 
 it('restores cached reading offline and removes the workspace immediately on logout', async () => {

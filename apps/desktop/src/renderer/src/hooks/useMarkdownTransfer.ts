@@ -1,32 +1,19 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { LegacyLocalDataSummaryDto, MarkdownImportResultDto } from '../../../shared/ipc.js';
+import { useCallback, useState } from 'react';
+import type { MarkdownImportResultDto } from '../../../shared/ipc.js';
 
-export type TransferBusyAction =
-  'export' | 'import_dir' | 'import_files' | 'legacy_export' | 'legacy_clear' | null;
+export type TransferBusyAction = 'export' | 'import_dir' | 'import_files' | null;
 
 export interface TransferFeedback {
   readonly tone: 'success' | 'danger' | 'neutral';
   readonly message: string;
 }
 
-export interface PendingLegacyClearState {
-  readonly targetDir: string;
-  readonly exportedCount: number;
-  readonly assetCount: number;
-  readonly exportedDocIds: readonly string[];
-}
-
 export interface MarkdownTransferState {
-  readonly legacySummary: LegacyLocalDataSummaryDto | null;
   readonly busyAction: TransferBusyAction;
   readonly feedback: TransferFeedback | null;
-  readonly pendingLegacyClear: PendingLegacyClearState | null;
   readonly exportWorkspace: () => Promise<void>;
   readonly importFromDirectory: () => Promise<void>;
   readonly importFromFiles: () => Promise<void>;
-  readonly startLegacyExportAndClear: () => Promise<void>;
-  readonly confirmLegacyClear: () => Promise<void>;
-  readonly cancelLegacyClear: () => void;
 }
 
 function formatImportFeedback(res: MarkdownImportResultDto): TransferFeedback {
@@ -54,39 +41,15 @@ function formatImportFeedback(res: MarkdownImportResultDto): TransferFeedback {
 }
 
 export function useMarkdownTransfer(onDocumentsChanged?: () => void): MarkdownTransferState {
-  const [legacySummary, setLegacySummary] = useState<LegacyLocalDataSummaryDto | null>(null);
   const [busyAction, setBusyAction] = useState<TransferBusyAction>(null);
   const [feedback, setFeedback] = useState<TransferFeedback | null>(null);
-  const [pendingLegacyClear, setPendingLegacyClear] = useState<PendingLegacyClearState | null>(
-    null,
-  );
-
-  const loadLegacySummary = useCallback(async (): Promise<void> => {
-    const bridge = window.clipopoBridge;
-    if (!bridge?.getLegacyLocalDataSummary) return;
-    try {
-      const res = await bridge.getLegacyLocalDataSummary();
-      if (!res.ok) throw new Error(res.error.message);
-      setLegacySummary(res.value);
-    } catch (error: unknown) {
-      setFeedback({
-        tone: 'danger',
-        message: error instanceof Error ? error.message : '读取旧版本地文档失败',
-      });
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadLegacySummary();
-  }, [loadLegacySummary]);
-
   const exportWorkspace = useCallback(async (): Promise<void> => {
     const bridge = window.clipopoBridge;
     if (!bridge?.exportMarkdown || busyAction) return;
     setBusyAction('export');
     setFeedback(null);
     try {
-      const res = await bridge.exportMarkdown({ scope: 'workspace' });
+      const res = await bridge.exportMarkdown({});
       if (!res.ok) {
         setFeedback({ tone: 'danger', message: res.error.message });
         return;
@@ -122,7 +85,6 @@ export function useMarkdownTransfer(onDocumentsChanged?: () => void): MarkdownTr
         setFeedback(formatImportFeedback(res.value));
         if (res.value.importedCount > 0) {
           onDocumentsChanged?.();
-          await loadLegacySummary();
         }
       } catch (error: unknown) {
         setFeedback({
@@ -133,97 +95,17 @@ export function useMarkdownTransfer(onDocumentsChanged?: () => void): MarkdownTr
         setBusyAction(null);
       }
     },
-    [busyAction, loadLegacySummary, onDocumentsChanged],
+    [busyAction, onDocumentsChanged],
   );
 
   const importFromDirectory = useCallback(() => runImport('directory'), [runImport]);
   const importFromFiles = useCallback(() => runImport('files'), [runImport]);
 
-  const startLegacyExportAndClear = useCallback(async (): Promise<void> => {
-    const bridge = window.clipopoBridge;
-    if (!bridge?.exportMarkdown || busyAction) return;
-    setBusyAction('legacy_export');
-    setFeedback(null);
-    try {
-      const res = await bridge.exportMarkdown({ scope: 'legacy_local' });
-      if (!res.ok) {
-        setFeedback({ tone: 'danger', message: res.error.message });
-        return;
-      }
-      if (res.value.canceled || !res.value.targetDir) return;
-      if (res.value.exportedCount === 0) {
-        setFeedback({ tone: 'neutral', message: '当前没有需要备份的旧本地文档。' });
-        await loadLegacySummary();
-        return;
-      }
-      setPendingLegacyClear({
-        targetDir: res.value.targetDir,
-        exportedCount: res.value.exportedCount,
-        assetCount: res.value.assetCount,
-        exportedDocIds: res.value.exportedDocIds,
-      });
-    } catch (error: unknown) {
-      setFeedback({
-        tone: 'danger',
-        message: error instanceof Error ? error.message : '导出旧本地数据失败，原数据未变动',
-      });
-    } finally {
-      setBusyAction(null);
-    }
-  }, [busyAction, loadLegacySummary]);
-
-  const confirmLegacyClear = useCallback(async (): Promise<void> => {
-    const bridge = window.clipopoBridge;
-    if (!bridge?.clearLegacyLocalData || !pendingLegacyClear || busyAction) return;
-    setBusyAction('legacy_clear');
-    setFeedback(null);
-    try {
-      const res = await bridge.clearLegacyLocalData({
-        exportedDocIds: [...pendingLegacyClear.exportedDocIds],
-        verifiedTargetDir: pendingLegacyClear.targetDir,
-      });
-      if (!res.ok) {
-        setFeedback({ tone: 'danger', message: res.error.message });
-        return;
-      }
-      const freedMb = (res.value.freedBytes / (1024 * 1024)).toFixed(2);
-      setPendingLegacyClear(null);
-      setFeedback({
-        tone: 'success',
-        message: `已清空 ${String(res.value.deletedDocCount)} 篇旧本地记录并释放 ${freedMb} MB 缓存，备份保留在 ${pendingLegacyClear.targetDir}`,
-      });
-      await loadLegacySummary();
-      onDocumentsChanged?.();
-    } catch (error: unknown) {
-      setFeedback({
-        tone: 'danger',
-        message: error instanceof Error ? error.message : '清空旧本地数据失败',
-      });
-    } finally {
-      setBusyAction(null);
-    }
-  }, [busyAction, loadLegacySummary, onDocumentsChanged, pendingLegacyClear]);
-
-  const cancelLegacyClear = useCallback(() => {
-    if (pendingLegacyClear) {
-      setFeedback({
-        tone: 'neutral',
-        message: `已导出 ${String(pendingLegacyClear.exportedCount)} 篇旧本地文档至 ${pendingLegacyClear.targetDir}，应用内原记录保持未清空。`,
-      });
-    }
-    setPendingLegacyClear(null);
-  }, [pendingLegacyClear]);
-
   return {
-    legacySummary,
     busyAction,
     feedback,
-    pendingLegacyClear,
     exportWorkspace,
     importFromDirectory,
     importFromFiles,
-    startLegacyExportAndClear,
-    confirmLegacyClear,
-    cancelLegacyClear,
   };
 }

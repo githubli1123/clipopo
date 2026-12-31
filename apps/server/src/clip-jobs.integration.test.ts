@@ -1035,6 +1035,16 @@ describe('Phase 1.3 multi-device clip jobs, server cleaning, and cloud-authorita
       expect(await dlOk.text()).toBe('shared-asset-bytes');
       expect((await app.request(`${signedPath}tampered`)).status).toBe(401);
 
+      const expiringDoc = {
+        id: 'doc-del',
+        kind: 'article_clip',
+        title: 'Will Expire',
+        contentMd: `![s](blob://${sharedBlob}) ![o](blob://${expiredOnlyBlob})`,
+        tags: [],
+        wordCount: 4,
+        assetHashes: [sharedBlob, expiredOnlyBlob],
+        baseVersion: 0,
+      };
       // Push two docs: doc-keep (shares sharedBlob) and doc-del (has sharedBlob + expiredOnlyBlob)
       await app.request('/v1/sync/push', {
         method: 'POST',
@@ -1060,16 +1070,7 @@ describe('Phase 1.3 multi-device clip jobs, server cleaning, and cloud-authorita
               ],
               baseVersion: 0,
             },
-            {
-              id: 'doc-del',
-              kind: 'article_clip',
-              title: 'Will Expire',
-              contentMd: `![s](blob://${sharedBlob}) ![o](blob://${expiredOnlyBlob})`,
-              tags: [],
-              wordCount: 4,
-              assetHashes: [sharedBlob, expiredOnlyBlob],
-              baseVersion: 0,
-            },
+            expiringDoc,
           ],
         }),
       });
@@ -1169,12 +1170,18 @@ describe('Phase 1.3 multi-device clip jobs, server cleaning, and cloud-authorita
       expect(rolledDoc?.folderPath).toBe('研究/精选');
       expect(rolledDoc?.mediaManifest?.[0]?.posterBlobHash).toBe(posterBlob);
 
-      // Soft-delete doc-del; ordinary push & late media backfill MUST NOT resurrect it
-      await app.request('/v1/sync/push', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ revokes: [{ id: 'doc-del', baseVersion: 1 }] }),
-      });
+      // Ordinary push & late media backfill must not resurrect deleted documents.
+      const deleteExpiringDoc = async (baseVersion: number) => {
+        const result = await jsonEnv<SyncPushResponse>(
+          await app.request('/v1/sync/push', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+            body: JSON.stringify({ docs: [{ ...expiringDoc, baseVersion, deleted: true }] }),
+          }),
+        );
+        expect(result.ok && result.value.synced[0]?.version).toBe(baseVersion + 1);
+      };
+      await deleteExpiringDoc(1);
 
       const resurrectPush = await jsonEnv<SyncPushResponse>(
         await app.request('/v1/sync/push', {
@@ -1215,11 +1222,7 @@ describe('Phase 1.3 multi-device clip jobs, server cleaning, and cloud-authorita
       );
       expect(restoreOk.ok && restoreOk.value.restored).toHaveLength(1);
 
-      await app.request('/v1/sync/push', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ revokes: [{ id: 'doc-del', baseVersion: 3 }] }),
-      });
+      await deleteExpiringDoc(3);
 
       // Create an active job holding a checkpoint referencing activeCheckpointBlob
       const cpSub = await jsonEnv<SubmitClipJobResult>(

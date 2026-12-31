@@ -3,11 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TestLocalStore } from '../db/test-local-store.js';
-import {
-  deleteLegacyLocalDocumentsByIds,
-  getLegacyLocalDataSummary,
-  listLegacyLocalDocuments,
-} from '../db/local-store-legacy.js';
 import { CasBlobStore, toByteStream } from '../storage/cas-blob-store.js';
 import { exportDocumentsToMarkdownDir } from './markdown-export.js';
 import { normalizeImportedFolderSegments } from './markdown-frontmatter.js';
@@ -27,8 +22,8 @@ afterEach(() => {
   }
 });
 
-describe('Markdown portable export, >3-level folder flattening import, and legacy clear', () => {
-  it('exports legacy local docs to standard Markdown, clears only legacy rows safely, and round-trip re-imports with assets', async () => {
+describe('Markdown portable export, >3-level folder flattening import', () => {
+  it('exports Markdown without changing the source and imports the bundle into a fresh workspace', async () => {
     const workDir = mkdtempSync(join(tmpdir(), 'clipopo-transfer-rt-'));
     tempDirs.push(workDir);
     const store = new TestLocalStore(join(workDir, 'clipopo.db'));
@@ -43,8 +38,7 @@ describe('Markdown portable export, >3-level folder flattening import, and legac
       if (!imgIngest.ok) throw new Error('ingest failed');
       const imgHash = imgIngest.value.hash;
 
-      // 1. Unowned offline doc (legacy)
-      const unowned = store.createDocument({
+      const article = store.createDocument({
         id: '11111111-0000-0000-0000-000000000001',
         kind: 'article_clip',
         title: 'Offline Clipped Article',
@@ -57,67 +51,22 @@ describe('Markdown portable export, >3-level folder flattening import, and legac
         assetHashes: [imgHash],
       });
 
-      // Sign in as user-1 -> create 1 local_only doc and 1 synced cloud doc
-      store.setAuthSession({
-        serverUrl: 'https://api.example.com',
-        accessToken: 'tok-1',
-        user: { id: 'user-1', email: 'u1@example.com', createdAt: '2026-12-01T00:00:00.000Z' },
-        device: {
-          id: 'dev-1',
-          userId: 'user-1',
-          name: 'Mac',
-          platform: 'desktop_mac',
-          lastSeenAt: '2026-12-01T00:00:00.000Z',
-          createdAt: '2026-12-01T00:00:00.000Z',
-        },
-      });
-      const localOnly = store.createDocument({
+      const note = store.createDocument({
         id: '22222222-0000-0000-0000-000000000002',
         kind: 'note',
         title: 'Private Scratchpad',
         folderPath: '随笔',
-        contentMd: 'Local only private thoughts.',
+        contentMd: 'Scratchpad contents.',
         tags: ['private'],
       });
-      const cloudSynced = store.applyRemoteDocument({
-        id: '33333333-0000-0000-0000-000000000003',
-        kind: 'note',
-        title: 'Synced Cloud Note',
-        folderPath: '工作',
-        contentMd: 'Already safely on server.',
-        userId: 'user-1',
-        tags: [],
-        wordCount: 4,
-        assetHashes: [],
-        sourceUrl: null,
-        author: null,
-        publishedAt: null,
-        clipRule: null,
-        version: 1,
-        syncSeq: 1,
-        createdAt: '2026-12-02T00:00:00.000Z',
-        updatedAt: '2026-12-02T00:00:00.000Z',
-        deletedAt: null,
-      }).doc;
-
-      const summaryBefore = getLegacyLocalDataSummary(store);
-      expect(summaryBefore).toEqual({
-        unownedCount: 1,
-        localOnlyCount: 1,
-        conflictCount: 0,
-        pendingRevokeCount: 0,
-        totalCount: 2,
-      });
-
-      const exportDir = join(workDir, 'legacy-export');
+      const exportDir = join(workDir, 'portable-export');
       const exported = await exportDocumentsToMarkdownDir({
-        docs: listLegacyLocalDocuments(store),
+        docs: store.listDocuments(),
         targetDir: exportDir,
         casStore: cas,
       });
       expect(exported.exportedCount).toBe(2);
       expect(exported.assetCount).toBe(1);
-      expect(exported.exportedDocIds).toEqual(expect.arrayContaining([unowned.id, localOnly.id]));
 
       const exportedArticleMd = join(
         exportDir,
@@ -133,23 +82,19 @@ describe('Markdown portable export, >3-level folder flattening import, and legac
       expect(rawMd).toContain('source: "https://example.com/ai-paper"');
       expect(rawMd).toContain(`![chart](assets/${imgHash.slice(0, 12)}.png)`);
 
-      // Attempting to clear including cloudSynced.id must ONLY delete legacy rows, never cloudSynced!
-      const deletedCount = deleteLegacyLocalDocumentsByIds(store, [
-        ...exported.exportedDocIds,
-        cloudSynced.id,
-      ]);
-      expect(deletedCount).toBe(2);
-      expect(getLegacyLocalDataSummary(store).totalCount).toBe(0);
-      expect(store.getDocument(cloudSynced.id)).not.toBeNull();
-      expect(store.getDocument(localOnly.id)).toBeNull();
+      expect(store.getDocument(article.id)).toEqual(article);
+      expect(store.getDocument(note.id)).toEqual(note);
+      store.setAuthSession({ ...store.requireAuthSession(), serverUrl: 'https://new.example' });
+      expect(store.listDocuments()).toEqual([]);
+      const freshCas = new CasBlobStore(join(workDir, 'new-blobs'), store);
 
-      // Re-import the exported Markdown folder into the logged-in user's workspace
       const reimported = await importMarkdownDirectory({
         rootDir: exportDir,
         createDocument: (input) => Promise.resolve(store.createDocument(input)),
-        casStore: cas,
+        casStore: freshCas,
       });
       expect(reimported.importedCount).toBe(2);
+      expect((await freshCas.readBytes(imgHash))?.data).toEqual(new Uint8Array(TINY_PNG));
       expect(reimported.flattenedFolderCount).toBe(0);
       expect(reimported.errors).toEqual([]);
 
@@ -164,6 +109,28 @@ describe('Markdown portable export, >3-level folder flattening import, and legac
       expect(importedArticle?.contentMd).toContain(`![chart](blob://${imgHash})`);
       expect(importedPrivate?.folderPath).toBe('随笔');
       expect(importedPrivate?.tags).toEqual(['private']);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('reports missing attachments without marking an incomplete export successful or changing the note', async () => {
+    const workDir = mkdtempSync(join(tmpdir(), 'clipopo-missing-'));
+    tempDirs.push(workDir);
+    const store = new TestLocalStore(':memory:');
+    try {
+      const doc = store.createDocument({
+        kind: 'note',
+        title: 'Missing image',
+        contentMd: '![chart](blob://' + 'f'.repeat(64) + ')',
+      });
+      const params = {
+        docs: [doc],
+        targetDir: join(workDir, 'export'),
+        casStore: new CasBlobStore(join(workDir, 'blobs'), store),
+      };
+      await expect(exportDocumentsToMarkdownDir(params)).rejects.toThrow('缺少本地附件');
+      expect(store.getDocument(doc.id)).toEqual(doc);
     } finally {
       store.close();
     }

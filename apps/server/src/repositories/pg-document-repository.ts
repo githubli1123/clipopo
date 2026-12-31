@@ -7,8 +7,6 @@ import type {
   SyncPushAck,
   SyncPushDoc,
   SyncRejected,
-  SyncRevokeAck,
-  SyncRevokeItem,
 } from '@clipopo/shared';
 import { and, asc, eq, gt } from 'drizzle-orm';
 import type { ServerDb } from '../db/client.js';
@@ -167,51 +165,6 @@ export class PgDocumentRepository implements DocumentRepository {
 
       if (!updated) throw new Error(`Failed to update document ${doc.id}`);
       return { kind: 'synced', ack: toSyncAck(updated) };
-    });
-  }
-
-  async revokeDoc(
-    userId: string,
-    item: SyncRevokeItem,
-    now = new Date(),
-  ): Promise<SyncRevokeAck | null> {
-    return this.db.transaction(async (tx) => {
-      await lockUserRow(tx, userId);
-
-      const existing = (
-        await tx
-          .select()
-          .from(documents)
-          .where(and(eq(documents.id, item.id), eq(documents.userId, userId)))
-          .limit(1)
-      )[0];
-
-      if (!existing) {
-        return { id: item.id, syncSeq: 0, deletedAt: now.toISOString() };
-      }
-      if (existing.deletedAt !== null) {
-        return {
-          id: existing.id,
-          syncSeq: existing.syncSeq,
-          deletedAt: existing.deletedAt.toISOString(),
-        };
-      }
-
-      const nextSeq = await allocateUserSyncSeq(tx, userId);
-      const [row] = await tx
-        .update(documents)
-        .set({
-          version: existing.version + 1,
-          syncSeq: nextSeq,
-          lastMutationId: null,
-          updatedAt: now,
-          deletedAt: now,
-        })
-        .where(and(eq(documents.id, item.id), eq(documents.userId, userId)))
-        .returning();
-
-      if (!row || !row.deletedAt) throw new Error(`Failed to revoke document ${item.id}`);
-      return { id: row.id, syncSeq: row.syncSeq, deletedAt: row.deletedAt.toISOString() };
     });
   }
 

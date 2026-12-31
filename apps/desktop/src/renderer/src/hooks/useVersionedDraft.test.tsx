@@ -23,7 +23,6 @@ function doc(version: number): DesktopDocDto {
     baseVersion: version,
     syncSeq: version,
     syncStatus: 'synced',
-    conflictOf: null,
     createdAt: 'yesterday',
     updatedAt: 'today',
     deletedAt: null,

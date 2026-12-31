@@ -17,7 +17,7 @@ export interface SafeStorageLike {
 export function createPlainSecretCodec(): SecretCodec {
   return {
     encrypt(plain: string): string {
-      return plain;
+      return PLAIN_SECRET_PREFIX + plain;
     },
     decrypt(stored: string): string | null {
       if (stored.startsWith(ENC_SECRET_PREFIX)) {
@@ -26,7 +26,7 @@ export function createPlainSecretCodec(): SecretCodec {
       if (stored.startsWith(PLAIN_SECRET_PREFIX)) {
         return stored.slice(PLAIN_SECRET_PREFIX.length);
       }
-      return stored;
+      return null;
     },
   };
 }
@@ -68,7 +68,7 @@ export function createElectronSafeStorageCodec(
       if (stored.startsWith(PLAIN_SECRET_PREFIX)) {
         return stored.slice(PLAIN_SECRET_PREFIX.length);
       }
-      return stored;
+      return null;
     },
   };
 }

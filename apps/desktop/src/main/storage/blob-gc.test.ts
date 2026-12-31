@@ -52,7 +52,7 @@ afterEach(() => {
 });
 
 describe('runLocalBlobGc', () => {
-  it('protects blobs referenced by another account while removing soft-deleted and orphan blobs past grace period', async () => {
+  it('protects blobs referenced by another account while removing expired and orphan blobs past grace period', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-gc-'));
     tempDirs.push(dir);
     const store = new TestLocalStore(join(dir, 'clipopo.db'));
@@ -93,7 +93,7 @@ describe('runLocalBlobGc', () => {
         contentMd: '',
         assetHashes: [deletedBlob.value.hash],
       });
-      store.softDeleteDocument('doc-deleted');
+      store.softDeleteDocument('doc-deleted', new Date(Date.now() - 31 * 86_400_000).toISOString());
 
       // Switch active account to User B — User A's active blob must still stay protected
       store.setAuthSession(createSession('user-b'));

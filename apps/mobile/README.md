@@ -26,5 +26,5 @@ Android 手机和 iPad 使用 Expo Development Build。先在仓库根目录运�
 1. 将应用关联到自己的 Expo 项目，设置 `expo.extra.eas.projectId`。缺少项目配置的安装包会提示无法开启，仍可从任务页查看进度。
 2. Android 为对应包名配置 Firebase，将本机的 `google-services.json` 路径填入 `expo.android.googleServicesFile`，在 Expo 项目中配置 FCM v1 发送凭证。
 3. iOS 配置主应用及分享扩展签名和上面的 App Group，主应用启用推送权限，为 Expo 项目配置 APNs 凭证。重新生成并编译原生工程。不要把签名密钥或服务账号凭证放入仓库。
-4. 服务端要执行数据库迁移（可用 `pnpm --filter @clipopo/server db:migrate`）。迁移 `0004_mobile_push` 包含任务状态触发器，单独同步表结构无法安装它。如果 Expo 项目启用了增强推送安全，仅在服务端设置 `EXPO_ACCESS_TOKEN`。
+4. 服务端要执行数据库迁移（可用 `pnpm --filter @clipopo/server db:migrate`）。新库的初始迁移 `0000_clipopo` 包含任务状态触发器，单独同步表结构无法安装它。如果 Expo 项目启用了增强推送安全，仅在服务端设置 `EXPO_ACCESS_TOKEN`。
 5. 在 Android 手机和 iPad 上分别开启通知，切到后台并从其他应用分享。检查完成、失败、需要人工验证三种通知，冷启动及前台点击后应定位本账号任务。再关闭通知、撤销设备或切换账号复测。Expo 受理后约 15 分钟查询回执，受理回执不能证明真机显示。投递结果不确定时不会自动重发，请以任务页为准。

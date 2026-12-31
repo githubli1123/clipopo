@@ -9,14 +9,12 @@ export function SidebarFooter({
   syncing,
   onOpenSettings,
   onSyncNow,
-  conflicts,
 }: {
   syncStatus: SyncStatusDto | null;
   instanceName?: string | null;
   syncing: boolean;
   onOpenSettings: (id: SettingsSectionId) => void;
   onSyncNow: () => void;
-  conflicts: number;
 }) {
   const busySync = syncing || syncStatus?.state === 'syncing';
   const hasSyncError = !busySync && syncStatus?.state === 'error';
@@ -25,22 +23,16 @@ export function SidebarFooter({
 
   return (
     <div className={styles.footerWrap}>
-      {(hasSyncError || conflicts > 0) && (
+      {hasSyncError && (
         <button
           type="button"
           className={styles.syncAlert}
-          onClick={() => (hasSyncError ? onSyncNow() : onOpenSettings('sync'))}
-          title={
-            hasSyncError
-              ? (syncStatus?.lastError ?? '同步失败，点击重试')
-              : `存在 ${conflicts} 个冲突副本`
-          }
+          onClick={() => onSyncNow()}
+          title={syncStatus?.lastError ?? '同步失败，点击重试'}
         >
           <WarningCircleIcon size={14} aria-hidden="true" />
           <span className={styles.syncAlertText}>
-            {hasSyncError
-              ? `同步失败，点击重试${syncStatus?.lastError ? ` · ${syncStatus.lastError}` : ''}`
-              : `存在 ${conflicts} 个冲突副本 · 查看详情`}
+            同步失败，点击重试{syncStatus?.lastError && ' · ' + syncStatus.lastError}
           </span>
         </button>
       )}

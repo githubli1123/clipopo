@@ -1,71 +1,84 @@
 import { randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import { FolderPathSchema } from '@clipopo/shared';
 import { mergeDocumentAssetHashes } from './blob-refs.js';
 import { LocalStore } from './local-store.js';
-import { normalizeOptionalFolderPath } from './local-store-sync.js';
-import { documentScope } from './workspace.js';
-import type { CreateLocalDocumentInput, LocalDocument, UpdateLocalDocumentPatch } from './types.js';
+import type {
+  CreateLocalDocumentInput,
+  DesktopAuthSession,
+  LocalDocument,
+  UpdateLocalDocumentPatch,
+} from './types.js';
 
-// Fixtures for pre-upgrade databases and isolated media tests. The desktop cache has no local write API.
+function user(id: string): DesktopAuthSession {
+  const date = '2026-12-10T00:00:00.000Z';
+  return {
+    serverUrl: 'https://sync.example.com',
+    accessToken: id,
+    user: { id, email: id + '@example.com', createdAt: date },
+    device: {
+      id: 'laptop',
+      userId: id,
+      name: 'Laptop',
+      platform: 'desktop_mac',
+      lastSeenAt: date,
+      createdAt: date,
+    },
+  };
+}
+
+// Simulate server responses for isolated file, editor and media tests.
 export class TestLocalStore extends LocalStore {
+  constructor(path: string) {
+    super(path);
+    if (!this.getAuthSession()) this.setAuthSession(user('fixture'));
+  }
+
   createDocument(input: CreateLocalDocumentInput): LocalDocument {
     const now = new Date().toISOString();
-    const id = input.id ?? randomUUID();
-    const session = this.getAuthSession();
-    const wordCount = input.wordCount ?? input.contentMd.replace(/\s+/g, '').length;
     const mediaManifest = input.mediaManifest ?? [];
-    const assetHashes = mergeDocumentAssetHashes(input.assetHashes, input.contentMd, mediaManifest);
-    const folderPath = normalizeOptionalFolderPath(input.folderPath);
-
-    this.getDatabase()
-      .prepare(
-        `INSERT INTO documents (
-          cache_key, workspace, id, owner_user_id, kind, title, content_md, folder_path, tags_json, source_url, author, published_at,
-          clip_rule, word_count, asset_hashes_json, media_manifest_json, sync_status,
-          base_version, local_rev, conflict_of, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local', 0, 1, NULL, ?, ?, NULL)`,
-      )
-      .run(
-        randomUUID(),
-        documentScope(session),
-        id,
-        session?.user.id ?? null,
-        input.kind,
-        input.title,
-        input.contentMd,
-        folderPath,
-        JSON.stringify(input.tags ?? []),
-        input.sourceUrl ?? null,
-        input.author ?? null,
-        input.publishedAt ?? null,
-        input.clipRule ?? null,
-        wordCount,
-        JSON.stringify(assetHashes),
-        JSON.stringify(mediaManifest),
-        now,
-        now,
-      );
-
-    const created = this.getDocument(id);
-    if (!created) {
-      throw new Error(`Failed to read created document ${id}`);
-    }
-    return created;
+    const { doc } = this.applyRemoteDocument({
+      id: input.id ?? randomUUID(),
+      userId: this.requireAuthSession().user.id,
+      kind: input.kind,
+      title: input.title,
+      contentMd: input.contentMd,
+      folderPath: input.folderPath ? FolderPathSchema.parse(input.folderPath) : null,
+      tags: [...(input.tags ?? [])],
+      sourceUrl: input.sourceUrl ?? null,
+      author: input.author ?? null,
+      publishedAt: input.publishedAt ?? null,
+      clipRule: input.clipRule ?? null,
+      wordCount: input.wordCount ?? input.contentMd.replace(/\s+/g, '').length,
+      assetHashes: [...mergeDocumentAssetHashes(input.assetHashes, input.contentMd, mediaManifest)],
+      mediaManifest: [...mediaManifest],
+      version: 1,
+      syncSeq: 1,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    });
+    return doc;
   }
 
   updateDocument(id: string, patch: UpdateLocalDocumentPatch): LocalDocument | null {
-    const existing = this.getDocument(id);
-    if (!existing) {
-      return null;
-    }
-    if (existing.syncSeq !== undefined) throw new Error('云端文档只能通过服务端修改');
-    applyDocumentUpdateInDb(
-      this.getDatabase(),
-      existing,
-      documentScope(this.getAuthSession()),
-      patch,
-    );
-    return this.getDocument(id);
+    const existing = this.getCloudDocument(id);
+    if (!existing) return null;
+    const next = { ...existing, ...patch };
+    const hashes =
+      patch.assetHashes ??
+      (patch.contentMd !== undefined || patch.mediaManifest !== undefined
+        ? mergeDocumentAssetHashes(undefined, next.contentMd, next.mediaManifest)
+        : existing.assetHashes);
+    return this.applyRemoteDocument({
+      ...next,
+      userId: existing.ownerUserId,
+      version: existing.baseVersion + 1,
+      syncSeq: existing.syncSeq + 1,
+      tags: [...next.tags],
+      assetHashes: [...hashes],
+      mediaManifest: [...next.mediaManifest],
+      updatedAt: new Date().toISOString(),
+    }).doc;
   }
 
   updateDocumentAtomic(
@@ -78,66 +91,19 @@ export class TestLocalStore extends LocalStore {
     return patch ? this.updateDocument(id, patch) : latest;
   }
 
-  softDeleteDocument(id: string): LocalDocument | null {
-    const now = new Date().toISOString();
-    const result = this.getDatabase()
-      .prepare(
-        `UPDATE documents SET deleted_at = ?, sync_status = 'deleted', local_rev = local_rev + 1, updated_at = ?
-       WHERE workspace = ? AND id = ? AND sync_seq IS NULL`,
-      )
-      .run(now, now, documentScope(this.getAuthSession()), id);
-    return result.changes ? this.getDocument(id) : null;
+  softDeleteDocument(id: string, deletedAt = new Date().toISOString()): LocalDocument | null {
+    const existing = this.getCloudDocument(id);
+    if (!existing) return null;
+    return this.applyRemoteDocument({
+      ...existing,
+      deletedAt,
+      userId: existing.ownerUserId,
+      version: existing.baseVersion + 1,
+      syncSeq: existing.syncSeq + 1,
+      tags: [...existing.tags],
+      assetHashes: [...existing.assetHashes],
+      mediaManifest: [...existing.mediaManifest],
+      updatedAt: deletedAt,
+    }).doc;
   }
-}
-
-function applyDocumentUpdateInDb(
-  db: DatabaseSync,
-  existing: LocalDocument,
-  workspace: string,
-  patch: UpdateLocalDocumentPatch,
-): void {
-  const now = new Date().toISOString();
-  const nextTitle = patch.title ?? existing.title;
-  const nextContent = patch.contentMd ?? existing.contentMd;
-  const nextFolderPath =
-    patch.folderPath !== undefined
-      ? normalizeOptionalFolderPath(patch.folderPath)
-      : existing.folderPath;
-  const nextTags = patch.tags ?? existing.tags;
-  const nextSourceUrl = patch.sourceUrl !== undefined ? patch.sourceUrl : existing.sourceUrl;
-  const nextAuthor = patch.author !== undefined ? patch.author : existing.author;
-  const nextPublishedAt =
-    patch.publishedAt !== undefined ? patch.publishedAt : existing.publishedAt;
-  const nextClipRule = patch.clipRule !== undefined ? patch.clipRule : existing.clipRule;
-  const nextManifest = patch.mediaManifest ?? existing.mediaManifest;
-  const nextAssets =
-    patch.assetHashes !== undefined
-      ? [...patch.assetHashes]
-      : patch.contentMd !== undefined || patch.mediaManifest !== undefined
-        ? mergeDocumentAssetHashes(undefined, nextContent, nextManifest)
-        : [...existing.assetHashes];
-  const nextWords = patch.wordCount ?? nextContent.replace(/\s+/g, '').length;
-  db.prepare(
-    `UPDATE documents
-     SET title = ?, content_md = ?, folder_path = ?, tags_json = ?, source_url = ?, author = ?,
-         published_at = ?, clip_rule = ?, word_count = ?,
-         asset_hashes_json = ?, media_manifest_json = ?,
-         local_rev = local_rev + 1, updated_at = ?
-     WHERE workspace = ? AND id = ? AND sync_seq IS NULL`,
-  ).run(
-    nextTitle,
-    nextContent,
-    nextFolderPath,
-    JSON.stringify(nextTags),
-    nextSourceUrl,
-    nextAuthor,
-    nextPublishedAt,
-    nextClipRule,
-    nextWords,
-    JSON.stringify(nextAssets),
-    JSON.stringify(nextManifest),
-    now,
-    workspace,
-    existing.id,
-  );
 }

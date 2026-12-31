@@ -125,7 +125,7 @@ async function recordMediaRepairTrace(
     documentId: params.doc.id,
     taskKind: 'article_clip',
     outcome,
-    syncPolicyEffective: params.doc.syncSeq === undefined ? 'local_only' : 'cloud_sync',
+    syncPolicyEffective: 'cloud_sync',
     domain,
     inputUrl: safeUrl,
     finalUrl: safeUrl,

@@ -29,6 +29,7 @@ const docs = ['地图', '图例'].map((title, i) => ({
   tags: [],
   updatedAt: '2026-12-27T10:00:00Z',
   syncStatus: 'synced',
+  syncSeq: 1,
 }));
 
 vi.mock('./appearance/bootstrap.js', () => {

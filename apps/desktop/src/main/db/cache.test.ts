@@ -3,8 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CloudDocument } from '@clipopo/shared';
 import { describe, expect, it } from 'vitest';
-import { TestLocalStore } from './test-local-store.js';
-import { deleteLegacyLocalDocumentsByIds, listLegacyLocalDocuments } from './local-store-legacy.js';
+import { LocalStore } from './local-store.js';
 import type { DesktopAuthSession } from './types.js';
 
 const now = '2026-12-09T10:00:00.000Z';
@@ -64,7 +63,7 @@ function cloud(overrides: Partial<CloudDocument> = {}): CloudDocument {
 }
 
 function open(path = ':memory:') {
-  const store = new TestLocalStore(path);
+  const store = new LocalStore(path);
   store.setAuthSession(session());
   return store;
 }
@@ -96,8 +95,6 @@ describe('Desktop cloud cache', () => {
       expect(store.listDocumentSummaries({ query: 'cloud' })).toEqual([]);
       expect(store.listDocumentSummaries({ query: 'fresh' })).toHaveLength(1);
       expect(store.listDocuments()).toHaveLength(1);
-      expect(() => store.updateDocument('same', { title: 'local draft' })).toThrow('云端文档');
-      expect(store.softDeleteDocument('same')).toBeNull();
     } finally {
       store.close();
     }
@@ -121,32 +118,6 @@ describe('Desktop cloud cache', () => {
       store.setAuthSession(null);
       expect(() => store.applyRemoteDocument(cloud())).toThrow('workspace');
       expect(store.getCloudDocument('same')).toBeNull();
-    } finally {
-      store.close();
-    }
-  });
-
-  it('retains private and unsent rows for explicit export only when their cloud ID reappears', () => {
-    const store = open();
-    try {
-      store.createDocument({
-        id: 'same',
-        kind: 'note',
-        title: 'private copy',
-        contentMd: 'secret',
-      });
-      expect(store.getCloudDocument('same')).toBeNull();
-      store.applyRemoteDocument(cloud());
-      expect(store.getDocument('same')?.contentMd).toBe('cloud v2');
-      expect(store.listDocuments()).toHaveLength(1);
-      expect(store.listDocumentSummaries({ query: 'secret' })).toEqual([]);
-      expect(listLegacyLocalDocuments(store)).toMatchObject([{ contentMd: 'secret' }]);
-      store.setAuthSession(session('bob'));
-      expect(listLegacyLocalDocuments(store)).toEqual([]);
-      expect(deleteLegacyLocalDocumentsByIds(store, ['same'])).toBe(0);
-      store.setAuthSession(session());
-      expect(deleteLegacyLocalDocumentsByIds(store, ['same'])).toBe(1);
-      expect(store.getDocument('same')?.contentMd).toBe('cloud v2');
     } finally {
       store.close();
     }
@@ -206,7 +177,7 @@ describe('Desktop cloud cache', () => {
       store.applyRemoteDocument(cloud());
       store.rememberLocalMedia('same', 'm1', videoUrl, hash);
       store.close();
-      store = new TestLocalStore(dbPath);
+      store = new LocalStore(dbPath);
       const local = store.getDocument('same')!;
       expect(local.mediaManifest[0]).toMatchObject({
         blobHash: hash,

@@ -12,7 +12,6 @@ import {
   MediaAssetSchema,
   RegisterRequestSchema,
   SYNC_PUSH_MAX_DOCS,
-  SYNC_PUSH_MAX_REVOKES,
   SyncPushRequestSchema,
   SyncPushResponseSchema,
   extractHttpUrlFromInput,
@@ -207,7 +206,6 @@ describe('@clipopo/shared contracts', () => {
         },
       ],
     });
-    expect(push.revokes).toEqual([]);
     expect(push.docs[0]?.deleted).toBe(false);
     expect(push.docs[0]?.mediaManifest).toBeUndefined();
 
@@ -280,9 +278,14 @@ describe('@clipopo/shared contracts', () => {
     ).toThrow();
   });
 
+  it('rejects obsolete local-only requests even if the docs array is present', () => {
+    const revokes = [{ id: 'doc-1', baseVersion: 1 }];
+    expect(SyncPushRequestSchema.safeParse({ revokes }).success).toBe(false);
+    expect(SyncPushRequestSchema.safeParse({ docs: [], revokes }).success).toBe(false);
+  });
+
   it('enforces shared batch limits, optional deviceId/clientMutationId, and rejected response field', () => {
     expect(SYNC_PUSH_MAX_DOCS).toBe(100);
-    expect(SYNC_PUSH_MAX_REVOKES).toBe(100);
     expect(BLOB_CHECK_MAX_HASHES).toBe(200);
 
     const parsedReq = SyncPushRequestSchema.parse({
@@ -306,17 +309,11 @@ describe('@clipopo/shared contracts', () => {
     const tooManyHashes = Array.from({ length: BLOB_CHECK_MAX_HASHES + 1 }, () => 'a'.repeat(64));
     expect(() => BlobCheckRequestSchema.parse({ hashes: tooManyHashes })).toThrow();
 
-    const compatRes = SyncPushResponseSchema.parse({
-      synced: [],
-      conflicts: [],
-      revoked: [],
-    });
-    expect(compatRes.rejected).toEqual([]);
+    expect(() => SyncPushResponseSchema.parse({ synced: [], conflicts: [] })).toThrow();
 
     const withRejected = SyncPushResponseSchema.parse({
       synced: [],
       conflicts: [],
-      revoked: [],
       rejected: [{ id: 'doc-x', reason: 'INVALID_BASE_VERSION', message: 'missing doc' }],
     });
     expect(withRejected.rejected).toHaveLength(1);

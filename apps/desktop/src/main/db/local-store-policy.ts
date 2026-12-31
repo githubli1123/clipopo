@@ -17,7 +17,7 @@ export function isBlobReferencedByCloudSyncDocInDb(
   return !!db
     .prepare(
       `SELECT 1 FROM documents d, json_each(d.asset_hashes_json) AS asset
-      WHERE d.workspace = ? AND d.deleted_at IS NULL AND d.sync_seq > 0 AND asset.value = ? LIMIT 1`,
+      WHERE d.workspace = ? AND d.deleted_at IS NULL AND asset.value = ? LIMIT 1`,
     )
     .get(workspace, hash.toLowerCase());
 }
@@ -29,14 +29,14 @@ export function listCloudSyncDocsWithAssetsInDb(
   return db
     .prepare(
       `SELECT * FROM documents WHERE workspace = ? AND deleted_at IS NULL
-      AND sync_seq > 0 AND json_array_length(asset_hashes_json) > 0 ORDER BY updated_at DESC`,
+      AND json_array_length(asset_hashes_json) > 0 ORDER BY updated_at DESC`,
     )
     .all(workspace)
     .map(mapDocumentRow);
 }
 
 export function getReferencedBlobHashesAllAccountsInDb(db: DatabaseSync): Set<string> {
-  const retained = `d.deleted_at IS NULL OR (d.sync_seq IS NOT NULL AND julianday(d.deleted_at) > julianday('now') - ?)`;
+  const retained = `d.deleted_at IS NULL OR julianday(d.deleted_at) > julianday('now') - ?`;
   const rows = db
     .prepare(
       `SELECT asset_hashes_json, content_md, media_manifest_json FROM documents d WHERE ${retained}`,

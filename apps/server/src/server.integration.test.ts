@@ -360,7 +360,7 @@ describe('@clipopo/server v1 integration', () => {
     }
   });
 
-  it('handles multi-device push, incremental pull, version conflicts, and local_only revoke', async () => {
+  it('handles multi-device push, incremental pull, version conflicts, and soft deletion', async () => {
     const { app, cleanup } = await createTestApp();
     try {
       const regA = await jsonEnvelope<AuthSessionResponse>(
@@ -435,6 +435,16 @@ describe('@clipopo/server v1 integration', () => {
       expect(pullB1.ok && pullB1.value.docs).toHaveLength(1);
       expect(pullB1.ok && pullB1.value.nextCursor).toBe(seq1);
 
+      const editedDoc = {
+        id: 'doc-1',
+        kind: 'article_clip',
+        title: 'First Clip (Edited by A)',
+        contentMd: 'Updated by A',
+        tags: ['sync'],
+        wordCount: 12,
+        assetHashes: [],
+        baseVersion: 1,
+      };
       const pushA2 = await jsonEnvelope<SyncPushResponse>(
         await app.request('/v1/sync/push', {
           method: 'POST',
@@ -444,18 +454,7 @@ describe('@clipopo/server v1 integration', () => {
           },
           body: JSON.stringify({
             deviceId: devA,
-            docs: [
-              {
-                id: 'doc-1',
-                kind: 'article_clip',
-                title: 'First Clip (Edited by A)',
-                contentMd: 'Updated by A',
-                tags: ['sync'],
-                wordCount: 12,
-                assetHashes: [],
-                baseVersion: 1,
-              },
-            ],
+            docs: [editedDoc],
           }),
         }),
       );
@@ -490,7 +489,7 @@ describe('@clipopo/server v1 integration', () => {
       expect(stalePushB.ok && stalePushB.value.conflicts).toHaveLength(1);
       expect(stalePushB.ok && stalePushB.value.conflicts[0]?.serverDoc.version).toBe(2);
 
-      const revokeA = await jsonEnvelope<SyncPushResponse>(
+      const deleteA = await jsonEnvelope<SyncPushResponse>(
         await app.request('/v1/sync/push', {
           method: 'POST',
           headers: {
@@ -499,12 +498,12 @@ describe('@clipopo/server v1 integration', () => {
           },
           body: JSON.stringify({
             deviceId: devA,
-            revokes: [{ id: 'doc-1', baseVersion: 2 }],
+            docs: [{ ...editedDoc, baseVersion: 2, deleted: true }],
           }),
         }),
       );
-      expect(revokeA.ok && revokeA.value.revoked).toHaveLength(1);
-      const seq3 = revokeA.ok ? (revokeA.value.revoked[0]?.syncSeq ?? 0) : 0;
+      expect(deleteA.ok && deleteA.value.synced).toHaveLength(1);
+      const seq3 = deleteA.ok ? (deleteA.value.synced[0]?.syncSeq ?? 0) : 0;
       expect(seq3).toBeGreaterThan(seq2);
 
       const pullB2 = await jsonEnvelope<SyncPullResponse>(
@@ -519,7 +518,7 @@ describe('@clipopo/server v1 integration', () => {
     }
   });
 
-  it('isolates documents with identical IDs across users and handles idempotent stale revokes', async () => {
+  it('isolates documents with identical IDs across users and rejects stale deletions', async () => {
     const { app, cleanup } = await createTestApp();
     try {
       const regA = await jsonEnvelope<AuthSessionResponse>(
@@ -590,59 +589,50 @@ describe('@clipopo/server v1 integration', () => {
       expect(resA.ok && resA.value.synced).toHaveLength(1);
       expect(resB.ok && resB.value.synced).toHaveLength(1);
 
-      // Advance User A doc to version 2
-      await app.request('/v1/sync/push', {
+      const headersA = {
+        'content-type': 'application/json',
+        authorization: 'Bearer ' + regA.value.accessToken,
+      };
+      const updateA = async (baseVersion: number, deleted: boolean) =>
+        jsonEnvelope<SyncPushResponse>(
+          await app.request('/v1/sync/push', {
+            method: 'POST',
+            headers: headersA,
+            body: JSON.stringify({
+              docs: [
+                {
+                  id: 'shared-doc-id',
+                  kind: 'note',
+                  title: 'User A Doc v2',
+                  contentMd: 'v2',
+                  tags: [],
+                  wordCount: 1,
+                  assetHashes: [],
+                  baseVersion,
+                  deleted,
+                },
+              ],
+            }),
+          }),
+        );
+      const updated = await updateA(1, false);
+      expect(updated.ok && updated.value.synced[0]?.version).toBe(2);
+      const obsolete = await app.request('/v1/sync/push', {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${regA.value.accessToken}`,
-        },
-        body: JSON.stringify({
-          deviceId: regA.value.device.id,
-          docs: [
-            {
-              id: 'shared-doc-id',
-              kind: 'note',
-              title: 'User A Doc v2',
-              contentMd: 'v2',
-              tags: [],
-              wordCount: 1,
-              assetHashes: [],
-              baseVersion: 1,
-            },
-          ],
-        }),
+        headers: headersA,
+        body: JSON.stringify({ revokes: [{ id: 'shared-doc-id', baseVersion: 2 }] }),
       });
-
-      // Revoke User A doc with stale baseVersion=1, then revoke again idempotently
-      const rev1 = await jsonEnvelope<SyncPushResponse>(
-        await app.request('/v1/sync/push', {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            authorization: `Bearer ${regA.value.accessToken}`,
-          },
-          body: JSON.stringify({
-            deviceId: regA.value.device.id,
-            revokes: [{ id: 'shared-doc-id', baseVersion: 1 }],
-          }),
-        }),
-      );
-      const rev2 = await jsonEnvelope<SyncPushResponse>(
-        await app.request('/v1/sync/push', {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            authorization: `Bearer ${regA.value.accessToken}`,
-          },
-          body: JSON.stringify({
-            deviceId: regA.value.device.id,
-            revokes: [{ id: 'shared-doc-id', baseVersion: 1 }],
-          }),
-        }),
-      );
-      expect(rev1.ok && rev1.value.revoked).toHaveLength(1);
-      expect(rev2.ok && rev2.value.revoked).toHaveLength(1);
+      expect(obsolete.status).toBe(400);
+      const stale = await updateA(1, true);
+      expect(stale.ok && stale.value.conflicts[0]?.serverDoc).toMatchObject({
+        deletedAt: null,
+        title: 'User A Doc v2',
+        version: 2,
+      });
+      const deleted = await updateA(2, true);
+      expect(deleted.ok && deleted.value.synced[0]?.version).toBe(3);
+      const repeated = await updateA(2, true);
+      expect(repeated.ok && repeated.value.rejected[0]?.reason).toBe('DOCUMENT_DELETED');
 
       // User B's doc with the same ID must remain intact
       const pullB = await jsonEnvelope<SyncPullResponse>(

@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import { RECYCLE_BIN_RETENTION_DAYS, type DocumentKind } from '@clipopo/shared';
 import { asNullableString, asNumber, asString, asStringArray } from './local-store-kv.js';
-import { toDocumentKind, toSyncStatus } from './local-store-sync.js';
+import { toDocumentKind } from './local-store-sync.js';
 import type { LocalDocumentSummary } from './types.js';
 
 export interface DocumentSearchFilter {
@@ -11,27 +11,17 @@ export interface DocumentSearchFilter {
   readonly deletedOnly?: boolean;
 }
 
-// A pre-upgrade draft can share an ID with a cloud document. Keep it available
-// through explicit legacy export without showing two rows or reviving a deletion.
-export const VISIBLE_DOCUMENT = `
-  d.workspace = ?
-  AND (d.sync_seq IS NOT NULL OR NOT EXISTS (
-    SELECT 1 FROM documents c
-    WHERE c.workspace = d.workspace AND c.id = d.id AND c.sync_seq IS NOT NULL
-  ))
-`;
-
 const SUMMARY_COLUMNS = `
   d.id, d.owner_user_id, d.kind, d.title, d.folder_path, d.tags_json, d.source_url, d.author,
   d.published_at, d.clip_rule, d.word_count, d.asset_hashes_json,
-  d.sync_status, d.base_version, d.sync_seq, d.has_previous_snapshot, d.local_rev, d.conflict_of, d.created_at,
+  d.base_version, d.sync_seq, d.has_previous_snapshot, d.local_rev, d.created_at,
   d.updated_at, d.deleted_at
 `;
 
 export function mapDocumentSummaryRow(row: Record<string, SQLOutputValue>): LocalDocumentSummary {
   return {
     id: asString(row['id']),
-    ownerUserId: asNullableString(row['owner_user_id']),
+    ownerUserId: asString(row['owner_user_id']),
     kind: toDocumentKind(asString(row['kind'])),
     title: asString(row['title']),
     folderPath: asNullableString(row['folder_path']),
@@ -42,12 +32,11 @@ export function mapDocumentSummaryRow(row: Record<string, SQLOutputValue>): Loca
     clipRule: asNullableString(row['clip_rule']),
     wordCount: asNumber(row['word_count']),
     assetHashes: asStringArray(row['asset_hashes_json']),
-    syncStatus: toSyncStatus(asString(row['sync_status'], 'local')),
+    syncStatus: row['deleted_at'] === null ? 'synced' : 'deleted',
     baseVersion: asNumber(row['base_version']),
-    ...(typeof row['sync_seq'] === 'number' ? { syncSeq: row['sync_seq'] } : {}),
+    syncSeq: asNumber(row['sync_seq']),
     hasPreviousSnapshot: row['has_previous_snapshot'] === 1,
     localRev: asNumber(row['local_rev'], 1),
-    conflictOf: asNullableString(row['conflict_of']),
     createdAt: asString(row['created_at']),
     updatedAt: asString(row['updated_at']),
     deletedAt: asNullableString(row['deleted_at']),
@@ -63,12 +52,12 @@ export function listDocumentSummariesInDb(
   workspace: string,
   filter?: DocumentSearchFilter,
 ): LocalDocumentSummary[] {
-  const where: string[] = [VISIBLE_DOCUMENT];
+  const where: string[] = ['d.workspace = ?'];
   const params: SQLInputValue[] = [workspace];
   let joinClause = '';
 
   if (filter?.deletedOnly) {
-    where.push("d.sync_seq IS NOT NULL AND julianday(d.deleted_at) > julianday('now') - ?");
+    where.push("julianday(d.deleted_at) > julianday('now') - ?");
     params.push(RECYCLE_BIN_RETENTION_DAYS);
   } else if (!filter?.includeDeleted) {
     where.push('d.deleted_at IS NULL');

@@ -15,11 +15,7 @@ import {
   isBlobReferencedByCloudSyncDocInDb,
   listCloudSyncDocsWithAssetsInDb,
 } from './local-store-policy.js';
-import {
-  VISIBLE_DOCUMENT,
-  listDocumentSummariesInDb,
-  type DocumentSearchFilter,
-} from './local-store-search.js';
+import { listDocumentSummariesInDb, type DocumentSearchFilter } from './local-store-search.js';
 import { applyRemoteDocumentInDb, getStoredDocument, mapDocumentRow } from './local-store-sync.js';
 import { runLocalStoreMigrations } from './migrations.js';
 import type { SecretCodec } from './secret-codec.js';
@@ -52,8 +48,13 @@ export class LocalStore {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-    runLocalStoreMigrations(this.db);
+    try {
+      runLocalStoreMigrations(this.db);
+      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
     this.kv = new LocalStoreKvAndBlobs(this.db, options?.secretCodec);
   }
 
@@ -76,7 +77,7 @@ export class LocalStore {
   }): LocalDocument[] {
     const scope = this.scope;
     const rows = this.db
-      .prepare(`SELECT d.* FROM documents d WHERE ${VISIBLE_DOCUMENT} ORDER BY d.updated_at DESC`)
+      .prepare(`SELECT d.* FROM documents d WHERE d.workspace = ? ORDER BY d.updated_at DESC`)
       .all(scope)
       .map((row) => withLocalMedia(this.db, scope, mapDocumentRow(row)));
 
@@ -102,12 +103,12 @@ export class LocalStore {
 
   getDocument(id: string): LocalDocument | null {
     const scope = this.scope;
-    const doc = getStoredDocument(this.db, scope, id, false);
+    const doc = getStoredDocument(this.db, scope, id);
     return doc ? withLocalMedia(this.db, scope, doc) : null;
   }
 
   getCloudDocument(id: string): LocalDocument | null {
-    return getStoredDocument(this.db, this.scope, id, true);
+    return getStoredDocument(this.db, this.scope, id);
   }
 
   rememberLocalMedia(docId: string, mediaId: string, sourceUrl: string, hash: string | null): void {
@@ -138,7 +139,7 @@ export class LocalStore {
     const scope = documentScope(session);
     return this.writeTransaction(() => {
       const applied = applyRemoteDocumentInDb(this.db, scope, remote);
-      const doc = getStoredDocument(this.db, scope, remote.id, true)!;
+      const doc = getStoredDocument(this.db, scope, remote.id)!;
       return { doc: withLocalMedia(this.db, scope, doc), applied };
     });
   }
@@ -182,19 +183,19 @@ export class LocalStore {
       this.onWorkspaceChange?.();
     }
   }
-  getDeviceIdForEmail(email: string, serverUrl?: string): string | null {
+  getDeviceIdForEmail(email: string, serverUrl: string): string | null {
     return this.kv.getDeviceIdForEmail(email, serverUrl);
   }
-  setDeviceIdForEmail(email: string, deviceId: string, serverUrl?: string): void {
+  setDeviceIdForEmail(email: string, deviceId: string, serverUrl: string): void {
     this.kv.setDeviceIdForEmail(email, deviceId, serverUrl);
   }
   getSyncCursor(): number {
     const session = this.kv.getAuthSession();
-    return this.kv.getSyncCursor(session?.user.id, session?.serverUrl);
+    return session ? this.kv.getSyncCursor(session.user.id, session.serverUrl) : 0;
   }
   setSyncCursor(cursor: number): void {
-    const session = this.kv.getAuthSession();
-    this.kv.setSyncCursor(cursor, session?.user.id, session?.serverUrl);
+    const session = this.requireAuthSession();
+    this.kv.setSyncCursor(cursor, session.user.id, session.serverUrl);
   }
   getMirrorConfig(): MirrorConfig {
     return this.kv.getMirrorConfig();

@@ -13,14 +13,7 @@ import {
 } from '@clipopo/shared';
 import { z } from 'zod';
 
-const DesktopSyncStatusSchema: z.ZodType<SyncStatus> = z.enum([
-  'local',
-  'pending_upload',
-  'synced',
-  'conflict',
-  'pending_cloud_revoke',
-  'deleted',
-]);
+const DesktopSyncStatusSchema: z.ZodType<SyncStatus> = z.enum(['synced', 'deleted']);
 
 export const DesktopDocDtoSchema = z.object({
   id: z.string().min(1),
@@ -38,10 +31,9 @@ export const DesktopDocDtoSchema = z.object({
   mediaManifest: z.array(MediaAssetSchema).optional(),
   syncStatus: DesktopSyncStatusSchema,
   baseVersion: z.number().int().nonnegative(),
-  syncSeq: z.int().nonnegative().optional(),
+  syncSeq: z.int().nonnegative(),
   hasPreviousSnapshot: z.boolean().optional(),
   localRev: z.number().int().positive().optional(),
-  conflictOf: z.string().nullable(),
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
   deletedAt: z.string().nullable(),

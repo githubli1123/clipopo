@@ -74,7 +74,7 @@ export class SyncEngine {
     const summary = await this.coreEngine.syncNow('write');
     assertActive();
     const doc = this.localStore.getDocument(ack.id);
-    if (!doc || doc.syncSeq === undefined || doc.syncSeq < ack.syncSeq) {
+    if (!doc || doc.syncSeq < ack.syncSeq) {
       const detail = summary.error ? `（${summary.error}）` : '';
       throwAppError(
         summary.errorCode ?? 'STORAGE_IO_ERROR',

@@ -94,7 +94,7 @@ describe('SecretCodec & LocalStore token encryption', () => {
     }
   });
 
-  it('remains backward-compatible with legacy unencrypted auth_session records', () => {
+  it('rejects unmarked plaintext sessions', () => {
     const dbPath = createTempDbPath();
     const codec = createElectronSafeStorageCodec(createMockSafeStorage(true));
     const store = new LocalStore(dbPath, { secretCodec: codec });
@@ -108,7 +108,7 @@ describe('SecretCodec & LocalStore token encryption', () => {
         .run(JSON.stringify(legacy));
 
       const loaded = store.getAuthSession();
-      expect(loaded?.accessToken).toBe('legacy-plain-token');
+      expect(loaded).toBeNull();
     } finally {
       rawDb.close();
       store.close();

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
+import { LocalStore } from './local-store.js';
 import { TestLocalStore } from './test-local-store.js';
 import type { DesktopAuthSession } from './types.js';
 
@@ -66,57 +67,53 @@ describe('TestLocalStore (node:sqlite)', () => {
     }
   });
 
-  it('retains unowned data without attaching it to the next signed-in workspace', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'clipopo-v1-schema-'));
-    tempDirs.push(dir);
-    const dbPath = join(dir, 'clipopo-v1.db');
+  it.each([0, 1, 4, 6, 99])(
+    'refuses an existing database at version %i without modifying it',
+    (version) => {
+      const dir = mkdtempSync(join(tmpdir(), 'clipopo-original-'));
+      tempDirs.push(dir);
+      const path = join(dir, 'original.db');
+      const original = new DatabaseSync(path);
+      original.exec(
+        "CREATE TABLE documents(title TEXT); INSERT INTO documents VALUES ('private'); PRAGMA user_version = " +
+          String(version),
+      );
+      original.close();
+      expect(() => new LocalStore(path)).toThrow('独立的新目录');
+      const check = new DatabaseSync(path, { readOnly: true });
+      try {
+        expect(check.prepare('PRAGMA user_version').get()?.['user_version']).toBe(version);
+        expect(check.prepare('SELECT * FROM documents').all()).toEqual([{ title: 'private' }]);
+        expect(check.prepare('PRAGMA journal_mode').get()?.['journal_mode']).toBe('delete');
+      } finally {
+        check.close();
+      }
+    },
+  );
 
-    const store1 = new TestLocalStore(dbPath);
+  it('starts empty and ignores settings without a server and account', () => {
+    const store = new LocalStore(':memory:');
     try {
-      const created = store1.createDocument({
-        id: 'anon-before-login',
-        kind: 'note',
-        title: 'Offline Note',
-        contentMd: 'Searchable offline body',
-      });
-      expect(created.ownerUserId).toBeNull();
-      expect(created.localRev).toBe(1);
-
-      store1.setSyncCursor(17);
-      store1.setAuthSession(makeSession('u-a', 'a@example.com'));
-      expect(store1.getSyncCursor()).toBe(0);
-      expect(store1.getDocument('anon-before-login')).toBeNull();
-      expect(store1.listDocumentSummaries({ query: 'offline' })).toHaveLength(0);
-      store1.setAuthSession(null);
-      expect(store1.getSyncCursor()).toBe(17);
-      const ftsHits = store1.listDocumentSummaries({ query: 'offline' });
-      expect(ftsHits[0]?.id).toBe('anon-before-login');
+      expect(store.getAuthSession()).toBeNull();
+      expect(store.listDocuments()).toEqual([]);
+      expect(() => store.setSyncCursor(1)).toThrow();
+      store.setKv('device_id:a@example.com', 'obsolete');
+      store.setKv('sync_cursor:user-a', '42');
+      store.setAuthSession(makeSession('user-a', 'a@example.com'));
+      expect(store.getDeviceIdForEmail('a@example.com', 'https://new.example')).toBeNull();
+      expect(store.getSyncCursor()).toBe(0);
     } finally {
-      store1.close();
+      store.close();
     }
-
-    const store2 = new TestLocalStore(dbPath);
-    try {
-      const reloaded = store2.getDocument('anon-before-login');
-      expect(reloaded?.title).toBe('Offline Note');
-      expect(reloaded?.folderPath).toBeNull();
-    } finally {
-      store2.close();
-    }
-
-    const checkDb = new DatabaseSync(dbPath);
-    const uv = checkDb.prepare('PRAGMA user_version').get();
-    checkDb.close();
-    expect(uv?.['user_version']).toBe(6);
   });
 
-  it('isolates old records, cursors and device IDs by server and account', () => {
+  it('isolates cached records, cursors and device IDs by server and account', () => {
     const store = createTestStore();
     try {
       store.setAuthSession(makeSession('user-a', 'a@example.com'));
       store.setSyncCursor(15);
       store.createDocument({ id: 'a', kind: 'note', title: 'A', contentMd: 'body' });
-      expect(store.getDocument('a')?.syncStatus).toBe('local');
+      expect(store.getDocument('a')?.syncStatus).toBe('synced');
       store.setAuthSession(makeSession('user-b', 'b@example.com'));
       expect(store.listDocuments()).toHaveLength(0);
       expect(store.getSyncCursor()).toBe(0);
@@ -223,53 +220,9 @@ describe('TestLocalStore (node:sqlite)', () => {
     }
   });
 
-  it('migrates v1 SQLite schema to v2 with media_manifest_json and protects manifest hashes from GC', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'clipopo-v1-to-v2-'));
-    tempDirs.push(dir);
-    const dbPath = join(dir, 'legacy-v1.db');
-
-    const legacyDb = new DatabaseSync(dbPath);
-    legacyDb.exec(`
-      CREATE TABLE documents (
-        id TEXT PRIMARY KEY,
-        owner_user_id TEXT,
-        kind TEXT NOT NULL,
-        title TEXT NOT NULL,
-        content_md TEXT NOT NULL,
-        tags_json TEXT NOT NULL DEFAULT '[]',
-        source_url TEXT,
-        author TEXT,
-        published_at TEXT,
-        clip_rule TEXT,
-        word_count INTEGER NOT NULL DEFAULT 0,
-        asset_hashes_json TEXT NOT NULL DEFAULT '[]',
-        sync_policy TEXT NOT NULL DEFAULT 'inherit',
-        sync_status TEXT NOT NULL DEFAULT 'local',
-        base_version INTEGER NOT NULL DEFAULT 0,
-        local_rev INTEGER NOT NULL DEFAULT 1,
-        conflict_of TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        deleted_at TEXT
-      );
-      CREATE TABLE blobs (hash TEXT PRIMARY KEY, byte_size INTEGER NOT NULL, mime_type TEXT NOT NULL, created_at TEXT NOT NULL);
-      CREATE TABLE kv_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
-      CREATE VIRTUAL TABLE documents_fts USING fts5(title, content_md, tags_json, source_url, content='documents', content_rowid='rowid', tokenize='trigram');
-      CREATE TRIGGER documents_fts_ai AFTER INSERT ON documents BEGIN
-        INSERT INTO documents_fts(rowid, title, content_md, tags_json, source_url)
-        VALUES (new.rowid, new.title, new.content_md, new.tags_json, new.source_url);
-      END;
-      INSERT INTO documents (id, kind, title, content_md, created_at, updated_at)
-      VALUES ('legacy-1', 'article_clip', 'Legacy Doc', 'hello', '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z');
-      PRAGMA user_version = 1;
-    `);
-    legacyDb.close();
-
-    const store = new TestLocalStore(dbPath);
+  it('protects media manifest hashes from GC and omits the manifest in summaries', () => {
+    const store = createTestStore();
     try {
-      const legacy = store.getDocument('legacy-1');
-      expect(legacy?.mediaManifest).toEqual([]);
-
       const posterHash = 'd'.repeat(64);
       const videoDoc = store.createDocument({
         id: 'rich-1',
@@ -372,7 +325,7 @@ describe('TestLocalStore (node:sqlite)', () => {
       expect(updated?.publishedAt).toBe('2026-12-20T00:00:00.000Z');
       expect(updated?.clipRule).toBe('zhihu');
       expect(updated?.localRev).toBe(2);
-      expect(updated?.syncStatus).toBe('local');
+      expect(updated?.syncStatus).toBe('synced');
     } finally {
       store.close();
     }

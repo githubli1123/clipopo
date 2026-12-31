@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import type { SiteSpec } from '@clipopo/shared';
 import { getDefaultSiteSpecs } from '@clipopo/site-specs';
@@ -42,9 +43,12 @@ import type { UpdateService } from './updater/update-service.js';
 import type { VideoJobQueue } from './video/video-job-queue.js';
 
 const env = loadDesktopEnv();
-if (env.debugInstance) {
-  app.setPath('userData', join(app.getPath('appData'), `clipopo-desktop-${env.debugInstance}`));
-}
+const profile = env.debugInstance ? 'Clipopo Workspace-' + env.debugInstance : 'Clipopo Workspace';
+const profileRoot = app.commandLine.getSwitchValue('user-data-dir') || app.getPath('appData');
+const profileDir = resolve(profileRoot, profile);
+mkdirSync(profileDir, { recursive: true });
+app.setPath('userData', profileDir);
+app.setPath('sessionData', profileDir);
 
 registerBlobSchemePrivileges();
 
@@ -152,7 +156,6 @@ void app
       if (dockIconPath) app.dock?.setIcon(dockIconPath);
     }
     initClipUserAgentFallback();
-    const appDataDir = app.getPath('appData');
     const userDataDir = app.getPath('userData');
     const instanceName = env.debugInstance ?? null;
     const secretCodec = createElectronSafeStorageCodec(safeStorage, logger);
@@ -167,7 +170,7 @@ void app
     });
     selectClipWorkspace(localStore.getAuthSession());
     const authProfileStore = new AuthProfileStore(
-      join(appDataDir, 'clipopo-shared', 'auth-profiles.json'),
+      join(userDataDir, 'auth-profiles.json'),
       secretCodec,
     );
     const casStore = new CasBlobStore(join(userDataDir, 'blobs'), localStore);

@@ -38,10 +38,10 @@ describe('AuthProfileStore', () => {
     expect(decrypt).toHaveBeenCalledOnce();
   });
 
-  it('saves, deduplicates, encrypts passwords, shares across instances, and supports clearing/removal', async () => {
+  it('saves, deduplicates, encrypts passwords, persists within the same profile directory, and supports clearing/removal', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'clipopo-profiles-'));
     tempDirs.push(dir);
-    const filePath = join(dir, 'clipopo-shared', 'auth-profiles.json');
+    const filePath = join(dir, 'auth-profiles.json');
 
     const codec = createElectronSafeStorageCodec({
       isEncryptionAvailable: () => true,

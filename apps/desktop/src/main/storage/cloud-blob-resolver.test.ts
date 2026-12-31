@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { createAppError, err, ok, type BlobHash } from '@clipopo/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TestLocalStore } from '../db/test-local-store.js';
+import { LocalStore } from '../db/local-store.js';
 import type { DesktopAuthSession } from '../db/types.js';
 import type { CloudApiClient } from '../sync/cloud-client.js';
 import { CasBlobStore } from './cas-blob-store.js';
@@ -39,7 +39,7 @@ function createSession(userId: string, serverUrl = 'http://127.0.0.1:8788'): Des
   };
 }
 
-function seedCloudDocument(store: TestLocalStore, id: string, hashes: string[]) {
+function seedCloudDocument(store: LocalStore, id: string, hashes: string[]) {
   const now = '2026-12-14T00:00:00.000Z';
   store.applyRemoteDocument({
     id,
@@ -80,7 +80,7 @@ afterEach(() => {
 function setupResolver(downloadBlobImpl: CloudApiClient['downloadBlob'], nowFn?: () => number) {
   const dir = mkdtempSync(join(tmpdir(), 'clipopo-resolver-'));
   tempDirs.push(dir);
-  const localStore = new TestLocalStore(join(dir, 'clipopo.db'));
+  const localStore = new LocalStore(join(dir, 'clipopo.db'));
   const casStore = new CasBlobStore(join(dir, 'blobs'), localStore);
   const logger = createNoopLogger();
   const downloadBlob = vi.fn(downloadBlobImpl);
@@ -124,13 +124,9 @@ describe('CloudBlobResolver', () => {
       });
       expect(downloadBlob).not.toHaveBeenCalled();
 
-      localStore.createDocument({
-        id: 'local-doc',
-        kind: 'note',
-        title: 'Local Only',
-        contentMd: `![img](blob://${hash})`,
-        assetHashes: [hash],
-      });
+      localStore.setAuthSession(createSession('other'));
+      seedCloudDocument(localStore, 'other-doc', [hash]);
+      localStore.setAuthSession(createSession('u1'));
       expect(await resolver.ensureLocal(hash)).toEqual({
         ok: false,
         reason: 'not_cloud_sync_referenced',
@@ -248,13 +244,9 @@ describe('CloudBlobResolver', () => {
     try {
       localStore.setAuthSession(createSession('u1'));
       seedCloudDocument(localStore, 'doc-c1', [h1, h2]);
-      localStore.createDocument({
-        id: 'doc-l1',
-        kind: 'note',
-        title: 'Local 1',
-        contentMd: `![priv](blob://${hLocal})`,
-        assetHashes: [hLocal],
-      });
+      localStore.setAuthSession(createSession('other'));
+      seedCloudDocument(localStore, 'other-doc', [hLocal]);
+      localStore.setAuthSession(createSession('u1'));
 
       const onDocRecovered = vi.fn(() => Promise.resolve());
       const summary = await resolver.backfillMissingBlobs({ limit: 10, onDocRecovered });

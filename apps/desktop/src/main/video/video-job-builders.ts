@@ -18,7 +18,6 @@ export interface MutableVideoJob {
   readonly id: string;
   readonly sourceKind: 'local_file' | 'url' | 'embedded_backfill' | 'regenerate_note';
   readonly dedupeKey: string;
-  readonly expired?: boolean;
   readonly filePath?: string;
   readonly url?: string;
   readonly docId?: string;
@@ -42,7 +41,6 @@ export function toVideoJobDto(job: MutableVideoJob): VideoJobDto {
   return {
     id: job.id,
     sourceKind: job.sourceKind,
-    ...(job.expired ? { expired: true } : {}),
     ...(job.docId ? { docId: job.docId } : {}),
     ...(job.mediaId ? { mediaId: job.mediaId } : {}),
     ...(job.reparseMode ? { reparseMode: job.reparseMode } : {}),

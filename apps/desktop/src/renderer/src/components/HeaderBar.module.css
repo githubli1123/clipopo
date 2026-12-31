@@ -92,26 +92,6 @@
   flex-shrink: 0;
 }
 
-.alertBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding-inline: var(--space-2);
-  border-radius: var(--radius-pill);
-  font-size: var(--font-caption);
-  font-weight: 500;
-  color: var(--danger);
-  background: var(--danger-soft);
-  margin-inline-end: var(--space-1);
-  white-space: nowrap;
-}
-
-.alertBadge[data-tone='warning'] {
-  color: var(--warning);
-  background: var(--warning-soft);
-}
-
 @media (max-width: 940px) {
   .crumbs:has(strong) .crumbKind,
   .crumbs:has(strong) .crumbSep {
@@ -129,10 +109,6 @@
 
 .header[data-compact] .divider {
   display: none;
-}
-
-.header[data-compact] .alertBadge {
-  padding-inline: var(--space-icon);
 }
 
 .confirm {

@@ -1,17 +1,6 @@
 import { z } from 'zod';
 
-export const LegacyLocalDataSummarySchema = z.object({
-  unownedCount: z.number().int().nonnegative(),
-  localOnlyCount: z.number().int().nonnegative(),
-  conflictCount: z.number().int().nonnegative(),
-  pendingRevokeCount: z.number().int().nonnegative(),
-  totalCount: z.number().int().nonnegative(),
-});
-
-export type LegacyLocalDataSummaryDto = z.infer<typeof LegacyLocalDataSummarySchema>;
-
-export const ExportMarkdownInputSchema = z.object({
-  scope: z.enum(['workspace', 'legacy_local']).default('workspace'),
+export const ExportMarkdownInputSchema = z.strictObject({
   targetDir: z.string().min(1).max(1000).optional(),
 });
 
@@ -22,25 +11,9 @@ export const MarkdownExportResultSchema = z.object({
   targetDir: z.string().nullable(),
   exportedCount: z.number().int().nonnegative(),
   assetCount: z.number().int().nonnegative(),
-  exportedDocIds: z.array(z.string().min(1)),
 });
 
 export type MarkdownExportResultDto = z.infer<typeof MarkdownExportResultSchema>;
-
-export const ClearLegacyLocalInputSchema = z.object({
-  exportedDocIds: z.array(z.string().min(1)).min(1),
-  verifiedTargetDir: z.string().min(1).max(1000),
-});
-
-export type ClearLegacyLocalInput = z.infer<typeof ClearLegacyLocalInputSchema>;
-
-export const LegacyLocalClearResultSchema = z.object({
-  deletedDocCount: z.number().int().nonnegative(),
-  freedBlobCount: z.number().int().nonnegative(),
-  freedBytes: z.number().int().nonnegative(),
-});
-
-export type LegacyLocalClearResultDto = z.infer<typeof LegacyLocalClearResultSchema>;
 
 export const ImportMarkdownInputSchema = z.object({
   mode: z.enum(['directory', 'files']),

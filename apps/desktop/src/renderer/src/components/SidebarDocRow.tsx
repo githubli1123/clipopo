@@ -122,10 +122,7 @@ export function SidebarDocRow(props: SidebarDocRowProps): JSX.Element {
             }}
           >
             <Icon size={16} className={styles.icon} aria-hidden="true" />
-            <span className={styles.title}>
-              {doc.syncStatus === 'conflict' && <span className={styles.conflictTag}>[冲突]</span>}
-              {doc.title}
-            </span>
+            <span className={styles.title}>{doc.title}</span>
           </button>
 
           <div className={styles.trailing}>

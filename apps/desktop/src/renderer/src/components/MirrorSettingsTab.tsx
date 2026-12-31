@@ -160,7 +160,7 @@ export function MirrorSettingsTab(props: MirrorSettingsTabProps): JSX.Element {
             <div className={styles.rowText}>
               <div className={styles.rowTitle}>自动上报剪藏失败与降级案例</div>
               <div className={styles.rowHint}>
-                上报前会隐藏登录凭据和 Cookie，不上报旧版本地文档、个人笔记与本地视频。
+                上报前会隐藏登录凭据和 Cookie，不上报个人笔记与本地视频。
               </div>
             </div>
             <Switch

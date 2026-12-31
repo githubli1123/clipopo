@@ -1,12 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
-import {
-  DocumentKindSchema,
-  FolderPathSchema,
-  type CloudDocument,
-  type DocumentKind,
-  type SyncStatus,
-} from '@clipopo/shared';
+import { DocumentKindSchema, type CloudDocument, type DocumentKind } from '@clipopo/shared';
 import { parseMediaManifestJson } from './blob-refs.js';
 import { asNullableString, asNumber, asString, asStringArray } from './local-store-kv.js';
 import type { LocalDocument } from './types.js';
@@ -16,31 +10,10 @@ export function toDocumentKind(raw: string): DocumentKind {
   return parsed.success ? parsed.data : 'article_clip';
 }
 
-export function toSyncStatus(raw: string): SyncStatus {
-  switch (raw) {
-    case 'local':
-    case 'pending_upload':
-    case 'synced':
-    case 'conflict':
-    case 'pending_cloud_revoke':
-    case 'deleted':
-      return raw;
-    default:
-      return 'local';
-  }
-}
-
-export function normalizeOptionalFolderPath(raw: string | null | undefined): string | null {
-  if (raw === null || raw === undefined) return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  return FolderPathSchema.parse(trimmed);
-}
-
 export function mapDocumentRow(row: Record<string, SQLOutputValue>): LocalDocument {
   return {
     id: asString(row['id']),
-    ownerUserId: asNullableString(row['owner_user_id']),
+    ownerUserId: asString(row['owner_user_id']),
     kind: toDocumentKind(asString(row['kind'])),
     title: asString(row['title']),
     contentMd: asString(row['content_md']),
@@ -53,12 +26,11 @@ export function mapDocumentRow(row: Record<string, SQLOutputValue>): LocalDocume
     wordCount: asNumber(row['word_count']),
     assetHashes: asStringArray(row['asset_hashes_json']),
     mediaManifest: parseMediaManifestJson(row['media_manifest_json']),
-    syncStatus: toSyncStatus(asString(row['sync_status'], 'local')),
+    syncStatus: row['deleted_at'] === null ? 'synced' : 'deleted',
     baseVersion: asNumber(row['base_version']),
-    ...(typeof row['sync_seq'] === 'number' ? { syncSeq: row['sync_seq'] } : {}),
+    syncSeq: asNumber(row['sync_seq']),
     hasPreviousSnapshot: row['has_previous_snapshot'] === 1,
     localRev: asNumber(row['local_rev'], 1),
-    conflictOf: asNullableString(row['conflict_of']),
     createdAt: asString(row['created_at']),
     updatedAt: asString(row['updated_at']),
     deletedAt: asNullableString(row['deleted_at']),
@@ -75,16 +47,16 @@ export function applyRemoteDocumentInDb(
       `INSERT INTO documents (
         cache_key, workspace, id, owner_user_id, kind, title, content_md, folder_path, tags_json,
         source_url, author, published_at, clip_rule, word_count, asset_hashes_json,
-        media_manifest_json, sync_status, base_version, sync_seq, has_previous_snapshot,
+        media_manifest_json, base_version, sync_seq, has_previous_snapshot,
         created_at, updated_at, deleted_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(workspace, id) WHERE sync_seq IS NOT NULL DO UPDATE SET
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(workspace, id) DO UPDATE SET
         kind = excluded.kind, title = excluded.title, content_md = excluded.content_md,
         folder_path = excluded.folder_path, tags_json = excluded.tags_json,
         source_url = excluded.source_url, author = excluded.author, published_at = excluded.published_at,
         clip_rule = excluded.clip_rule, word_count = excluded.word_count,
         asset_hashes_json = excluded.asset_hashes_json, media_manifest_json = excluded.media_manifest_json,
-        sync_status = excluded.sync_status, base_version = excluded.base_version,
+        base_version = excluded.base_version,
         sync_seq = excluded.sync_seq, has_previous_snapshot = excluded.has_previous_snapshot,
         created_at = excluded.created_at, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at,
         local_rev = documents.local_rev + 1
@@ -107,7 +79,6 @@ export function applyRemoteDocumentInDb(
       remote.wordCount,
       JSON.stringify(remote.assetHashes),
       JSON.stringify(remote.mediaManifest ?? []),
-      remote.deletedAt ? 'deleted' : 'synced',
       remote.version,
       remote.syncSeq,
       Number(remote.hasPreviousSnapshot ?? false),
@@ -122,13 +93,9 @@ export function getStoredDocument(
   db: DatabaseSync,
   workspace: string,
   id: string,
-  cloudOnly: boolean,
 ): LocalDocument | null {
   const row = db
-    .prepare(
-      `SELECT * FROM documents WHERE workspace = ? AND id = ?
-      ${cloudOnly ? 'AND sync_seq IS NOT NULL' : ''} ORDER BY sync_seq DESC LIMIT 1`,
-    )
+    .prepare(`SELECT * FROM documents WHERE workspace = ? AND id = ?`)
     .get(workspace, id);
   return row ? mapDocumentRow(row) : null;
 }
