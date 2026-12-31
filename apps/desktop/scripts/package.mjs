@@ -5,6 +5,7 @@ import { copyFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { packager } from '@electron/packager';
 import { readProductionUrls } from '../src/main/env.ts';
 import { projectTmp } from '../../../scripts/project-tmp.mjs';
+import { buildInstaller } from './installers.mjs';
 import { cache, desktop, download, host, prepareTools, verifyTools } from './tools.mjs';
 import tools from './tools.lock.json' with { type: 'json' };
 
@@ -74,6 +75,7 @@ async function build(target) {
       execFileSync('tar', ['-a', '-cf', archive, '-C', bundle, '.']);
     }
     console.log('Created', archive);
+    await buildInstaller({ bundle, target, version, tmp });
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readlink, realpath, rm } from 'node:fs/promises';
 import { projectTmp } from '../../../scripts/project-tmp.mjs';
 import { join } from 'node:path';
 import { setTimeout, clearTimeout } from 'node:timers';
@@ -33,19 +33,50 @@ async function checkStartup(executable, profile) {
   }
 }
 
-const dir = await mkdtemp(join(await realpath(projectTmp('desktop')), 'smoke-'));
-try {
-  const archive = join(desktop, 'dist', 'Clipopo-' + host + '.zip');
+async function checkMacApp(dir) {
+  const app = join(dir, 'Clipopo.app');
+  execFileSync('codesign', ['--verify', '--deep', '--strict', app]);
+  await checkStartup(join(app, 'Contents/MacOS/Clipopo'), join(dir, 'test-profile'));
+}
+
+async function checkDiskImage(image, dir) {
+  const mount = join(dir, 'volume');
+  const installed = join(dir, 'Applications');
+  execFileSync('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, image]);
+  try {
+    if ((await readlink(join(mount, 'Applications'))) !== '/Applications') {
+      throw new Error('Disk image has no valid Applications shortcut');
+    }
+    execFileSync('ditto', [join(mount, 'Clipopo.app'), join(installed, 'Clipopo.app')]);
+  } finally {
+    execFileSync('hdiutil', ['detach', mount]);
+  }
+  await checkMacApp(installed);
+  console.log('DMG installation started successfully on', host);
+}
+
+async function checkPackages(dir) {
+  const base = join(desktop, 'dist', 'Clipopo-' + host);
   const mac = process.platform === 'darwin';
   if (mac) {
-    execFileSync('ditto', ['-x', '-k', archive, dir]);
-    execFileSync('codesign', ['--verify', '--deep', '--strict', join(dir, 'Clipopo.app')]);
+    execFileSync('ditto', ['-x', '-k', base + '.zip', dir]);
+    await checkMacApp(dir);
   } else {
-    execFileSync('tar', ['-xf', archive, '-C', dir]);
+    execFileSync('tar', ['-xf', base + '.zip', '-C', dir]);
+    await checkStartup(join(dir, 'Clipopo.exe'), join(dir, 'test-profile'));
   }
-  const app = mac ? 'Clipopo.app/Contents/MacOS/Clipopo' : 'Clipopo.exe';
-  await checkStartup(join(dir, app), join(dir, 'test-profile'));
-  console.log('Packaged desktop started successfully on', host);
+  console.log('ZIP started successfully on', host);
+  if (mac) await checkDiskImage(base + '.dmg', dir);
+}
+
+const dir = await mkdtemp(join(await realpath(projectTmp('desktop')), 'smoke-'));
+try {
+  if (process.platform === 'win32' && process.argv[2] === '--installed') {
+    await checkStartup(process.argv[3], join(dir, 'test-profile'));
+    console.log('NSIS installation started successfully on', host);
+  } else {
+    await checkPackages(dir);
+  }
 } finally {
   await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 }

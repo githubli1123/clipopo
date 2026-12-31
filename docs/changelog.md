@@ -8,6 +8,13 @@
 
 ## Unreleased
 
+### Mac 和 Windows 桌面安装包
+
+- `pnpm package:desktop` 为 Apple 芯片和 Intel Mac 生成可拖入「应用程序」的 DMG，为 Windows x64 生成 NSIS 安装向导，同时保留三个平台的更新 ZIP。详见[安装和卸载说明](desktop-packaging.md#安装和卸载)。
+- Windows 支持当前用户安装、开始菜单入口、可选桌面快捷方式、覆盖重装和系统卸载。卸载器与可替换的程序目录分开，卸载保留个人资料和导出文件。
+- `pnpm smoke:desktop` 在 Mac 上验证 ZIP 和从 DMG 复制的应用。按需运行的 GitHub Actions 增加 Windows 安装、重装、启动、卸载和保留资料检查，提供安装包和 ZIP 供下载。
+- Apple 芯片版已在本机启动，Intel 版已核对架构和临时签名。Windows 完整安装包在 x64 虚拟机的 Wine 环境下通过静默安装、覆盖重装、文件校验和卸载检查。快捷方式和卸载记录已清除，测试资料保留。Intel Mac 和 Windows 原生验收仍待执行。
+
 ### 桌面安装版登录地址
 
 - 生产打包只从 `.env.prod` 提取两项公开 HTTPS 地址，安装版首次登录默认预填 `https://clipopo.gulpwarm.cn`，仍可改为自己的服务地址。已登录账号沿用原服务器，开发版仍读取项目 `.env`。登录与更新地址各自配置。

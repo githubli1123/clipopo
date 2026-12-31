@@ -13,24 +13,45 @@ pnpm dev:desktop
 
 ## 打包
 
+`pnpm dev:desktop` 读取根目录 `.env` 中的 `CLIPOPO_SERVER_URL`，终端同名变量优先。改完后重启开发版，首次登录自动带出地址。已经登录的账号继续使用它保存的地址。
+
+`pnpm package:desktop` 始终按生产配置打包。打包机只需在根目录 `.env.prod` 提供两项公开地址，省略时各自使用下面的默认值。用 HTTPS 根地址，末尾不带斜杠。安装后无需配置环境文件。
+
+```dotenv
+CLIPOPO_SERVER_URL=https://clipopo.gulpwarm.cn
+CLIPOPO_UPDATE_SERVER_URL=https://clipopo.gulpwarm.cn
+```
+
+构建 Windows 包需要 NSIS 3。Windows 安装 [NSIS](https://nsis.sourceforge.io/Download) 后将包含 `makensis.exe` 的目录加入 PATH。Mac 交叉构建 Windows 包时可用 `brew install makensis`。只打 Mac 包无需 NSIS。
+
 ```sh
 # 打本机平台的包
 pnpm package:desktop
 
-# 解压本机包并用临时数据目录验证启动
+# 用临时数据目录验证本机 ZIP，Mac 同时验证 DMG 安装和启动
 pnpm smoke:desktop
 
 # 在 Mac 上一次构建三个目标
 pnpm package:desktop darwin-arm64 darwin-x64 win32-x64
 ```
 
-产物在 `apps/desktop/dist/Clipopo-<平台>-<架构>.zip`。将 ZIP 完整解压到可写目录，Mac 打开 Clipopo.app，Windows 运行 Clipopo.exe 并保留旁边的文件。Mac 用本机临时签名，未做开发者签名和公证。Windows 未签名。面向外部发布前需单独处理签名、公证、第三方分发许可和更新流程。
+## 安装和卸载
 
-| 目标         | 运行设备       | 构建环境                  |
-| ------------ | -------------- | ------------------------- |
-| darwin-arm64 | Apple 芯片 Mac | macOS，安装命令行开发工具 |
-| darwin-x64   | Intel Mac      | macOS，安装命令行开发工具 |
-| win32-x64    | x64 Windows    | Windows 或 macOS          |
+在 `apps/desktop/dist/` 中选择与电脑匹配的安装包。安装或卸载前先完全退出 Clipopo。卸载保留用户资料目录 `Clipopo Workspace`、已导出的文件和服务器上的数据。
+
+| 安装包                        | 适用设备            | 安装                                                                     | 卸载                                        |
+| ----------------------------- | ------------------- | ------------------------------------------------------------------------ | ------------------------------------------- |
+| `Clipopo-darwin-arm64.dmg`    | Apple 芯片 Mac      | 打开 DMG，将 Clipopo 拖进 Applications，推出磁盘映像，从「应用程序」启动 | 把「应用程序」中的 Clipopo 移到废纸篓       |
+| `Clipopo-darwin-x64.dmg`      | Intel Mac           | 同上                                                                     | 同上                                        |
+| `Clipopo-win32-x64-Setup.exe` | Windows 10 / 11 x64 | 运行向导，按需勾选桌面快捷方式，从开始菜单启动                           | 在「设置 → 应用」找到 Clipopo，选择「卸载」 |
+
+Windows 只为当前用户安装，无需管理员权限。程序在 `%LOCALAPPDATA%\Programs\Clipopo\app`，卸载器在上一级目录，ZIP 自动更新只替换程序目录。可以重新运行安装向导覆盖安装。安装和卸载程序均支持静默参数 `/S`。
+
+Mac 使用临时签名，尚无 Developer ID 签名及公证。Windows 尚无 Authenticode 签名。系统可能提示无法验证开发者。对外分发前还要检查第三方分发许可。每个目标另有一份 `Clipopo-<平台>-<架构>.zip`，供现有桌面更新流程使用。
+
+## 构建工具
+
+Mac 安装包需要在已安装命令行开发工具的 macOS 上构建。Windows 安装包可在 Windows 或 macOS 上构建。
 
 脚本使用系统的 `curl` 和支持 ZIP 的 `tar`。首次准备需要访问 GitHub Releases。开发用可执行文件放在 `apps/desktop/resources/bin/<目标>`，下载缓存放在 `apps/desktop/dist/cache`。已准备好依赖、工具和对应 Electron 压缩包时可以离线重复打包。也可将缓存复制到另一台开发机，脚本会重新核验。上述目录均不进入 Git。
 
@@ -42,11 +63,15 @@ pnpm package:desktop darwin-arm64 darwin-x64 win32-x64
 
 ## 验收
 
-交叉构建会校验包内工具的 SHA-256。原生构建还会执行四个版本命令和媒体编码探测。手动运行 GitHub Actions 中的 [Desktop test packages](../.github/workflows/desktop-packages.yml) 可以在三个对应架构的运行器上分别构建并运行桌面端测试，解压后启动应用并检查文档列表、账号列表和设置能否正常加载。该工作流仅按需运行，不发布 Release。
+交叉构建会校验包内工具的 SHA-256。原生构建还会执行四个版本命令和媒体编码探测。`pnpm smoke:desktop` 使用全新临时资料启动本机 ZIP，检查登录页会话和账号列表是否加载。Mac 还会只读挂载 DMG，检查 Applications 快捷方式，复制应用到临时目录，推出映像后校验签名并独立启动。
 
-在测试机首次打开时，使用空白配置检查四项工具是否显示内置且就绪。断网后导入路径包含空格和中文的短视频，确认生成本地笔记并能看到预览。新建 Markdown 笔记，在源码视图改动后等自动保存，再切回可视化，退出并重开检查正文。登录自建服务和在线站点剪藏需要另行联网验证。
+手动运行 GitHub Actions 的 [Desktop test packages](../.github/workflows/desktop-packages.yml) 可在三个目标平台分别构建、运行桌面测试和启动检查。Windows 运行器还会在干净账号下实际安装、检查快捷方式和卸载信息、覆盖重装、启动、卸载并核对测试资料仍在。该工作流只保存安装包和 ZIP 供下载，不发布 Release。手工验收时还需检查安装向导、系统卸载入口、登录和联网剪藏。
+
+测试机首次打开时，用空白配置检查四项工具是否显示内置且就绪。登录测试账号，导入路径包含空格和中文的短视频并查看预览。新建 Markdown 笔记，在源码视图改动后等自动保存，再切回可视化，退出并重开检查正文。
 
 ## 签名与上传到腾讯云 COS
+
+以下脚本只处理更新用的 ZIP 和清单，DMG 和 Setup.exe 需另行分发。自动更新按版本判断，发布新内容前先提高桌面版本号，重新构建三个平台并签名。保留旧版本时，将原清单、签名和对应 ZIP 一起归档。
 
 自动更新采用「离线 Ed25519 签名 + 私有腾讯云 COS」（见 [ADR-0009](./adr/0009-desktop-self-update-ed25519-cos.md)）。上传脚本使用腾讯云官方 `coscli`（先上传全部 `Clipopo-*.zip`，最后上传 `latest.json.sig` 与 `latest.json`，并附加 `Cache-Control:no-cache`）。
 

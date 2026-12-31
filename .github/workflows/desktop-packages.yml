@@ -14,10 +14,13 @@ jobs:
         include:
           - os: macos-26
             target: darwin-arm64
+            installer: Clipopo-darwin-arm64.dmg
           - os: macos-26-intel
             target: darwin-x64
+            installer: Clipopo-darwin-x64.dmg
           - os: windows-latest
             target: win32-x64
+            installer: Clipopo-win32-x64-Setup.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -27,13 +30,31 @@ jobs:
           node-version-file: '.nvmrc'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Prepare NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS'
+          if (!(Test-Path "$nsis\makensis.exe")) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & "$nsis\makensis.exe" /VERSION
+          $nsis >> $env:GITHUB_PATH
       - run: pnpm package:desktop
       - run: pnpm --filter @clipopo/desktop test
       - run: pnpm smoke:desktop
+      - name: Install, reinstall and uninstall on a clean Windows runner
+        if: runner.os == 'Windows'
+        timeout-minutes: 8
+        shell: pwsh
+        run: ./apps/desktop/scripts/smoke-windows.ps1
       - uses: actions/upload-artifact@v7
         with:
           name: Clipopo-${{ matrix.target }}
-          path: apps/desktop/dist/Clipopo-${{ matrix.target }}.zip
+          path: |
+            apps/desktop/dist/Clipopo-${{ matrix.target }}.zip
+            apps/desktop/dist/${{ matrix.installer }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

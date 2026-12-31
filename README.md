@@ -23,7 +23,7 @@
 
 ## 只启动桌面开发版
 
-运行 `pnpm dev:desktop`。登录页的「云端服务地址」可以直接修改。填写服务根地址，不加 `/v1`。连接已有服务器时，无需安装 Docker、启动数据库或填写后端密钥。
+在根目录 `.env` 设置 `CLIPOPO_SERVER_URL` 后，运行 `pnpm dev:desktop`。首次登录自动带出地址，只需输入账号和密码。要临时切换，也可以在登录页修改「云端服务地址」。使用服务根地址，不加 `/v1`。连接已有服务器时，无需安装 Docker、启动数据库或填写后端密钥。
 
 | 想连接哪里         | 地址示例                                                     |
 | ------------------ | ------------------------------------------------------------ |
@@ -56,6 +56,8 @@ CLIPOPO_SERVER_URL=https://dev.example.org
 | 云端部署               | [部署模板](deploy/prod.env.example)    | 服务器项目根目录 `.env.prod`，由 Docker Compose 载入                 |
 
 桌面打包使用生产配置。在打包机根目录的 `.env.prod` 里只需配置 `CLIPOPO_SERVER_URL`（登录）和 `CLIPOPO_UPDATE_SERVER_URL`（更新）。两项未设置时各自默认 `https://clipopo.gulpwarm.cn`。不要把服务器的私有配置复制到打包机。打包后修改配置需要重新打包，使用者无需配置环境文件。
+
+`pnpm package:desktop` 在 `apps/desktop/dist/` 生成本机平台的安装包和更新 ZIP。Mac 使用 DMG，Windows 使用 NSIS 安装向导，可从系统设置卸载。构建依赖和安装步骤见[桌面打包说明](docs/desktop-packaging.md)。
 
 开发后端的读取顺序是系统变量、`apps/server/.env`、根目录 `.env`。抓取进程按相同顺序查找自己的配置，应用目录为 `apps/cloud-runner`。桌面与抓取进程只从文件提取各自支持的字段。不要在启动它们的终端里批量导出服务端密钥。
 
