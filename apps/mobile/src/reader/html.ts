@@ -59,9 +59,9 @@ function media(item: MediaAsset, alt: string, urls: Addresses) {
   const link = original ? '<a href="' + escape(original) + '">打开来源 ↗</a>' : '';
   const cover = poster ? ' poster="' + escape(poster) + '"' : '';
   const player = item.kind === 'audio' ? 'audio' : 'video';
-  const preload = live && poster ? 'none' : 'metadata';
+  const playback = live && poster ? 'data-live-photo preload="none"' : 'preload="metadata"';
   const body = file
-    ? `<${player} controls playsinline preload="${preload}"${cover} src="${escape(file)}"></${player}>`
+    ? `<${player} controls playsinline ${playback}${cover} src="${escape(file)}"></${player}>`
     : (poster ? image(poster, alt) : '') +
       '<span class="missing">' +
       (live ? '实况视频' : '媒体文件') +
@@ -151,6 +151,18 @@ document.addEventListener('error', function(event) {
 document.querySelectorAll('img,video,audio').forEach(function(element) {
   if (element.error || (element.complete && !element.naturalWidth)) mediaError(element);
 });
+// Calling load() with src still set reopens the decoder on Android, even with preload="none".
+document.addEventListener('ended', function(event) {
+  const player = event.target;
+  if (!(player instanceof HTMLVideoElement) || !player.hasAttribute('data-live-photo') || !player.ended) return;
+  const poster = player.cloneNode(false);
+  poster.muted = player.muted;
+  const focused = document.activeElement === player;
+  player.replaceWith(poster);
+  player.removeAttribute('src');
+  player.load();
+  if (focused) poster.focus({preventScroll: true});
+}, true);
 document.addEventListener('click', function(event) {
   const button = event.target.closest('button[data-time]');
   if (!button) return;

@@ -1,11 +1,21 @@
 import { collectDocumentAssetHashes, type CloudDocument } from '@clipopo/shared';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, Text, View } from 'react-native';
-import { WebView } from 'react-native-webview';
+import { ActivityIndicator, Linking, Platform, Text, View } from 'react-native';
+import { WebView, type WebViewProps } from 'react-native-webview';
 import { ArrowLeftIcon, ArrowsClockwiseIcon } from 'phosphor-react-native';
 import { SessionExpired, type MobileClient } from '../api';
 import { playerControls, readingHtml, webLink } from '../reader/html';
 import { Button, message, s, usePalette } from '../ui';
+
+// On iOS react-native-webview only installs end-of-document scripts with a message bridge.
+// Our listeners can run at document start without exposing a bridge to the page.
+const readerScript: Pick<
+  WebViewProps,
+  'injectedJavaScriptBeforeContentLoaded' | 'injectedJavaScript'
+> =
+  Platform.OS === 'ios'
+    ? { injectedJavaScriptBeforeContentLoaded: playerControls }
+    : { injectedJavaScript: playerControls };
 
 interface ReaderProps {
   doc: CloudDocument;
@@ -91,7 +101,7 @@ export function Reader({ doc, client, onClose, onEdit, onError }: ReaderProps) {
           )}
           style={{ backgroundColor: c.paper }}
           allowsInlineMediaPlayback
-          injectedJavaScript={playerControls}
+          {...readerScript}
           originWhitelist={['*']}
           allowFileAccess={false}
           javaScriptCanOpenWindowsAutomatically={false}

@@ -168,6 +168,29 @@ describe('mobile library', () => {
     expect(libraryRows(rows, true, '', Date.parse(now) + 30 * 86400000)).toEqual([]);
   });
 
+  it('keeps playback controls when there is no signed Live Photo cover to return to', () => {
+    const motionBlobHash = 'b'.repeat(64);
+    const html = readingHtml(
+      {
+        ...doc,
+        contentMd: '![实况](media://m1)',
+        mediaManifest: [
+          {
+            id: 'm1',
+            kind: 'live_photo',
+            sourceUrl: 'https://example.org/live',
+            blobHash: 'a'.repeat(64),
+            motionBlobHash,
+            status: 'local',
+          },
+        ],
+      },
+      new Map([[motionBlobHash, 'https://assets.test/motion']]),
+    );
+    expect(html).toContain('<video controls playsinline preload="metadata"');
+    expect(html).not.toContain('data-live-photo');
+  });
+
   it('renders only signed media in document order, highlights code and supports time jumps and MathML', () => {
     const a = 'a'.repeat(64),
       b = 'b'.repeat(64),
@@ -217,7 +240,10 @@ describe('mobile library', () => {
     expect(html.indexOf('https://assets.test/motion')).toBeLessThan(
       html.indexOf('https://assets.test/movie'),
     );
-    expect(html).toMatch(/<video [^>]*preload="none"[^>]*src="https:\/\/assets\.test\/motion"/);
+    expect(html.match(/data-live-photo/g)).toHaveLength(1);
+    expect(html).toMatch(
+      /<video [^>]*data-live-photo preload="none"[^>]*src="https:\/\/assets\.test\/motion"/,
+    );
     expect(html).toMatch(/<video [^>]*preload="metadata"[^>]*src="https:\/\/assets\.test\/movie"/);
     for (const text of [
       '<table>',
