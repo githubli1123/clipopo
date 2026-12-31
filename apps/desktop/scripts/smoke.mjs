@@ -5,7 +5,7 @@ import { projectTmp } from '../../../scripts/project-tmp.mjs';
 import { join } from 'node:path';
 import { setTimeout, clearTimeout } from 'node:timers';
 import { setTimeout as delay } from 'node:timers/promises';
-import { desktop, host } from './tools.mjs';
+import { archiveName, host, installerNames, installers, updates } from './artifacts.mjs';
 
 // Exercise the production entry point, sandboxed preload, renderer and SQLite using a fresh profile.
 async function checkStartup(executable, profile) {
@@ -56,17 +56,17 @@ async function checkDiskImage(image, dir) {
 }
 
 async function checkPackages(dir) {
-  const base = join(desktop, 'dist', 'Clipopo-' + host);
+  const archive = join(updates, archiveName(host));
   const mac = process.platform === 'darwin';
   if (mac) {
-    execFileSync('ditto', ['-x', '-k', base + '.zip', dir]);
+    execFileSync('ditto', ['-x', '-k', archive, dir]);
     await checkMacApp(dir);
   } else {
-    execFileSync('tar', ['-xf', base + '.zip', '-C', dir]);
+    execFileSync('tar', ['-xf', archive, '-C', dir]);
     await checkStartup(join(dir, 'Clipopo.exe'), join(dir, 'test-profile'));
   }
   console.log('ZIP started successfully on', host);
-  if (mac) await checkDiskImage(base + '.dmg', dir);
+  if (mac) await checkDiskImage(join(installers, installerNames[host]), dir);
 }
 
 const dir = await mkdtemp(join(await realpath(projectTmp('desktop')), 'smoke-'));

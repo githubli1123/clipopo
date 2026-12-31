@@ -2,7 +2,8 @@
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Requires 64-bit PowerShell on Windows' }
 $dist = Join-Path $PSScriptRoot '..\dist'
-$setup = Join-Path $dist 'Clipopo-win32-x64-Setup.exe'
+$setup = Join-Path $dist 'installers\Clipopo-windows-x64.exe'
+$archive = Join-Path $dist 'updates\Clipopo-win32-x64.zip'
 $version = (Get-Content (Join-Path $PSScriptRoot '..\package.json') -Raw | ConvertFrom-Json).version
 $root = Join-Path $env:LOCALAPPDATA 'Programs\Clipopo'
 $exe = Join-Path $root 'app\Clipopo.exe'
@@ -25,6 +26,22 @@ function Invoke-Installer([string]$file) {
     if ($process.ExitCode -ne 0) { throw "$file returned $($process.ExitCode)" }
 }
 
+function Get-ArchiveHashes {
+    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+    try {
+        $hashes = @{}
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName.Replace('\', '/') -replace '^\./', ''
+            if ($name -notin 'Clipopo.exe', 'resources/app.asar') { continue }
+            $stream = $entry.Open()
+            try { $hashes[$name] = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+            finally { $stream.Dispose() }
+        }
+        if ($hashes.Count -ne 2) { throw 'Missing application files in the update ZIP' }
+        return $hashes
+    } finally { $zip.Dispose() }
+}
+
 function Assert-Installed {
     $entry = Get-ItemProperty -LiteralPath $key
     if ($entry.DisplayName -ne 'Clipopo' -or $entry.DisplayVersion -ne $version -or
@@ -38,15 +55,15 @@ function Assert-Installed {
             throw "Incorrect shortcut at $path"
         }
     }
-    foreach ($file in 'Clipopo.exe', 'resources\app.asar') {
-        $original = Get-FileHash -LiteralPath (Join-Path $dist "Clipopo-win32-x64\$file")
+    foreach ($file in $original.Keys) {
         $installed = Get-FileHash -LiteralPath (Join-Path $root "app\$file")
-        if ($original.Hash -ne $installed.Hash) { throw "Installed file differs from $file" }
+        if ($original[$file] -ne $installed.Hash) { throw "Installed file differs from $file" }
     }
 }
 
 Assert-CleanInstallation
 if (Test-Path -LiteralPath $workspace) { throw 'Refusing to test with an existing workspace' }
+$original = Get-ArchiveHashes
 New-Item -ItemType Directory -Path $workspace | Out-Null
 Set-Content -LiteralPath $marker -Value 'keep'
 Invoke-Installer $setup

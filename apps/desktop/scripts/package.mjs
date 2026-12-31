@@ -5,15 +5,15 @@ import { copyFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { packager } from '@electron/packager';
 import { readProductionUrls } from '../src/main/env.ts';
 import { projectTmp } from '../../../scripts/project-tmp.mjs';
+import { archiveName, cache, desktop, host, installerNames, savePackages } from './artifacts.mjs';
 import { buildInstaller } from './installers.mjs';
-import { cache, desktop, download, host, prepareTools, verifyTools } from './tools.mjs';
+import { download, prepareTools, verifyTools } from './tools.mjs';
 import tools from './tools.lock.json' with { type: 'json' };
 
 const require = createRequire(import.meta.url);
 const { version: electronVersion } = require('electron/package.json');
 const checksums = require('electron/checksums.json');
 const { version, main, type } = require('../package.json');
-const out = join(desktop, 'dist');
 const clipopo = readProductionUrls(join(desktop, '../..'));
 
 async function build(target) {
@@ -50,8 +50,8 @@ async function build(target) {
       electronZipDir: cache,
       platform,
       arch,
-      out,
-      overwrite: true,
+      out: join(tmp, 'bundle'),
+      tmpdir: tmp,
       asar: true,
       prune: false,
       icon: join(desktop, 'resources', 'icons', 'clipopo'),
@@ -59,8 +59,7 @@ async function build(target) {
     });
     const appPath = join(bundle, 'Clipopo.app');
     const contents = mac ? join(appPath, 'Contents', 'Resources') : join(bundle, 'resources');
-    const archive = join(out, 'Clipopo-' + target + '.zip');
-    await rm(archive, { force: true });
+    const archive = join(tmp, archiveName(target));
     if (mac) {
       for (const name of ['LICENSE', 'LICENSES.chromium.html']) {
         await copyFile(join(bundle, name), join(contents, name));
@@ -74,10 +73,16 @@ async function build(target) {
     } else {
       execFileSync('tar', ['-a', '-cf', archive, '-C', bundle, '.']);
     }
-    console.log('Created', archive);
-    await buildInstaller({ bundle, target, version, tmp });
+    await buildInstaller({
+      bundle,
+      target,
+      version,
+      tmp,
+      output: join(tmp, installerNames[target]),
+    });
+    await savePackages(tmp, target);
   } finally {
-    await rm(tmp, { recursive: true, force: true });
+    await rm(tmp, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 

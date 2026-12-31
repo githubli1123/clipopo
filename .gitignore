@@ -33,3 +33,4 @@ apps/server/data/
 Thumbs.db
 
 apps/desktop/resources/bin/
+apps/desktop/.cache/

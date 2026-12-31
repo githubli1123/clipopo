@@ -1,15 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
+import { cache, desktop, hashFileSha256, host } from './artifacts.mjs';
 import tools from './tools.lock.json' with { type: 'json' };
-
-export const desktop = resolve(import.meta.dirname, '..');
-export const cache = join(desktop, 'dist', 'cache');
-export const host = process.platform + '-' + process.arch;
 
 async function valid(path, expected) {
   const info = await lstat(path).catch((error) => {
@@ -17,9 +13,7 @@ async function valid(path, expected) {
     return null;
   });
   if (!info?.isFile()) return false;
-  const hash = createHash('sha256');
-  await pipeline(createReadStream(path), hash);
-  return hash.digest('hex') === expected;
+  return (await hashFileSha256(path)) === expected;
 }
 
 export async function download(url, expected) {

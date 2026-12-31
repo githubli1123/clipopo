@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, rename, symlink } from 'node:fs/promises';
+import { mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getChildProcessBaseEnv } from '../src/main/env.ts';
-import { cache, desktop, host } from './tools.mjs';
+import { cache, host } from './artifacts.mjs';
 
 async function createDiskImage(bundle, tmp, output) {
   const source = join(tmp, 'dmg');
@@ -61,13 +61,7 @@ function createWindowsSetup(bundle, version, output) {
   );
 }
 
-export async function buildInstaller({ bundle, target, version, tmp }) {
-  const windows = target === 'win32-x64';
-  const name = 'Clipopo-' + target + (windows ? '-Setup.exe' : '.dmg');
-  const output = join(tmp, name);
-  if (windows) createWindowsSetup(bundle, version, output);
+export async function buildInstaller({ bundle, target, version, tmp, output }) {
+  if (target === 'win32-x64') createWindowsSetup(bundle, version, output);
   else await createDiskImage(bundle, tmp, output);
-  const destination = join(desktop, 'dist', name);
-  await rename(output, destination);
-  console.info('Created', destination);
 }

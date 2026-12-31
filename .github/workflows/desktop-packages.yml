@@ -14,13 +14,13 @@ jobs:
         include:
           - os: macos-26
             target: darwin-arm64
-            installer: Clipopo-darwin-arm64.dmg
+            installer: Clipopo-mac-arm64.dmg
           - os: macos-26-intel
             target: darwin-x64
-            installer: Clipopo-darwin-x64.dmg
+            installer: Clipopo-mac-x64.dmg
           - os: windows-latest
             target: win32-x64
-            installer: Clipopo-win32-x64-Setup.exe
+            installer: Clipopo-windows-x64.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -53,8 +53,9 @@ jobs:
         with:
           name: Clipopo-${{ matrix.target }}
           path: |
-            apps/desktop/dist/Clipopo-${{ matrix.target }}.zip
-            apps/desktop/dist/${{ matrix.installer }}
+            apps/desktop/dist/updates/Clipopo-${{ matrix.target }}.zip
+            apps/desktop/dist/updates/SHA256SUMS.txt
+            apps/desktop/dist/installers/${{ matrix.installer }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

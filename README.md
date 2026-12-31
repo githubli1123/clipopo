@@ -57,7 +57,7 @@ CLIPOPO_SERVER_URL=https://dev.example.org
 
 桌面打包使用生产配置。在打包机根目录的 `.env.prod` 里只需配置 `CLIPOPO_SERVER_URL`（登录）和 `CLIPOPO_UPDATE_SERVER_URL`（更新）。两项未设置时各自默认 `https://clipopo.gulpwarm.cn`。不要把服务器的私有配置复制到打包机。打包后修改配置需要重新打包，使用者无需配置环境文件。
 
-`pnpm package:desktop` 在 `apps/desktop/dist/` 生成本机平台的安装包和更新 ZIP。Mac 使用 DMG，Windows 使用 NSIS 安装向导，可从系统设置卸载。构建依赖和安装步骤见[桌面打包说明](docs/desktop-packaging.md)。
+`pnpm package:desktop` 为本机平台打包。安装时只看 `apps/desktop/dist/installers/`，自动更新用的 ZIP 放在 `apps/desktop/dist/updates/`。Mac 使用 DMG，Windows 使用 NSIS 安装向导，可从系统设置卸载。构建依赖和安装步骤见[桌面打包说明](docs/desktop-packaging.md)。
 
 开发后端的读取顺序是系统变量、`apps/server/.env`、根目录 `.env`。抓取进程按相同顺序查找自己的配置，应用目录为 `apps/cloud-runner`。桌面与抓取进程只从文件提取各自支持的字段。不要在启动它们的终端里批量导出服务端密钥。
 
@@ -92,7 +92,7 @@ pnpm dev:server
 | `tmp/manual/`          | 自己临时放的文件                               |
 | `tmp/checks/<任务名>/` | 验证脚本、截图、日志                           |
 | `tmp/tests/`           | 桌面、后端、抓取服务测试过程中创建的临时文件   |
-| `tmp/desktop/`         | 桌面打包和安装包启动检查的中间文件             |
+| `tmp/desktop/`         | 桌面打包和启动检查的中间文件，结束后自动清理   |
 | `tmp/cloud-runner/`    | 开发抓取任务临时文件、失败记录和心跳           |
 
-请把备份、密钥和需要长期保存的数据放在临时目录之外。`backups/`、`apps/server/data/`、`apps/desktop/dist/`、Docker 数据卷和桌面用户目录各自保留。部署容器继续使用独立内存盘处理抓取临时文件。
+请把备份、密钥和需要长期保存的数据放在临时目录之外。`backups/`、`apps/server/data/`、`apps/desktop/dist/`、打包缓存 `apps/desktop/.cache/`、Docker 数据卷和桌面用户目录各自保留。部署容器继续使用独立内存盘处理抓取临时文件。

@@ -20,6 +20,7 @@
 **/.env.*
 !**/.env.example
 apps/desktop/src
+apps/desktop/.cache
 apps/server/data
 blobs
 userData

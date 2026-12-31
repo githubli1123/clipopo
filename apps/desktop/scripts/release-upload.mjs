@@ -1,26 +1,16 @@
 import { execFileSync } from 'node:child_process';
-import { createHash, createPublicKey, verify } from 'node:crypto';
-import { createReadStream, existsSync } from 'node:fs';
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  normalizePrefix,
+  parseArgs,
+  releaseDir,
+  verifyReleaseBundle,
+} from './release-manifest.mjs';
 
-const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
-const DESKTOP_DIR = resolve(SCRIPT_DIR, '..');
-const MANIFEST_SCRIPT = join(SCRIPT_DIR, 'release-manifest.mjs');
-const ED25519_KEYS_FILE = join(DESKTOP_DIR, 'src', 'main', 'updater', 'ed25519.ts');
-const DEFAULT_DIST_DIR = join(DESKTOP_DIR, 'dist');
+const MANIFEST_SCRIPT = join(import.meta.dirname, 'release-manifest.mjs');
 const DEFAULT_BUCKET = 'webclip-1381111088';
 const DEFAULT_REGION = 'ap-shanghai';
 const DEFAULT_PREFIX = 'releases/';
@@ -32,10 +22,6 @@ const MANAGED_COSCLI_BIN = join(
   process.platform === 'win32' ? 'coscli.exe' : 'coscli',
 );
 const COSCLI_BASE_URL = 'https://cosbrowser.cloud.tencent.com/software/coscli/';
-const TARGETS = ['darwin-arm64', 'darwin-x64', 'win32-x64'];
-const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-const SHA256_RE = /^[a-f0-9]{64}$/;
-
 const COSCLI_ARTIFACTS = {
   'darwin-arm64': 'coscli-darwin-arm64',
   'darwin-x64': 'coscli-darwin-amd64',
@@ -51,7 +37,7 @@ function printHelp() {
       'Options:\n' +
       '  --install-coscli       Download official coscli to ~/.clipopo/bin/coscli\n' +
       '  --sign                 Run release-manifest.mjs --generate before verifying/uploading\n' +
-      '  --dir <path>           Dist directory (default: apps/desktop/dist)\n' +
+      '  --dir <path>           Update directory (default: apps/desktop/dist/updates)\n' +
       '  --bucket <name>        COS bucket (default: $COS_BUCKET or webclip-1381111088)\n' +
       '  --region <name>        COS region (default: $COS_REGION or ap-shanghai)\n' +
       '  --prefix <prefix>      COS key prefix (default: $COS_RELEASE_PREFIX or releases/)\n' +
@@ -67,80 +53,6 @@ function printHelp() {
       '    COS_UPLOAD_SECRET_ID / COS_UPLOAD_SECRET_KEY [/ COS_UPLOAD_SESSION_TOKEN]\n' +
       '    (fallback: COS_SECRET_ID / COS_SECRET_KEY [/ COS_SESSION_TOKEN])',
   );
-}
-
-function parseArgs(argv) {
-  const flags = {};
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (!arg || !arg.startsWith('--')) continue;
-    const key = arg.slice(2);
-    const next = argv[i + 1];
-    if (next && !next.startsWith('--')) {
-      flags[key] = next;
-      i += 1;
-    } else {
-      flags[key] = true;
-    }
-  }
-  return flags;
-}
-
-function normalizePrefix(raw) {
-  const cleaned = String(raw ?? DEFAULT_PREFIX)
-    .replace(/\\/g, '/')
-    .replace(/^\/+/, '');
-  if (!cleaned) return DEFAULT_PREFIX;
-  return cleaned.endsWith('/') ? cleaned : `${cleaned}/`;
-}
-
-function isSafeReleaseKey(key, prefix) {
-  if (typeof key !== 'string' || !key || key.startsWith('/') || key.includes('\\')) {
-    return false;
-  }
-  if (key.includes('\0') || key.split('/').some((seg) => seg === '..' || seg === '.')) {
-    return false;
-  }
-  return key.startsWith(prefix);
-}
-
-async function hashFileSha256(filePath) {
-  const hasher = createHash('sha256');
-  const stream = createReadStream(filePath);
-  for await (const chunk of stream) {
-    hasher.update(chunk);
-  }
-  return hasher.digest('hex');
-}
-
-async function loadBuiltinPublicKeys() {
-  const source = await readFile(ED25519_KEYS_FILE, 'utf8');
-  const match = source.match(/BUILTIN_RELEASE_PUBLIC_KEYS[^=]*=\s*\[([\s\S]*?)\]/);
-  if (!match) {
-    throw new Error(`Could not locate BUILTIN_RELEASE_PUBLIC_KEYS in ${ED25519_KEYS_FILE}`);
-  }
-  const keys = [...match[1].matchAll(/['"]([A-Za-z0-9+/=]+)['"]/g)].map((item) => item[1]);
-  if (keys.length === 0) {
-    throw new Error(`No Ed25519 public keys found in ${ED25519_KEYS_FILE}`);
-  }
-  return keys;
-}
-
-function verifyManifestSignature(manifestRaw, signatureBase64, publicKeys) {
-  const sigBytes = Buffer.from(signatureBase64.trim(), 'base64');
-  if (sigBytes.byteLength !== 64) return false;
-  const dataBytes = Buffer.from(manifestRaw, 'utf8');
-  for (const keyBase64 of publicKeys) {
-    const publicKey = createPublicKey({
-      key: Buffer.from(keyBase64, 'base64'),
-      format: 'der',
-      type: 'spki',
-    });
-    if (publicKey.asymmetricKeyType === 'ed25519' && verify(null, dataBytes, publicKey, sigBytes)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 function resolveCoscliFromPath() {
@@ -215,67 +127,6 @@ function runSignStep(flags, distDir, prefix) {
   if (typeof flags.version === 'string') args.push('--version', flags.version);
   if (typeof flags.notes === 'string') args.push('--notes', flags.notes);
   execFileSync(process.execPath, args, { stdio: 'inherit' });
-}
-
-async function verifyReleaseBundle(distDir, prefix) {
-  const manifestPath = join(distDir, 'latest.json');
-  const sigPath = join(distDir, 'latest.json.sig');
-  if (!existsSync(manifestPath) || !existsSync(sigPath)) {
-    throw new Error(
-      `Missing latest.json or latest.json.sig in ${distDir}. Run with --sign or release-manifest.mjs --generate first.`,
-    );
-  }
-  const manifestRaw = await readFile(manifestPath, 'utf8');
-  const signature = (await readFile(sigPath, 'utf8')).trim();
-  const publicKeys = await loadBuiltinPublicKeys();
-  if (!verifyManifestSignature(manifestRaw, signature, publicKeys)) {
-    throw new Error('Ed25519 signature verification failed against BUILTIN_RELEASE_PUBLIC_KEYS.');
-  }
-
-  const manifest = JSON.parse(manifestRaw);
-  if (typeof manifest.version !== 'string' || !SEMVER_RE.test(manifest.version)) {
-    throw new Error(`Invalid manifest version: ${String(manifest.version)}`);
-  }
-  const assets = manifest.assets;
-  if (!assets || typeof assets !== 'object') {
-    throw new Error('Manifest missing assets object.');
-  }
-
-  const verifiedAssets = [];
-  for (const [target, asset] of Object.entries(assets)) {
-    if (!TARGETS.includes(target)) {
-      throw new Error(`Unsupported target in manifest: ${target}`);
-    }
-    if (!asset || !isSafeReleaseKey(asset.key, prefix)) {
-      throw new Error(`Unsafe or mismatched asset key for ${target}: ${String(asset?.key)}`);
-    }
-    if (typeof asset.sha256 !== 'string' || !SHA256_RE.test(asset.sha256)) {
-      throw new Error(`Invalid sha256 for ${target}: ${String(asset.sha256)}`);
-    }
-    if (typeof asset.size !== 'number' || !Number.isInteger(asset.size) || asset.size <= 0) {
-      throw new Error(`Invalid size for ${target}: ${String(asset.size)}`);
-    }
-    const localPath = join(distDir, `Clipopo-${target}.zip`);
-    if (!existsSync(localPath)) {
-      throw new Error(`Missing archive for ${target}: ${localPath}`);
-    }
-    const info = await stat(localPath);
-    if (info.size !== asset.size) {
-      throw new Error(`Size mismatch for ${target}: expected ${asset.size}, got ${info.size}`);
-    }
-    const actualSha256 = await hashFileSha256(localPath);
-    if (actualSha256 !== asset.sha256) {
-      throw new Error(
-        `SHA-256 mismatch for ${target}: expected ${asset.sha256}, got ${actualSha256}`,
-      );
-    }
-    verifiedAssets.push({ target, localPath, key: asset.key, size: asset.size });
-  }
-
-  if (verifiedAssets.length === 0) {
-    throw new Error('Manifest contains no uploadable assets.');
-  }
-  return { version: manifest.version, manifestPath, sigPath, verifiedAssets };
 }
 
 function yamlQuote(value) {
@@ -427,7 +278,7 @@ async function main() {
     );
   }
 
-  const distDir = resolve(typeof flags.dir === 'string' ? flags.dir : DEFAULT_DIST_DIR);
+  const distDir = releaseDir(flags);
   const bucket =
     typeof flags.bucket === 'string' ? flags.bucket : process.env.COS_BUCKET || DEFAULT_BUCKET;
   const region =
