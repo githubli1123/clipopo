@@ -111,6 +111,8 @@ const resolverOptions = {
 export default defineConfig(
   {
     ignores: [
+      'tmp/**',
+      'backups/**',
       '**/node_modules/**',
       '**/dist/**',
       '**/out/**',

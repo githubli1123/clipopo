@@ -1,6 +1,9 @@
 .git
 .gitignore
 .turbo
+/tmp/
+/backups/
+/.failure-cases/
 **/node_modules
 **/dist
 **/out

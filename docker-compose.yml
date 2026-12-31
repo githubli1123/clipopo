@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: clipopo_dev
       POSTGRES_DB: clipopo
     ports:
-      - '${CLIPOPO_PG_PORT:-5432}:5432'
+      - '127.0.0.1:${CLIPOPO_PG_PORT:-5432}:5432'
     volumes:
       - clipopo_pgdata:/var/lib/postgresql
     healthcheck:

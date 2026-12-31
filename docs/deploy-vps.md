@@ -29,18 +29,18 @@ git log -1 --oneline
 ## 2. 生成生产环境变量 `.env.prod`
 
 ```bash
-cp deploy/prod.env.example .env.prod
+cp -n deploy/prod.env.example .env.prod
 chmod 600 .env.prod
 ```
 
-在 **新目录** 的 `.env.prod` 中添加项目名、修改已有端口项，避免同一变量出现两次。容器之间继续使用内部端口 `8788`。
+在**新目录**的 `.env.prod` 中核对模板预填的项目名和端口，按需替换。已有部署请保留原项目名，改名会指向另一组数据卷。容器之间继续使用内部端口 `8788`。部署只需这份文件，服务端和抓取容器由 Compose 注入配置，不读取开发用的 `.env`。
 
 ```env
 COMPOSE_PROJECT_NAME=clipopo-fresh
 CLIPOPO_SERVER_PORT=8789
 ```
 
-分别生成新的数据库密码、JWT 密钥、Runner 令牌和邀请码。不要沿用旧密钥或模板占位值。
+分别生成新的数据库密码、JWT 密钥、Runner 令牌和邀请码。前三项在模板中留空，缺少任一项时 Compose 会拒绝启动。不要沿用旧密钥。
 
 ```bash
 # 生成 32 字节随机 JWT 密钥：
@@ -52,7 +52,7 @@ openssl rand -hex 32
 - `CLIP_RUNNER_TOKEN`：同样用 `openssl rand -hex 32` 生成，供 `server` 与同机隔离容器 `cloud-runner` 互相鉴权
 - `CLOUD_RUNNER_PROXY_URL` / `CLOUD_RUNNER_PROXY_GROUPS_JSON`（可选）：静态住宅 IP 代理地址，仅对数据库 `site_egress_policies` 标记为 `residential_proxy` 的站点生效，未配置时默认直连抓取公开页
 - 可选的[云端视频分析和积分设置](./ai-credits.md)使用 `DASHSCOPE_API_KEY`、`AI_FLASH_MODEL` 和 `AI_PRO_MODEL`。只在服务端配置，空值会停用相应调用。
-- `REGISTRATION_INVITE_CODE` 建议设置为随机值，限制公网注册。
+- 新模板默认关闭注册。首次启动前将 `REGISTRATION_INVITE_CODE` 设为随机值，再把 `ALLOW_REGISTRATION` 改为 `true`。建好账号后按第 5 节关闭注册。
 - `DIAGNOSTICS_ADMIN_EMAILS`（可选）：填写你自己的账号邮箱，允许在开发机通过 `pnpm diagnostics:pull` 拉取云端收集的剪藏失败/降级案例（默认受 `DIAGNOSTICS_RETENTION_DAYS=30` / `DIAGNOSTICS_MAX_REPORTS=1000` / `DIAGNOSTICS_MAX_TOTAL_MB=500` 三重磁盘保护，自动 GC 回收）
 
 ---
@@ -129,7 +129,7 @@ curl -fsS https://your-domain.example/ready
 
 ### 按需导入和导出 Markdown
 
-完全从零开始可以跳过这一节。新版桌面使用独立的 `Clipopo Workspace` 目录，首次启动不会导入旧文档、登录资料、浏览器会话或任务。若从源码启动，准备 Node.js 24 以上和仓库指定的 pnpm，在本地项目根目录依次运行 `pnpm install --frozen-lockfile`、`pnpm dev:desktop`，在登录页填新服务器地址。
+完全从零开始可以跳过这一节。安装版使用独立的 `Clipopo Workspace` 目录，首次启动不会导入旧文档、登录资料、浏览器会话或任务。若从源码启动，准备 Node.js 24 以上和仓库指定的 pnpm，在项目根目录依次运行 `pnpm install --frozen-lockfile`、`pnpm dev:desktop`，在登录页填新服务器地址。开发版默认用 `Clipopo Workspace-dev`，首次需重新登录，详见[开发与部署说明](../README.md)。
 
 1. **先保留原件。** 在旧桌面登录对应账号并同步，导出标准 Markdown 到单独的空目录。旧版的本地私有记录如有独立备份入口，也在旧版完成导出，跳过清空步骤。检查正文和图片能打开，保留原目录及 `assets/`。也可使用 Obsidian 库或解压后的 Notion Markdown 导出目录。
 2. **确认目标账号。** 在新版桌面进入「设置 → 同步与镜像 → Markdown 导入与导出」。联机时点「导入文件...」或「导入文件夹...」。有跨目录图片时选择包含文档和图片的共同根目录。先用一小组文档核对标题、正文、标签、目录和图片，再导入余下的文件。每次导入都会新建文档，不会按原 ID 覆盖或去重。

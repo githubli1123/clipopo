@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { loadEnvFile } from 'node:process';
+import { parseEnv } from 'node:util';
 import { z } from 'zod';
 
 const ProxyUrlSchema = z
@@ -89,41 +89,42 @@ function normalizeOwnerId(raw: string | undefined): string {
   return cleaned.startsWith('cloud:') ? cleaned : `cloud:${cleaned}`;
 }
 
-export function loadDotEnvFiles(baseDir: string = import.meta.dirname): void {
-  const candidates = [resolve(baseDir, '..', '.env'), resolve(baseDir, '..', '..', '..', '.env')];
-  for (const filePath of candidates) {
-    if (existsSync(filePath)) {
-      loadEnvFile(filePath);
+type Environment = Readonly<Record<string, string | undefined>>;
+
+// Do not copy database, JWT or provider credentials from files into process.env
+// where Chromium and its child processes would inherit them.
+export function readRunnerSettings(
+  system: Environment = process.env,
+  baseDir: string = import.meta.dirname,
+): Environment {
+  const workspace = resolve(baseDir, '../../..');
+  const sources: Environment[] = [system];
+  const development = system['NODE_ENV'] !== 'production';
+  if (development) {
+    for (const path of [resolve(baseDir, '../.env'), join(workspace, '.env')]) {
+      if (existsSync(path)) sources.push(parseEnv(readFileSync(path, 'utf8')));
     }
   }
+  const settings: Record<string, string | undefined> = {};
+  for (const key of Object.keys(CloudRunnerEnvSchema.shape)) {
+    settings[key] = sources.find((source) => source[key] !== undefined)?.[key];
+  }
+  if (
+    development &&
+    !settings['CLOUD_RUNNER_SCRATCH_DIR']?.trim() &&
+    existsSync(join(workspace, 'pnpm-workspace.yaml'))
+  ) {
+    settings['CLOUD_RUNNER_SCRATCH_DIR'] = join(workspace, 'tmp', 'cloud-runner');
+  }
+  return settings;
 }
 
-export function loadCloudRunnerEnv(
-  rawEnv: Readonly<Record<string, string | undefined>> = process.env,
-): CloudRunnerEnv {
-  const parsed = CloudRunnerEnvSchema.parse({
-    CLIP_SERVER_URL: emptyToUndefined(rawEnv['CLIP_SERVER_URL']),
-    CLIP_RUNNER_TOKEN: emptyToUndefined(rawEnv['CLIP_RUNNER_TOKEN']),
-    CLOUD_RUNNER_OWNER_ID: emptyToUndefined(rawEnv['CLOUD_RUNNER_OWNER_ID']),
-    CLOUD_RUNNER_CONCURRENCY: emptyToUndefined(rawEnv['CLOUD_RUNNER_CONCURRENCY']),
-    CLOUD_RUNNER_POLL_INTERVAL_MS: emptyToUndefined(rawEnv['CLOUD_RUNNER_POLL_INTERVAL_MS']),
-    CLOUD_RUNNER_LEASE_RENEW_INTERVAL_MS: emptyToUndefined(
-      rawEnv['CLOUD_RUNNER_LEASE_RENEW_INTERVAL_MS'],
+export function loadCloudRunnerEnv(rawEnv: Environment = readRunnerSettings()): CloudRunnerEnv {
+  const parsed = CloudRunnerEnvSchema.parse(
+    Object.fromEntries(
+      Object.keys(CloudRunnerEnvSchema.shape).map((key) => [key, emptyToUndefined(rawEnv[key])]),
     ),
-    CLOUD_RUNNER_CAPTURE_TIMEOUT_MS: emptyToUndefined(rawEnv['CLOUD_RUNNER_CAPTURE_TIMEOUT_MS']),
-    CLOUD_RUNNER_MEDIA_TIMEOUT_MS: emptyToUndefined(rawEnv['CLOUD_RUNNER_MEDIA_TIMEOUT_MS']),
-    CLOUD_RUNNER_SCRATCH_DIR: emptyToUndefined(rawEnv['CLOUD_RUNNER_SCRATCH_DIR']),
-    CLOUD_RUNNER_FAILED_SCRATCH_TTL_MS: emptyToUndefined(
-      rawEnv['CLOUD_RUNNER_FAILED_SCRATCH_TTL_MS'],
-    ),
-    CLOUD_RUNNER_MAX_JOBS_PER_BROWSER: emptyToUndefined(
-      rawEnv['CLOUD_RUNNER_MAX_JOBS_PER_BROWSER'],
-    ),
-    CLOUD_RUNNER_CHROMIUM_PATH: emptyToUndefined(rawEnv['CLOUD_RUNNER_CHROMIUM_PATH']),
-    CLOUD_RUNNER_PROXY_URL: emptyToUndefined(rawEnv['CLOUD_RUNNER_PROXY_URL']),
-    CLOUD_RUNNER_PROXY_GROUPS_JSON: emptyToUndefined(rawEnv['CLOUD_RUNNER_PROXY_GROUPS_JSON']),
-    CLOUD_RUNNER_HEARTBEAT_FILE: emptyToUndefined(rawEnv['CLOUD_RUNNER_HEARTBEAT_FILE']),
-  });
+  );
 
   const proxyGroups: Record<string, string> = parsed.CLOUD_RUNNER_PROXY_GROUPS_JSON
     ? ProxyGroupsSchema.parse(JSON.parse(parsed.CLOUD_RUNNER_PROXY_GROUPS_JSON))

@@ -32,6 +32,7 @@ Do not import application internals across hosts. Keep shared packages independe
 
 ## Implementation discipline
 
+- Keep local scratch scripts, screenshots and verification logs in the ignored repository-root `tmp/` directory, grouped by task. Keep credentials, persistent user data and backups out of it. See [the environment guide](README.md).
 - Validate untrusted input at the boundary that accepts it. Pass typed values internally. Keep authorization, ownership, network isolation and lease checks where their decisions take effect.
 - Give each operation one owner. Reuse existing code and contracts. Add an abstraction only for a concrete caller.
 - Preserve the real failure and its stage. Handle errors where recovery is defined or return the existing typed error. Do not swallow failures, fabricate success, add speculative retries or silently switch execution hosts.

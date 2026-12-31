@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { projectTmp } from '../../../scripts/project-tmp.mjs';
 import { join } from 'node:path';
 import { setTimeout, clearTimeout } from 'node:timers';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -33,7 +33,7 @@ async function checkStartup(executable, profile) {
   }
 }
 
-const dir = await mkdtemp(join(await realpath(tmpdir()), 'clipopo-smoke-'));
+const dir = await mkdtemp(join(await realpath(projectTmp('desktop')), 'smoke-'));
 try {
   const archive = join(desktop, 'dist', 'Clipopo-' + host + '.zip');
   const mac = process.platform === 'darwin';

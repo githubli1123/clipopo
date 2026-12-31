@@ -3,6 +3,8 @@ dist
 out
 coverage
 .turbo
+/tmp/
+/backups/
 pnpm-lock.yaml
 apps/server/drizzle
 apps/mobile/android

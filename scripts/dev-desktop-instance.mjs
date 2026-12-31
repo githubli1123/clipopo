@@ -5,7 +5,7 @@ const [instanceName, serverUrl] = process.argv.slice(2);
 if (!instanceName || !/^[a-zA-Z0-9_-]{1,32}$/.test(instanceName)) {
   console.error(
     'Usage: node scripts/dev-desktop-instance.mjs <instanceName> [serverUrl]\n' +
-      'Example: node scripts/dev-desktop-instance.mjs local http://127.0.0.1:8788',
+      'Example: node scripts/dev-desktop-instance.mjs reader-a https://dev.example.org',
   );
   process.exit(1);
 }

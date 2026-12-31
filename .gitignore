@@ -5,6 +5,8 @@ build/
 .turbo/
 coverage/
 .vite/
+/tmp/
+/backups/
 
 .env
 .env.*

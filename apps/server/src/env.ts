@@ -142,6 +142,7 @@ function normalizeLowerBoolean(value: string | undefined): string | undefined {
 }
 
 export function loadDotEnvFiles(baseDir: string = import.meta.dirname): void {
+  if (process.env['NODE_ENV'] === 'production') return;
   const candidates = [resolve(baseDir, '..', '.env'), resolve(baseDir, '..', '..', '..', '.env')];
   for (const filePath of candidates) {
     if (existsSync(filePath)) {

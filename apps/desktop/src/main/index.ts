@@ -14,7 +14,7 @@ import {
   createDiagnosticsSubsystem,
   type DiagnosticsSubsystem,
 } from './diagnostics/diagnostics-subsystem.js';
-import { loadDesktopEnv, resolveDebugDumpEnabled } from './env.js';
+import { loadDesktopEnv, resolveDebugDumpEnabled, resolveDesktopProfile } from './env.js';
 import { IPC_CHANNELS } from '../shared/ipc.js';
 import { disposeBrowserTabService, getBrowserTabService } from './browser/browser-window-host.js';
 import { registerIpcHandlers } from './ipc.js';
@@ -42,8 +42,9 @@ import { createUpdaterSubsystem } from './updater/updater-subsystem.js';
 import type { UpdateService } from './updater/update-service.js';
 import type { VideoJobQueue } from './video/video-job-queue.js';
 
-const env = loadDesktopEnv();
-const profile = env.debugInstance ? 'Clipopo Workspace-' + env.debugInstance : 'Clipopo Workspace';
+const devRoot = app.isPackaged ? undefined : resolve(app.getAppPath(), '../..');
+const env = loadDesktopEnv(undefined, devRoot);
+const { profile, instanceName } = resolveDesktopProfile(app.isPackaged, env.debugInstance);
 const profileRoot = app.commandLine.getSwitchValue('user-data-dir') || app.getPath('appData');
 const profileDir = resolve(profileRoot, profile);
 mkdirSync(profileDir, { recursive: true });
@@ -157,7 +158,6 @@ void app
     }
     initClipUserAgentFallback();
     const userDataDir = app.getPath('userData');
-    const instanceName = env.debugInstance ?? null;
     const secretCodec = createElectronSafeStorageCodec(safeStorage, logger);
     const localStore = new LocalStore(join(userDataDir, 'clipopo.db'), {
       secretCodec,

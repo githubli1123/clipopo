@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { copyFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { packager } from '@electron/packager';
+import { projectTmp } from '../../../scripts/project-tmp.mjs';
 import { cache, desktop, download, host, prepareTools, verifyTools } from './tools.mjs';
 import tools from './tools.lock.json' with { type: 'json' };
 
@@ -22,7 +23,7 @@ async function build(target) {
     'https://github.com/electron/electron/releases/download/v' + electronVersion + '/' + zip,
     checksums[zip],
   );
-  const tmp = await mkdtemp(join(out, 'stage-'));
+  const tmp = await mkdtemp(join(projectTmp('desktop'), 'stage-'));
   try {
     const app = join(tmp, 'app');
     const resources = join(tmp, 'bin', target);

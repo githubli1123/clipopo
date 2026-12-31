@@ -1,7 +1,7 @@
 import { createChromiumPool } from './browser/chromium-pool.js';
 import { createPlaywrightArticleCapturer } from './browser/playwright-capturer.js';
 import { createServerRunnerClient } from './client/server-runner-client.js';
-import { loadCloudRunnerEnv, loadDotEnvFiles } from './env.js';
+import { loadCloudRunnerEnv } from './env.js';
 import { createCloudRunnerLogger } from './logger.js';
 import { createRunnerNetworkGuard } from './security/network-guard.js';
 import { createCloudRunnerService } from './worker/runner-loop.js';
@@ -18,7 +18,6 @@ export { createCloudRunnerService } from './worker/runner-loop.js';
 export { createScratchManager } from './workspace/scratch-manager.js';
 
 async function main(): Promise<void> {
-  loadDotEnvFiles();
   const env = loadCloudRunnerEnv();
   const logger = createCloudRunnerLogger('cloud-runner', { ownerId: env.ownerId });
 

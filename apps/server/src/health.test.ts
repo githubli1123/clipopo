@@ -1,8 +1,9 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import { throwAppError } from '@clipopo/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   assertSafeTestDatabaseUrl,
   DEFAULT_TEST_DATABASE_URL,
@@ -235,6 +236,18 @@ describe('@clipopo/server', () => {
     ).toThrow(/non-test database/);
 
     expect(() => loadDotEnvFiles(join(tmpdir(), 'clipopo-missing-env-dir'))).not.toThrow();
+  });
+
+  it('ignores development files when the server runs in production', ({ onTestFinished }) => {
+    const root = mkdtempSync(join(tmpdir(), 'server-env-'));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    vi.stubEnv('NODE_ENV', 'production');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    // Opening this directory as a dotenv file would fail.
+    mkdirSync(join(root, '.env'));
+    expect(() => loadDotEnvFiles(join(root, 'src'))).not.toThrow();
   });
 
   it('returns unified envelope with echoed x-trace-id on /health and 404', async () => {
