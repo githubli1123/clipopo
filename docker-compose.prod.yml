@@ -100,7 +100,8 @@ services:
       CLOUD_RUNNER_SCRATCH_DIR: /tmp/clipopo-cloud-runner
       CLOUD_RUNNER_HEARTBEAT_FILE: /tmp/clipopo-cloud-runner/runner-heartbeat.json
     tmpfs:
-      - /tmp/clipopo-cloud-runner:rw,nosuid,nodev,size=512m
+      # Match the non-root node user in Dockerfile.cloud-runner on every mount.
+      - /tmp/clipopo-cloud-runner:rw,nosuid,nodev,size=512m,uid=1000,gid=1000,mode=0700
     logging:
       driver: json-file
       options:

@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+### 云端剪藏健康检查
+
+- 修复生产环境的 `cloud-runner` 无法写入心跳文件和任务临时目录的问题。每次挂载内存盘时，Docker 都会把目录分配给容器内的 `node` 用户。已有部署只需重新创建 `cloud-runner` 容器。
+
 ### 云端剪藏镜像构建
 
 - 构建 `cloud-runner` 时可用 `--build-arg PLAYWRIGHT_DOWNLOAD_HOST=镜像地址` 临时指定 Playwright 下载源。省略参数时沿用官方源。参见[部署指南](./deploy-vps.md#3-启动生产容器栈)。

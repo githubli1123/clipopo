@@ -16,6 +16,10 @@ const privateDev = read('apps/server/.env.example');
 const prod = read('deploy/prod.env.example');
 const compose = read('docker-compose.prod.yml');
 
+function service(name) {
+  return compose.split('\n  ' + name + ':\n')[1].split(/\n {2}\S/)[0];
+}
+
 // Include optional, commented settings when checking coverage, but parse actual defaults as-is.
 function keys(template) {
   return new Set(Array.from(template.matchAll(/^(?:# *)?([A-Z][A-Z0-9_]*)=/gm), (m) => m[1]));
@@ -54,7 +58,6 @@ test('development examples cover desktop, server, tests, PostgreSQL and runner',
 });
 
 test('deployment covers server settings and passes only runner settings to the runner', () => {
-  const service = (name) => compose.split('\n  ' + name + ':\n')[1].split(/\n {2}\S/)[0];
   const environment = (name) => {
     const block = service(name).split('    environment:\n')[1];
     return new Set(Array.from(block.matchAll(/^ {6}([A-Z][A-Z0-9_]*):/gm), (m) => m[1]));
@@ -66,4 +69,17 @@ test('deployment covers server settings and passes only runner settings to the r
   allowed.add('NODE_ENV');
   assert.deepEqual(environment('cloud-runner'), allowed);
   assert.doesNotMatch(service('cloud-runner'), /env_file:/);
+});
+
+test('production runner owns the private tmpfs used for jobs and heartbeats', () => {
+  const runner = service('cloud-runner');
+  const dir = runner.match(/CLOUD_RUNNER_SCRATCH_DIR:\s+(\S+)/)?.[1];
+  assert.ok(dir);
+  assert.ok(runner.includes(`CLOUD_RUNNER_HEARTBEAT_FILE: ${dir}/`));
+  const mount = runner.split(`- ${dir}:`)[1]?.split('\n')[0];
+  assert.ok(mount, 'missing runner scratch mount');
+  const options = new Set(mount.split(','));
+  for (const option of ['rw', 'uid=1000', 'gid=1000', 'mode=0700']) {
+    assert.ok(options.has(option), `missing runner tmpfs option: ${option}`);
+  }
 });
