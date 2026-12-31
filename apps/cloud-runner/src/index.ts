@@ -102,10 +102,7 @@ async function main(): Promise<void> {
   await service.start();
 }
 
-const isMainEntry =
-  typeof process.argv[1] === 'string' &&
-  (process.argv[1].endsWith('/dist/index.js') || process.argv[1].endsWith('/src/index.ts'));
-
-if (isMainEntry) {
+const entry = process.argv[1]?.replaceAll('\\', '/');
+if (entry?.endsWith('/dist/index.js') || entry?.endsWith('/src/index.ts')) {
   void main();
 }

@@ -5,13 +5,13 @@ services:
     environment:
       POSTGRES_USER: clipopo
       POSTGRES_PASSWORD: clipopo_dev
-      POSTGRES_DB: clipopo
+      POSTGRES_DB: clipopo_dev
     ports:
       - '127.0.0.1:${CLIPOPO_PG_PORT:-5432}:5432'
     volumes:
       - clipopo_pgdata:/var/lib/postgresql
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U clipopo -d clipopo']
+      test: ['CMD-SHELL', 'pg_isready -U clipopo -d postgres']
       interval: 5s
       timeout: 5s
       retries: 5

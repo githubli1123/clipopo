@@ -8,6 +8,12 @@
 
 ## Unreleased
 
+### 本机一键开发环境
+
+- 新增 `pnpm dev`，按顺序准备开发配置、依赖、PostgreSQL、后端、网页抓取服务和桌面。根目录没有 `.env` 时自动生成独立开发密钥，已有文件保持原样。`pnpm dev:desktop` 仍能单独连接指定服务器。参见[运行说明](../README.md)。
+- 本机一键启动只对本机 Docker 的 `clipopo_dev` 建库和执行迁移。旧库 `clipopo` 和自动化测试库 `clipopo_test` 独立保留。修正 Windows 抓取进程入口对路径分隔符的识别。
+- `pnpm dev:stop` 或 `Ctrl+C` 停止本次服务，保留数据和预先运行的 PostgreSQL。macOS 实测从两种数据库状态启动、后端就绪、抓取轮询、桌面加载账号、重复启动拦截和停止。配置校验及停止命令测试纳入 `pnpm check`。
+
 ### 开发配置、云端部署与项目临时目录
 
 - 开发桌面统一从 `pnpm dev:desktop` 启动。登录页默认地址可用命令行或根目录 `.env` 的 `CLIPOPO_SERVER_URL` 配置，已登录账号沿用保存的地址。开发版默认目录 `Clipopo Workspace-dev` 与安装版分开。移除固定的 local 和 cloud 启动命令，多开仍可自定义名字。
