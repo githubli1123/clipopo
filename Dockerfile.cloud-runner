@@ -40,6 +40,7 @@ ENV CLOUD_RUNNER_HEARTBEAT_FILE=/tmp/clipopo-cloud-runner/runner-heartbeat.json
 
 COPY --from=builder --chown=node:node /app/deploy /app
 
+ARG PLAYWRIGHT_DOWNLOAD_HOST
 RUN mkdir -p /ms-playwright /tmp/clipopo-cloud-runner \
   && node /app/node_modules/playwright-core/cli.js install --with-deps chromium \
   && chown -R node:node /app /ms-playwright /tmp/clipopo-cloud-runner \

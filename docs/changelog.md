@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+### 云端剪藏镜像构建
+
+- 构建 `cloud-runner` 时可用 `--build-arg PLAYWRIGHT_DOWNLOAD_HOST=镜像地址` 临时指定 Playwright 下载源。省略参数时沿用官方源。参见[部署指南](./deploy-vps.md#3-启动生产容器栈)。
+
 ### Mac 和 Windows 桌面安装包
 
 - 桌面安装包集中到 `apps/desktop/dist/installers/`，自动更新 ZIP、校验表和签名清单放在 `dist/updates/`。打包复用 `apps/desktop/.cache/`，结束后清理 `tmp/desktop/` 下的本次中间文件。签名、上传、启动验收和 GitHub Actions 已使用新路径，更新 ZIP 的文件名和云端路径保持不变。Windows 安装验收直接对照 ZIP 核验文件。

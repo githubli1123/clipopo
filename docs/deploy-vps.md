@@ -67,9 +67,20 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml config --format j
 
 本例应看到 `clipopo-fresh`、`clipopo-fresh_clipopo_pgdata`、`clipopo-fresh_clipopo_blobs` 和宿主机 `8789`。只在确定与旧服务分离后启动。
 
+默认使用 Playwright 官方下载源。
+
 ```bash
 docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
 docker compose --env-file .env.prod -f docker-compose.prod.yml ps
+```
+
+如果 Chromium 下载慢，可以改用下面这组命令。选择可信的镜像地址，末尾不加斜杠。下载源仅对本次构建生效，启动时用 `--no-build` 复用刚构建的镜像。
+
+```bash
+docker compose --env-file .env.prod -f docker-compose.prod.yml build server
+docker compose --env-file .env.prod -f docker-compose.prod.yml build \
+  --build-arg PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright cloud-runner
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --no-build --wait
 ```
 
 启动流程说明：
