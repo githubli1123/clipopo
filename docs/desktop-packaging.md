@@ -22,7 +22,22 @@ CLIPOPO_SERVER_URL=https://clipopo.gulpwarm.cn
 CLIPOPO_UPDATE_SERVER_URL=https://clipopo.gulpwarm.cn
 ```
 
-构建 Windows 包需要 NSIS 3。Windows 安装 [NSIS](https://nsis.sourceforge.io/Download) 后将包含 `makensis.exe` 的目录加入 PATH。Mac 交叉构建 Windows 包时可用 `brew install makensis`。只打 Mac 包无需 NSIS。
+**在 Mac 上生成 Windows 安装包**，运行 `pnpm package:desktop win32-x64`。用 NSIS 3 即可，无需 Wine 或虚拟机。把生成的 `Clipopo-win32-x64-Setup.exe` 复制到 Windows 电脑上测试安装和卸载。
+
+打包脚本优先使用项目内的 `apps/desktop/dist/cache/nsis/<Mac 架构>/`，例如 `darwin-arm64`。没有缓存时使用 PATH 里的 `makensis`。只打 Mac 包无需 NSIS。
+
+新 Mac 上若缺少 NSIS，可在项目根目录执行一次以下命令。Homebrew 下载并校验预编译包，解压到项目缓存，无需全局安装或手动配置环境变量。保留这个目录，后续打包直接复用。
+
+```sh
+nsis_dir="apps/desktop/dist/cache/nsis/darwin-$(node -p process.arch)"
+brew fetch --force-bottle makensis &&
+  mkdir -p "$nsis_dir" &&
+  tar -xzf "$(brew --cache makensis)" --strip-components 2 -C "$nsis_dir"
+```
+
+如在 Windows 本机构建，安装 [NSIS](https://nsis.sourceforge.io/Download) 后将包含 `makensis.exe` 的目录加入 PATH。
+
+### 其他常用命令
 
 ```sh
 # 打本机平台的包

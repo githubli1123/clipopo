@@ -10,6 +10,7 @@
 
 ### Mac 和 Windows 桌面安装包
 
+- 在 Mac 上运行 `pnpm package:desktop win32-x64` 会优先复用项目缓存中的 NSIS，自动指定配套资源目录。打包无需 Wine 或虚拟机，安装和卸载可在 Windows 真机测试。
 - `pnpm package:desktop` 为 Apple 芯片和 Intel Mac 生成可拖入「应用程序」的 DMG，为 Windows x64 生成 NSIS 安装向导，同时保留三个平台的更新 ZIP。详见[安装和卸载说明](desktop-packaging.md#安装和卸载)。
 - Windows 支持当前用户安装、开始菜单入口、可选桌面快捷方式、覆盖重装和系统卸载。卸载器与可替换的程序目录分开，卸载保留个人资料和导出文件。
 - `pnpm smoke:desktop` 在 Mac 上验证 ZIP 和从 DMG 复制的应用。按需运行的 GitHub Actions 增加 Windows 安装、重装、启动、卸载和保留资料检查，提供安装包和 ZIP 供下载。

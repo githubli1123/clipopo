@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, rename, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { desktop } from './tools.mjs';
+import { getChildProcessBaseEnv } from '../src/main/env.ts';
+import { cache, desktop, host } from './tools.mjs';
 
 async function createDiskImage(bundle, tmp, output) {
   const source = join(tmp, 'dmg');
@@ -31,6 +33,9 @@ function createWindowsSetup(bundle, version, output) {
   const numeric = /^(\d+\.\d+\.\d+)(?:-[\w.-]+)?$/.exec(version);
   if (!numeric) throw new Error('Invalid installer version: ' + version);
   const option = process.platform === 'win32' ? '/' : '-';
+  const nsis = join(cache, 'nsis', host);
+  const compiler = join(nsis, 'bin', 'makensis');
+  const useCached = process.platform === 'darwin' && existsSync(compiler);
   const args = [
     'WX',
     'V3',
@@ -40,14 +45,19 @@ function createWindowsSetup(bundle, version, output) {
     'DOUTPUT=' + output,
   ];
   execFileSync(
-    'makensis',
+    useCached ? compiler : 'makensis',
     [
       option + 'INPUTCHARSET',
       'UTF8',
       ...args.map((arg) => option + arg),
       join(import.meta.dirname, 'windows.nsi'),
     ],
-    { stdio: 'inherit' },
+    {
+      stdio: 'inherit',
+      env: useCached
+        ? { ...getChildProcessBaseEnv(), NSISDIR: join(nsis, 'share', 'nsis') }
+        : undefined,
+    },
   );
 }
 
