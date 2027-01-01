@@ -122,27 +122,29 @@ export function DocumentCanvas(props: DocumentCanvasProps): JSX.Element {
 
   const handleSeekTimestamp = useCallback(
     (seconds: number) => {
-      const videoEl = canvasRef.current?.querySelector<HTMLVideoElement>(
-        'video.prose-media-video[controls]',
+      const cards = Array.from(
+        canvasRef.current?.querySelectorAll<HTMLElement>('[data-timeline-media]') ?? [],
       );
-      if (videoEl) {
-        videoEl.currentTime = seconds;
-        void videoEl.play().catch(() => undefined);
-        videoEl.scrollIntoView({ block: 'center' });
+      const card = cards[0];
+      const id = card?.dataset.timelineMedia;
+      if (!card || !id) return onError?.('正文里没有可定位的音视频。');
+      if (cards.some((item) => item.dataset.timelineMedia !== id))
+        return onError?.('正文里有多个音视频，无法确定这个时间点对应的媒体。');
+      const player = card.querySelector<HTMLMediaElement>('video, audio');
+      if (player) {
+        player.currentTime = seconds;
+        void player.play().catch(() => undefined);
+        player.scrollIntoView({ block: 'center' });
         return;
       }
-      const fallbackUrl =
-        doc?.sourceUrl ??
-        doc?.mediaManifest?.find(
-          (m) => (m.kind === 'video' || m.kind === 'embed') && /^https?:\/\//i.test(m.sourceUrl),
-        )?.sourceUrl;
-      if (!fallbackUrl) return;
-      const targetUrl = buildPlatformTimestampUrl(fallbackUrl, seconds);
-      if (targetUrl) {
-        window.open(targetUrl, '_blank', 'noopener,noreferrer');
-      }
+      const media = mediaById.get(id);
+      const source =
+        doc?.kind === 'video_note' ? (doc.sourceUrl ?? media?.sourceUrl) : media?.sourceUrl;
+      const targetUrl = source && buildPlatformTimestampUrl(source, seconds);
+      if (!targetUrl) return onError?.('当前媒体没有可打开的来源。');
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
     },
-    [doc],
+    [doc, mediaById, onError],
   );
 
   if (!doc) {

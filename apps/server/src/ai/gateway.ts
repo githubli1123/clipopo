@@ -1,11 +1,21 @@
 import type { LoggerPort } from '@clipopo/core';
-import { AppException, createAppError, toAppException, type JobAiRequest } from '@clipopo/shared';
+import {
+  throwAppError,
+  type VideoAnalysisInput,
+  AppException,
+  createAppError,
+  toAppException,
+  type JobAiRequest,
+} from '@clipopo/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 import { failStep, releaseExpired, reserve, settle } from '../credits/ledger.js';
 import type { ServerDb } from '../db/client.js';
 import { creditLedger } from '../db/schema.js';
 import type { AiConfig } from '../env.js';
 import type { DashScope } from './dashscope.js';
+import { processAnalyses } from './video-worker.js';
+import { planVideo } from './video-plan.js';
+import type { AnalysisRun } from './video-run.js';
 import { costFor } from './input.js';
 
 const timeoutError = () =>
@@ -15,6 +25,7 @@ const timeoutError = () =>
 const cancelError = () => toAppException(createAppError('CONFLICT', '该步骤已中止。'));
 
 export class JobAiGateway {
+  private stopping = false;
   private readonly active = new Map<string, { jobId: string; controller: AbortController }>();
   constructor(
     private readonly db: ServerDb,
@@ -29,7 +40,27 @@ export class JobAiGateway {
       if (task.jobId === jobId) task.controller.abort(cancelError());
   }
 
+  plan(userId: string, input: VideoAnalysisInput, maxCredits?: number) {
+    return planVideo(this.db, this.config, userId, input, this.clock(), maxCredits);
+  }
+  processVideos() {
+    return processAnalyses(this.db, this.config, this.clock, (run, step) =>
+      this.execute(run.userId, run.jobId, step, run),
+    );
+  }
+
   async run(userId: string, jobId: string, input: JobAiRequest) {
+    if (jobId.startsWith('analysis-'))
+      throwAppError('FORBIDDEN', '视频分析任务只能按确认的材料执行。');
+    return this.execute(userId, jobId, input);
+  }
+  private async execute(
+    userId: string,
+    jobId: string,
+    input: JobAiRequest,
+    analysis?: AnalysisRun,
+  ) {
+    if (this.stopping) throw cancelError();
     const now = this.clock();
     const deadline = new Date(now.getTime() + this.timeoutMs);
     const hold = await reserve(this.db, {
@@ -39,6 +70,7 @@ export class JobAiGateway {
       config: this.config,
       now,
       deadline,
+      analysis,
     });
     if ('cached' in hold) return hold.cached;
     const { entry, step } = hold;
@@ -50,6 +82,7 @@ export class JobAiGateway {
       Math.max(0, deadline.getTime() - this.clock().getTime()),
     );
     try {
+      if (this.stopping) throw cancelError();
       const stopped = new Promise<never>((_, reject) => {
         signal.addEventListener(
           'abort',
@@ -60,7 +93,7 @@ export class JobAiGateway {
       const { result, usage } = await Promise.race([this.provider.execute(step, signal), stopped]);
       const checkpoint = { jobId, mediaId: input.mediaId, ...result };
       const cost = Math.min(entry.estimated, costFor(step.kind, usage, this.config));
-      await settle(this.db, entry, checkpoint, usage, cost, this.clock);
+      await settle(this.db, entry, checkpoint, usage, cost, this.clock, analysis);
       return checkpoint;
     } catch (error) {
       const failure =
@@ -102,18 +135,32 @@ export class JobAiGateway {
           running = undefined;
         });
     };
+    let videos: Promise<void> | undefined;
+    const tickVideos = () => {
+      if (videos) return;
+      videos = this.processVideos()
+        .catch((error) => logger.error('Video analysis failed', { error }))
+        .finally(() => {
+          videos = undefined;
+        });
+    };
+    tickVideos();
+    const videoTimer = setInterval(tickVideos, 1500);
+    videoTimer.unref();
     tick();
     const timer = setInterval(tick, 5000);
     timer.unref();
     return async () => {
+      this.stopping = true;
       clearInterval(timer);
+      clearInterval(videoTimer);
       for (const task of this.active.values())
         task.controller.abort(
           toAppException(
             createAppError('INTERNAL_ERROR', '服务器已停止，已退回本步预留。', { retryable: true }),
           ),
         );
-      await running;
+      await Promise.all([running, videos]);
     };
   }
 }

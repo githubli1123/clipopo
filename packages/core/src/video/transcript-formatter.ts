@@ -137,3 +137,9 @@ export function buildOfflineVideoNoteMarkdown(input: OfflineVideoNoteInput): str
 
   return blocks.join('\n\n');
 }
+
+export function isPlaceholderVideoNoteContent(contentMd: string): boolean {
+  return /^!\[[^\n]*\]\(media:\/\/[^)\n]+\)\n\n(?:> 时长：[\d:]+\n)?> 转写来源：暂无字幕\n(?:> 来源：\[原链接\]\([^\n]+\)\n)?\n## 字幕与时间轴\n\n暂无可用字幕或转写内容。(?:（原因：[^）\n]*）)?$/.test(
+    contentMd.trim(),
+  );
+}

@@ -3,6 +3,9 @@ import { BlobHashHexSchema } from '@clipopo/shared';
 import { asString } from './local-store-kv.js';
 import type { LocalDocument } from './types.js';
 
+// A leased capture has no document ID until the server commits it.
+export const CAPTURE_SOURCE_PREFIX = 'capture-source:';
+
 export function rememberLocalMediaInDb(
   db: DatabaseSync,
   workspace: string,

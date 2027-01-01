@@ -9,7 +9,7 @@ import type { ServerRunnerClient } from '../client/server-runner-client.js';
 import type { EgressProxyConfig } from '../egress/proxy-resolver.js';
 import type { RunnerNetworkGuard } from '../security/network-guard.js';
 import type { ScratchManager } from '../workspace/scratch-manager.js';
-import { executeClaimedArticleJob } from './job-executor.js';
+import { executeClaimedJob } from './job-executor.js';
 
 export interface CloudRunnerServiceOptions {
   readonly ownerId: string;
@@ -89,13 +89,13 @@ export function createCloudRunnerService(options: CloudRunnerServiceOptions): Cl
     const slotLog = logger.child({ slot });
     while (running && !stopping) {
       try {
-        const claimed = await serverClient.claimNextJob(['article']);
+        const claimed = await serverClient.claimNextJob(['article', 'video']);
         if (!claimed) {
           await sleep(options.pollIntervalMs);
           continue;
         }
         const siteSpecs = await getFreshSiteSpecs();
-        await executeClaimedArticleJob(claimed, {
+        await executeClaimedJob(claimed, {
           capturer: options.capturer,
           serverClient,
           networkGuard: options.networkGuard,

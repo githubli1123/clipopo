@@ -12,7 +12,7 @@ import type {
 import type { LocalDocument } from '../db/types.js';
 import type { LocalVideoImporter } from './local-video-importer.js';
 import type { RemoteVideoRunOptions, RemoteVideoRunner } from './remote-video-runner.js';
-import { normalizeLocalPathForKey, normalizeVideoUrlForKey } from './video-key-normalizer.js';
+import { normalizeLocalPathForKey, videoBookmarkKey } from './video-key-normalizer.js';
 
 export interface MutableVideoJob {
   readonly id: string;
@@ -24,6 +24,7 @@ export interface MutableVideoJob {
   readonly mediaId?: string;
   readonly forceArchive?: boolean;
   readonly reparseMode?: VideoReparseMode;
+  readonly expectedVersion?: number;
   readonly targetMode?: ReparseTargetMode;
   readonly sourceLabel: string;
   readonly displayTitle: string;
@@ -113,7 +114,7 @@ export function buildVideoUrlJobs(
   for (const rawUrl of urls) {
     const normalized = rawUrl.trim();
     if (!normalized) continue;
-    const dedupeKey = `url:${normalizeVideoUrlForKey(normalized)}`;
+    const dedupeKey = videoBookmarkKey(normalized);
     if (activeKeys.has(dedupeKey)) {
       skippedDuplicates += 1;
       continue;
@@ -174,6 +175,7 @@ export function buildRegenerateNoteJob(input: {
   readonly displayTitle?: string;
   readonly sourceUrl?: string | null;
   readonly reparseMode?: VideoReparseMode;
+  readonly expectedVersion?: number;
   readonly targetMode?: ReparseTargetMode;
 }): MutableVideoJob {
   const label = input.displayTitle?.trim() || input.docId;
@@ -183,6 +185,7 @@ export function buildRegenerateNoteJob(input: {
     id: randomUUID(),
     sourceKind: 'regenerate_note',
     dedupeKey: `regen:${input.docId}`,
+    expectedVersion: input.expectedVersion,
     docId: input.docId,
     ...(input.reparseMode ? { reparseMode: input.reparseMode } : {}),
     ...(input.targetMode ? { targetMode: input.targetMode } : {}),
@@ -255,6 +258,7 @@ export function dispatchVideoJob(
         docId: job.docId ?? '',
         reparseMode: job.reparseMode,
         targetMode: job.targetMode,
+        expectedVersion: job.expectedVersion,
       },
       runOpts,
     );

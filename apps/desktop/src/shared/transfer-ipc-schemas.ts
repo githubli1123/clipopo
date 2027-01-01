@@ -33,6 +33,7 @@ export const MarkdownImportResultSchema = z.object({
   flattenedFolderCount: z.number().int().nonnegative(),
   assetCount: z.number().int().nonnegative(),
   skippedCount: z.number().int().nonnegative(),
+  attachmentIssues: z.array(MarkdownImportErrorItemSchema),
   errors: z.array(MarkdownImportErrorItemSchema),
 });
 

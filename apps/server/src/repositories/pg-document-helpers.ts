@@ -16,6 +16,17 @@ import { blobs, type documents, users } from '../db/schema.js';
 export type DbTransaction = Parameters<Parameters<ServerDb['transaction']>[0]>[0];
 export type DocumentRow = typeof documents.$inferSelect;
 
+export function isEmptyRestrictedStub(doc: DocumentRow, canonicalUrl: string): boolean {
+  return (
+    doc.kind === 'article_clip' &&
+    doc.clipRule === 'restricted_stub' &&
+    doc.sourceUrl === canonicalUrl &&
+    doc.wordCount === 0 &&
+    doc.mediaManifest.length === 0 &&
+    doc.assetHashes.length === 0
+  );
+}
+
 export function toDocumentKind(raw: string): DocumentKind {
   const parsed = DocumentKindSchema.safeParse(raw);
   return parsed.success ? parsed.data : 'article_clip';

@@ -1,12 +1,5 @@
-import type { LoggerPort } from '@clipopo/core';
-import { throwAppError } from '@clipopo/shared';
-import { getDefaultSiteSpecs } from '@clipopo/site-specs';
-import { BrowserWindow, session } from 'electron';
-import type { BrowserTabService } from '../browser/browser-tab-service.js';
-import { isSafeExternalUrl } from './capturer-security.js';
-import { CLIP_PARTITION, ensureClipSession } from './clip-session.js';
-import { applyClipUserAgent } from './clip-ua.js';
-import { installCaptureNavigationGuard } from './navigation-guard.js';
+import { session } from 'electron';
+import { CLIP_PARTITION } from './clip-session.js';
 
 export interface BrowserCookieSiteSummary {
   readonly domain: string;
@@ -26,8 +19,6 @@ const MULTI_PART_TLDS = new Set([
   'com.tw',
   'com.au',
 ]);
-
-let activeBrowserWindow: BrowserWindow | null = null;
 
 export function normalizeCookieDomain(rawDomain: string): string {
   const cleaned = rawDomain.trim().toLowerCase().replace(/^\.+/, '');
@@ -85,64 +76,4 @@ export async function clearClipSessionCookies(domain?: string): Promise<number> 
     }
   }
   return removed;
-}
-
-/**
- * 设置页「打开内置浏览器」入口：升级为 ekko 式多标签浏览器窗口。
- * 会话仍是 persist:webclip（与采集共享登录态与 cf_clearance）。
- */
-export async function openClipSessionBrowserWindow(
-  rawUrl: string,
-  logger: LoggerPort,
-  tabService?: BrowserTabService,
-): Promise<void> {
-  const trimmed = rawUrl.trim();
-  if (!isSafeExternalUrl(trimmed)) {
-    throwAppError('INVALID_INPUT', '仅支持打开 http/https 链接', { retryable: false });
-  }
-  if (tabService) {
-    ensureClipSession(logger);
-    tabService.openTab(trimmed);
-    return;
-  }
-  // 兜底：测试或未接线路径走原单窗口行为
-  ensureClipSession(logger);
-  if (activeBrowserWindow && !activeBrowserWindow.isDestroyed()) {
-    activeBrowserWindow.show();
-    activeBrowserWindow.focus();
-    applyClipUserAgent(activeBrowserWindow.webContents, trimmed, getDefaultSiteSpecs());
-    await activeBrowserWindow.loadURL(trimmed).catch((error: unknown) => {
-      logger.warn('browser window loadURL warning', { url: trimmed, error });
-    });
-    return;
-  }
-
-  const win = new BrowserWindow({
-    width: 1120,
-    height: 760,
-    show: true,
-    title: '内置浏览器（登录或完成验证后关闭即可）— Clipopo',
-    webPreferences: {
-      partition: CLIP_PARTITION,
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
-      webSecurity: true,
-      allowRunningInsecureContent: false,
-    },
-  });
-  installCaptureNavigationGuard(win.webContents, logger, {
-    allowSafePopups: true,
-    partition: CLIP_PARTITION,
-  });
-  activeBrowserWindow = win;
-  win.on('closed', () => {
-    if (activeBrowserWindow === win) {
-      activeBrowserWindow = null;
-    }
-  });
-  applyClipUserAgent(win.webContents, trimmed, getDefaultSiteSpecs());
-  await win.loadURL(trimmed).catch((error: unknown) => {
-    logger.warn('browser window loadURL warning', { url: trimmed, error });
-  });
 }

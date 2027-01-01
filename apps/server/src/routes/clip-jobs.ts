@@ -6,6 +6,8 @@ import {
   CompleteClipJobRequestSchema,
   FailClipJobRequestSchema,
   JobAiRequestSchema,
+  VideoAnalysisInputSchema,
+  StartVideoAnalysisSchema,
   ListClipJobsQuerySchema,
   RenewClipJobLeaseRequestSchema,
   ReportClipJobGateRequestSchema,
@@ -113,6 +115,28 @@ export function createUserClipJobRoutes(deps: {
     return okEnvelope(c, { job }, 200);
   });
 
+  router.post(
+    '/video-analysis/estimate',
+    createBodyLimitMiddleware(BODY_LIMITS.auth),
+    async (c) => {
+      const { userId } = requireAuthUser(c);
+      if (!deps.ai) throwAppError('INTERNAL_ERROR', '服务端未启用视频分析。');
+      const { credits, steps, completedDocId } = await deps.ai.plan(
+        userId,
+        await parseJsonBody(c, VideoAnalysisInputSchema),
+      );
+      return okEnvelope(c, { credits, steps, completedDocId });
+    },
+  );
+  router.post('/video-analysis', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
+    const { userId } = requireAuthUser(c);
+    if (!deps.ai) throwAppError('INTERNAL_ERROR', '服务端未启用视频分析。');
+    const { input, maxCredits } = await parseJsonBody(c, StartVideoAnalysisSchema);
+    const { jobId } = await deps.ai.plan(userId, input, maxCredits);
+    const job = await deps.clipJobRepo.getJobForUser(userId, jobId, deps.clock());
+    return okEnvelope(c, { job });
+  });
+
   router.post('/:jobId/ai', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
     const { userId } = requireAuthUser(c);
     const input = await parseJsonBody(c, JobAiRequestSchema);
@@ -131,6 +155,20 @@ export function createUserClipJobRoutes(deps: {
     if (job.status === 'canceled') deps.ai?.cancel(job.id);
     return okEnvelope(c, { job }, 200);
   });
+
+  router.post(
+    '/:jobId/confirm-duration',
+    createBodyLimitMiddleware(BODY_LIMITS.auth),
+    async (c) => {
+      const { userId } = requireAuthUser(c);
+      const job = await deps.clipJobRepo.confirmLongVideo(
+        userId,
+        c.req.param('jobId'),
+        deps.clock(),
+      );
+      return okEnvelope(c, { job }, 200);
+    },
+  );
 
   router.post('/:jobId/takeover', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
     const authUser = requireAuthUser(c);
@@ -264,7 +302,7 @@ export function createRunnerJobRoutes(deps: {
   router.post('/:jobId/complete', createBodyLimitMiddleware(BODY_LIMITS.auth), async (c) => {
     const caller = await resolveRunnerCaller(c, deps);
     const input = await parseJsonBody(c, CompleteClipJobRequestSchema);
-    const job = await deps.clipJobRepo.completeArticleJob(
+    const job = await deps.clipJobRepo.completeJob(
       c.req.param('jobId'),
       caller,
       input,

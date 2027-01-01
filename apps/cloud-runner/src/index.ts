@@ -13,7 +13,7 @@ export { createServerRunnerClient } from './client/server-runner-client.js';
 export { loadCloudRunnerEnv } from './env.js';
 export { resolveEgressProxy } from './egress/proxy-resolver.js';
 export { createRunnerNetworkGuard } from './security/network-guard.js';
-export { executeClaimedArticleJob } from './worker/job-executor.js';
+export { executeClaimedJob } from './worker/job-executor.js';
 export { createCloudRunnerService } from './worker/runner-loop.js';
 export { createScratchManager } from './workspace/scratch-manager.js';
 

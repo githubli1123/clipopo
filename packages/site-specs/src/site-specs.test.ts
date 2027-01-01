@@ -46,6 +46,20 @@ describe('@clipopo/site-specs', () => {
     expect(matchSiteSpecForCapture('https://example.com/post/1').id).toBe('generic');
   });
 
+  it('captures RedNote with Xiaohongshu rules and limits note cleaning to detail URLs', () => {
+    for (const url of [
+      'https://www.rednote.com/discovery/item/6b2008b1?type=video',
+      'https://rednote.com/explore/6b2008b1/',
+    ]) {
+      expect(matchSiteSpecForCapture(url).capture?.stateExtractorId).toBe('xiaohongshu');
+      expect(matchSiteSpecForClean(url)?.clean?.adapterId).toBe('xiaohongshu');
+    }
+    for (const path of ['/', '/explore', '/explore/', '/discovery/item/', '/login']) {
+      expect(matchSiteSpecForClean('https://www.rednote.com' + path)).toBeNull();
+    }
+    expect(matchSiteSpecForClean('https://notrednote.com/explore/abc')).toBeNull();
+  });
+
   it('matches clean specs by urlPatterns/hostPatterns specificity', () => {
     expect(matchSiteSpecForClean('https://www.xiaohongshu.com/explore/123')?.id).toBe(
       'xiaohongshu',

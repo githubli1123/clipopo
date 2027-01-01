@@ -13,7 +13,11 @@ import {
   INTERRUPTED_JOB_ERROR,
   VIDEO_JOB_QUEUE_KV_KEY,
 } from './video-job-store.js';
-import { buildCanonicalVideoSourceKey, normalizeVideoUrlForKey } from './video-key-normalizer.js';
+import {
+  splitVideoBookmarks,
+  buildCanonicalVideoSourceKey,
+  normalizeVideoUrlForKey,
+} from './video-key-normalizer.js';
 
 function createNoopLogger(): LoggerPort {
   const logger: LoggerPort = {
@@ -184,6 +188,16 @@ describe('VideoJobQueue', () => {
     expect(queue.cancelJob(cancelId)).toBe(true);
     expect(aborted).toBe(true);
     expect(queue.dismissJob('missing')).toBe(false);
+  });
+
+  it('uses one decision per saved video, keeping different Bilibili parts separate', () => {
+    const url = 'https://www.bilibili.com/video/BV1xx411c7mD';
+    expect(
+      splitVideoBookmarks(
+        [url, url + '?vd_source=abc', url + '?p=2'],
+        [{ id: 'saved', sourceUrl: url + '?p=1' }],
+      ),
+    ).toEqual({ pending: [url + '?p=2'], duplicates: [{ url, docId: 'saved' }], skipped: 1 });
   });
 
   it('dispatches and deduplicates video URLs and embedded backfill jobs', async () => {

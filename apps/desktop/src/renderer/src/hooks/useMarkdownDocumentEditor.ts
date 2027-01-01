@@ -1,14 +1,5 @@
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-  type RefObject,
-} from 'react';
-import { DraftSource } from './useInterruptedDrafts.js';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useDraftBackup } from './useInterruptedDrafts.js';
 import { useEditor, useEditorState, type Editor, type JSONContent } from '@tiptap/react';
 import {
   docJsonToMarkdown,
@@ -65,8 +56,8 @@ const AUTOSAVE_DELAY_MS = 1500;
 
 /**
  * 编辑态文档编辑器 hook（读写解耦后仅编辑态挂载）：
- * - onUpdate 只做 O(1) 判脏与 slash 检测，不做按键级 Markdown 序列化；
- * - 序列化只发生在保存/源码切换等边界（markdown-codec，remark 底座）；
+ * - onUpdate 判脏与检测 slash，首次编辑立即备份，后续合并 200ms 内的变更；
+ * - 序列化只发生在本地备份/保存/源码切换等边界（markdown-codec，remark 底座）；
  * - flushSave 经单文档 Promise 链串行化，保存期间的新编辑由 editGen 守护不丢。
  */
 export function useMarkdownDocumentEditor(
@@ -141,14 +132,12 @@ export function useMarkdownDocumentEditor(
     return docJsonToMarkdown(ed.getJSON());
   }, []);
 
-  const draftSource = useContext(DraftSource);
-  useImperativeHandle(
-    draftSource,
-    () => () =>
+  const backup = useDraftBackup(
+    () =>
       dirtyRef.current
         ? { docId, title: draftTitleRef.current, contentMd: getLiveMarkdown() }
         : null,
-    [docId, getLiveMarkdown],
+    (message) => onErrorRef.current?.(message),
   );
 
   const runFlushOnce = useCallback(async (): Promise<boolean> => {
@@ -157,6 +146,7 @@ export function useMarkdownDocumentEditor(
     const titleToSave = draftTitleRef.current.trim() || baselineRef.current.title || '无标题';
     if (titleToSave === baselineRef.current.title && md === baselineRef.current.contentMd) {
       dirtyRef.current = false;
+      backup?.clear();
       setSaveStatus('saved');
       return true;
     }
@@ -168,13 +158,14 @@ export function useMarkdownDocumentEditor(
       baselineRef.current = { title: titleToSave, contentMd: md };
       if (editGenRef.current === genBefore) {
         dirtyRef.current = false;
+        backup?.clear();
         setSaveStatus('saved');
       }
       return !dirtyRef.current;
     }
     setSaveStatus('error');
     return false;
-  }, [docId, getLiveMarkdown]);
+  }, [backup, docId, getLiveMarkdown]);
 
   const flushSave = useCallback((): Promise<boolean> => {
     clearScheduledSave();
@@ -188,6 +179,7 @@ export function useMarkdownDocumentEditor(
 
   const scheduleAutoSave = useCallback(() => {
     clearScheduledSave();
+    backup?.schedule();
     if (typeof window === 'undefined') {
       return;
     }
@@ -195,7 +187,7 @@ export function useMarkdownDocumentEditor(
       saveTimerRef.current = null;
       void flushSave();
     }, AUTOSAVE_DELAY_MS);
-  }, [clearScheduledSave, flushSave]);
+  }, [backup, clearScheduledSave, flushSave]);
 
   const executeSlashCommand = useCallback((item: SlashCommandItem) => {
     const ed = editorRef.current;

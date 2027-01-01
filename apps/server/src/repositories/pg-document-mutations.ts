@@ -84,6 +84,18 @@ export async function patchDocumentMediaTx(
 
     const candidateHashes: string[] = [];
     for (const item of items) {
+      const asset = existing.mediaManifest?.find((a) => a.id === item.mediaId);
+      if (!asset) throwAppError('CONFLICT', '媒体已移除，请刷新文档');
+      if (item.expectedBlobHash !== undefined && item.expectedBlobHash !== (asset.blobHash ?? null))
+        throwAppError('CONFLICT', '原片已变更，请刷新后再操作');
+      if (
+        item.blobHash === null &&
+        asset.blobHash &&
+        ['video', 'embed', 'audio'].includes(asset.kind)
+      ) {
+        if (item.expectedBlobHash !== asset.blobHash || !/^https?:\/\//i.test(asset.sourceUrl))
+          throwAppError('CONFLICT', '请确认有远程来源的当前原片后再移除');
+      }
       if (item.blobHash) candidateHashes.push(item.blobHash);
       if (item.posterBlobHash) candidateHashes.push(item.posterBlobHash);
       if (item.motionBlobHash) candidateHashes.push(item.motionBlobHash);
@@ -96,6 +108,10 @@ export async function patchDocumentMediaTx(
       if (asset.motionBlobHash) candidateHashes.push(asset.motionBlobHash);
     }
     const verified = await findVerifiedCloudBlobHashes(tx, userId, candidateHashes);
+    for (const item of items) {
+      if (item.blobHash && !verified.has(item.blobHash.toLowerCase()))
+        throwAppError('INVALID_INPUT', '未找到已上传的媒体文件');
+    }
     const nextManifest = (existing.mediaManifest ?? []).map((asset) => {
       const patch = patchById.get(asset.id);
       return patch ? mergeMediaItemWithCloudVerification(asset, patch, verified) : asset;

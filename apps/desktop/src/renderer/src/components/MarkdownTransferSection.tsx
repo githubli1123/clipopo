@@ -40,7 +40,7 @@ export function MarkdownTransferSection(props: MarkdownTransferSectionProps): JS
               <div className={styles.rowTitle}>从 Markdown 导入</div>
               <div className={styles.rowHint}>
                 兼容本应用导出目录、Obsidian 与 Notion 导出的 Markdown 及相对图片；超过 3
-                层的子文件夹会归入第 3 层目录。
+                层的子文件夹会归入第 3 层目录。音视频仅保留原链接。
                 {props.readOnly ? '联网后可导入。' : '导入会将文档及图片上传到当前账号。'}
               </div>
             </div>
@@ -73,6 +73,16 @@ export function MarkdownTransferSection(props: MarkdownTransferSectionProps): JS
           role={transfer.feedback.tone === 'danger' ? 'alert' : 'status'}
         >
           {transfer.feedback.message}
+          {transfer.feedback.issues?.length ? (
+            <details>
+              <summary>查看导入问题</summary>
+              {transfer.feedback.issues.map(({ path, message }, index) => (
+                <div key={index}>
+                  {path} · {message}
+                </div>
+              ))}
+            </details>
+          ) : null}
         </div>
       )}
     </>

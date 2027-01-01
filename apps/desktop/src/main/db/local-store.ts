@@ -156,8 +156,11 @@ export class LocalStore {
   listAllBlobs(): LocalBlobMeta[] {
     return this.kv.listAllBlobs();
   }
-  getReferencedBlobHashesAllAccounts(): Set<string> {
-    return getReferencedBlobHashesAllAccountsInDb(this.db);
+  getReferencedBlobHashesAllAccounts(exceptCloudDocId?: string): Set<string> {
+    return getReferencedBlobHashesAllAccountsInDb(
+      this.db,
+      exceptCloudDocId ? { workspace: this.scope, id: exceptCloudDocId } : undefined,
+    );
   }
   isBlobReferencedByCloudSyncDoc(hash: string): boolean {
     return isBlobReferencedByCloudSyncDocInDb(this.db, this.scope, hash);
@@ -217,6 +220,9 @@ export class LocalStore {
   }
   setKv(key: string, value: string): void {
     this.kv.setKv(key, value);
+  }
+  deleteKv(key: string): void {
+    this.kv.deleteKv(key);
   }
   getDatabase(): DatabaseSync {
     return this.db;

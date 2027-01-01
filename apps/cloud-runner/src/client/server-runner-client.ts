@@ -7,6 +7,8 @@ import {
   type ClaimedClipJob,
   type CleanRequest,
   type ClipJobDto,
+  type ClipJobCheckpoint,
+  ClaimClipJobResponseSchema,
   type ClipJobGateReason,
   type ClipJobLease,
   type DocumentMediaItemPatch,
@@ -49,6 +51,11 @@ export interface ServerRunnerClient {
     readonly mimeType: string;
     readonly signal?: AbortSignal;
   }): Promise<UploadedRunnerBlob>;
+  saveVideo(
+    lease: ClipJobLease,
+    checkpoint: Extract<ClipJobCheckpoint, { stepName: 'video_capture' | 'video_duration' }>,
+    signal: AbortSignal,
+  ): Promise<void>;
   completeJob(
     jobId: string,
     leaseId: string,
@@ -152,7 +159,16 @@ export function createServerRunnerClient(options: ServerRunnerClientOptions): Se
         body: { pools: [...pools], ownerId: options.ownerId },
         signal,
       });
-      return data.claimed;
+      const { claimed } = ClaimClipJobResponseSchema.parse(data);
+      if (
+        claimed &&
+        (claimed.job.id !== claimed.lease.jobId ||
+          claimed.lease.ownerId !== options.ownerId ||
+          claimed.job.analysis ||
+          !pools.includes(claimed.job.pool))
+      )
+        throw new Error('Invalid runner claim');
+      return claimed;
     },
 
     async renewLease(jobId, leaseId, signal) {
@@ -211,6 +227,13 @@ export function createServerRunnerClient(options: ServerRunnerClientOptions): Se
       return unwrapEnvelope<UploadedRunnerBlob>(res, parsed);
     },
 
+    async saveVideo(lease, checkpoint, signal) {
+      const result = await requestJson<{ saved: boolean }>(
+        '/v1/runner/jobs/' + encodeURIComponent(lease.jobId) + '/checkpoint',
+        { method: 'POST', body: { leaseId: lease.leaseId, checkpoint }, signal },
+      );
+      if (result.saved !== true) throw new Error('Video checkpoint not saved');
+    },
     async completeJob(jobId, leaseId, mediaUpdates, signal) {
       const data = await requestJson<{ readonly job: ClipJobDto }>(
         `/v1/runner/jobs/${encodeURIComponent(jobId)}/complete`,

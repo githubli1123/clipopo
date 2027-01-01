@@ -23,6 +23,8 @@ import type { ClipUrlRouteResult } from '@clipopo/shared';
 export interface VideoCommitTarget {
   readonly docId: string;
   readonly baselineContentMd: string;
+  readonly baselineTitle: string;
+  readonly baselineMediaHash: string | null | undefined;
   readonly targetMode: ReparseTargetMode;
 }
 
@@ -32,15 +34,29 @@ export async function resolveVideoSourceWithFallback(
     readonly url: string;
     readonly route: ClipUrlRouteResult;
     readonly ytDlpOpts: YtDlpRequestOptions;
+    readonly post?: MediaAsset;
+    readonly reportGates: boolean;
     readonly signal: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
     readonly onTrace?: VideoTraceCallback;
   },
 ): Promise<Result<ResolvedVideoSource, AppError>> {
-  const { url, route, ytDlpOpts, signal, onProgress, onTrace } = params;
+  const { url, route, ytDlpOpts, signal, onProgress, onTrace, reportGates } = params;
+  const { post } = params;
+  if (post) {
+    return ok({
+      normalizedUrl: url,
+      platform: 'xiaohongshu',
+      title: post.title || '小红书视频',
+      durationSec: post.durationSec,
+      thumbnailUrl: post.posterUrl,
+      directVideoUrl: post.sourceUrl,
+    });
+  }
   const resolver = pickVideoSourceResolver(url, route);
   const browserCaptureFn = rt.deps.captureViaBrowser
-    ? (targetUrl: string) => rt.deps.captureViaBrowser!({ url: targetUrl, signal, onProgress })
+    ? (targetUrl: string) =>
+        rt.deps.captureViaBrowser!({ url: targetUrl, signal, onProgress, reportGates })
     : undefined;
   let metaRes = await resolver.resolveMetadata({
     url,
@@ -146,9 +162,13 @@ export async function commitClippedVideoDocument(
   if (!existing || existing.deletedAt) {
     return err(createAppError('NOT_FOUND', '原视频笔记已删除', { retryable: false }));
   }
-  if (existing.contentMd !== commitTarget.baselineContentMd) {
+  const changed = (doc: LocalDocument) =>
+    doc.contentMd !== commitTarget.baselineContentMd ||
+    doc.title !== commitTarget.baselineTitle ||
+    doc.mediaManifest[0]?.blobHash !== commitTarget.baselineMediaHash;
+  if (changed(existing)) {
     return err(
-      createAppError('CONFLICT', '原笔记正文在解析期间已变更，为保护修改已停止写入', {
+      createAppError('CONFLICT', '原笔记在解析期间已变更，为保护修改已停止写入', {
         retryable: true,
       }),
     );
@@ -160,6 +180,7 @@ export async function commitClippedVideoDocument(
       title: `${meta.title || existing.title}（重新解析）`,
       contentMd,
       tags: [...existing.tags],
+      folderPath: existing.folderPath,
       sourceUrl: meta.webpageUrl ?? url,
       author: meta.uploader ?? existing.author,
       publishedAt: existing.publishedAt,
@@ -176,7 +197,10 @@ export async function commitClippedVideoDocument(
   if (!asset.blobHash && existingAsset?.blobHash) {
     const preservedPath = await rt.deps.casStore.getExistingBlobFilePath(existingAsset.blobHash);
     params.signal.throwIfAborted();
-    if (preservedPath) {
+    const archivedInCloud =
+      rt.deps.localStore.getCloudDocument(existing.id)?.mediaManifest[0]?.blobHash ===
+      existingAsset.blobHash;
+    if (archivedInCloud || preservedPath) {
       finalAsset = {
         ...asset,
         blobHash: existingAsset.blobHash,
@@ -194,10 +218,10 @@ export async function commitClippedVideoDocument(
   const previousAssetHashes = [...existing.assetHashes];
   let conflictError: AppError | null = null;
   const updated = await rt.deps.documents.update(commitTarget.docId, (latest) => {
-    if (latest.contentMd !== commitTarget.baselineContentMd) {
+    if (changed(latest)) {
       conflictError = createAppError(
         'CONFLICT',
-        '原笔记正文在解析期间已变更，为保护修改已停止覆盖；可选择另存为新副本',
+        '原笔记在解析期间已变更，为保护修改已停止覆盖；可选择另存为新副本',
         { retryable: true },
       );
       return null;

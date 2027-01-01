@@ -153,8 +153,10 @@ export function createElectronCapturer(
             isCaptureLoginLandingPath(new URL(url).pathname, spec.gates?.hardLoginPathPrefixes)
           )
             throw new VerificationRequired('login_required', title);
-          if (mainStatus === 403 || mainStatus === 429)
+          if (mainStatus === 403 || mainStatus === 429) {
+            logger.info('page verification required', { stage: 'navigation', mainStatus });
             throw new VerificationRequired('challenge', title);
+          }
           if (!isSafeExternalUrl(url) || mainStatus >= 400)
             throwAppError('INTERNAL_ERROR', '无法打开网页，响应状态 ' + String(mainStatus));
         }
@@ -166,6 +168,7 @@ export function createElectronCapturer(
           logger,
         });
         spaDriver.onHumanGate = ({ gateKind }) => {
+          logger.info('page verification required', { stage: 'viewport', gateKind, mainStatus });
           throw new VerificationRequired(
             gateKind === 'challenge' ? 'challenge' : 'login_required',
             win.webContents.getTitle(),
@@ -293,6 +296,7 @@ export function createElectronCapturer(
           result.metaHints?.title ?? '',
         );
         if (challengeSignature) {
+          logger.info('page verification required', { stage: 'snapshot', mainStatus });
           throw new VerificationRequired(
             'challenge',
             result.metaHints?.title || win.webContents.getTitle(),

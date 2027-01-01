@@ -13,7 +13,6 @@ import { mutationSignal } from '../document-mutations.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { LocalDocument } from '../db/types.js';
 import type { DocumentWriter } from '../document-mutations.js';
-import { reclaimUnreferencedBlobsNow } from '../storage/blob-gc.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import { guessMimeFromPath } from '../storage/mime.js';
 import type { FfmpegService } from './ffmpeg-service.js';
@@ -121,7 +120,11 @@ export async function attachLocalMediaToDocument(
   const updated = await deps.documents.update(doc.id, (latest) => {
     const latestIdx = latest.mediaManifest.findIndex((m) => m.id === input.mediaId);
     const latestAsset = latestIdx >= 0 ? latest.mediaManifest[latestIdx] : undefined;
-    if (!latestAsset) {
+    if (
+      !latestAsset ||
+      latestAsset.sourceUrl !== existingAsset.sourceUrl ||
+      latestAsset.blobHash !== existingAsset.blobHash
+    ) {
       return null;
     }
     const mergedAsset: MediaAsset = {
@@ -141,7 +144,9 @@ export async function attachLocalMediaToDocument(
     return { mediaManifest: nextManifest };
   });
   if (!updated) {
-    return err(createAppError('NOT_FOUND', '文档已删除', { retryable: false }));
+    return err(
+      createAppError('CONFLICT', '文档或原片已变化，请刷新后重新关联', { retryable: false }),
+    );
   }
   deps.logger.info('attached local media to document', {
     docId: doc.id,
@@ -149,65 +154,5 @@ export async function attachLocalMediaToDocument(
     byteSize: fileSize,
     mimeType,
   });
-  return ok(updated);
-}
-
-export async function releaseArchivedVideoFromDocument(
-  deps: {
-    readonly localStore: LocalStore;
-    readonly casStore: Pick<CasBlobStore, 'remove'>;
-    readonly documents: DocumentWriter;
-    readonly logger: LoggerPort;
-  },
-  input: { readonly docId: string; readonly mediaId: string },
-): Promise<Result<LocalDocument, AppError>> {
-  const doc = deps.localStore.getDocument(input.docId);
-  if (!doc) {
-    return err(createAppError('NOT_FOUND', '文档不存在', { retryable: false }));
-  }
-  const targetIdx = doc.mediaManifest.findIndex((m) => m.id === input.mediaId);
-  const asset = targetIdx >= 0 ? doc.mediaManifest[targetIdx] : undefined;
-  if (!asset) {
-    return err(createAppError('NOT_FOUND', '未找到对应的视频资源', { retryable: false }));
-  }
-  if (!/^https?:\/\//i.test(asset.sourceUrl.trim())) {
-    return err(
-      createAppError('INVALID_INPUT', '本地导入的视频无远程源链接，不支持释放原片', {
-        retryable: false,
-      }),
-    );
-  }
-  let oldBlobHash: string | null = asset.blobHash ?? null;
-  const updated = await deps.documents.update(doc.id, (latest) => {
-    const latestIdx = latest.mediaManifest.findIndex((m) => m.id === input.mediaId);
-    const latestAsset = latestIdx >= 0 ? latest.mediaManifest[latestIdx] : undefined;
-    if (!latestAsset) {
-      oldBlobHash = null;
-      return null;
-    }
-    oldBlobHash = latestAsset.blobHash ?? null;
-    const nextManifest = latest.mediaManifest.map((m, i) =>
-      i === latestIdx
-        ? {
-            ...m,
-            blobHash: null,
-            status: 'remote_only' as const,
-            archiveState: 'metadata_only' as const,
-          }
-        : m,
-    );
-    return { mediaManifest: nextManifest };
-  });
-  if (!updated) {
-    return err(createAppError('NOT_FOUND', '文档已删除', { retryable: false }));
-  }
-  if (oldBlobHash) {
-    await reclaimUnreferencedBlobsNow({
-      localStore: deps.localStore,
-      casStore: deps.casStore,
-      logger: deps.logger,
-      hashes: [oldBlobHash],
-    });
-  }
   return ok(updated);
 }

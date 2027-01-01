@@ -1,4 +1,14 @@
+import { classifyClipUrl, isXiaohongshuPostUrl, type CloudDocument } from '@clipopo/shared';
+
 const URL_DISPLAY_RE = /^https?:\/\/([^/?#]+)([^?#]*)/i;
+
+export function isServerVideoNote(doc: Pick<CloudDocument, 'kind' | 'sourceUrl' | 'clipRule'>) {
+  if (doc.kind !== 'video_note' || !doc.sourceUrl) return false;
+  return (
+    classifyClipUrl(doc.sourceUrl).kind === 'video' ||
+    (doc.clipRule === 'video:xiaohongshu' && isXiaohongshuPostUrl(doc.sourceUrl))
+  );
+}
 
 export function buildClipTaskDisplayTitle(rawUrl: string): string {
   const trimmed = rawUrl.trim();

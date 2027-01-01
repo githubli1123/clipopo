@@ -90,18 +90,24 @@ describe('MarkdownMedia & DocumentCanvas', () => {
     const html = renderToStaticMarkup(
       <div>
         <MarkdownMedia src="media://m1" alt="Local" mediaById={mediaById} />
-        <MarkdownMedia src="media://m2" alt="Remote" mediaById={mediaById} />
+        <MarkdownMedia
+          src="media://m2"
+          alt="Remote"
+          mediaById={mediaById}
+          onArchiveMedia={() => undefined}
+        />
         <MarkdownMedia src="media://m3" alt="Bili" mediaById={mediaById} />
       </div>,
     );
 
     expect(html).toContain(
-      `<video class="prose-media-video" controls="" preload="metadata" src="clipopo-blob://blob/${vHash}" poster="clipopo-blob://blob/${pHash}">`,
+      `<video class="prose-media-video" controls="" preload="none" src="clipopo-blob://blob/${vHash}" poster="clipopo-blob://blob/${pHash}">`,
     );
     expect(html).toContain(
       `<img class="prose-media-poster" src="clipopo-blob://blob/${pHash}" alt="Remote" loading="lazy"/>`,
     );
-    expect(html).toContain('视频资源（离线缓存预留）');
+    expect(html).toContain('离线保存原片');
+    expect(html).toContain('https://cdn.example.com/remote.mp4');
     expect(html).toContain('Bilibili');
     expect(html).toContain('https://player.bilibili.com/player.html?bvid=BV1xx');
   });
@@ -262,7 +268,20 @@ describe('MarkdownMedia & DocumentCanvas', () => {
         />
       </div>,
     );
-    expect(mediaHtml).toContain('释放原片');
+    const archived = new Map(mediaById);
+    archived.set('m2', {
+      ...mediaById.get('m2')!,
+      status: 'local',
+      archiveState: 'archived',
+      blobHash: vHash,
+      mimeType: 'video/mp4',
+    });
+    const player = renderToStaticMarkup(
+      <MarkdownMedia src="media://m2" alt="Bili" mediaById={archived} />,
+    );
+    expect(player).toContain('<video');
+    expect(player).toContain('clipopo-blob://blob/' + vHash);
+    expect(mediaHtml).toContain('管理原片');
     expect(mediaHtml).toContain('待确认归档');
     expect(mediaHtml).toContain('离线保存原片');
     expect(mediaHtml).toContain('关联本地视频');

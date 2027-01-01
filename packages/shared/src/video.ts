@@ -8,6 +8,8 @@ export {
   evaluateVideoAutoArchive,
   formatVideoTimestamp,
   formatVideoTimestampLink,
+  isXiaohongshuPostUrl,
+  isXiaohongshuVideoPost,
   normalizeBilibiliVideoUrl,
   parseVideoTimestampHash,
   type ClipUrlRouteResult,

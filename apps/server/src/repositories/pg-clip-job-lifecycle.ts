@@ -11,17 +11,22 @@ import {
 import { and, eq } from 'drizzle-orm';
 import type { ServerDb } from '../db/client.js';
 import { clipJobCheckpoints, clipJobs, documents } from '../db/schema.js';
+import { xiaohongshuMainVideo } from '../jobs/xiaohongshu-video.js';
 import {
   applyArticleMediaCompletion,
   assertActiveLease,
+  loadJobCheckpoints,
+  saveVideoRequest,
   toClipJobDto,
 } from './pg-clip-job-helpers.js';
 import {
   allocateUserSyncSeq,
   findVerifiedCloudBlobHashes,
+  isEmptyRestrictedStub,
   lockUserRow,
   toBodySnapshot,
 } from './pg-document-helpers.js';
+import { commitVideoCapture } from './pg-video-capture.js';
 import type { RunnerClaimCaller } from './types.js';
 
 export async function recordJobSnapshotAndClean(
@@ -43,6 +48,7 @@ export async function recordJobSnapshotAndClean(
     )[0];
     const active = assertActiveLease(row, caller, leaseId, now);
 
+    if (active.pool !== 'article') throwAppError('INVALID_INPUT', '视频任务不接受网页快照。');
     const snapshotCp: ClipJobCheckpoint = {
       jobId: active.id,
       stepName: 'html_snapshot',
@@ -65,9 +71,23 @@ export async function recordJobSnapshotAndClean(
         set: { checkpoint: snapshotCp, storageKey: snapshotStorageKey, updatedAt: now },
       });
 
-    if (cleanResult.status !== 'ok') {
+    const cleaned =
+      cleanResult.status === 'ok' ? { ...cleanResult, finalUrl: params.finalUrl } : null;
+    // Only video overwrites have a server-created version checkpoint at submission.
+    const videoOverwrite =
+      active.overwriteDocId &&
+      (await loadJobCheckpoints(tx, active.id)).some((cp) => cp.stepName === 'video_request');
+    const video =
+      (!active.overwriteDocId || videoOverwrite) && xiaohongshuMainVideo(active.url, cleaned);
+    if (cleanResult.status !== 'ok' || (videoOverwrite && !video)) {
       const errorCode: AppErrorCode =
-        cleanResult.status === 'no_rule' ? 'INVALID_INPUT' : 'INTERNAL_ERROR';
+        cleanResult.status === 'ok'
+          ? 'CONFLICT'
+          : cleanResult.status === 'no_rule'
+            ? 'INVALID_INPUT'
+            : 'INTERNAL_ERROR';
+      const message =
+        cleanResult.status === 'ok' ? '未确认原帖为独立视频，未覆盖原笔记。' : cleanResult.message;
       const [failed] = await tx
         .update(clipJobs)
         .set({
@@ -77,14 +97,16 @@ export async function recordJobSnapshotAndClean(
           leaseExpiresAt: null,
           failedStage: 'extracting',
           errorCode,
-          errorMessage: cleanResult.message,
+          errorMessage: message,
+          humanTakeover: false,
           updatedAt: now,
         })
         .where(eq(clipJobs.id, active.id))
         .returning();
-      return { job: toClipJobDto(failed!), ok: false, message: cleanResult.message };
+      return { job: toClipJobDto(failed!), ok: false, message };
     }
 
+    if (video && !videoOverwrite) await saveVideoRequest(tx, active.id, null, now);
     const manifestCp: ClipJobCheckpoint = {
       jobId: active.id,
       stepName: 'media_manifest',
@@ -111,7 +133,8 @@ export async function recordJobSnapshotAndClean(
       .update(clipJobs)
       .set({
         status: 'capturing',
-        cleanedResult: { ...cleanResult, finalUrl: params.finalUrl },
+        pool: video ? 'video' : 'article',
+        cleanedResult: cleaned,
         updatedAt: now,
       })
       .where(eq(clipJobs.id, active.id))
@@ -120,7 +143,7 @@ export async function recordJobSnapshotAndClean(
   });
 }
 
-export async function completeJobArticleTx(
+export async function completeJobTx(
   db: ServerDb,
   jobId: string,
   caller: RunnerClaimCaller,
@@ -140,6 +163,10 @@ export async function completeJobArticleTx(
     }
 
     const active = assertActiveLease(row, caller, input.leaseId, now);
+    if (active.pool === 'video') {
+      if (input.mediaUpdates.length) throwAppError('INVALID_INPUT', '视频任务不能写入文章媒体。');
+      return commitVideoCapture(tx, active, now);
+    }
     if (!active.cleanedResult) {
       throwAppError('INVALID_INPUT', 'HTML snapshot has not been cleaned yet', {
         retryable: false,
@@ -174,7 +201,12 @@ export async function completeJobArticleTx(
           .where(and(eq(documents.userId, active.userId), eq(documents.id, targetDocId)))
           .limit(1)
       )[0];
-      if (!existingDoc || existingDoc.deletedAt !== null) {
+      const missing = !existingDoc || existingDoc.deletedAt !== null;
+      if (
+        missing ||
+        existingDoc.kind === 'video_note' ||
+        (!active.overwriteDocId && !isEmptyRestrictedStub(existingDoc, active.canonicalUrl))
+      ) {
         const [failed] = await tx
           .update(clipJobs)
           .set({
@@ -183,8 +215,11 @@ export async function completeJobArticleTx(
             leaseOwnerId: null,
             leaseExpiresAt: null,
             failedStage: 'committing',
-            errorCode: 'NOT_FOUND',
-            errorMessage: '原文档已删除，重新采集的内容没有写入。',
+            humanTakeover: false,
+            errorCode: missing ? 'NOT_FOUND' : 'CONFLICT',
+            errorMessage: missing
+              ? '原文档已删除，重新采集的内容没有写入。'
+              : '原文档已更新，本次采集没有覆盖已有内容。',
             updatedAt: now,
           })
           .where(eq(clipJobs.id, active.id))

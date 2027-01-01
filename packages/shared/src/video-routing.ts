@@ -98,6 +98,35 @@ function formatParsedUrl(parts: ParsedHttpUrl, overrides?: Partial<ParsedHttpUrl
   return `${p.protocol}//${p.authority}${p.pathname}${p.search}${p.hash}`;
 }
 
+// A share link and a Live Photo post can look identical before navigation.
+function xiaohongshuPost(url: string) {
+  const parsed = parseHttpUrlParts(url);
+  if (!parsed) return;
+  const { hostname, pathname } = parsed;
+  if (hostname === 'xhslink.com' && /^\/o\/[a-z0-9_-]+\/?$/i.test(pathname))
+    return { short: true } as const;
+  if (!/^(?:www\.)?(?:xiaohongshu|rednote)\.com$/.test(hostname)) return;
+  const id = /^\/(?:explore|discovery\/item)\/([a-z0-9]+)\/?$/i.exec(pathname)?.[1];
+  if (id) return { short: false, id, type: getQueryParam(parsed.search, 'type') } as const;
+  return;
+}
+
+export function isXiaohongshuPostUrl(url: string): boolean {
+  return !!xiaohongshuPost(url);
+}
+
+export function isXiaohongshuVideoPost(sourceUrl: string, finalUrl: string): boolean {
+  const source = xiaohongshuPost(sourceUrl);
+  const post = xiaohongshuPost(finalUrl);
+  return !!(
+    source &&
+    post &&
+    !post.short &&
+    post.type === 'video' &&
+    (source.short || (source.id === post.id && (!source.type || source.type === 'video')))
+  );
+}
+
 export function classifyClipUrl(rawInput: string): ClipUrlRouteResult {
   const extracted = extractHttpUrlFromInput(rawInput);
   if (!extracted) return { kind: 'article' };

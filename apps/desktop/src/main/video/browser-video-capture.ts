@@ -17,6 +17,7 @@ import {
   waitForInitialDocument,
 } from '../clip/capture-gates.js';
 import { recoverFromCapturedChallenge } from '../clip/challenge-recovery.js';
+import { VerificationRequired } from '../clip/verification-required.js';
 import { isSafeExternalUrl } from '../clip/capturer-security.js';
 import { applyClipUserAgent } from '../clip/clip-ua.js';
 import { getBrowserTabService } from '../browser/browser-window-host.js';
@@ -32,6 +33,7 @@ import { getClipSessionCookieHeader } from '../clip/clip-cookies.js';
 import {
   inspectPageDom,
   tryExtractBilibiliPageSubtitles,
+  watchVideoAccess,
   type PageInspectPayload,
 } from './browser-video-dom.js';
 import {
@@ -50,6 +52,7 @@ import type { VideoProgressCallback } from './video-transcript-resolver.js';
 export interface BrowserCapturedVideo {
   readonly finalUrl: string;
   readonly title: string;
+  readonly durationSec?: number;
   readonly thumbnailUrl?: string;
   readonly directVideoUrl?: string;
   readonly directVideoConfirmedMuxed?: boolean;
@@ -111,6 +114,7 @@ function recordSniffedCandidate(
 export async function captureVideoViaBrowser(
   params: {
     readonly url: string;
+    readonly reportGates: boolean;
     readonly signal?: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
     readonly siteSpecs?: readonly SiteSpec[];
@@ -138,6 +142,7 @@ export async function captureVideoViaBrowser(
       allowRunningInsecureContent: false,
       partition: CLIP_PARTITION,
       backgroundThrottling: false,
+      disableDialogs: params.reportGates,
     },
   });
   // 按 SiteSpec 档位设置捕获窗 UA（确保与内置浏览器标签页保持同源）
@@ -165,10 +170,12 @@ export async function captureVideoViaBrowser(
   try {
     onProgress?.('probing', '正在使用内置浏览器打开页面并检测媒体流...');
     applyClipUserAgent(win.webContents, url, activeSpecs);
+    const checkAccess = params.reportGates ? watchVideoAccess(win, url, activeSpecs) : undefined;
     await win.loadURL(url).catch((error: unknown) => {
       deps.logger.warn('video browser loadURL warning', { url, error });
     });
     assertNotAborted(signal);
+    checkAccess?.();
     await waitForInitialDocument(win, 12_000);
     let riskCookieCleaned = false;
     let challengeHumanWaits = 0;
@@ -205,7 +212,8 @@ export async function captureVideoViaBrowser(
         onProgress: (ev) => {
           onProgress?.('probing', ev.message);
         },
-        onChallenge: runChallengeRecovery,
+        reportGates: params.reportGates,
+        onChallenge: params.reportGates ? undefined : runChallengeRecovery,
       },
       deps.logger,
       activeSpecs,
@@ -213,6 +221,7 @@ export async function captureVideoViaBrowser(
     assertNotAborted(signal);
 
     const dom = await inspectPageDom(win);
+    checkAccess?.(dom);
     const finalUrl = win.isDestroyed() ? url : win.webContents.getURL() || url;
     const isBili = /bilibili\.com/i.test(finalUrl);
     const isDouyin = /(?:douyin|iesdouyin)\.com/i.test(finalUrl);
@@ -323,6 +332,7 @@ export async function captureVideoViaBrowser(
     return ok({
       finalUrl,
       title,
+      durationSec: dom.durationSec,
       ...(poster ? { thumbnailUrl: poster } : {}),
       ...(dashPair ? { dashPair } : {}),
       ...(directVideoUrl ? { directVideoUrl } : {}),
@@ -337,6 +347,7 @@ export async function captureVideoViaBrowser(
     if (signal?.aborted) {
       return err(createAppError('FORBIDDEN', '浏览器捕获已取消', { retryable: true }));
     }
+    if (error instanceof VerificationRequired) throw error;
     return err(
       createAppError(
         'INTERNAL_ERROR',

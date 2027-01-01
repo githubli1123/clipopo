@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  truncateSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -228,6 +236,7 @@ describe('Markdown portable export, >3-level folder flattening import', () => {
         casStore: cas,
       });
 
+      expect(res.attachmentIssues[0]?.message).toContain('超出导入目录');
       expect(res.importedCount).toBe(4);
       expect(res.flattenedFolderCount).toBe(3);
       expect(res.errors).toEqual([]);
@@ -249,6 +258,45 @@ describe('Markdown portable export, >3-level folder flattening import', () => {
       expect(bundleDoc?.folderPath).toBe('技术/前端/React');
       expect(bundleDoc?.contentMd).toMatch(/!\[pic\]\(blob:\/\/[a-f0-9]{64}\)/);
       expect(cssDoc?.folderPath).toBe('技术/前端');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('keeps missing images and audio/video links and reports issues separately from document failures', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'clipopo-import-files-'));
+    tempDirs.push(root);
+    const path = join(root, 'note.md');
+    writeFileSync(join(root, 'empty.jpg'), '');
+    writeFileSync(join(root, 'large.png'), 'x');
+    truncateSync(join(root, 'large.png'), 26 * 1024 * 1024);
+    const body = [
+      '![x](missing.jpg)',
+      '![[empty.jpg]]',
+      '![[large.png|300]]',
+      '[▶ movie](a.mp4)',
+      '[音频](a.mp3)',
+      '[相关](a.md)',
+      '![在线](https://example.org/a.jpg)',
+      '[视频](https://example.org/a.mp4)',
+    ].join('\n');
+    writeFileSync(path, body);
+    const store = new TestLocalStore(':memory:');
+    try {
+      const res = await importMarkdownFiles({
+        filePaths: [path],
+        casStore: new CasBlobStore(join(root, 'cas'), store),
+        createDocument: (input) => Promise.resolve(store.createDocument(input)),
+      });
+      expect(res).toMatchObject({ importedCount: 1, assetCount: 0, errors: [] });
+      expect(res.attachmentIssues).toHaveLength(5);
+      for (const reason of ['找不到附件', '空文件', '25 MiB', 'a.mp4', 'a.mp3'])
+        expect(
+          res.attachmentIssues.some(
+            (issue) => issue.path === 'note.md' && issue.message.includes(reason),
+          ),
+        ).toBe(true);
+      expect(store.listDocuments()[0]?.contentMd).toContain(body);
     } finally {
       store.close();
     }

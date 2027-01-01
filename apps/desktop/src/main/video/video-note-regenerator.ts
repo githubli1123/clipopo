@@ -17,6 +17,7 @@ export interface RegenerateVideoNoteInput {
   readonly taskId: string;
   readonly docId: string;
   readonly reparseMode?: VideoReparseMode;
+  readonly expectedVersion?: number;
   readonly targetMode?: ReparseTargetMode;
 }
 
@@ -77,6 +78,14 @@ export async function runRegenerateVideoNote(
     probed = probedRes.ok ? probedRes.value : null;
   }
   const effectiveDurationSec = asset.durationSec ?? probed?.durationSec;
+  if (
+    effectiveDurationSec &&
+    effectiveDurationSec > 7200 &&
+    (signal.aborted ||
+      !(await runOptions?.confirmDuration?.(effectiveDurationSec)) ||
+      signal.aborted)
+  )
+    return err(createAppError('FORBIDDEN', '未确认长视频重新解析'));
 
   if (transcript.segments.length === 0 && videoFilePath && !signal.aborted) {
     transcript = await extractLocalVideoTranscript(
@@ -152,7 +161,13 @@ export async function runRegenerateVideoNote(
       return err(createAppError('FORBIDDEN', '重新生成视频笔记已取消', { retryable: true }));
     }
     const latest = rt.deps.localStore.getDocument(doc.id);
-    if (!latest || latest.deletedAt || latest.contentMd !== doc.contentMd) {
+    if (
+      !latest ||
+      latest.deletedAt ||
+      latest.contentMd !== doc.contentMd ||
+      latest.title !== doc.title ||
+      latest.mediaManifest[0]?.blobHash !== asset.blobHash
+    ) {
       return err(
         createAppError('INVALID_INPUT', '原笔记已变更，已停止生成副本', { retryable: true }),
       );
@@ -169,7 +184,11 @@ export async function runRegenerateVideoNote(
       const previousAssetHashes = [...doc.assetHashes];
       let conflictError: AppError | null = null;
       const updated = await rt.deps.documents.update(doc.id, (current) => {
-        if (current.contentMd !== doc.contentMd) {
+        if (
+          current.contentMd !== doc.contentMd ||
+          current.title !== doc.title ||
+          current.mediaManifest[0]?.blobHash !== asset.blobHash
+        ) {
           conflictError = createAppError('CONFLICT', '原笔记正文已变更，为保护修改已停止覆盖', {
             retryable: true,
           });
@@ -207,6 +226,7 @@ export async function runRegenerateVideoNote(
       title: doc.title + '（重新生成）',
       contentMd: built.contentMd,
       tags: [...latest.tags],
+      folderPath: latest.folderPath,
       sourceUrl: doc.sourceUrl,
       author: doc.author,
       publishedAt: doc.publishedAt,

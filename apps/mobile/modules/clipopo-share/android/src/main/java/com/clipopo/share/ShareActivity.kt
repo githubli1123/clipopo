@@ -102,7 +102,7 @@ class ShareActivity : Activity() {
             .build()
         }
         WorkManager.getInstance(applicationContext).enqueue(work).result.get()
-        runOnUiThread { finish() }
+        runOnUiThread { message("已将 ${urls.size} 条链接加入本机队列，可在「任务」查看进度") }
       } catch (e: Exception) {
         val detail = e.message ?: "分享入队失败"
         try {

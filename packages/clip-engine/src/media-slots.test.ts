@@ -266,9 +266,37 @@ it('reports lost Live Photos and embeds while ignoring lost decoration and remov
   expect(result.media.map((m) => m.kind)).toEqual(['image', 'video', 'video', 'image']);
 });
 
-it('anchors mixed Xiaohongshu gallery items after the adapter restores them in page-state order', async () => {
+it.each([
+  { path: 'discovery/item', provider: undefined },
+  { path: 'explore', provider: 'xiaohongshu' },
+])(
+  'keeps the RedNote $path body and one video from its capture hint',
+  async ({ path, provider }) => {
+    const sourceUrl = 'https://cdn.example.org/clip.mp4';
+    const result = await clipDocument({
+      url: 'https://www.rednote.com/' + path + '/123abc?type=video',
+      html: `<div id="noteContainer">
+        <div class="media-container"><div class="xgplayer"><video muted></video></div></div>
+        <div id="detail-title">采集测试</div>
+        <div id="detail-desc"><span class="note-text">短片拍摄过程</span></div>
+        <div class="comments-el"><p>评论区内容</p><img src="/avatar.jpg"></div>
+      </div>`,
+      mediaHints: [{ kind: 'video', url: sourceUrl, provider }],
+    });
+    assert(result.status === 'ok');
+    expect(result.rule).toBe('xiaohongshu');
+    expect(result.doc.title).toBe('采集测试');
+    expect(result.markdown).toContain('短片拍摄过程');
+    expect(result.markdown).not.toContain('评论区内容');
+    expect(result.markdown.match(/media:\/\/m\d+/g)).toEqual(['media://m1']);
+    expect(result.media).toMatchObject([{ id: 'm1', kind: 'video', sourceUrl }]);
+    expect(result.diagnostics?.mediaReconciliation).toEqual({ candidateCount: 1, missing: [] });
+  },
+);
+
+it.each(['www.xiaohongshu.com', 'www.rednote.com'])('keeps %s gallery order', async (host) => {
   const result = await clipDocument({
-    url: 'https://www.xiaohongshu.com/explore/123abc',
+    url: 'https://' + host + '/explore/123abc',
     html: '<html><body><div id="noteContainer"><div class="swiper"><video src="/duplicate.mp4"></video></div><p>图文混排</p></div></body></html>',
     mediaHints: [
       { kind: 'image', provider: 'xiaohongshu', url: 'https://cdn.example.org/a.jpg' },
@@ -298,6 +326,7 @@ it('anchors mixed Xiaohongshu gallery items after the adapter restores them in p
     { kind: 'image', id: 'm3' },
     { kind: 'live_photo', id: 'm4', motionUrl: 'https://cdn.example.org/d.mp4' },
   ]);
+  expect(result.markdown).toContain('图文混排');
   expect(result.markdown.match(/[ac]\.jpg|media:\/\/m\d+/g)).toEqual([
     'a.jpg',
     'media://m2',

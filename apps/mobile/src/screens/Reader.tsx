@@ -1,14 +1,22 @@
 import { collectDocumentAssetHashes, type CloudDocument } from '@clipopo/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Text, View } from 'react-native';
 import { WebView, type WebViewProps } from 'react-native-webview';
 import { ArrowLeftIcon, ArrowsClockwiseIcon } from 'phosphor-react-native';
 import { SessionExpired, type MobileClient } from '../api';
-import { playerControls, readingHtml, webLink } from '../reader/html';
+import {
+  playbackReply,
+  playerControls,
+  readingHtml,
+  renewPlayer,
+  timelineTrack,
+  webLink,
+} from '../reader/html';
+import type { SummaryResult } from '../reader/video-summary';
+import { VideoSummary } from './VideoSummary';
 import { Button, message, s, usePalette } from '../ui';
 
-// On iOS react-native-webview only installs end-of-document scripts with a message bridge.
-// Our listeners can run at document start without exposing a bridge to the page.
+// iOS needs document-start injection on pages without a message bridge.
 const readerScript: Pick<
   WebViewProps,
   'injectedJavaScriptBeforeContentLoaded' | 'injectedJavaScript'
@@ -21,13 +29,18 @@ interface ReaderProps {
   doc: CloudDocument;
   client: MobileClient;
   onClose: () => void;
+  onAnalysis: (result: SummaryResult) => void;
   onEdit: () => void;
   onError: (error: unknown) => void;
 }
 
-export function Reader({ doc, client, onClose, onEdit, onError }: ReaderProps) {
+export function Reader({ doc, client, onClose, onEdit, onError, onAnalysis }: ReaderProps) {
   const c = usePalette();
-  const [source, setSource] = useState<{ html: string }>();
+  const web = useRef<WebView<WebViewProps>>(null);
+  const [page, setPage] = useState<{
+    source: { html: string };
+    onMessage?: WebViewProps['onMessage'];
+  }>();
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -36,6 +49,8 @@ export function Reader({ doc, client, onClose, onEdit, onError }: ReaderProps) {
       setError('');
       const hashes = collectDocumentAssetHashes([], doc.contentMd, doc.mediaManifest);
       const urls = new Map<string, string>();
+      const track = timelineTrack(doc)?.blobHash?.toLowerCase();
+      let expiresAt: string | undefined;
       const failures: string[] = [];
       for (let i = 0; i < hashes.length && active; i += 6) {
         await Promise.all(
@@ -43,6 +58,7 @@ export function Reader({ doc, client, onClose, onEdit, onError }: ReaderProps) {
             try {
               const signed = await client.asset(hash);
               urls.set(hash, signed.url);
+              if (hash === track) expiresAt = signed.expiresAt;
             } catch (e) {
               if (e instanceof SessionExpired) throw e;
               failures.push(message(e));
@@ -52,7 +68,24 @@ export function Reader({ doc, client, onClose, onEdit, onError }: ReaderProps) {
       }
       if (!active) return;
       if (failures.length) setError(failures.length + ' 个附件无法读取，' + failures[0]);
-      setSource({ html: readingHtml(doc, urls) });
+      const source = { html: readingHtml(doc, urls, expiresAt) };
+      if (!track || !expiresAt) return setPage({ source });
+      setPage({
+        source,
+        onMessage({ nativeEvent }) {
+          if (!active || nativeEvent.data !== renewPlayer) return;
+          void client
+            .asset(track)
+            .then((signed) => {
+              if (active) web.current?.injectJavaScript(playbackReply(signed));
+            })
+            .catch((e: unknown) => {
+              if (!active) return;
+              if (e instanceof SessionExpired) onError(e);
+              else web.current?.injectJavaScript(playbackReply({ error: message(e) }));
+            });
+        },
+      });
     }
     void load().catch((e: unknown) => {
       if (!active) return;
@@ -78,14 +111,18 @@ export function Reader({ doc, client, onClose, onEdit, onError }: ReaderProps) {
         />
         <Button title={doc.deletedAt ? '恢复' : '整理'} onPress={onEdit} />
       </View>
+      <VideoSummary doc={doc} client={client} onError={onError} onReady={onAnalysis} />
       {error ? (
         <Text style={[s.notice, { color: c.danger }]} accessibilityRole="alert">
           {error}
         </Text>
       ) : null}
-      {source ? (
-        <WebView
-          source={source}
+      {page ? (
+        <WebView<WebViewProps>
+          ref={web}
+          source={page.source}
+          onMessage={page.onMessage}
+          mediaPlaybackRequiresUserAction={!page.onMessage}
           startInLoadingState
           renderLoading={() => (
             <View

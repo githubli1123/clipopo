@@ -1,9 +1,11 @@
+import { saveCloudVideo } from './save-cloud-video.js';
 import { formatChromeCaptureUserAgent } from '@clipopo/capture-engine';
 import type { LoggerPort } from '@clipopo/core';
 import {
   isAppError,
   type AppErrorCode,
   type ClaimedClipJob,
+  type CleanRequest,
   type MediaAsset,
   type SiteSpec,
 } from '@clipopo/shared';
@@ -11,6 +13,7 @@ import type { CapturedCookieEntry, CloudArticleCapturer } from '../browser/playw
 import type { ServerRunnerClient } from '../client/server-runner-client.js';
 import { resolveEgressProxy, type EgressProxyConfig } from '../egress/proxy-resolver.js';
 import { archiveCloudJobMedia } from '../media/cloud-media-archiver.js';
+import { VideoMaterialUnavailable } from '../media/video-material-unavailable.js';
 import type { RunnerNetworkGuard } from '../security/network-guard.js';
 import type { ScratchManager } from '../workspace/scratch-manager.js';
 
@@ -57,7 +60,7 @@ function toFailureDescriptor(error: unknown): {
   return { errorCode: 'INTERNAL_ERROR', message: 'Unexpected cloud runner error' };
 }
 
-export async function executeClaimedArticleJob(
+export async function executeClaimedJob(
   claimed: ClaimedClipJob,
   deps: ExecuteClaimedJobDeps,
 ): Promise<JobExecutionOutcome> {
@@ -66,7 +69,7 @@ export async function executeClaimedArticleJob(
   const jobLog = deps.logger.child({ jobId, leaseId });
   const abortController = new AbortController();
   let leaseLost = false;
-  let stage: 'loading' | 'extracting' | 'archiving' = 'loading';
+  let stage: 'loading' | 'extracting' | 'archiving' | 'committing' = 'loading';
 
   const renewTimer = setInterval(() => {
     void deps.serverClient
@@ -86,7 +89,15 @@ export async function executeClaimedArticleJob(
   const scratch = await deps.scratchManager.acquire(jobId, leaseId);
 
   try {
-    const existingWorkList = findVerifiedMediaWorkList(claimed);
+    const video = claimed.job.pool === 'video';
+    const longConfirmed = claimed.checkpoints.some(
+      (cp) => cp.jobId === jobId && cp.stepName === 'video_request' && cp.longConfirmed,
+    );
+    const existingWorkList = video
+      ? claimed.checkpoints.some((cp) => cp.jobId === jobId && cp.stepName === 'video_capture')
+        ? []
+        : null
+      : findVerifiedMediaWorkList(claimed);
     let mediaWorkList: readonly MediaAsset[];
     let refererUrl = claimed.job.canonicalUrl;
     let cookies: readonly CapturedCookieEntry[] = [];
@@ -97,13 +108,19 @@ export async function executeClaimedArticleJob(
     if (existingWorkList) {
       reusedSnapshot = true;
       mediaWorkList = existingWorkList;
-      jobLog.info('resuming job from verified media_manifest checkpoint', {
+      jobLog.info('resuming job from verified checkpoint', {
         mediaCount: mediaWorkList.length,
       });
     } else {
       stage = 'loading';
+      const submitSnapshot = (request: CleanRequest) => {
+        stage = 'extracting';
+        return deps.serverClient.submitSnapshot(jobId, leaseId, request, abortController.signal);
+      };
       const captureRes = await deps.capturer.capture({
         url: claimed.job.url,
+        video: video ? { longConfirmed } : undefined,
+        submitPost: video ? undefined : submitSnapshot,
         egress: claimed.egress,
         siteSpecs: deps.siteSpecs,
         timeoutMs: deps.captureTimeoutMs,
@@ -130,20 +147,33 @@ export async function executeClaimedArticleJob(
       proxy = captureRes.proxy;
       userAgent = captureRes.userAgent;
 
-      const snapshotRes = await deps.serverClient.submitSnapshot(
-        jobId,
-        leaseId,
-        captureRes.cleanRequest,
-        abortController.signal,
-      );
-      if (snapshotRes.outcome === 'failed') {
+      const snapshotRes = video
+        ? undefined
+        : (captureRes.snapshot ?? (await submitSnapshot(captureRes.cleanRequest)));
+      if (snapshotRes?.outcome === 'failed') {
         await deps.scratchManager.fail(scratch, {
           stage: 'extracting',
           reason: snapshotRes.message,
         });
         return { kind: 'failed', stage: 'extracting', errorCode: 'INTERNAL_ERROR' };
       }
-      mediaWorkList = snapshotRes.mediaWorkList;
+      if (!snapshotRes || snapshotRes.job.pool === 'video') {
+        stage = 'archiving';
+        const paused = await saveCloudVideo(
+          deps,
+          claimed,
+          captureRes,
+          longConfirmed,
+          abortController.signal,
+        );
+        if (paused) {
+          await deps.scratchManager.complete(scratch);
+          return { kind: 'gated', gateReason: 'long_video' };
+        }
+        mediaWorkList = [];
+      } else {
+        mediaWorkList = snapshotRes.mediaWorkList;
+      }
     }
 
     stage = 'archiving';
@@ -162,6 +192,7 @@ export async function executeClaimedArticleJob(
       signal: abortController.signal,
     });
 
+    stage = 'committing';
     const completedJob = await deps.serverClient.completeJob(
       jobId,
       leaseId,
@@ -191,6 +222,7 @@ export async function executeClaimedArticleJob(
       await deps.scratchManager.complete(scratch);
       return { kind: 'lease_lost' };
     }
+    if (error instanceof VideoMaterialUnavailable) stage = 'extracting';
     const failure = toFailureDescriptor(error);
     jobLog.warn('cloud job failed', {
       stage,

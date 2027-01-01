@@ -115,10 +115,11 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
       });
     }
     if (!props.readOnly && onOpenReparse && canReparseDoc(doc)) {
+      const busy = isReparsing && doc.clipRule !== 'restricted_stub';
       copyActions.push({
-        label: isReparsing ? '正在重新解析...' : '重新解析...',
+        label: busy ? '正在重新解析...' : '重新解析...',
         icon: ArrowCounterClockwiseIcon,
-        disabled: isReparsing,
+        disabled: busy,
         onSelect: onOpenReparse,
       });
     }

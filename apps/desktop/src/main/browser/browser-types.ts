@@ -3,6 +3,8 @@ import type { WebContentsView } from 'electron';
 export interface BrowserTabRecord {
   readonly id: string;
   readonly view: WebContentsView;
+  mainStatus?: number;
+  xiaohongshuRedirect?: { readonly source: string; readonly noteId: string };
   title: string;
   url: string;
   loading: boolean;

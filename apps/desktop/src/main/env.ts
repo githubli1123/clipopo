@@ -77,7 +77,9 @@ export function resolveDebugDumpEnabled(
 }
 
 export function getChildProcessBaseEnv(): Record<string, string | undefined> {
-  return { ...process.env, PYTHONUTF8: '1' };
+  const child = { ...process.env };
+  delete child['DASHSCOPE_API_KEY'];
+  return { ...child, PYTHONUTF8: '1' };
 }
 
 export function getSystemPathEnv(): string {

@@ -60,6 +60,7 @@ export function toClipJobDto(
   const base = {
     id: row.id,
     userId: row.userId,
+    ...(row.id.startsWith('analysis-') ? { analysis: true } : {}),
     url: row.url,
     canonicalUrl: row.canonicalUrl,
     customInstruction: row.customInstruction,
@@ -101,7 +102,7 @@ export function toClipJobDto(
     return {
       ...base,
       status: 'waiting_human',
-      ...(row.gateReason ? { gateReason: row.gateReason as ClipJobGateReason } : {}),
+      ...(row.gateReason ? { gateReason: row.gateReason as ClipJobGateReason | 'long_video' } : {}),
     };
   }
   return {
@@ -215,6 +216,35 @@ export async function loadJobCheckpoints(
     .from(clipJobCheckpoints)
     .where(eq(clipJobCheckpoints.jobId, jobId));
   return rows.map((r) => r.checkpoint);
+}
+
+export async function saveVideoRequest(
+  tx: DbTransaction,
+  jobId: string,
+  overwriteVersion: number | null,
+  now: Date,
+  longConfirmed = false,
+) {
+  const checkpoint: ClipJobCheckpoint = {
+    jobId,
+    stepName: 'video_request',
+    overwriteVersion,
+    longConfirmed,
+  };
+  await tx
+    .insert(clipJobCheckpoints)
+    .values({
+      jobId,
+      stepKey: 'video_request',
+      stepName: 'video_request',
+      checkpoint,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [clipJobCheckpoints.jobId, clipJobCheckpoints.stepKey],
+      set: { checkpoint, updatedAt: now },
+    });
 }
 
 export function applyArticleMediaCompletion(params: {

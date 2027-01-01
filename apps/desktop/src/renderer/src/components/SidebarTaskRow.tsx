@@ -7,6 +7,7 @@ import {
   XIcon,
 } from '@phosphor-icons/react';
 import type { ClipTaskDto, VideoJobDto } from '../../../shared/ipc.js';
+import { waitingTaskLabel } from '../utils/reparse.js';
 import { documentKinds, sourceHost } from './document-kind.js';
 import { useSidebarPreview } from './SidebarPreview.js';
 import { IconButton } from './ui/index.js';
@@ -53,7 +54,11 @@ function taskStatus(task: Task) {
           : '正在排队',
     };
   if (task.stage === 'waiting_user')
-    return { icon: ShieldWarningIcon, tone: 'waiting', text: '等待人工验证' };
+    return {
+      icon: ShieldWarningIcon,
+      tone: 'waiting',
+      text: waitingTaskLabel(task),
+    };
   return { icon: SpinnerGapIcon, tone: 'running', text: stages[task.stage] };
 }
 
@@ -68,7 +73,7 @@ export function SidebarTaskRow({
 }: Props) {
   const video = 'sourceLabel' in task;
   const { icon: Kind, label } =
-    documentKinds[video || task.credits ? 'video_note' : 'article_clip'];
+    documentKinds[video || task.video || task.credits ? 'video_note' : 'article_clip'];
   const source = video
     ? sourceHost(task.sourceLabel) || (task.sourceKind === 'local_file' ? '本地文件' : '')
     : sourceHost(task.url);

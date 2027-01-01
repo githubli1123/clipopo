@@ -167,6 +167,7 @@ export type PatchDocumentMetadataRequest = z.infer<typeof PatchDocumentMetadataR
 
 export const DocumentMediaItemPatchSchema = z.strictObject({
   mediaId: z.string().min(1),
+  expectedBlobHash: BlobHashHexSchema.nullable().optional(),
   status: MediaAssetSchema.shape.status.optional(),
   archiveState: MediaAssetSchema.shape.archiveState,
   blobHash: BlobHashHexSchema.nullable().optional(),

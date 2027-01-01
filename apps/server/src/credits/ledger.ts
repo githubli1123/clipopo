@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  AppException,
   checkpointStepKey,
   throwAppError,
   type JobAiResponse,
@@ -12,7 +13,8 @@ import { prepareStep, type PreparedStep } from '../ai/input.js';
 import type { ServerDb } from '../db/client.js';
 import { clipJobCheckpoints, clipJobs, creditAccounts, creditLedger } from '../db/schema.js';
 import type { AiConfig } from '../env.js';
-import type { DbTransaction } from '../repositories/pg-document-helpers.js';
+import { currentRun, verifiedSource, type AnalysisRun } from '../ai/video-run.js';
+import { lockUserRow, type DbTransaction } from '../repositories/pg-document-helpers.js';
 
 const jobCredits = sql<JobCredits | null>`(
   select json_strip_nulls(json_build_object('estimated', sum(estimated),
@@ -36,12 +38,18 @@ const entryKey = (jobId: string, stepKey: string) =>
 
 async function lockJob(tx: DbTransaction, userId: string, jobId: string) {
   const [job] = await tx
-    .select({ status: clipJobs.status, pool: clipJobs.pool, failedStage: clipJobs.failedStage })
+    .select({
+      status: clipJobs.status,
+      pool: clipJobs.pool,
+      failedStage: clipJobs.failedStage,
+      fromPage: sql<boolean>`${clipJobs.cleanedResult} is not null`,
+    })
     .from(clipJobs)
     .where(and(eq(clipJobs.id, jobId), eq(clipJobs.userId, userId)))
     .for('update');
   if (!job) throwAppError('NOT_FOUND', '找不到任务。');
-  if (job.pool !== 'video') throwAppError('FORBIDDEN', '普通网页任务不能发起视频分析。');
+  if (job.pool !== 'video' || job.fromPage)
+    throwAppError('FORBIDDEN', '网页采集任务不能发起视频分析。');
   return job;
 }
 
@@ -52,6 +60,7 @@ async function checkBalance(
   estimated: number,
   rules: AiConfig['rates'],
   now: Date,
+  analysis?: AnalysisRun,
 ) {
   await tx
     .insert(creditAccounts)
@@ -71,6 +80,10 @@ async function checkBalance(
     throwAppError('FORBIDDEN', '体验积分已过期，仍可阅读和导出。');
   const [used] = await tx
     .select({
+      consumed:
+        sql<number>`coalesce(sum(consumed) filter (where job_id = ${analysis?.jobId ?? null}),0)`.mapWith(
+          Number,
+        ),
       total:
         sql<number>`coalesce(sum(case when state = 'reserved' then estimated else consumed end),0)`.mapWith(
           Number,
@@ -78,9 +91,13 @@ async function checkBalance(
     })
     .from(creditLedger)
     .where(eq(creditLedger.userId, userId));
+  if (analysis && (used?.consumed ?? 0) + estimated > analysis.maxCredits)
+    throwAppError('CONFLICT', '计费规则已更新，请重新确认。');
   if (account.granted - (used?.total ?? 0) < estimated)
     throwAppError('FORBIDDEN', '可用积分不足，仍可阅读和导出。');
 }
+
+export class InactiveJobError extends AppException {}
 
 export async function reserve(
   db: ServerDb,
@@ -91,13 +108,21 @@ export async function reserve(
     config: AiConfig;
     now: Date;
     deadline: Date;
+    analysis?: AnalysisRun | undefined;
   },
 ): Promise<Reservation> {
-  const { jobId, userId, input, config, now, deadline } = params;
+  const { jobId, userId, input, config, now, deadline, analysis } = params;
   const inputHash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
   const stepKey = checkpointStepKey(input);
   return db.transaction(async (tx) => {
+    if (analysis) await lockUserRow(tx, userId);
     const job = await lockJob(tx, userId, jobId);
+    if (analysis && (job.status !== 'queued' || !(await currentRun(tx, analysis))))
+      throw new InactiveJobError({
+        code: 'CONFLICT',
+        message: '分析已停止或重新提交。',
+        retryable: false,
+      });
     const [existing] = await tx.select().from(creditLedger).where(entryKey(jobId, stepKey));
     if (existing?.state === 'settled') {
       if (existing.inputHash !== inputHash) throwAppError('CONFLICT', '该步骤已使用不同输入完成。');
@@ -115,6 +140,7 @@ export async function reserve(
       return { cached };
     }
     const retry =
+      !jobId.startsWith('analysis-') &&
       existing?.state === 'released' &&
       job.status === 'failed' &&
       job.failedStage === input.stepName;
@@ -122,10 +148,15 @@ export async function reserve(
       existing?.state === 'reserved' ||
       (!retry && !['queued', 'leased', 'capturing'].includes(job.status))
     )
-      throwAppError('CONFLICT', '任务已结束或正在处理其他步骤。');
+      throw new InactiveJobError({
+        code: 'CONFLICT',
+        message: '任务已结束或正在处理其他步骤。',
+        retryable: false,
+      });
+    if (analysis) await verifiedSource(tx, analysis);
     const step = await prepareStep(tx, userId, jobId, input, config);
     const { estimated } = step;
-    await checkBalance(tx, userId, estimated, config.rates, now);
+    await checkBalance(tx, userId, estimated, config.rates, now, analysis);
     const entry: Entry = {
       jobId,
       userId,
@@ -172,12 +203,18 @@ export async function settle(
   usage: number,
   cost: number,
   clock: () => Date,
+  analysis?: AnalysisRun,
 ) {
   const { jobId, stepKey, userId, attemptId } = entry;
   if (checkpoint.jobId !== jobId || checkpointStepKey(checkpoint) !== stepKey)
     throwAppError('CONFLICT', '结果与预留步骤不一致。');
   return db.transaction(async (tx) => {
+    if (analysis) await lockUserRow(tx, userId);
     const job = await lockJob(tx, userId, jobId);
+    if (analysis) {
+      if (!(await currentRun(tx, analysis))) throwAppError('CONFLICT', '分析已重新提交。');
+      await verifiedSource(tx, analysis);
+    }
     const now = clock();
     if (job.status !== 'processing_ai' || now >= entry.deadline)
       throwAppError('CONFLICT', '步骤已中止或超时。');

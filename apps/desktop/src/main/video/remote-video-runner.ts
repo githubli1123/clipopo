@@ -1,6 +1,8 @@
+import { releaseArchivedVideoFromDocument, type ReleaseVideoInput } from './release-video.js';
+import { collectLeaseVideo } from './collect-lease-video.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AppError, Result } from '@clipopo/shared';
+import { createAppError, err, type AppError, type MediaAsset, type Result } from '@clipopo/shared';
 import {
   exportClipSessionNetscapeCookies,
   getClipSessionCookieHeader,
@@ -12,7 +14,6 @@ import {
   archiveRemotePoster,
   buildSourceKey,
   runEmbeddedVideoBackfill,
-  runReleaseArchivedVideo,
   type BackfillEmbeddedVideoInput,
   type RemoteVideoRuntime,
   type RemoteVideoRunnerDeps,
@@ -105,6 +106,7 @@ export class RemoteVideoRunner {
     ytDlpOpts: YtDlpRequestOptions,
     onProgress?: VideoProgressCallback,
   ): Promise<{
+    readonly error?: AppError;
     readonly tempPath: string | null;
     readonly blobHash: string | null;
   }> {
@@ -122,7 +124,7 @@ export class RemoteVideoRunner {
         code: dlRes.error.code,
         message: dlRes.error.message,
       });
-      return { tempPath: null, blobHash: null };
+      return { tempPath: null, blobHash: null, error: dlRes.error };
     }
     onProgress?.('archiving', '正在流式归档视频至本地 CAS...');
     const ingested = await this.deps.casStore.ingest({
@@ -132,7 +134,7 @@ export class RemoteVideoRunner {
     });
     return ingested.ok
       ? { tempPath: dlRes.value, blobHash: ingested.value.hash }
-      : { tempPath: dlRes.value, blobHash: null };
+      : { tempPath: dlRes.value, blobHash: null, error: ingested.error };
   }
 
   private resolveTranscriptForUrl(params: {
@@ -173,6 +175,16 @@ export class RemoteVideoRunner {
     return runClipVideoUrl(this.runtime, input, runOptions);
   }
 
+  collectForLease(
+    taskId: string,
+    url: string,
+    signal: AbortSignal,
+    longConfirmed: boolean,
+    post?: MediaAsset,
+  ) {
+    return collectLeaseVideo(this.runtime, taskId, url, signal, longConfirmed, post);
+  }
+
   backfillEmbeddedVideo(
     input: BackfillEmbeddedVideoInput,
     runOptions?: RemoteVideoRunOptions,
@@ -180,17 +192,22 @@ export class RemoteVideoRunner {
     return runEmbeddedVideoBackfill(this.runtime, input, runOptions);
   }
 
-  releaseArchivedVideo(input: {
-    readonly docId: string;
-    readonly mediaId: string;
-  }): Promise<Result<LocalDocument, AppError>> {
-    return runReleaseArchivedVideo(this.runtime, input);
+  releaseArchivedVideo(input: ReleaseVideoInput): Promise<Result<LocalDocument, AppError>> {
+    return releaseArchivedVideoFromDocument(this.deps, input);
   }
 
   regenerateVideoNote(
     input: RegenerateVideoNoteInput,
     runOptions?: RemoteVideoRunOptions,
   ): Promise<Result<LocalDocument, AppError>> {
+    if (
+      input.targetMode === 'overwrite' &&
+      input.expectedVersion !== undefined &&
+      this.deps.localStore.getDocument(input.docId)?.baseVersion !== input.expectedVersion
+    )
+      return Promise.resolve(
+        err(createAppError('CONFLICT', '排队期间笔记已变化，请重新确认后再解析')),
+      );
     if (input.reparseMode === 'full_reparse') {
       return runFullReparseVideoNote(this.runtime, input, runOptions);
     }

@@ -1,21 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { boundedMediaBody, inferMediaMimeType, normalizeClipUserAgent } from './clip-session.js';
+import { boundedMediaBody, inferMediaMimeType } from './clip-session.js';
 
 describe('clip-session helpers', () => {
-  it('strips only the Clipopo app token and keeps the Electron UA self-consistent', () => {
-    const raw =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) @clipopo/desktop/0.0.0 Chrome/145.0.7632.0 Electron/45.6.1 Safari/537.36';
-    expect(normalizeClipUserAgent(raw)).toBe(
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.7632.0 Electron/45.6.1 Safari/537.36',
-    );
-  });
-
-  it('leaves a UA without Clipopo tokens untouched', () => {
-    const raw =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.7632.0 Electron/45.6.1 Safari/537.36';
-    expect(normalizeClipUserAgent(raw)).toBe(raw);
-  });
-
   it('infers image and LivePhoto video MIME types while rejecting HTML responses', () => {
     expect(
       inferMediaMimeType('image/jpeg; charset=utf-8', 'https://cdn.example.com/a', false),

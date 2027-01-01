@@ -30,6 +30,16 @@ export function costFor(service: AiService, usage: number, config: AiConfig) {
   return Math.ceil(usage / (service === 'asr' ? MiB : 1000)) * config.rates[service];
 }
 
+export function summaryTokens(input: Extract<JobAiRequest, { stepName: 'ai_summary' }>) {
+  return (
+    Buffer.byteLength(input.instruction) +
+    Buffer.byteLength(input.text) +
+    128 +
+    input.imageHashes.length * 4096 +
+    maxOutputTokens
+  );
+}
+
 async function asset(tx: DbTransaction, userId: string, hash: string) {
   const [meta] = await tx
     .select()
@@ -99,12 +109,7 @@ export async function prepareStep(
     images.push(file);
   }
   // Conservative byte estimate plus framing, vision and completion budgets. Never exceed the hold.
-  const estimate =
-    Buffer.byteLength(input.instruction) +
-    Buffer.byteLength(input.text) +
-    128 +
-    images.length * 4096 +
-    maxOutputTokens;
+  const estimate = summaryTokens(input);
   return {
     kind: input.modelTier,
     model,

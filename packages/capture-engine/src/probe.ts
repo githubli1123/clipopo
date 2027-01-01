@@ -210,9 +210,17 @@ export function runPageProbe(
   const isSkeletonOnly = checkSkeletonOnly(doc.body, visibleTextLength, hasVisibleMedia);
   const hasBodyContent = (visibleTextLength > 0 || hasVisibleMedia) && !isSkeletonOnly;
 
-  const isVisible = (el: Element): boolean => !isElementHidden(el);
-
+  const linuxTopic = url.startsWith('https://linux.do/t/');
   const hasReadyMatch = (): boolean => {
+    if (linuxTopic) {
+      const first = doc.querySelector('article#post_1 .cooked');
+      const heading = doc.querySelector('#topic-title h1');
+      if (!first || !heading || hasAncestorHidden(first, null) || hasAncestorHidden(heading, null))
+        return false;
+      return Boolean(
+        collectVisibleText(heading) && (collectVisibleText(first) || checkVisibleMedia(first)),
+      );
+    }
     if (config.specId === 'generic') {
       return (readyState === 'complete' || readyState === 'interactive') && hasBodyContent;
     }
@@ -268,13 +276,11 @@ export function runPageProbe(
   const CF_CHALLENGE_STRONG_SELECTOR = '#challenge-form, #challenge-running, #challenge-error-text';
   const challengeWindow = win as { _cf_chlOpt?: unknown; _cf_chl_opt?: unknown };
   const hasStrongCfChallenge = (): boolean => {
-    if (challengeWindow._cf_chlOpt || challengeWindow._cf_chl_opt) return true;
+    if (challengeWindow._cf_chlOpt) return true;
     if (visibleText.includes('本网站使用安全服务防护恶意自动程序')) return true;
-    try {
-      return Boolean(doc.querySelector(CF_CHALLENGE_STRONG_SELECTOR));
-    } catch {
-      return false;
-    }
+    if (doc.querySelector(CF_CHALLENGE_STRONG_SELECTOR)) return true;
+    // Linux.do sets this flag even on public topics with a rendered first post.
+    return Boolean(challengeWindow._cf_chl_opt) && !(linuxTopic && contentReady);
   };
 
   const titleHit = matchesAnyPattern(title, config.challengeTitlePatterns);
@@ -301,7 +307,7 @@ export function runPageProbe(
     for (const sel of overlaySelectors) {
       try {
         const el = doc.querySelector(sel);
-        if (el && isVisible(el)) {
+        if (el && !isElementHidden(el)) {
           return { ...baseResult, gate: { kind: 'soft_modal', reason: 'soft_modal_overlay' } };
         }
       } catch {
@@ -325,7 +331,7 @@ export function runPageProbe(
   for (const sel of config.hardLoginSelectors) {
     try {
       const el = doc.querySelector(sel);
-      if (el && isVisible(el)) {
+      if (el && !isElementHidden(el)) {
         return { ...baseResult, gate: { kind: 'login_wall', reason: `selector:${sel}` } };
       }
     } catch {

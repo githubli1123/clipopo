@@ -66,6 +66,23 @@ describe('Desktop document writes', () => {
     expect(readFileSync(path, 'utf8')).toContain('draft');
   });
 
+  it('asks for a snapshot on video replacement and still rejects an unseen revision', async () => {
+    const original = doc(2, { kind: 'video_note', contentMd: 'handwritten' });
+    device.store.applyRemoteDocument(original);
+    const remote = doc(3, { ...original, version: 3, syncSeq: 3, contentMd: 'another edit' });
+    const push = vi.spyOn(device.client, 'pushSync').mockResolvedValue(
+      ok({
+        ...noWrites,
+        conflicts: [{ id: original.id, reason: 'VERSION_MISMATCH', serverDoc: remote }],
+      }),
+    );
+    await expect(
+      writer.update(original.id, () => ({ contentMd: 'regenerated' })),
+    ).rejects.toThrow();
+    expect(push.mock.calls[0]?.[1].docs).toMatchObject([{ baseVersion: 2, forceOverwrite: true }]);
+    expect(device.store.getDocument(original.id)?.contentMd).toBe('another edit');
+  });
+
   it('does not adopt an unseen third edit as the base version of the open draft', async () => {
     vi.spyOn(device.client, 'pushSync').mockResolvedValue(ok({ ...noWrites, synced: [doc(2)] }));
     device.commit(doc(3, { contentMd: 'other device' }));

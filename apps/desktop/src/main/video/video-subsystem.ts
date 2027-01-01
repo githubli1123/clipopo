@@ -1,3 +1,5 @@
+import { VideoAnalysis } from './video-analysis.js';
+import { dialog } from 'electron';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
 import type { ImageFetcher } from '../clip/clip-session.js';
@@ -17,7 +19,10 @@ import { YtDlpService } from './ytdlp-service.js';
 import type { ExternalToolName } from '@clipopo/shared';
 import type { VideoQueueUpdateEvent } from '../../shared/ipc.js';
 
-export interface VideoSubsystemDeps {
+export interface VideoSubsystemDeps extends Pick<
+  ConstructorParameters<typeof VideoAnalysis>[0],
+  'client' | 'cloudClient' | 'cloudBlobResolver' | 'clipQueue'
+> {
   readonly userDataDir: string;
   readonly resourcesPath: string;
   readonly toolOverrides: Partial<Record<ExternalToolName, string>>;
@@ -31,6 +36,7 @@ export interface VideoSubsystemDeps {
 }
 
 export interface VideoSubsystem {
+  readonly videoAnalysis: VideoAnalysis;
   readonly videoSettingsStore: VideoSettingsStore;
   readonly toolchainResolver: ToolchainResolver;
   readonly remoteVideoRunner: RemoteVideoRunner;
@@ -82,6 +88,21 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
   });
   const videoQueue = new VideoJobQueue({
     localImporter: localVideoImporter,
+    async confirmDuration(title, seconds) {
+      const { response } = await dialog.showMessageBox({
+        type: 'question',
+        message: '视频超过 120 分钟，继续处理吗？',
+        detail:
+          title +
+          ' · 约 ' +
+          String(Math.ceil(seconds / 60)) +
+          ' 分钟。处理可能需要较多时间和存储空间。仍按当前下载限制处理，不会自动扣分。',
+        buttons: ['取消', '继续处理'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return response === 1;
+    },
     remoteRunner: remoteVideoRunner,
     persistence: createKvVideoJobStore(deps.localStore),
     logger: deps.logger,
@@ -90,6 +111,7 @@ export function createVideoSubsystem(deps: VideoSubsystemDeps): VideoSubsystem {
   });
 
   return {
+    videoAnalysis: new VideoAnalysis({ ...deps, ffmpegService, tempDir: tmpVideoDir }),
     videoSettingsStore,
     toolchainResolver,
     remoteVideoRunner,

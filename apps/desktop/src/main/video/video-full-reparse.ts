@@ -1,4 +1,5 @@
 import { createAppError, err, type AppError, type Result } from '@clipopo/shared';
+import { isServerVideoNote } from '../../shared/clip-urls.js';
 import { isSafeExternalUrl } from '../clip/capturer-security.js';
 import { mutationSignal } from '../document-mutations.js';
 import type { LocalDocument } from '../db/types.js';
@@ -19,12 +20,17 @@ export async function runFullReparseVideoNote(
   if (!doc || doc.deletedAt || doc.kind !== 'video_note') {
     return err(createAppError('NOT_FOUND', '文档不存在', { retryable: false }));
   }
+  if (isServerVideoNote(doc)) {
+    return err(
+      createAppError('INVALID_INPUT', '请从视频笔记重新提交完整采集任务。', { retryable: false }),
+    );
+  }
 
   const asset = doc.mediaManifest[0];
   const remoteUrl = [doc.sourceUrl, asset?.sourceUrl].find((u): u is string =>
     Boolean(u && isSafeExternalUrl(u)),
   );
-  const targetMode = input.targetMode ?? 'overwrite';
+  const targetMode = input.targetMode ?? 'copy';
 
   if (remoteUrl) {
     if (asset?.blobHash) {
@@ -40,6 +46,8 @@ export async function runFullReparseVideoNote(
         commitTarget: {
           docId: doc.id,
           baselineContentMd: doc.contentMd,
+          baselineTitle: doc.title,
+          baselineMediaHash: asset?.blobHash,
           targetMode,
         },
       },

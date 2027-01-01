@@ -27,6 +27,7 @@ export interface MarkdownImportResult {
   readonly flattenedFolderCount: number;
   readonly assetCount: number;
   readonly skippedCount: number;
+  readonly attachmentIssues: readonly MarkdownImportErrorItem[];
   readonly errors: readonly MarkdownImportErrorItem[];
 }
 
@@ -135,11 +136,12 @@ async function importSingleMarkdownFile(params: {
 }): Promise<{
   readonly flattened: boolean;
   readonly assetCount: number;
+  readonly issues: string[];
   readonly skipped: boolean;
 }> {
   const fileStat = await stat(params.mdFilePath);
   if (!fileStat.isFile() || fileStat.size === 0 || fileStat.size > MAX_MARKDOWN_FILE_BYTES) {
-    return { flattened: false, assetCount: 0, skipped: true };
+    return { flattened: false, assetCount: 0, skipped: true, issues: [] };
   }
 
   const rawText = await readFile(params.mdFilePath, 'utf8');
@@ -175,7 +177,12 @@ async function importSingleMarkdownFile(params: {
     assetHashes: rewritten.assetHashes,
   });
 
-  return { flattened, assetCount: rewritten.ingestedCount, skipped: false };
+  return {
+    flattened,
+    assetCount: rewritten.ingestedCount,
+    skipped: false,
+    issues: rewritten.issues,
+  };
 }
 
 export async function importMarkdownDirectory(params: {
@@ -196,6 +203,7 @@ export async function importMarkdownDirectory(params: {
   let flattenedFolderCount = 0;
   let assetCount = 0;
   let skippedCount = 0;
+  const attachmentIssues: MarkdownImportErrorItem[] = [];
   const errors: MarkdownImportErrorItem[] = [];
 
   for (const mdFilePath of scanned.mdFiles) {
@@ -222,7 +230,9 @@ export async function importMarkdownDirectory(params: {
       if (res.skipped) {
         skippedCount += 1;
       } else {
-        importedCount += 1;
+        for (const message of res.issues)
+          attachmentIssues.push({ path: relative(scanned.realRoot, mdFilePath), message });
+        importedCount++;
         if (res.flattened) flattenedFolderCount += 1;
         assetCount += res.assetCount;
       }
@@ -236,7 +246,14 @@ export async function importMarkdownDirectory(params: {
   }
 
   params.signal?.throwIfAborted();
-  return { importedCount, flattenedFolderCount, assetCount, skippedCount, errors };
+  return {
+    importedCount,
+    flattenedFolderCount,
+    assetCount,
+    skippedCount,
+    attachmentIssues,
+    errors,
+  };
 }
 
 export async function importMarkdownFiles(params: {
@@ -250,6 +267,7 @@ export async function importMarkdownFiles(params: {
   let flattenedFolderCount = 0;
   let assetCount = 0;
   let skippedCount = 0;
+  const attachmentIssues: MarkdownImportErrorItem[] = [];
   const errors: MarkdownImportErrorItem[] = [];
 
   for (const rawPath of params.filePaths) {
@@ -277,7 +295,9 @@ export async function importMarkdownFiles(params: {
       if (res.skipped) {
         skippedCount += 1;
       } else {
-        importedCount += 1;
+        for (const message of res.issues)
+          attachmentIssues.push({ path: basename(rawPath), message });
+        importedCount++;
         if (res.flattened) flattenedFolderCount += 1;
         assetCount += res.assetCount;
       }
@@ -291,5 +311,12 @@ export async function importMarkdownFiles(params: {
   }
 
   params.signal?.throwIfAborted();
-  return { importedCount, flattenedFolderCount, assetCount, skippedCount, errors };
+  return {
+    importedCount,
+    flattenedFolderCount,
+    assetCount,
+    skippedCount,
+    attachmentIssues,
+    errors,
+  };
 }

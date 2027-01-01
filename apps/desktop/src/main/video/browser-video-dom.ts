@@ -1,5 +1,32 @@
-import type { VideoTranscriptSegment } from '@clipopo/shared';
+import { detectChallengeSignature, isCaptureLoginLandingPath } from '@clipopo/capture-engine';
+import type { SiteSpec, VideoTranscriptSegment } from '@clipopo/shared';
+import { matchSiteSpecForCapture } from '@clipopo/site-specs';
 import type { BrowserWindow } from 'electron';
+import { VerificationRequired } from '../clip/verification-required.js';
+
+export function watchVideoAccess(win: BrowserWindow, target: string, specs: readonly SiteSpec[]) {
+  let status = 0;
+  win.webContents.on('did-navigate', (_event, _url, code) => {
+    status = code;
+  });
+  return (dom?: PageInspectPayload) => {
+    const url = win.webContents.getURL() || target;
+    const title = dom?.title || win.webContents.getTitle();
+    const spec = matchSiteSpecForCapture(url, specs);
+    if (status === 402) throw new VerificationRequired('paywall', title);
+    if (
+      status === 401 ||
+      isCaptureLoginLandingPath(new URL(url).pathname, spec.gates?.hardLoginPathPrefixes)
+    )
+      throw new VerificationRequired('login_required', title);
+    if (
+      status === 403 ||
+      status === 429 ||
+      (dom && detectChallengeSignature(dom.html ?? '', title))
+    )
+      throw new VerificationRequired('challenge', title);
+  };
+}
 
 export interface PageInspectPayload {
   readonly title?: string;
@@ -8,6 +35,7 @@ export interface PageInspectPayload {
   readonly metaDesc?: string;
   readonly poster?: string;
   readonly videoSrc?: string;
+  readonly durationSec?: number;
   readonly html?: string;
   readonly dashVideo?: string;
   readonly dashAudio?: string;
@@ -43,6 +71,7 @@ export async function inspectPageDom(win: BrowserWindow): Promise<PageInspectPay
         metaDesc,
         poster: ogImg,
         videoSrc: vSrc && !vSrc.startsWith('blob:') ? vSrc : '',
+        durationSec: Number.isFinite(v?.duration) && v.duration > 0 ? v.duration : undefined,
         html: document.documentElement?.innerHTML?.slice(0, 400000) || '',
         dashVideo: videos.length ? (videos[videos.length - 1]?.baseUrl || videos[videos.length - 1]?.base_url || '') : '',
         dashAudio: audios.length ? (audios[0]?.baseUrl || audios[0]?.base_url || '') : '',

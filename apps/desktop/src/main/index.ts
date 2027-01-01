@@ -5,7 +5,6 @@ import type { SiteSpec } from '@clipopo/shared';
 import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import { app, BrowserWindow, nativeTheme, safeStorage } from 'electron';
 import { selectClipWorkspace } from './clip/clip-session.js';
-import { initClipUserAgentFallback } from './clip/clip-ua.js';
 import { ClipQueueService } from './clip/clip-queue-service.js';
 import { createRunner } from './clip/create-runner.js';
 import { LocalStore } from './db/local-store.js';
@@ -160,7 +159,6 @@ void app
       });
       if (dockIconPath) app.dock?.setIcon(dockIconPath);
     }
-    initClipUserAgentFallback();
     const userDataDir = app.getPath('userData');
     const secretCodec = createElectronSafeStorageCodec(safeStorage, logger);
     const localStore = new LocalStore(join(userDataDir, 'clipopo.db'), {
@@ -217,7 +215,8 @@ void app
       cas: casStore,
       syncEngine,
       getSiteSpecs: getActiveSiteSpecs,
-      settings: () => videoSettingsStore.getSettings(),
+      collectVideo: (...args) => video.remoteVideoRunner.collectForLease(...args),
+      settings: () => video.videoSettingsStore.getSettings(),
       onChange: () => activeClipQueue?.wake(),
     });
     const clipQueue = new ClipQueueService({
@@ -248,13 +247,11 @@ void app
       },
     });
 
-    const {
-      videoSettingsStore,
-      toolchainResolver,
-      remoteVideoRunner,
-      videoQueue,
-      transcriptCache,
-    } = createVideoSubsystem({
+    const video = createVideoSubsystem({
+      client,
+      cloudClient,
+      cloudBlobResolver,
+      clipQueue,
       userDataDir,
       resourcesPath: app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources'),
       toolOverrides: env.toolOverrides,
@@ -274,7 +271,7 @@ void app
     activeLocalStore = localStore;
     activeSyncEngine = syncEngine;
     activeClipQueue = clipQueue;
-    activeVideoQueue = videoQueue;
+    activeVideoQueue = video.videoQueue;
     activeDiagnostics = diagnostics;
 
     const updater = createUpdaterSubsystem({
@@ -291,7 +288,6 @@ void app
     activeUpdater = updater;
     registerBlobProtocolHandler(casStore, { resolver: cloudBlobResolver, logger });
     const browserTabService = getBrowserTabService(logger);
-    browserTabService.setSiteSpecsProvider(getActiveSiteSpecs);
     registerRunnerHandlers(logger, localStore, client, runner);
     registerBrowserTabHandlers({ logger, service: browserTabService });
     registerIpcHandlers(logger, {
@@ -300,11 +296,7 @@ void app
       casStore,
       mdMirror,
       clipQueue,
-      videoQueue,
-      remoteVideoRunner,
-      videoSettingsStore,
-      toolchainResolver,
-      transcriptCache,
+      ...video,
       cloudClient,
       syncEngine,
       authProfileStore,

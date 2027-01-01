@@ -1,11 +1,11 @@
 import type { LoggerPort, ToolchainResolverPort } from '@clipopo/core';
-import type { AppError, Result } from '@clipopo/shared';
+import type { AppError } from '@clipopo/shared';
 import type { VideoJobStage } from '../../shared/ipc.js';
 import type { ImageFetcher } from '../clip/clip-session.js';
 import type { LocalStore } from '../db/local-store.js';
 import type { DocumentWriter } from '../document-mutations.js';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
-import type { BrowserCapturedVideo } from './browser-video-capture.js';
+import type { captureVideoViaBrowser } from './browser-video-capture.js';
 import type { FfmpegService } from './ffmpeg-service.js';
 import type { VideoSettingsStore } from './video-settings-store.js';
 import type { VideoTranscriptCache } from './video-transcript-cache.js';
@@ -23,11 +23,9 @@ export interface RemoteVideoRunnerDeps {
   > &
     Partial<Pick<FfmpegService, 'extractCoverFrame'>>;
   readonly toolchain?: ToolchainResolverPort;
-  readonly captureViaBrowser?: (params: {
-    readonly url: string;
-    readonly signal?: AbortSignal;
-    readonly onProgress?: VideoProgressCallback;
-  }) => Promise<Result<BrowserCapturedVideo, AppError>>;
+  readonly captureViaBrowser?: (
+    params: Parameters<typeof captureVideoViaBrowser>[0],
+  ) => ReturnType<typeof captureVideoViaBrowser>;
   readonly imageFetcher: Pick<ImageFetcher, 'fetchImage'>;
   readonly transcriptCache: Pick<VideoTranscriptCache, 'get' | 'set'> &
     Partial<Pick<VideoTranscriptCache, 'remove'>>;
@@ -59,6 +57,7 @@ export interface RemoteVideoRuntime {
     ytDlpOpts: YtDlpRequestOptions,
     onProgress?: VideoProgressCallback,
   ) => Promise<{
+    readonly error?: AppError;
     readonly tempPath: string | null;
     readonly blobHash: string | null;
   }>;
@@ -82,6 +81,7 @@ export interface BackfillEmbeddedVideoInput {
 }
 
 export interface RemoteVideoRunOptions {
+  readonly confirmDuration?: (seconds: number) => Promise<boolean>;
   readonly signal?: AbortSignal;
   readonly onProgress?: VideoProgressCallback;
   readonly onTrace?: (stage: VideoJobStage, method: string, detail: string) => void;

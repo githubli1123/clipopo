@@ -17,7 +17,10 @@ import { useState, type JSX } from 'react';
 import type { ClipTaskDto, VerifyTask } from '../../../shared/ipc.js';
 import { useTargetDiagnosticTrace } from '../hooks/useDiagnostics.js';
 import { domainLabelFromUrl, isSafeHttpUrl } from '../utils/markdown.js';
+import { waitingTaskLabel } from '../utils/reparse.js';
 import { Button, IconButton } from './ui/index.js';
+import { useVerificationExpired } from '../hooks/useVerificationExpired.js';
+import { VerificationActions } from './VerificationNotice.js';
 import styles from './TaskView.module.css';
 
 interface ClipTaskViewProps {
@@ -32,10 +35,10 @@ interface ClipTaskViewProps {
 }
 
 function statusBadgeLabel(task: ClipTaskDto): string {
-  if (task.status === 'failed') return task.credits ? '云端处理失败' : '采集失败';
+  if (task.status === 'failed') return task.analysis || task.credits ? '云端处理失败' : '采集失败';
   if (task.stage === 'processing_ai') return '云端分析中';
   if (task.status === 'queued') return '排队中';
-  if (task.stage === 'waiting_user') return '等待人工验证';
+  if (task.stage === 'waiting_user') return waitingTaskLabel(task);
   if (task.stage === 'archiving')
     return task.reparseMode === 'repair_media' ? '正在补抓图片' : '正在归档';
   if (task.stage === 'extracting') return '正在提取内容';
@@ -54,14 +57,18 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
       setBusy(false);
     }
   };
-  const SourceIcon = task.credits ? FilmStripIcon : ArticleIcon;
+  const analysis = Boolean(task.analysis || task.credits);
+  const longVideo = task.gateKind === 'long_video';
+  const SourceIcon = analysis || task.video ? FilmStripIcon : ArticleIcon;
   const expires = task.verificationExpiresAt;
+  const expired = useVerificationExpired(expires);
   const domain = domainLabelFromUrl(task.url, 'article_clip');
+  const articleFailed = task.status === 'failed' && !analysis && !task.video;
   const repairFailed = task.status === 'failed' && task.reparseMode === 'repair_media';
   const canOpenBrowser = repairFailed && Boolean(onOpenBrowser) && isSafeHttpUrl(task.url);
   const { trace, openFolder } = useTargetDiagnosticTrace({
     taskId: task.id,
-    enabled: repairFailed,
+    enabled: articleFailed,
   });
 
   const tone =
@@ -87,25 +94,30 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
                 <SpinnerGapIcon size={14} className={styles.spin} aria-hidden="true" />
               )}
               {task.status === 'queued' && <ClockIcon size={14} aria-hidden="true" />}
+              {task.analysis &&
+                task.status === 'failed' &&
+                ' 请从原笔记再次发起，已完成的相同步骤不会重复扣分。'}
               {tone === 'waiting' && <ShieldWarningIcon size={14} aria-hidden="true" />}
               {task.status === 'failed' && <WarningIcon size={14} aria-hidden="true" />}
-              <span>{statusBadgeLabel(task)}</span>
+              <span>{expired ? '接管已到期' : statusBadgeLabel(task)}</span>
             </span>
           </div>
 
           <h1 className={styles.title}>{task.displayTitle}</h1>
 
-          <div className={styles.urlBar}>
-            <span className={styles.urlText} title={task.url}>
-              {task.url}
-            </span>
-            <IconButton
-              size="small"
-              icon={CopyIcon}
-              label="复制来源链接"
-              onClick={() => onCopyUrl(task.url)}
-            />
-          </div>
+          {isSafeHttpUrl(task.url) && (
+            <div className={styles.urlBar}>
+              <span className={styles.urlText} title={task.url}>
+                {task.url}
+              </span>
+              <IconButton
+                size="small"
+                icon={CopyIcon}
+                label="复制来源链接"
+                onClick={() => onCopyUrl(task.url)}
+              />
+            </div>
+          )}
 
           <div
             className={styles.messageBox}
@@ -113,8 +125,14 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
             role={tone === 'failed' ? 'alert' : 'status'}
           >
             <span>
-              {task.status === 'failed' ? (task.error ?? task.message) : task.message}
-              {tone === 'waiting' &&
+              {expired
+                ? '本次接管已到期，请在任务刷新后重新接管。'
+                : task.status === 'failed'
+                  ? (task.error ?? task.message)
+                  : task.message}
+              {!expired &&
+                tone === 'waiting' &&
+                !longVideo &&
                 (expires
                   ? ' 请在 ' +
                     new Date(expires).toLocaleTimeString() +
@@ -132,7 +150,7 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
             </div>
           )}
 
-          {repairFailed && trace && trace.steps.length > 0 && (
+          {articleFailed && trace && trace.steps.length > 0 && (
             <details className={styles.traceCard}>
               <summary className={styles.traceSummary}>
                 查看采集步骤记录（{trace.steps.length} 步，总耗时 {trace.totalDurationMs} ms）
@@ -169,30 +187,33 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
               </div>
             )}
             <div className={styles.actionGroup}>
-              {tone === 'waiting' && (
-                <>
-                  {expires && (
-                    <Button
-                      icon={GlobeIcon}
-                      disabled={busy}
-                      onClick={() => void verify('takeover')}
-                    >
-                      重新打开网页
-                    </Button>
-                  )}
+              {longVideo && (
+                <Button
+                  variant="primary"
+                  busy={busy}
+                  onClick={() => void verify('confirm_duration')}
+                >
+                  确认继续采集
+                </Button>
+              )}
+              {tone === 'waiting' &&
+                !longVideo &&
+                !expired &&
+                (expires ? (
+                  <VerificationActions task={task} onVerify={props.onVerify} />
+                ) : (
                   <Button
                     variant="primary"
-                    icon={expires ? ArrowCounterClockwiseIcon : GlobeIcon}
+                    icon={GlobeIcon}
                     busy={busy}
-                    onClick={() => void verify(expires ? 'resume' : 'takeover')}
+                    onClick={() => void verify('takeover')}
                   >
-                    {expires ? '继续采集' : '去验证接管'}
+                    去验证接管
                   </Button>
-                </>
-              )}
+                ))}
               {task.status === 'failed' ? (
                 <>
-                  {repairFailed && trace && (
+                  {articleFailed && trace && (
                     <Button icon={FolderOpenIcon} onClick={() => void openFolder()}>
                       打开现场记录
                     </Button>
@@ -200,7 +221,7 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
                   <Button icon={TrashIcon} onClick={() => onDismiss(task.id)}>
                     移除任务
                   </Button>
-                  {!task.credits && (
+                  {!analysis && (
                     <Button
                       variant="primary"
                       icon={ArrowCounterClockwiseIcon}
@@ -212,7 +233,7 @@ export function ClipTaskView(props: ClipTaskViewProps): JSX.Element {
                 </>
               ) : (
                 <Button icon={XCircleIcon} onClick={() => onCancel(task.id)}>
-                  {task.credits ? '中止处理' : '取消采集'}
+                  {analysis ? '中止处理' : '取消采集'}
                 </Button>
               )}
             </div>

@@ -200,6 +200,7 @@ export function runSnapshotCollector(
 
   const baseNoiseSelector =
     'script:not([type="application/ld+json"]), style, link:not([rel="canonical"]), noscript, ' +
+    'meta[name="csrf-token" i], meta[name="csrf-param" i], ' +
     'template, frame, svg, canvas, object, embed, form, input, button, select, textarea, ' +
     `[hidden], [${attrs.hidden}="1"]`;
   for (const el of Array.from(clone.querySelectorAll(baseNoiseSelector))) {

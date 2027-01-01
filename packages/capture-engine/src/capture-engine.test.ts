@@ -1,5 +1,5 @@
 import { CAPTURE_DOM_ATTRS } from '@clipopo/shared';
-import { matchSiteSpecForCapture } from '@clipopo/site-specs';
+import { DEFAULT_CHALLENGE_TITLE_PATTERNS, matchSiteSpecForCapture } from '@clipopo/site-specs';
 import { parseHTML } from 'linkedom';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -51,6 +51,7 @@ describe('@clipopo/capture-engine', () => {
       <html lang="zh-CN">
         <head>
           <title>Rich Media Article</title>
+          <meta name="csrf-token" content="test-form-token" />
           <link rel="canonical" href="https://blog.example.com/posts/1" />
           <link rel="stylesheet" href="/app.css" />
           <script>window.__secret = 1;</script>
@@ -107,6 +108,7 @@ describe('@clipopo/capture-engine', () => {
     expect(snap.html).not.toContain('Ad Banner');
     expect(snap.html).not.toContain('secret comment');
     expect(snap.html).not.toContain('__secret');
+    expect(snap.html).not.toContain('test-form-token');
     expect(snap.html).not.toContain('ads.tracker.example');
     expect(snap.html).toContain('application/ld+json');
     expect(snap.html).toContain('https://cdn.example.com/hero-hd.jpg');
@@ -435,22 +437,22 @@ describe('@clipopo/capture-engine', () => {
     expect(cfProbe.gate?.kind).toBe('challenge');
   });
 
-  it('flags Cloudflare interstitial pages even when generic body text looks content-ready', () => {
-    const probeConfig: ProbeScriptConfig = {
-      specId: 'generic',
-      readySelectors: [],
-      minReadyTextLength: 1,
-      transientPathPrefixes: [],
-      softModalCloseSelectors: [],
-      softModalContainerSelectors: [],
-      hardLoginPathPrefixes: [],
-      hardLoginSelectors: [],
-      hardLoginTexts: [],
-      challengeTitlePatterns: [],
-      challengeHtmlPatterns: [],
-      allowTransientWait: false,
-    };
+  const probeConfig: ProbeScriptConfig = {
+    specId: 'generic',
+    readySelectors: [],
+    minReadyTextLength: 1,
+    transientPathPrefixes: [],
+    softModalCloseSelectors: [],
+    softModalContainerSelectors: [],
+    hardLoginPathPrefixes: [],
+    hardLoginSelectors: [],
+    hardLoginTexts: [],
+    challengeTitlePatterns: [],
+    challengeHtmlPatterns: [],
+    allowTransientWait: false,
+  };
 
+  it('flags Cloudflare interstitial pages even when generic body text looks content-ready', () => {
     // V2EX 风格 Managed Challenge：正文文字量足以让 generic 判定 contentReady，
     // 但强特征元素存在时必须优先判为 challenge，绝不允许拦截页被当正文采集。
     const { document: cfDoc } = parseHTML(
@@ -476,6 +478,36 @@ describe('@clipopo/capture-engine', () => {
     );
     expect(okProbe.contentReady).toBe(true);
     expect(okProbe.gate).toBeNull();
+  });
+
+  it('requires the visible first post on Linux.do and distinguishes it from a verification page', () => {
+    const topic =
+      '<div id="topic-title"><h1>公开主题</h1></div><article id="post_1"><div class="cooked">已经显示的主帖</div></article>';
+    const url = 'https://linux.do/t/topic/3353039';
+    const checkTopic = (body: string, title = '公开主题', flag = true) => {
+      const { document } = parseHTML(
+        `<html><head><title>${title}</title></head><body>${body}</body></html>`,
+      );
+      Object.defineProperty(document, 'readyState', { value: 'complete' });
+      const win = { location: { href: url }, _cf_chl_opt: flag };
+      return runPageProbe(document, win, {
+        ...probeConfig,
+        challengeTitlePatterns: DEFAULT_CHALLENGE_TITLE_PATTERNS,
+      });
+    };
+    expect(checkTopic(topic).gate).toBeNull();
+    expect(checkTopic(topic.replace('已经显示的主帖', '<img src="/photo.jpg">')).contentReady).toBe(
+      true,
+    );
+    expect(checkTopic('页面加载中', '公开主题', false).contentReady).toBe(false);
+    expect(checkTopic(topic.replace('已经显示的主帖', ''), '公开主题', false).contentReady).toBe(
+      false,
+    );
+    expect(checkTopic('页面加载中').gate?.kind).toBe('challenge');
+    expect(checkTopic(`<div hidden>${topic}</div>`).gate?.kind).toBe('challenge');
+    expect(checkTopic(topic, 'Just a moment...').gate?.kind).toBe('challenge');
+    expect(checkTopic(topic + '<form id="challenge-form"></form>').gate?.kind).toBe('challenge');
+    expect(checkTopic(topic + '本网站使用安全服务防护恶意自动程序').gate?.kind).toBe('challenge');
   });
 
   it('detects challenge signatures in captured DOM without flagging normal pages', () => {

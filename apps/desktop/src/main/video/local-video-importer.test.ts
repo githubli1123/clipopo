@@ -41,6 +41,35 @@ describe('LocalVideoImporter', () => {
     await rm(rootDir, { recursive: true, force: true });
   });
 
+  it('stops after probing a long file when the user declines, before any archive or write', async () => {
+    const filePath = join(rootDir, 'long.mp4');
+    await writeFile(filePath, Buffer.from('long-movie'));
+    const ingest = vi.spyOn(casStore, 'ingest');
+    const confirmDuration = vi.fn().mockResolvedValue(false);
+    const importer = new LocalVideoImporter({
+      localStore,
+      casStore,
+      documents: testDocumentWriter(localStore),
+      ffmpegService: {
+        probeMedia: vi
+          .fn()
+          .mockResolvedValue(ok({ durationSec: 7201, hasVideo: true, hasAudio: true })),
+      } as unknown as FfmpegService,
+      logger: createNoopLogger(),
+      tempDir: join(rootDir, 'tmp'),
+    });
+    await expect(
+      importer.importLocalFile({ taskId: 'long', filePath }, { confirmDuration }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'FORBIDDEN', message: '未确认长视频导入' },
+    });
+    expect(confirmDuration).toHaveBeenCalledExactlyOnceWith(7201);
+    expect(ingest).not.toHaveBeenCalled();
+    expect(localStore.listDocuments()).toEqual([]);
+    expect(localStore.listAllBlobs()).toEqual([]);
+  });
+
   it('streams local video into CAS, extracts cover frame, and creates video_note', async () => {
     const videoFile = join(rootDir, 'demo-talk.mp4');
     await writeFile(videoFile, Buffer.from('fake-mp4-video-content'));

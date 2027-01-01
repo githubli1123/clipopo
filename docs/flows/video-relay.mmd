@@ -1,0 +1,71 @@
+sequenceDiagram
+    autonumber
+    participant Client as 手机或桌面
+    participant Server as 服务端
+    participant Runner as 接单电脑或云端
+    participant Cache as 下载电脑
+
+    Client->>Server: 提交独立视频链接，桌面完整重抓指定本机接单
+    Note over Client,Server: 覆盖带原笔记 ID，另存带原目录且不复制标签
+    Server->>Server: 账号内查重，记录来源与覆盖版本
+    Server-->>Runner: 租约与已核验的检查点
+    opt 小红书短链或详情页首次采集
+        Runner->>Server: 按网页流程提交快照，由服务端清洗并核对落地页
+        Note over Server: 合法短链或同帖 ID，详情 type=video，专用规则无回退，唯一候选无缺失且为小红书正文视频
+        break 未确认独立视频或正在覆盖文章
+            Server-->>Client: 图文、实况和文章覆盖沿用网页流程，无法确认的视频重抓拒绝覆盖
+        end
+        Server->>Server: 原任务转视频池，保留租约，记录 video_request 和媒体清单
+        Server-->>Runner: 电脑用清单地址，云端读取原页播放器
+        Note over Server: 笔记保留来源、作者、标题、原帖说明、话题文字和可用封面
+    end
+    alt 已有 video_capture
+        Runner->>Server: 复用检查点，直接请求提交
+    else 首次采集
+        Runner->>Runner: 探测公开播放器或用电脑工具读取元数据和字幕
+        break 登录或验证受限
+            Runner->>Server: 报告限制，交给下一台设备或等待用户主动验证
+        end
+        opt 帖子时长、媒体时长或字幕末尾超过 120 分钟且未确认
+            Runner->>Server: video_duration
+            Server-->>Client: 释放租约，进入 waiting_human，原因 long_video
+            break 用户取消
+                Client->>Server: 结束任务
+            end
+            Client->>Server: 本账号确认继续，提交 confirm-duration
+            Server-->>Runner: 重新排队并发放新租约，video_request 记录时长确认
+        end
+        alt 云端采集
+            Runner->>Runner: 缺字幕时按实际解码时间截取公开主播放器画面，跳过受保护媒体
+            Note over Server,Runner: 超过 25 MiB 的原片不归档，封面不算视频画面
+        else 电脑采集
+            Runner->>Runner: 完整归档用已下载的视频和时长抽帧，保留已有字幕
+            Note over Runner: 笔记提取仅在缺有效时间轴且时长与体积允许时临时下载，抽帧后清理
+        end
+        break 字幕、画面和可上传的原片均不可用
+            Runner->>Server: 报告提取失败原因，保留已有笔记
+        end
+        Runner->>Server: 上传可归档的原片、封面和画面
+        opt 电脑下载的原片超过 25 MiB
+            Runner->>Cache: 原片保留在本机，按服务器、账号和任务持久化待关联引用
+            Note over Runner,Cache: 提交检查点前保护文件，云端媒体标为 remote_only，保留来源和可用封面
+        end
+        Runner->>Server: 提交 video_capture
+        Server->>Server: 校验租约、来源、时长授权、时间轴、文件类型与归属
+        Note over Server,Runner: 检查点核验后断线可由下一台复用，旧租约失效
+        Runner->>Server: 请求提交
+    end
+    alt 覆盖时来源或版本冲突、缺有效时间轴或会丢失已有内容
+        Note over Client,Server: 保护原片、封面、时长、分析结果、去重画面数和按分钟合并的字幕时间点
+        Server-->>Client: 拒绝覆盖，保留原笔记和快照，提示另存
+    else 新建或通过覆盖检查
+        Server->>Server: 写入视频笔记与时间点，覆盖留一版快照
+        Server-->>Client: 按 syncSeq 同步，提示缺字幕、原片未上云或视频画面不足两张
+    end
+    opt 下载电脑有待关联原片
+        Cache->>Server: 轮询任务，完成后同步到目标版本，重启或换机接力后仍可继续
+        Cache->>Cache: 核对文档、来源、媒体 ID 与类型、时长、封面、帧引用和文件
+        Cache->>Cache: 匹配且未手动释放时绑定，任务失败、取消、失配或绑定后解除保护
+        Note over Runner,Cache: 同步失败保留待关联引用，仅回收所有账号均无引用的文件
+    end
+    Note over Client,Server: 分享和时长确认均不授权扣费，转写和总结另行确认

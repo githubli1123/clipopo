@@ -1,4 +1,6 @@
 import {
+  VideoAnalysisQuoteSchema,
+  type VideoAnalysisInput,
   ClipJobDtoSchema,
   ListClipJobsResponseSchema,
   SubmitClipJobResultSchema,
@@ -47,6 +49,19 @@ export class ClipJobsClient {
     return result.value;
   }
 
+  estimateVideo(account: ClipJobAccount, input: VideoAnalysisInput) {
+    return this.request(
+      account,
+      'clip-jobs/video-analysis/estimate',
+      VideoAnalysisQuoteSchema,
+      input,
+    );
+  }
+  async analyzeVideo(account: ClipJobAccount, input: VideoAnalysisInput, maxCredits: number) {
+    return (
+      await this.request(account, 'clip-jobs/video-analysis', jobResponse, { input, maxCredits })
+    ).job;
+  }
   submit(account: ClipJobAccount, input: SubmitClipJob) {
     return this.request(account, 'clip-jobs', SubmitClipJobResultSchema, input);
   }

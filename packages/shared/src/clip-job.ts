@@ -1,10 +1,11 @@
+import { StartVideoAnalysisSchema } from './video-analysis.js';
 import { z } from 'zod';
 import { JobCreditsSchema, type JobAiRequest } from './ai.js';
 import { CleanDiagnosticsSchema, CleanRequestSchema, MediaAssetSchema } from './clip.js';
 import { DocumentMediaItemPatchSchema } from './document.js';
 import { AppErrorCodeSchema } from './errors.js';
 import { FolderPathSchema } from './folder-path.js';
-import { HttpUrlSchema } from './primitives.js';
+import { BlobHashHexSchema, HttpUrlSchema } from './primitives.js';
 import { VideoTranscriptSegmentSchema } from './video.js';
 
 const Id = z.string().min(1).max(128);
@@ -52,11 +53,16 @@ export const ClipJobLeaseSchema = z.object({
 
 export type ClipJobLease = z.infer<typeof ClipJobLeaseSchema>;
 
+const JobLocation = z.union([
+  HttpUrlSchema,
+  z.string().regex(/^clipopo:\/\/document\/[a-zA-Z0-9%_.~!()*'-]+$/),
+]);
 const jobFields = {
   id: Id,
   userId: Id,
-  url: HttpUrlSchema,
-  canonicalUrl: HttpUrlSchema,
+  url: JobLocation,
+  canonicalUrl: JobLocation,
+  analysis: z.boolean().optional(),
   customInstruction: Instruction.nullable(),
   targetRunner: TargetRunner,
   targetDeviceId: Id.nullable().optional(),
@@ -78,7 +84,7 @@ export const ClipJobDtoSchema = z.discriminatedUnion('status', [
   z.object({
     ...jobFields,
     status: z.literal('waiting_human'),
-    gateReason: ClipJobGateReasonSchema.optional(),
+    gateReason: z.union([ClipJobGateReasonSchema, z.literal('long_video')]).optional(),
   }),
   z.object({
     ...jobFields,
@@ -137,7 +143,36 @@ export const JobAiResponseSchema = z.strictObject({
 });
 export type JobAiResponse = z.infer<typeof JobAiResponseSchema>;
 
+export const VideoCaptureSchema = z.strictObject({
+  jobId: Id,
+  stepName: z.literal('video_capture'),
+  url: HttpUrlSchema,
+  title: z.string().trim().min(1).max(500),
+  durationSec: z.number().positive().optional(),
+  blobHash: BlobHashHexSchema.nullable(),
+  posterBlobHash: BlobHashHexSchema.nullable(),
+  frames: z
+    .array(z.strictObject({ hash: BlobHashHexSchema, startSec: z.number().nonnegative() }))
+    .max(8),
+  segments: z
+    .array(VideoTranscriptSegmentSchema.extend({ text: z.string().trim().min(1).max(10000) }))
+    .max(50000),
+});
+export type VideoCapture = z.infer<typeof VideoCaptureSchema>;
+
 export const ClipJobCheckpointSchema = z.discriminatedUnion('stepName', [
+  VideoCaptureSchema,
+  z.strictObject({
+    jobId: Id,
+    stepName: z.literal('video_duration'),
+    durationSec: z.number().gt(7200),
+  }),
+  z.strictObject({
+    jobId: Id,
+    stepName: z.literal('video_request'),
+    overwriteVersion: z.int().positive().nullable(),
+    longConfirmed: z.boolean(),
+  }),
   z.strictObject({
     jobId: Id,
     stepName: z.literal('html_snapshot'),
@@ -153,6 +188,11 @@ export const ClipJobCheckpointSchema = z.discriminatedUnion('stepName', [
     stepName: z.literal('audio'),
     mediaId: MediaAssetSchema.shape.id,
     audioBlobKey: z.string().min(1),
+  }),
+  z.strictObject({
+    jobId: Id,
+    stepName: z.literal('video_analysis'),
+    plan: StartVideoAnalysisSchema,
   }),
   ...aiCheckpoints,
 ]);

@@ -5,45 +5,51 @@ import {
   type ClaimedClipJob,
   type VideoClipSettings,
 } from '@clipopo/shared';
-import type { CasBlobStore } from '../storage/cas-blob-store.js';
+import { executeVideo, type VideoDeps } from './execute-video.js';
 import type { ClipJobAccount } from '../sync/clip-jobs-client.js';
 import { mediaChanges, prepareDocumentAssets } from '../sync/document-assets.js';
-import type { RunnerClient } from '../sync/runner-client.js';
-import type { PageCapturer } from './electron-capturer.js';
+import type { CapturedPage, PageCapturer } from './electron-capturer.js';
 import { archiveMediaAssets, type FetchAsset } from './media-archiver.js';
 import type { RunnerFailures } from './runner-failures.js';
 import { VerificationRequired } from './verification-required.js';
 
-export interface ArticleDeps {
-  client: RunnerClient;
-  cas: CasBlobStore;
+export interface ArticleDeps extends VideoDeps {
   capturer: PageCapturer;
   fetchAsset: FetchAsset;
   settings: () => VideoClipSettings;
   failures: RunnerFailures;
 }
+export function articleMediaWork(claimed: ClaimedClipJob) {
+  const checkpoint = claimed.checkpoints.find((cp) => cp.stepName === 'media_manifest');
+  return (
+    claimed.mediaWorkList ??
+    (checkpoint?.jobId === claimed.job.id ? checkpoint.mediaManifest : undefined)
+  );
+}
+
 export async function executeArticle(
-  { client, capturer, cas, fetchAsset, settings, failures }: ArticleDeps,
+  deps: ArticleDeps,
   account: ClipJobAccount,
   claimed: ClaimedClipJob,
+  verifiedPage?: CapturedPage,
 ) {
+  const { client, capturer, cas, fetchAsset, settings, failures } = deps;
   const { lease, job } = claimed;
   const { signal } = account;
   let stage = 'loading';
   try {
     signal.throwIfAborted();
-    const checkpoint = claimed.checkpoints.find((cp) => cp.stepName === 'media_manifest');
-    let work =
-      claimed.mediaWorkList ??
-      (checkpoint?.jobId === job.id ? checkpoint.mediaManifest : undefined);
+    let work = articleMediaWork(claimed);
     let referer = job.canonicalUrl;
     if (!work) {
-      const page = await capturer.capture(job.url, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
-        onProgress: (event) => {
-          if (event.stage === 'extracting') stage = 'extracting';
-        },
-      });
+      const page =
+        verifiedPage ??
+        (await capturer.capture(job.url, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+          onProgress: (event) => {
+            if (event.stage === 'extracting') stage = 'extracting';
+          },
+        }));
       signal.throwIfAborted();
       stage = 'cleaning';
       referer = page.finalUrl;
@@ -63,6 +69,14 @@ export async function executeArticle(
         return;
       }
       work = response.mediaWorkList;
+      if (response.job.pool === 'video') {
+        // Keep the submitted URL, lease and checkpoints. The server selected the main video.
+        return executeVideo(deps, account, {
+          ...claimed,
+          job: { ...job, pool: 'video' },
+          mediaWorkList: work,
+        });
+      }
     }
     stage = 'archiving';
     const { manifest, mappings } = await archiveMediaAssets(

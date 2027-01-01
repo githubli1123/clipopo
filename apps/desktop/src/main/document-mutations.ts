@@ -259,6 +259,9 @@ export class DocumentMutations implements DocumentWriter {
           assetHashes: patch.assetHashes,
         },
         current.baseVersion,
+        current.kind === 'video_note' && patch.contentMd !== undefined
+          ? { forceOverwrite: true }
+          : {},
       ),
     );
   }
@@ -268,12 +271,16 @@ export class DocumentMutations implements DocumentWriter {
     doc: LocalDocument,
     manifest: readonly MediaAsset[],
   ) {
+    const cloud = this.current(doc.id);
     const previous = new Map(doc.mediaManifest.map((asset) => [asset.id, asset]));
     const changed = manifest.filter((asset) => previous.get(asset.id) !== asset);
     if (!changed.length) return doc;
     const prepared = await prepareDocumentAssets(this.cloud, this.cas, scope, changed, '');
     const items = prepared.manifest.map((asset) => {
-      const before = previous.get(asset.id)!;
+      const before = cloud.mediaManifest.find((a) => a.id === asset.id);
+      if (!before) throwAppError('CONFLICT', '原媒体已移除');
+      if (before.blobHash && prepared.mappings.some((m) => m.id === asset.id))
+        throwAppError('CONFLICT', '不能用仅保存在本机的大文件替换云端原片，请先单独移除原片');
       if (
         before.blobHash &&
         before.blobHash !== asset.blobHash &&

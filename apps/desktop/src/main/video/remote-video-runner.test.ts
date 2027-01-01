@@ -1,6 +1,6 @@
 import { user } from '../sync/test-device.js';
 import { testDocumentWriter } from '../test-document-writer.js';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
@@ -40,6 +40,292 @@ describe('RemoteVideoRunner', () => {
   afterEach(async () => {
     localStore.close();
     await rm(rootDir, { recursive: true, force: true });
+  });
+
+  describe('standalone preview frames', () => {
+    const url = 'https://www.youtube.com/watch?v=preview';
+    const tempDir = () => join(rootDir, 'tmp');
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    function setup(preset = 'notes_only') {
+      const dumpMetadata = vi
+        .fn()
+        .mockResolvedValue(ok({ id: 'preview', title: 'Demo', durationSec: 60 }));
+      const downloadSubtitles = vi.fn().mockResolvedValue(ok(null));
+      const downloadVideo = vi.fn(async () => {
+        const path = join(rootDir, 'preview.mp4');
+        await writeFile(path, 'video');
+        return ok(path);
+      });
+      const captureViaBrowser = vi.fn();
+      const extractKeyframeAt = vi.fn(async (path: string, sec: number, output: string) => {
+        const source = await readFile(path, 'utf8');
+        await writeFile(output, source + String(sec));
+        return ok(output);
+      });
+      const runner = new RemoteVideoRunner({
+        localStore,
+        casStore,
+        documents: testDocumentWriter(localStore),
+        ytDlp: { dumpMetadata, downloadSubtitles, downloadVideo },
+        ffmpegService: { extractKeyframeAt, extractEmbeddedSubtitle: vi.fn(), probeMedia: vi.fn() },
+        captureViaBrowser,
+        imageFetcher: { fetchImage: vi.fn() },
+        transcriptCache,
+        settingsStore: {
+          getSettings: () =>
+            VideoClipSettingsSchema.parse({
+              preset,
+              safetyValves: { maxAutoArchiveBytes: 100, maxAutoArchiveDurationSec: 60 },
+            }),
+          getProxyUrl: () => '',
+        },
+        logger: createNoopLogger(),
+        tempDir: tempDir(),
+        exportNetscapeCookies: () => Promise.resolve(null),
+      });
+      return {
+        runner,
+        dumpMetadata,
+        downloadSubtitles,
+        downloadVideo,
+        captureViaBrowser,
+        extractKeyframeAt,
+      };
+    }
+
+    it('requests fresh subtitles for a lease instead of using a previous capture', async () => {
+      const { runner, downloadSubtitles } = setup();
+      transcriptCache.set({
+        sourceKey: 'youtube:preview',
+        sourceType: 'platform_subtitle',
+        language: 'zh',
+        segments: [{ startSec: 0, endSec: 3, text: '旧字幕' }],
+      });
+      const segments = [{ startSec: 1, endSec: 4, text: '新字幕' }];
+      downloadSubtitles.mockResolvedValue(ok({ language: 'zh', segments }));
+      const result = await runner.collectForLease(
+        'recapture',
+        url,
+        new AbortController().signal,
+        false,
+      );
+      expect(result).toMatchObject({ ok: true, value: { segments } });
+      expect(downloadSubtitles).toHaveBeenCalledOnce();
+      expect(localStore.listDocuments()).toEqual([]);
+    });
+
+    it('rejects queued local full reparse of a server video before touching the source or cached material', async () => {
+      const { runner, dumpMetadata, captureViaBrowser } = setup();
+      const sourceUrl = 'https://xhslink.com/o/6EqXuKxKzON';
+      const old = localStore.createDocument({
+        kind: 'video_note',
+        sourceUrl,
+        clipRule: 'video:xiaohongshu',
+        title: '原视频',
+        contentMd: '## 原帖说明\n\n> 原始说明\n\n## Pro 视频总结\n\n原始总结',
+        mediaManifest: [
+          { id: 'v1', kind: 'video', provider: 'xiaohongshu', sourceUrl, status: 'remote_only' },
+        ],
+      });
+      const remove = vi.spyOn(transcriptCache, 'remove');
+      const result = await runner.regenerateVideoNote({
+        taskId: 'old-task',
+        docId: old.id,
+        reparseMode: 'full_reparse',
+        targetMode: 'overwrite',
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: 'INVALID_INPUT', retryable: false },
+      });
+      expect(dumpMetadata).not.toHaveBeenCalled();
+      expect(captureViaBrowser).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+      expect(localStore.getDocument(old.id)?.contentMd).toBe(old.contentMd);
+    });
+
+    it('captures frames for a lease without storing the source in notes_only', async () => {
+      const { runner, downloadVideo } = setup();
+      const result = await runner.collectForLease(
+        'preview',
+        url,
+        new AbortController().signal,
+        false,
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        value: {
+          asset: { archiveState: 'metadata_only', status: 'remote_only', blobHash: null },
+          segments: [],
+          frames: [{ startSec: 6 }, { startSec: 22 }, { startSec: 38 }, { startSec: 54 }],
+        },
+      });
+      expect(downloadVideo).toHaveBeenCalledWith(
+        url,
+        tempDir(),
+        expect.any(String),
+        '720p',
+        expect.objectContaining({ maxFilesizeBytes: 100 }),
+      );
+      expect(localStore.listAllBlobs().map((b) => b.mimeType)).toEqual(
+        Array<string>(4).fill('image/jpeg'),
+      );
+      expect(await readdir(rootDir)).not.toContain('preview.mp4');
+      expect(await readdir(tempDir())).toEqual([]);
+    });
+
+    it('uses the main video in the verified post without visiting the short link again', async () => {
+      const { runner, captureViaBrowser, dumpMetadata, downloadVideo } = setup();
+      const short = 'https://xhslink.com/o/6EqXuKxKzON';
+      const post = {
+        id: 'm1',
+        kind: 'video',
+        provider: 'xiaohongshu',
+        sourceUrl: 'https://cdn.example.org/main.mp4',
+        title: '主视频',
+        durationSec: 60,
+        status: 'remote_only',
+      } as const;
+      const fetchStream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('video'));
+      const signal = new AbortController().signal;
+      const paused = await runner.collectForLease('post', short, signal, false, {
+        ...post,
+        durationSec: 7201,
+      });
+      expect(paused).toEqual({ ok: true, value: { durationSec: 7201 } });
+      expect(fetchStream).not.toHaveBeenCalled();
+      const result = await runner.collectForLease('post', short, signal, false, post);
+      expect(result).toMatchObject({
+        ok: true,
+        value: {
+          asset: { provider: 'xiaohongshu', sourceUrl: short, title: '主视频' },
+          frames: [{ startSec: 6 }, { startSec: 22 }, { startSec: 38 }, { startSec: 54 }],
+        },
+      });
+      expect(fetchStream).toHaveBeenCalledOnce();
+      expect(fetchStream).toHaveBeenCalledWith(post.sourceUrl, expect.anything());
+      expect(captureViaBrowser).not.toHaveBeenCalled();
+      expect(dumpMetadata).not.toHaveBeenCalled();
+      expect(downloadVideo).not.toHaveBeenCalled();
+    });
+
+    it('uses the archived video for previews even when platform subtitles are available', async () => {
+      const { runner, downloadVideo, downloadSubtitles } = setup('full_archive');
+      const segments = [{ startSec: 1, endSec: 3, text: '字幕' }];
+      downloadSubtitles.mockResolvedValue(ok({ language: 'zh', segments }));
+      const result = await runner.collectForLease(
+        'preview',
+        url,
+        new AbortController().signal,
+        false,
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        value: {
+          asset: { archiveState: 'archived' },
+          segments,
+          frames: [{ startSec: 6 }, { startSec: 22 }, { startSec: 38 }, { startSec: 54 }],
+        },
+      });
+      expect(result.ok && 'asset' in result.value && result.value.asset.blobHash).toMatch(
+        /^[a-f0-9]{64}$/,
+      );
+      expect(downloadVideo).toHaveBeenCalledOnce();
+    });
+
+    it('stops a captured stream at the byte limit and reports the download failure', async () => {
+      const { runner, captureViaBrowser, extractKeyframeAt } = setup();
+      const finalUrl = 'https://www.douyin.com/video/123';
+      captureViaBrowser.mockResolvedValue(
+        ok({
+          finalUrl,
+          title: 'Demo',
+          durationSec: 60,
+          headers: {},
+          directVideoUrl: 'https://cdn.example.com/clip.mp4',
+        }),
+      );
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Uint8Array(101)));
+      const result = await runner.collectForLease(
+        'preview',
+        finalUrl,
+        new AbortController().signal,
+        false,
+      );
+      expect(result).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+      expect(extractKeyframeAt).not.toHaveBeenCalled();
+      expect(localStore.listAllBlobs()).toEqual([]);
+      expect(await readdir(tempDir())).toEqual([]);
+    });
+
+    it('takes only the captured video track and discards it after clipping', async () => {
+      const { runner, captureViaBrowser, downloadVideo } = setup();
+      const finalUrl = 'https://www.douyin.com/video/123';
+      const videoUrl = 'https://cdn.example.com/track.mp4';
+      captureViaBrowser.mockResolvedValue(
+        ok({
+          finalUrl,
+          title: 'Demo',
+          durationSec: 60,
+          headers: {},
+          dashPair: { videoUrl, audioUrl: 'https://cdn.example.com/audio.m4a' },
+        }),
+      );
+      const fetchStream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('video'));
+      const result = await runner.clipVideoUrl({ taskId: 'preview', url: finalUrl });
+      expect(fetchStream).toHaveBeenCalledOnce();
+      expect(fetchStream).toHaveBeenCalledWith(videoUrl, expect.anything());
+      expect(downloadVideo).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        ok: true,
+        value: {
+          mediaManifest: [{ blobHash: null }],
+        },
+      });
+      expect(result.ok && result.value.contentMd).toContain('## 画面预览');
+      expect(await readdir(tempDir())).toEqual([]);
+    });
+
+    it.each([
+      { preset: 'notes_only', durationSec: 60, filesizeApprox: 100, captions: true },
+      { preset: 'notes_only', durationSec: 61, filesizeApprox: 100, captions: false },
+      { preset: 'notes_only', durationSec: 60, filesizeApprox: 101, captions: false },
+      { preset: 'notes_only', durationSec: undefined, filesizeApprox: 100, captions: false },
+      { preset: 'lightweight', durationSec: 60, filesizeApprox: 100, captions: false },
+    ])(
+      'skips unnecessary or disallowed downloads ($preset, $durationSec, $filesizeApprox, $captions)',
+      async ({ preset, durationSec, filesizeApprox, captions }) => {
+        const { runner, dumpMetadata, downloadVideo, downloadSubtitles } = setup(preset);
+        dumpMetadata.mockResolvedValue(
+          ok({ id: 'preview', title: 'Demo', durationSec, filesizeApprox }),
+        );
+        if (captions)
+          downloadSubtitles.mockResolvedValue(
+            ok({ language: 'zh', segments: [{ startSec: 0, endSec: 2, text: '字幕' }] }),
+          );
+        const result = await runner.clipVideoUrl({ taskId: 'preview', url });
+        expect(result.ok).toBe(true);
+        expect(downloadVideo).not.toHaveBeenCalled();
+      },
+    );
+
+    it('deletes the temporary original when canceled during frame extraction', async () => {
+      const { runner, extractKeyframeAt } = setup();
+      const cancel = new AbortController();
+      extractKeyframeAt.mockImplementationOnce(async (_path, _sec, output) => {
+        await writeFile(output, 'frame');
+        cancel.abort();
+        return ok(output);
+      });
+      const result = await runner.collectForLease('preview', url, cancel.signal, false);
+      expect(result).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
+      expect(localStore.listAllBlobs()).toEqual([]);
+      expect(await readdir(rootDir)).not.toContain('preview.mp4');
+      expect(await readdir(tempDir())).toEqual([]);
+    });
   });
 
   it('clips standalone video URL in lightweight mode without downloading source video', async () => {
@@ -203,53 +489,73 @@ describe('RemoteVideoRunner', () => {
     expect(res.value.mediaManifest[0]?.archiveState).toBe('archived');
     expect(res.value.mediaManifest[0]?.blobHash).toBeTruthy();
     expect(res.value.contentMd).toContain('[00:15](#t=15) Architecture diagram');
-    expect(res.value.assetHashes).toHaveLength(1);
+    expect(res.value.contentMd).toContain('## 画面预览');
+    expect(res.value.contentMd).toContain('[02:42](#t=162)');
+    // The four identical test frames share one stored image alongside the movie.
+    expect(res.value.assetHashes).toHaveLength(2);
   });
 
-  it('marks standalone video as needs_confirm when duration exceeds safety valve', async () => {
-    const downloadVideo = vi.fn();
-    const runner = new RemoteVideoRunner({
-      localStore,
-      casStore,
-      documents: testDocumentWriter(localStore),
-      ytDlp: {
-        dumpMetadata: vi.fn().mockResolvedValue(
-          ok({
-            id: 'long-1',
-            title: 'Very Long Lecture',
-            durationSec: 3600,
-          }),
-        ),
-        downloadSubtitles: vi.fn().mockResolvedValue(ok(null)),
-        downloadVideo,
-      },
-      ffmpegService: {
-        extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
-        extractEmbeddedSubtitle: vi.fn(),
-        probeMedia: vi.fn(),
-      },
-      imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
-      transcriptCache,
-      settingsStore: {
-        getSettings: () => VideoClipSettingsSchema.parse({ preset: 'full_archive' }),
-        getProxyUrl: () => '',
-      },
-      logger: createNoopLogger(),
-      tempDir: join(rootDir, 'tmp'),
-      exportNetscapeCookies: () => Promise.resolve(null),
-      getCookieHeader: () => Promise.resolve(''),
-    });
+  it.each([3600, 7201])(
+    'checks long-video consent independently of download limits (%i s)',
+    async (seconds) => {
+      const downloadVideo = vi.fn();
+      const runner = new RemoteVideoRunner({
+        localStore,
+        casStore,
+        documents: testDocumentWriter(localStore),
+        ytDlp: {
+          dumpMetadata: vi.fn().mockResolvedValue(
+            ok({
+              id: 'long-1',
+              title: 'Very Long Lecture',
+              durationSec: seconds,
+            }),
+          ),
+          downloadSubtitles: vi.fn().mockResolvedValue(ok(null)),
+          downloadVideo,
+        },
+        ffmpegService: {
+          extractKeyframeAt: vi
+            .fn()
+            .mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
+          extractEmbeddedSubtitle: vi.fn(),
+          probeMedia: vi.fn(),
+        },
+        imageFetcher: { fetchImage: vi.fn().mockResolvedValue(null) },
+        transcriptCache,
+        settingsStore: {
+          getSettings: () => VideoClipSettingsSchema.parse({ preset: 'full_archive' }),
+          getProxyUrl: () => '',
+        },
+        logger: createNoopLogger(),
+        tempDir: join(rootDir, 'tmp'),
+        exportNetscapeCookies: () => Promise.resolve(null),
+        getCookieHeader: () => Promise.resolve(''),
+      });
 
-    const res = await runner.clipVideoUrl({
-      taskId: 'task-long',
-      url: 'https://vimeo.com/123456',
-    });
+      const task = { taskId: 'task-long', url: 'https://vimeo.com/123456' };
+      const confirmDuration = vi.fn().mockResolvedValue(true);
+      if (seconds > 7200) {
+        const result = await runner.collectForLease(
+          task.taskId,
+          task.url,
+          new AbortController().signal,
+          false,
+        );
+        expect(result).toEqual(ok({ durationSec: seconds }));
+        expect(
+          (await runner.clipVideoUrl(task, { confirmDuration: () => Promise.resolve(false) })).ok,
+        ).toBe(false);
+      }
+      const res = await runner.clipVideoUrl(task, { confirmDuration });
+      expect(confirmDuration).toHaveBeenCalledTimes(seconds > 7200 ? 1 : 0);
 
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-    expect(downloadVideo).not.toHaveBeenCalled();
-    expect(res.value.mediaManifest[0]?.archiveState).toBe('needs_confirm');
-  });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+      expect(downloadVideo).not.toHaveBeenCalled();
+      expect(res.value.mediaManifest[0]?.archiveState).toBe('needs_confirm');
+    },
+  );
 
   it.each([
     { preset: 'full_archive', forceArchive: false },
@@ -368,6 +674,7 @@ describe('RemoteVideoRunner', () => {
       .mockResolvedValueOnce(ok({ id: '1', title: 'Embed m1', durationSec: 60 }))
       .mockResolvedValueOnce(err(createAppError('INTERNAL_ERROR', 'DRM protected')));
 
+    const download = vi.fn().mockResolvedValue(ok(fakeVideoPath));
     const runner = new RemoteVideoRunner({
       localStore,
       casStore,
@@ -379,7 +686,7 @@ describe('RemoteVideoRunner', () => {
           .mockResolvedValue(
             ok({ language: 'en', segments: [{ startSec: 5, endSec: 10, text: 'Hi' }] }),
           ),
-        downloadVideo: vi.fn().mockResolvedValue(ok(fakeVideoPath)),
+        downloadVideo: download,
       },
       ffmpegService: {
         extractKeyframeAt: vi.fn().mockResolvedValue(err(createAppError('INTERNAL_ERROR', 'skip'))),
@@ -436,6 +743,16 @@ describe('RemoteVideoRunner', () => {
     if (!r4.ok) return;
     expect(r4.value.mediaManifest[1]?.archiveState).toBe('failed');
     expect(r4.value.contentMd).toContain('Intro');
+    const failure = createAppError('INTERNAL_ERROR', 'probe failed', { retryable: true });
+    dumpMetadata.mockResolvedValueOnce(err(failure));
+    const manual = { taskId: 'b5', docId: article.id, mediaId: 'm3', forceArchive: true };
+    expect(await runner.backfillEmbeddedVideo(manual)).toEqual(err(failure));
+    expect(localStore.getDocument(article.id)?.mediaManifest[2]?.archiveState).toBe('failed');
+    dumpMetadata.mockResolvedValueOnce(ok({ id: '3', title: 'm3', durationSec: 10 }));
+    const dlFailure = createAppError('INTERNAL_ERROR', 'download 403', { retryable: true });
+    download.mockResolvedValueOnce(err(dlFailure));
+    expect(await runner.backfillEmbeddedVideo(manual)).toEqual(err(dlFailure));
+    expect(localStore.getDocument(article.id)?.contentMd).toBe(article.contentMd);
   });
 
   it('releases archived remote video while preserving poster and notes, and rejects local:// release', async () => {
@@ -499,7 +816,12 @@ describe('RemoteVideoRunner', () => {
       logger: createNoopLogger(),
     });
 
-    const released = await runner.releaseArchivedVideo({ docId: remoteDoc.id, mediaId: 'v1' });
+    const released = await runner.releaseArchivedVideo({
+      docId: remoteDoc.id,
+      mediaId: 'v1',
+      action: 'cloud',
+      expectedHash: vHash,
+    });
     expect(released.ok).toBe(true);
     if (!released.ok) return;
     expect(released.value.mediaManifest[0]?.blobHash).toBeNull();
@@ -509,7 +831,12 @@ describe('RemoteVideoRunner', () => {
     expect(released.value.assetHashes).toEqual([pHash]);
     expect(released.value.contentMd).toContain('Notes stay here');
 
-    const refused = await runner.releaseArchivedVideo({ docId: localDoc.id, mediaId: 'v1' });
+    const refused = await runner.releaseArchivedVideo({
+      docId: localDoc.id,
+      mediaId: 'v1',
+      action: 'cloud',
+      expectedHash: vHash,
+    });
     expect(refused.ok).toBe(false);
     if (!refused.ok) {
       expect(refused.error.code).toBe('INVALID_INPUT');

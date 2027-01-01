@@ -1,7 +1,9 @@
 import type { ClipTraceRecord } from '@clipopo/shared';
 import { useCallback, useMemo, useState, type RefObject } from 'react';
+import type { ClipQueueState } from './useClipQueue.js';
 import type {
   ArticleReparseMode,
+  ClipReparseInput,
   ClipTaskDto,
   DesktopDocDto,
   ReparseTargetMode,
@@ -28,11 +30,7 @@ export interface UseReparseActionsParams {
   readonly setEditMode: (value: boolean) => void;
   readonly clipTasks: readonly ClipTaskDto[];
   readonly videoJobs: readonly VideoJobDto[];
-  readonly reparseArticleDoc: (input: {
-    readonly docId: string;
-    readonly mode: ArticleReparseMode;
-    readonly targetMode: ReparseTargetMode;
-  }) => Promise<boolean>;
+  readonly reparseArticleDoc: ClipQueueState['reparseArticleDoc'];
   readonly regenerateVideoNote: (input: {
     readonly docId: string;
     readonly reparseMode?: VideoReparseMode;
@@ -58,11 +56,7 @@ export interface ReparseActionsState {
   readonly openReparseById: (docId: string) => void;
   readonly closeModal: () => void;
   readonly openSourceBrowser: (url: string) => void;
-  readonly submitArticleReparse: (input: {
-    readonly docId: string;
-    readonly mode: ArticleReparseMode;
-    readonly targetMode: ReparseTargetMode;
-  }) => Promise<boolean>;
+  readonly submitClipReparse: (input: ClipReparseInput) => Promise<boolean>;
   readonly submitVideoReparse: (input: {
     readonly docId: string;
     readonly reparseMode: VideoReparseMode;
@@ -169,12 +163,9 @@ export function useReparseActions(params: UseReparseActionsParams): ReparseActio
       if (!willModifyInPlace || !editMode || activeDoc?.id !== docId) {
         return true;
       }
-      if (flushEditRef.current) {
-        const saved = await flushEditRef.current();
-        if (!saved) {
-          showToast('当前文档保存失败，请先重试保存后再重新解析');
-          return false;
-        }
+      if (!(await flushEditRef.current?.())) {
+        showToast('当前文档保存失败，请先重试保存后再重新解析');
+        return false;
       }
       setEditMode(false);
       return true;
@@ -182,19 +173,15 @@ export function useReparseActions(params: UseReparseActionsParams): ReparseActio
     [activeDoc?.id, editMode, flushEditRef, setEditMode, showToast],
   );
 
-  const submitArticleReparse = useCallback(
-    async (input: {
-      readonly docId: string;
-      readonly mode: ArticleReparseMode;
-      readonly targetMode: ReparseTargetMode;
-    }): Promise<boolean> => {
+  const submitClipReparse = useCallback(
+    async (input: ClipReparseInput): Promise<boolean> => {
       const inPlace = input.mode === 'repair_media' || input.targetMode === 'overwrite';
       if (!(await guardInPlaceEditConflict(input.docId, inPlace))) {
         return false;
       }
-      return reparseArticleDoc(input);
+      return reparseArticleDoc(input, onInspectClipTask);
     },
-    [guardInPlaceEditConflict, reparseArticleDoc],
+    [guardInPlaceEditConflict, reparseArticleDoc, onInspectClipTask],
   );
 
   const submitVideoReparse = useCallback(
@@ -214,9 +201,9 @@ export function useReparseActions(params: UseReparseActionsParams): ReparseActio
 
   const quickRepairArticleMedia = useCallback(
     (docId: string): void => {
-      void submitArticleReparse({ docId, mode: 'repair_media', targetMode: 'overwrite' });
+      void submitClipReparse({ docId, mode: 'repair_media', targetMode: 'overwrite' });
     },
-    [submitArticleReparse],
+    [submitClipReparse],
   );
 
   const inspectActiveReparse = useCallback(
@@ -242,7 +229,7 @@ export function useReparseActions(params: UseReparseActionsParams): ReparseActio
     openReparseById,
     closeModal: useCallback(() => setModalTarget(null), []),
     openSourceBrowser,
-    submitArticleReparse,
+    submitClipReparse,
     submitVideoReparse,
     quickRepairArticleMedia,
     inspectActiveReparse,

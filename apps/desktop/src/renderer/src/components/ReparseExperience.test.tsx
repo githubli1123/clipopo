@@ -187,12 +187,13 @@ describe('Document re-parse experience', () => {
   });
 
   it('defaults to overwrite for fresh clips, defaults to copy with warning for edited docs, and submits article & video modes', async () => {
-    const onSubmitArticle = vi.fn().mockResolvedValue(true);
+    const onSubmitClip = vi.fn().mockResolvedValue(true);
     const onSubmitVideo = vi.fn().mockResolvedValue(true);
     const onClose = vi.fn();
 
     const editedArticle = makeDoc({
-      localRev: 3,
+      localRev: 1,
+      baseVersion: 3,
       mediaManifest: [
         {
           id: 'img-1',
@@ -208,7 +209,7 @@ describe('Document re-parse experience', () => {
         <ReparseModal
           doc={editedArticle}
           onClose={onClose}
-          onSubmitArticle={onSubmitArticle}
+          onSubmitClip={onSubmitClip}
           onSubmitVideo={onSubmitVideo}
         />,
       ),
@@ -237,7 +238,7 @@ describe('Document re-parse experience', () => {
       submitBtn?.click();
       await Promise.resolve();
     });
-    expect(onSubmitArticle).toHaveBeenCalledWith({
+    expect(onSubmitClip).toHaveBeenCalledWith({
       docId: 'doc-1',
       mode: 'full',
       targetMode: 'overwrite',
@@ -249,7 +250,7 @@ describe('Document re-parse experience', () => {
       kind: 'video_note',
       localRev: 2,
       sourceUrl: 'https://www.bilibili.com/video/BV1xx411c7mD',
-      contentMd: '![v](media://v1)\n\n> 转写来源：暂无字幕\n\n暂无可用字幕或转写内容。',
+      contentMd: '![v](media://v1)\n\n> 转写来源：暂无字幕\n\n暂无可用字幕或转写内容。\n\n我的批注',
     });
     act(() =>
       root.render(
@@ -257,7 +258,7 @@ describe('Document re-parse experience', () => {
           key="vid-2"
           doc={placeholderVideo}
           onClose={onClose}
-          onSubmitArticle={onSubmitArticle}
+          onSubmitClip={onSubmitClip}
           onSubmitVideo={onSubmitVideo}
         />,
       ),
@@ -269,7 +270,10 @@ describe('Document re-parse experience', () => {
       'input[type="radio"][value="overwrite"]',
     );
     expect(fullVideoRadio?.checked).toBe(true);
-    expect(overwriteVideoRadio?.checked).toBe(true);
+    expect(overwriteVideoRadio?.checked).toBe(false);
+    expect(host.textContent).toContain('另存到原目录，不复制标签');
+    act(() => overwriteVideoRadio?.click());
+    expect(host.textContent).toContain('可能有过修改');
 
     const submitVideoBtn = Array.from(host.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('开始重新解析'),
@@ -278,13 +282,77 @@ describe('Document re-parse experience', () => {
       submitVideoBtn?.click();
       await Promise.resolve();
     });
-    expect(onSubmitVideo).toHaveBeenCalledWith({
+    expect(onSubmitClip).toHaveBeenLastCalledWith({
       docId: 'vid-2',
-      reparseMode: 'full_reparse',
+      mode: 'full',
+      targetMode: 'overwrite',
+    });
+    expect(onSubmitVideo).not.toHaveBeenCalled();
+    act(() => host.querySelector<HTMLInputElement>('input[value="subtitles_only"]')?.click());
+    await act(async () => {
+      submitVideoBtn?.click();
+      await Promise.resolve();
+    });
+    expect(onSubmitVideo).toHaveBeenCalledExactlyOnceWith({
+      docId: 'vid-2',
+      reparseMode: 'subtitles_only',
       targetMode: 'overwrite',
     });
   });
 
+  it.each([
+    ['video:xiaohongshu', 'https://xhslink.com/o/6EqXuKxKzON', true],
+    ['video:generic', 'https://media.example.org/watch?v=123', false],
+    ['video:local', null, false],
+  ] as const)('chooses the full reparse queue for %s', async (clipRule, sourceUrl, server) => {
+    const onSubmitClip = vi.fn().mockResolvedValue(true);
+    const onSubmitVideo = vi.fn().mockResolvedValue(true);
+    const doc = makeDoc({
+      kind: 'video_note',
+      clipRule,
+      sourceUrl,
+      mediaManifest: [
+        {
+          id: 'v1',
+          kind: 'video',
+          sourceUrl: sourceUrl ?? 'local://import.mp4',
+          status: 'local',
+          blobHash: 'a'.repeat(64),
+        },
+      ],
+    });
+    act(() =>
+      root.render(
+        <ReparseModal
+          doc={doc}
+          initialVideoMode="full_reparse"
+          onClose={vi.fn()}
+          onSubmitClip={onSubmitClip}
+          onSubmitVideo={onSubmitVideo}
+        />,
+      ),
+    );
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('关闭窗口');
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[data-variant="primary"]')!.click();
+      await Promise.resolve();
+    });
+    if (server) {
+      expect(onSubmitClip).toHaveBeenCalledExactlyOnceWith({
+        docId: doc.id,
+        mode: 'full',
+        targetMode: 'copy',
+      });
+      expect(onSubmitVideo).not.toHaveBeenCalled();
+    } else {
+      expect(onSubmitVideo).toHaveBeenCalledExactlyOnceWith({
+        docId: doc.id,
+        reparseMode: 'full_reparse',
+        targetMode: 'copy',
+      });
+      expect(onSubmitClip).not.toHaveBeenCalled();
+    }
+  });
   it('exposes re-parse entry in HeaderBar, SidebarDocRow (without switching active doc), and RightOutlinePanel only for clips/videos', () => {
     const onOpenReparse = vi.fn();
     const onSelect = vi.fn();

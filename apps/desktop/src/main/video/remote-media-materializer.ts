@@ -1,6 +1,11 @@
 import { mkdir, rm } from 'node:fs/promises';
-import type { LoggerPort, ToolchainResolverPort } from '@clipopo/core';
-import type { MediaAsset } from '@clipopo/shared';
+import { join } from 'node:path';
+import {
+  hasRealTranscriptTimestamps,
+  type LoggerPort,
+  type ToolchainResolverPort,
+} from '@clipopo/core';
+import { ok, type MediaAsset, type VideoSafetyValves } from '@clipopo/shared';
 import type { CasBlobStore } from '../storage/cas-blob-store.js';
 import type { FfmpegService, ProbedMediaInfo } from './ffmpeg-service.js';
 import { materializeCapturedMedia } from './remote-media-selector.js';
@@ -10,6 +15,8 @@ import {
   remuxDashPairToMp4,
 } from './remote-media-stream.js';
 import type { ResolvedVideoSource, VideoTraceCallback } from './resolvers/registry.js';
+import type { RemoteVideoRuntime } from './remote-video-types.js';
+import type { YtDlpRequestOptions } from './ytdlp-service.js';
 import type { VideoTranscriptCache } from './video-transcript-cache.js';
 import {
   type ResolvedTranscript,
@@ -17,6 +24,54 @@ import {
 } from './video-transcript-resolver.js';
 
 export { buildSourceFromBrowserCapture, downloadStreamToTemp, remuxDashPairToMp4 };
+
+export async function downloadPreviewSource(
+  rt: RemoteVideoRuntime,
+  params: {
+    taskId: string;
+    meta: ResolvedVideoSource;
+    transcript: ResolvedTranscript;
+    valves: VideoSafetyValves;
+    ytDlpOpts: YtDlpRequestOptions;
+    signal: AbortSignal;
+    onProgress?: VideoProgressCallback;
+  },
+) {
+  const { taskId, meta, valves, transcript, ytDlpOpts, signal, onProgress } = params;
+  if (
+    meta.isAudioOnly ||
+    meta.isMetadataFallbackOnly ||
+    !meta.durationSec ||
+    meta.durationSec > valves.maxAutoArchiveDurationSec ||
+    (meta.filesizeApprox ?? 0) > valves.maxAutoArchiveBytes ||
+    hasRealTranscriptTimestamps(transcript.segments)
+  )
+    return ok(null);
+
+  onProgress?.('downloading', '正在临时下载视频以提取预览画面...');
+  const stream = meta.dashPair?.videoUrl ?? meta.directVideoUrl;
+  if (stream) {
+    return downloadStreamToTemp({
+      url: stream,
+      outPath: join(rt.tempDir, taskId + '-preview.mp4'),
+      headers: meta.captureHeaders,
+      cookieSourceUrl: meta.webpageUrl ?? meta.normalizedUrl,
+      signal,
+      maxBytes: valves.maxAutoArchiveBytes,
+    });
+  }
+  return rt.deps.ytDlp.downloadVideo(
+    meta.manifestUrl ?? meta.normalizedUrl,
+    rt.tempDir,
+    taskId + '-preview',
+    valves.qualityCap,
+    {
+      ...ytDlpOpts,
+      refererUrl: meta.refererUrl ?? ytDlpOpts.refererUrl,
+      maxFilesizeBytes: valves.maxAutoArchiveBytes,
+    },
+  );
+}
 
 const NO_AUDIO_DIAGNOSTIC =
   '捕获到的视频流不包含音轨（可能是平台 DASH 纯画面流），未作为完整有声 MP4 归档；可重试剪藏或点击「关联本地视频」挂载含音轨的文件';

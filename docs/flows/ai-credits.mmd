@@ -1,45 +1,87 @@
 sequenceDiagram
     autonumber
-    actor User as 已登录的请求方
+    actor User as 已登录用户
     participant App as 桌面或手机
     participant API as 服务端
     participant DB as PostgreSQL
     participant Provider as 百炼
     participant Runner as 接力设备
 
-    User->>API: POST /v1/clip-jobs/:jobId/ai 指定媒体和步骤
-    API->>DB: 锁定本账号视频任务，按 jobId 和 checkpointStepKey 查账
-    alt 已结算且输入相同
-        DB-->>API: 读取原检查点
-        API-->>User: 返回原结果，不再计费
-    else 已结算但输入不同，或任务状态冲突
-        API-->>User: 409，不调用供应商
-    else 首次执行或重试失败步骤
-        API->>API: 核对模型配置、材料归属和大小，估算用量
-        API->>DB: 锁定积分账号，核对有效期和可用额度
-        alt 过期或额度不足
-            API-->>User: 403，阅读和导出仍可用
-        else 预留成功
-            API->>DB: 记录本次预留，清除旧租约，进入 processing_ai
-            API->>Provider: 图文总结或上传音频并查询转写
-            App->>API: 查询任务
-            API-->>App: 当前服务、累计预估、本步预留、已消耗
-            alt 有效期内成功且仍是本次预留
-                Provider-->>API: 结果和用量，转写按音频字节计量
-                API->>DB: 同一事务保存检查点并结算，退回差额，任务回到 queued
-                API-->>User: 返回检查点
-                Runner->>API: 重新领单
-                API-->>Runner: 新租约和已完成的检查点
-            else 用户中止
-                App->>API: POST /v1/clip-jobs/:jobId/cancel
-                API->>DB: 退回本步预留，任务标记 canceled
-                API->>API: 中断本端请求和轮询
-                API-->>App: 返回取消状态和已消耗积分
-                API-->>User: 原请求中止
-            else 失败或超过 10 分钟
-                API->>DB: 退回本步预留，记录失败步骤和原因
-                API-->>User: 返回错误，允许重新请求失败步骤
-            end
-            Note over API,DB: 校验预留编号，过期或中止后的结果不能入账或覆盖新结果
+    alt 已保存媒体的分析计划
+        User->>App: 选择媒体和操作
+        opt 超过 120 分钟
+            App-->>User: 单独确认准备材料，取消则停止
         end
+        alt 桌面
+            App->>App: 按需分段提取音轨、截取画面或复用笔记材料
+        else 手机
+            App->>App: 仅用独立笔记内已有的时间轴或画面做 Flash / Pro 总结
+        end
+        App->>API: POST /v1/clip-jobs/video-analysis/estimate
+        Note over App,API: 发送版本、媒体、文件信息和所选时间轴，不上传原片
+        API->>DB: 核对账号、来源与历史结算，估算剩余步骤
+        break 已有完整结果
+            API-->>App: 返回结果文档 ID，直接打开，不重复扣分
+        end
+        API-->>App: 返回剩余步骤和积分上限
+        break 用户取消
+            App->>App: 清理临时文件，不提交任务
+        end
+        User->>App: 确认材料及积分上限
+        App->>API: 按需上传缺少的文件，POST /v1/clip-jobs/video-analysis
+        API->>DB: 核对版本、所选媒体、文件归属和授权上限
+        break 原结果已移除且检查点完整
+            API->>DB: 仅接受 0 分确认，另存一篇笔记
+            API-->>App: 返回新文档 ID，不恢复已删除的笔记
+        end
+        API->>DB: 保存确认的计划、来源与音频检查点，复用相同任务
+        API-->>App: 返回任务，客户端断开后仍可继续
+        Note over API,DB: 后台执行，普通 Runner 不可领取，纯抽帧跳过计费
+    else 普通视频任务单步请求
+        User->>API: POST /v1/clip-jobs/:jobId/ai 指定媒体和步骤
+        Note over User,API: 已确认的分析计划禁止通过此接口更改
+    end
+
+    loop 每个转写或图文总结步骤
+        API->>DB: 锁定任务，按 jobId 和 checkpointStepKey 核对账本
+        alt 相同输入已结算
+            DB-->>API: 复用原检查点，跳过供应商调用
+        else 需要执行
+            API->>DB: 核对模型、材料、计划版本、来源、授权上限及账号余额
+            break 核验失败或预估超过授权
+                API-->>App: 报告原因，不预留本步积分
+            end
+            API->>DB: 预留本步积分，清除旧租约，进入 processing_ai
+            API->>Provider: 图文总结或上传单段音频并查询转写
+            App->>API: 查询任务进度
+            API-->>App: 当前服务、累计预估、本步预留和已消耗
+            alt 用户中止
+                App->>API: POST /v1/clip-jobs/:jobId/cancel
+                API->>DB: 退回本步预留，任务变为 canceled
+                API->>API: 中断本端请求和轮询
+            else 失败、超过 10 分钟或分析来源失效
+                API->>DB: 退回本步预留，记录失败阶段和原因
+            else 成功且预留、计划与来源仍有效
+                Provider-->>API: 结果和用量，转写按音频字节计量
+                API->>DB: 同一事务保存检查点、结算并退回差额，回到 queued
+            end
+            break 已失败或中止
+                API-->>App: 保留已结算步骤，拒绝迟到结果，重新确认后可续跑
+            end
+        end
+    end
+
+    alt 已确认计划的全部步骤完成
+        API->>DB: 核对当前计划、原文档及媒体来源
+        alt 原文档删除或媒体来源变化
+            API->>DB: 记录失败，不写入笔记
+        else 独立视频笔记版本未变
+            API->>DB: 追加结果，转写叠加分段时间偏移，保留一版快照
+        else 文章内视频或处理期间文档版本变化
+            API->>DB: 另存一篇视频笔记，保留当前正文
+        end
+        App->>API: 查询任务，成功后按结果文档 ID 同步
+    else 普通视频任务
+        API-->>User: 返回已结算的检查点
+        Runner->>API: 重新领单，复用已完成的步骤
     end

@@ -1,3 +1,4 @@
+import type { VideoAnalysis } from './video/video-analysis.js';
 import { buildSystemHealth, type ClockPort, type LoggerPort } from '@clipopo/core';
 import {
   ClientErrorReportSchema,
@@ -40,6 +41,7 @@ export interface DesktopIpcServices {
   readonly mdMirror: MdMirrorService;
   readonly documents: DocumentMutations;
   readonly clipQueue: ClipQueueService;
+  readonly videoAnalysis: VideoAnalysis;
   readonly videoQueue: VideoJobQueue;
   readonly remoteVideoRunner: RemoteVideoRunner;
   readonly videoSettingsStore: VideoSettingsStore;
@@ -107,6 +109,7 @@ export function registerIpcHandlers(logger: LoggerPort, services: DesktopIpcServ
   registerVideoHandlers({
     logger,
     localStore: services.localStore,
+    videoAnalysis: services.videoAnalysis,
     videoQueue: services.videoQueue,
     remoteVideoRunner: services.remoteVideoRunner,
     videoSettingsStore: services.videoSettingsStore,

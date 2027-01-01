@@ -1,4 +1,8 @@
 import {
+  VideoAnalysisInputSchema,
+  VideoAnalysisQuoteSchema,
+  StartVideoAnalysisSchema,
+  type VideoAnalysisInput,
   AuthSessionResponseSchema,
   BlobDownloadUrlResponseSchema,
   ClipJobDtoSchema,
@@ -163,6 +167,35 @@ export function mobileClient(session: Session) {
       assertOwner(job);
       if (job.id !== id) throw new Error('服务器返回的任务与通知不符');
       return job;
+    },
+    estimateVideo(input: VideoAnalysisInput) {
+      return request(
+        session,
+        'clip-jobs/video-analysis/estimate',
+        VideoAnalysisQuoteSchema,
+        VideoAnalysisInputSchema.parse(input),
+      );
+    },
+    async analyzeVideo(input: VideoAnalysisInput, maxCredits: number) {
+      const { job } = await request(
+        session,
+        'clip-jobs/video-analysis',
+        z.object({ job: ClipJobDtoSchema }),
+        StartVideoAnalysisSchema.parse({ input, maxCredits }),
+      );
+      assertOwner(job);
+      if (!job.analysis || job.pool !== 'video') throw new Error('服务器未确认视频分析任务');
+      return job;
+    },
+    async confirmDuration(id: string) {
+      const { job } = await request(
+        session,
+        'clip-jobs/' + encodeURIComponent(id) + '/confirm-duration',
+        z.object({ job: ClipJobDtoSchema }),
+        {},
+      );
+      assertOwner(job);
+      if (job.id !== id || job.status !== 'queued') throw new Error('未确认继续采集，请刷新任务。');
     },
     async cancelJob(id: string) {
       const { job } = await request(

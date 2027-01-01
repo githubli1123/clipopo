@@ -1,4 +1,5 @@
 import {
+  buildPlatformTimestampUrl,
   parseBlobUriHash,
   parseMediaRefId,
   type CloudDocument,
@@ -48,7 +49,13 @@ function image(url: string | null, alt: string): string {
   return '<img src="' + escape(url) + '" alt="' + escape(alt) + '">';
 }
 
-function media(item: MediaAsset, alt: string, urls: Addresses) {
+function media(
+  item: MediaAsset,
+  alt: string,
+  urls: Addresses,
+  seekable: boolean,
+  expiresAt?: string,
+) {
   const main = source(item.blobHash, urls);
   const live = item.kind === 'live_photo';
   const title = escape(item.title || item.caption || alt || (live ? '实况照片' : '媒体'));
@@ -60,8 +67,10 @@ function media(item: MediaAsset, alt: string, urls: Addresses) {
   const cover = poster ? ' poster="' + escape(poster) + '"' : '';
   const player = item.kind === 'audio' ? 'audio' : 'video';
   const playback = live && poster ? 'data-live-photo preload="none"' : 'preload="metadata"';
+  const expiry = expiresAt ? ' data-expires="' + Date.parse(expiresAt) + '"' : '';
+  const target = seekable ? expiry + ' data-seekable' : '';
   const body = file
-    ? `<${player} controls playsinline ${playback}${cover} src="${escape(file)}"></${player}>`
+    ? `<${player} controls playsinline ${playback}${target}${cover} src="${escape(file)}"></${player}>`
     : (poster ? image(poster, alt) : '') +
       '<span class="missing">' +
       (live ? '实况视频' : '媒体文件') +
@@ -71,8 +80,25 @@ function media(item: MediaAsset, alt: string, urls: Addresses) {
   );
 }
 
-export function readingHtml(doc: CloudDocument, urls: Addresses): string {
+export function timelineTrack(doc: CloudDocument) {
+  const tracks = doc.mediaManifest?.filter((m) => ['audio', 'video', 'embed'].includes(m.kind));
+  const item = tracks?.length === 1 ? tracks[0] : undefined;
+  return item?.role === 'decorative' ? undefined : item;
+}
+
+function timelineTarget(doc: CloudDocument, urls: Addresses) {
+  const item = timelineTrack(doc);
+  if (!item) return;
+  if (item.blobHash) return source(item.blobHash, urls) ? { item, external: null } : undefined;
+  if (doc.kind !== 'video_note' || item.kind === 'audio') return;
+  const external = webLink(doc.sourceUrl) ?? webLink(item.sourceUrl);
+  return external ? { item, external } : undefined;
+}
+
+export function readingHtml(doc: CloudDocument, urls: Addresses, expiresAt?: string): string {
   const items = new Map(doc.mediaManifest?.map((item) => [item.id, item]));
+  const target = timelineTarget(doc, urls);
+  let referenced = false;
   const markdown = new Marked(
     katex({
       output: 'mathml',
@@ -89,14 +115,20 @@ export function readingHtml(doc: CloudDocument, urls: Addresses): string {
         image({ href, text }) {
           const id = parseMediaRefId(href);
           const item = id && items.get(id);
-          if (item) return media(item, text, urls);
+          if (item) return media(item, text, urls, target?.item === item, expiresAt);
           if (id) return '<span class="missing">媒体暂不可用 · ' + escape(text || id) + '</span>';
           return image(source(parseBlobUriHash(href), urls), text);
         },
         link({ href, tokens }) {
           const label = this.parser.parseInline(tokens);
-          if (/^#t=\d{1,7}(?:\.\d+)?$/.test(href))
-            return '<button data-time="' + href.slice(3) + '">' + label + '</button>';
+          if (/^#t=\d{1,7}(?:\.\d+)?$/.test(href)) {
+            if (!target || !referenced) return label;
+            const seconds = href.slice(3);
+            if (!target.external)
+              return '<button data-time="' + seconds + '">' + label + '</button>';
+            const url = webLink(buildPlatformTimestampUrl(target.external, Number(seconds)));
+            return url ? '<a href="' + escape(url) + '">' + label + ' · 打开来源 ↗</a>' : label;
+          }
           const url = webLink(href);
           return url ? '<a href="' + escape(url) + '">' + label + '</a>' : label;
         },
@@ -111,6 +143,15 @@ export function readingHtml(doc: CloudDocument, urls: Addresses): string {
       },
     },
   );
+  // Resolve the actual Markdown media reference even when a timestamp precedes the player.
+  if (target && doc.contentMd.includes('#t='))
+    markdown.use({
+      walkTokens(token) {
+        if (token.type !== 'image' || typeof token.href !== 'string') return;
+        const id = parseMediaRefId(token.href);
+        if (id && items.get(id) === target.item) referenced = true;
+      },
+    });
   const body = markdown.parse(doc.contentMd, { async: false });
   const original = webLink(doc.sourceUrl);
   return `<!DOCTYPE html><html lang="zh-CN"><head>
@@ -135,15 +176,63 @@ img,video,audio{display:block;max-width:100%;margin:12px auto;border-radius:8px}
 ${original ? '<a href="' + escape(original) + '">查看原文 ↗</a>' : ''}</small>${body}</body></html>`;
 }
 
-// Executed by the native WebView. No document data is interpolated into the script.
+export const renewPlayer = 'renew-player';
+
+export function playbackReply(reply: { url: string; expiresAt: string } | { error: string }) {
+  const result =
+    'error' in reply ? reply : { url: webLink(reply.url), expires: Date.parse(reply.expiresAt) };
+  return 'window.clipopoPlayback?.(' + JSON.stringify(result) + ');true;';
+}
+
+// Only the native reader knows which hash to renew. Time jumps stay in the page.
 export const playerControls = `
-function mediaError(element) {
-  if (!element.matches('video,audio,img') || element.dataset.failed) return;
-  element.dataset.failed = 'true';
+(function() {
+let pending;
+function position(player, time, resume) {
+  player.currentTime = time;
+  if (resume) player.play().catch(function(){ player.controls = true; });
+}
+function failureMessage(element, text) {
+  if (element.dataset.failed) return;
   const failure = document.createElement('span');
   failure.className = 'missing';
-  failure.textContent = '附件加载失败，请刷新阅读页';
+  failure.textContent = text;
   element.after(failure);
+  element.dataset.failed = 'true';
+}
+function renew(player, time, resume) {
+  if (!player.dataset.expires || Date.now() < Number(player.dataset.expires)) return false;
+  if (pending) {
+    pending.time = time;
+    pending.resume = resume;
+    return true;
+  }
+  if (player.dataset.failed) {
+    player.nextElementSibling.remove();
+    delete player.dataset.failed;
+  }
+  pending = {player, time, resume};
+  window.ReactNativeWebView.postMessage('${renewPlayer}');
+  return true;
+}
+window.clipopoPlayback = function(result) {
+  if (!pending) return;
+  const {player, time, resume} = pending;
+  pending = null;
+  if (!result.url) return failureMessage(player, result.error || '播放地址不可用');
+  if (result.expires <= Date.now()) return failureMessage(player, '播放地址已过期，请核对设备时间');
+  player.dataset.expires = result.expires;
+  player.src = result.url;
+  position(player, time, resume);
+};
+function mediaError(element) {
+  if (!element.matches('video,audio,img') || element.dataset.failed) return;
+  if (element.hasAttribute('data-seekable')) {
+    if (pending || renew(element, element.currentTime, !element.paused)) return;
+    const error = element.error;
+    if (error) return failureMessage(element, '播放失败，' + (error.message || '媒体错误 ' + error.code));
+  }
+  failureMessage(element, '附件加载失败，请刷新阅读页');
 }
 document.addEventListener('error', function(event) {
   if (event.target instanceof Element) mediaError(event.target);
@@ -166,13 +255,11 @@ document.addEventListener('ended', function(event) {
 document.addEventListener('click', function(event) {
   const button = event.target.closest('button[data-time]');
   if (!button) return;
-  const player = document.querySelector('video,audio');
-  if (!player) {
-    button.textContent = '视频未上云，请在下载设备播放';
-    return;
-  }
-  player.currentTime = Number(button.dataset.time);
+  const player = document.querySelector('[data-seekable]');
+  if (!player) return;
   player.scrollIntoView({block:'center'});
-  player.play().catch(function(){ player.controls = true; });
+  const time = Number(button.dataset.time);
+  if (!renew(player, time, true)) position(player, time, true);
 });
+})();
 true;`;

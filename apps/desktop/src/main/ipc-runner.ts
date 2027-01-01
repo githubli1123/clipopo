@@ -58,7 +58,8 @@ export function registerRunnerHandlers(
     channel: IPC_CHANNELS.CLIP_VERIFY,
     inputSchema: VerifyTaskSchema,
     handler: async ({ input }): Promise<Ack> => {
-      if (input.action === 'takeover') await runner.takeover(input.taskId);
+      if (input.action === 'confirm_duration') await client.confirmDuration(scope(), input.taskId);
+      else if (input.action === 'takeover') await runner.takeover(input.taskId);
       else await runner.resume(input.taskId);
       return { accepted: true };
     },

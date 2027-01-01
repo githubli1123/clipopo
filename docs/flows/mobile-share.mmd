@@ -6,6 +6,7 @@ sequenceDiagram
   participant OS as WorkManager / 后台 URLSession
   participant API as 服务端
   participant Tasks as 手机任务页
+  participant Reader as 手机阅读页
   participant Push as 服务端推送队列
   participant Expo as Expo 推送服务
 
@@ -34,6 +35,12 @@ sequenceDiagram
   end
   Tasks->>Queue: 只读当前服务器及账号的待处理项
   Tasks->>API: 分页查询云端任务
+  opt 独立视频超过 120 分钟
+    API-->>Tasks: 等待确认，原租约已经释放
+    User->>Tasks: 继续采集或取消
+    Tasks->>API: confirm-duration 或 cancel
+    Note over Tasks,API: 继续仅授权采集，分析和扣分另行确认
+  end
   opt 分享需处理
     User->>Tasks: 查看原文档、重试、确认覆盖或移除本机记录
     opt 重试或明确确认覆盖
@@ -70,3 +77,93 @@ sequenceDiagram
     API->>Push: 清除本机订阅及待发消息
   end
   Note over API,Push: 设备被移除或登录过期也停止推送。投递结果不明时仍可查询云端任务。
+
+  opt 用户打开已完成的视频任务
+    Tasks-->>User: 显示完成状态及缺失字幕、原片或画面等提示
+    User->>Tasks: 点已完成的任务
+    Tasks->>API: 等待当前同步结束，再按游标拉取最新文档
+    alt 同步失败或结果文档不存在
+      Tasks-->>User: 显示错误，保留任务页
+    else 获取结果文档
+      Tasks->>Reader: 按任务返回的文档 ID 打开
+      Reader->>API: 申请本账号附件的临时地址
+      alt 正文引用唯一音视频且已取得播放地址
+        User->>Reader: 点时间，在阅读页内定位播放
+        opt 点时间或媒体加载出错时地址已过期
+          Reader->>Reader: 阅读页仅发 renew-player，连续点击共用一次请求，保留最后的时间点
+          Reader->>API: 原生端按当前文档唯一播放器的附件哈希重新申请地址
+          alt 取得有效地址
+            API-->>Reader: 新地址和有效期
+            Reader->>Reader: 仅替换播放器地址，原页定位
+          else 续签失败
+            Reader-->>User: 在阅读页内提示错误
+          end
+        end
+      else 独立视频无云端原片且有唯一视频和有效来源
+        Reader-->>User: 时间旁标注「打开来源 ↗」
+        User->>Reader: 主动点击外链
+        Reader->>Reader: 交给系统打开来源，支持的平台附时间参数
+      else 多个音视频、来源不明或未取得已存文件的地址
+        Reader-->>User: 保留时间文字，附件失败可刷新阅读页
+      end
+    end
+  end
+
+  opt 用户从独立视频笔记发起总结
+    Note over User,Reader: 非回收站、正文引用唯一非装饰音视频、时长已知，有时间轴文字或已同步画面
+    User->>Reader: 选择 Flash 总结或 Pro 总结
+    opt 时长超过 120 分钟
+      Reader-->>User: 单独确认是否继续准备
+      break 用户取消准备
+        Reader->>Reader: 不检查画面、不估价
+      end
+    end
+    Reader->>Reader: 使用已有字幕或转写时间轴和最多 8 张匹配画面
+    opt 有画面
+      Reader->>API: 核对画面格式和大小，合计不超过 25 MiB
+    end
+    break 材料不可用、时间点错误或超限
+      Reader-->>User: 提示原因，不提交分析
+    end
+    Reader->>API: POST /v1/clip-jobs/video-analysis/estimate
+    Note over Reader,API: 传笔记版本、媒体标识、时间轴文字和画面引用，不上传原片或音频
+    alt 估价失败
+      API-->>Reader: 返回错误，停止提交
+    else 同一请求已有完整结果
+      API-->>Reader: 返回文档 ID
+      Reader->>API: 拉取最新文档
+      Reader-->>User: 同步后打开已有总结，不重复扣分
+    else 需要确认
+      API-->>Reader: 返回积分上限，复用已移除的总结为 0 分
+      Reader-->>User: 确认免费另存，或核对新分析的材料和积分上限
+      alt 取消或确认前离开笔记
+        Reader->>Reader: 停止提交
+      else 确认提交
+        Reader->>API: POST /v1/clip-jobs/video-analysis，附相同材料和积分上限
+        alt 拒绝、失败、中止或超时
+          Reader-->>User: 显示错误，网络超时先核对任务
+        else 已完成或确认免费另存
+          API-->>Reader: 返回已完成任务和文档 ID
+          Reader->>API: 拉取最新文档
+          Reader-->>User: 同步后打开结果
+        else 仍在处理
+          API-->>Reader: 返回分析任务 ID
+          Reader->>Tasks: 定位该任务，前台约每 4 秒刷新或下拉刷新
+          Tasks->>API: 查询任务列表，首页未找到时按 ID 查询
+          API-->>Tasks: 状态、预估、预留和已消耗积分
+          opt 用户中止处理
+            Tasks->>API: POST /v1/clip-jobs/:jobId/cancel 并核对回执
+          end
+          alt 失败或已中止
+            API-->>Tasks: 返回状态和可用的失败原因，退回当前预留，保留已结算步骤
+          else 分析完成
+            API->>API: 校验来源，追加并留一版快照，笔记版本变化时另存
+            API-->>Tasks: 返回结果文档 ID
+            User->>Tasks: 点已完成的任务
+            Tasks->>API: 再次拉取最新文档
+            Tasks->>Reader: 同步成功后打开结果
+          end
+        end
+      end
+    end
+  end

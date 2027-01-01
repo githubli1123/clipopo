@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { CloudBlobStoragePort } from '@clipopo/core';
+import { parseByteRange, type CloudBlobStoragePort } from '@clipopo/core';
 import {
   BlobCheckRequestSchema,
   BlobHashHexSchema,
@@ -72,16 +72,34 @@ export function createBlobRoutes(deps: {
     if (!fetched.ok) {
       throw toAppException(fetched.error);
     }
-    const traceId = c.get('traceId');
-    return new Response(Buffer.from(fetched.value.data), {
-      status: 200,
-      headers: {
-        'content-type': meta.mimeType,
-        'content-length': String(fetched.value.data.byteLength),
-        'cache-control': `private, max-age=${expiresSec}`,
-        'x-trace-id': traceId,
-      },
+    const { data } = fetched.value;
+    const size = data.byteLength;
+    const headers = new Headers({
+      'accept-ranges': 'bytes',
+      'content-type': meta.mimeType,
+      'content-length': String(size),
+      'cache-control': `private, max-age=${expiresSec}`,
+      'x-trace-id': c.get('traceId'),
     });
+    // No validator is issued for these short-lived URLs, so If-Range needs a full response.
+    const requested =
+      c.req.method === 'GET' && !c.req.header('if-range') ? c.req.header('range') : undefined;
+    const range = requested ? parseByteRange(requested, size) : null;
+    if (range?.kind === 'unsatisfiable') {
+      headers.set('content-range', `bytes */${size}`);
+      headers.set('content-length', '0');
+      return new Response(null, { status: 416, headers });
+    }
+    if (range?.kind === 'range') {
+      const { start, endInclusive } = range;
+      headers.set('content-range', `bytes ${start}-${endInclusive}/${size}`);
+      headers.set('content-length', String(endInclusive - start + 1));
+      return new Response(Buffer.from(data.subarray(start, endInclusive + 1)), {
+        status: 206,
+        headers,
+      });
+    }
+    return new Response(Buffer.from(data), { headers });
   });
 
   router.get('/:hash/download-url', deps.authMiddleware, async (c) => {

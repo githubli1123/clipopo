@@ -1,10 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DesktopDocDto, VideoJobDto, VideoRegenerateNoteInput } from '../../../shared/ipc.js';
+import type {
+  ClipEnqueueResult,
+  DesktopDocDto,
+  VideoJobDto,
+  VideoRegenerateNoteInput,
+} from '../../../shared/ipc.js';
 import { requireBridge, runGuarded } from './clipopoAppActions.js';
 
 export interface UseVideoQueueOptions {
   readonly hasActiveDoc: boolean;
-  readonly onJobCompleted: (docId: string, title: string, shouldSelect: boolean) => void;
+  readonly onJobCompleted: (
+    docId: string,
+    title: string,
+    shouldSelect: boolean,
+    warning?: string,
+  ) => void;
   readonly showToast: (msg: string) => void;
 }
 
@@ -14,7 +24,7 @@ export interface VideoQueueState {
   readonly activeJob: VideoJobDto | null;
   readonly setActiveJobId: (id: string | null) => void;
   readonly pickAndImportLocalVideos: () => Promise<boolean>;
-  readonly enqueueVideoUrls: (urls: string[]) => Promise<boolean>;
+  readonly enqueueVideoUrls: (urls: string[]) => Promise<ClipEnqueueResult['duplicates'] | null>;
   readonly archiveVideoMedia: (docId: string, mediaId: string) => Promise<boolean>;
   readonly releaseVideoMedia: (docId: string, mediaId: string) => Promise<DesktopDocDto | null>;
   readonly attachLocalVideoMedia: (docId: string, mediaId: string) => Promise<DesktopDocDto | null>;
@@ -77,9 +87,14 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
           setActiveJobId(null);
         }
         const shouldSelect = wasViewingThisJob || !hasActiveDocRef.current;
-        onJobCompletedRef.current(event.completed.docId, event.completed.title, shouldSelect);
+        onJobCompletedRef.current(
+          event.completed.docId,
+          event.completed.title,
+          shouldSelect,
+          event.completed.warning,
+        );
       } else if (event.failed) {
-        showToastRef.current(`视频任务失败：「${event.failed.title}」`);
+        showToastRef.current(`视频任务失败：「${event.failed.title}」 ${event.failed.error}`);
       }
     });
 
@@ -129,29 +144,30 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
   );
 
   const enqueueVideoUrls = useCallback(
-    async (urls: string[]): Promise<boolean> =>
+    async (urls: string[]): Promise<ClipEnqueueResult['duplicates'] | null> =>
       runGuarded(
         async () => {
           const res = await requireBridge().enqueueVideoUrls({ urls });
           if (!res.ok) {
             showToast(res.error.message);
-            return false;
+            return null;
           }
           const { enqueued, skippedDuplicates } = res.value;
           const dupNote =
             skippedDuplicates > 0 ? `，跳过 ${String(skippedDuplicates)} 个重复项` : '';
-          showToast(
-            enqueued.length === 1
-              ? `已加入视频笔记队列${dupNote}`
-              : `已加入视频笔记队列（${String(enqueued.length)} 个${dupNote}）`,
-          );
+          if (enqueued.length || skippedDuplicates)
+            showToast(
+              enqueued.length === 1
+                ? `已加入视频笔记队列${dupNote}`
+                : `已加入视频笔记队列（${String(enqueued.length)} 个${dupNote}）`,
+            );
           if (!hasActiveDocRef.current && activeJobIdRef.current === null && enqueued[0]) {
             setActiveJobId(enqueued[0].id);
           }
-          return enqueued.length > 0 || skippedDuplicates > 0;
+          return res.value.duplicates;
         },
         showToast,
-        false,
+        null,
       ),
     [showToast],
   );
@@ -183,8 +199,9 @@ export function useVideoQueue(options: UseVideoQueueOptions): VideoQueueState {
             showToast(res.error.message);
             return null;
           }
-          showToast('已释放本地原片，笔记与封面已保留');
-          return res.value;
+          if (!res.value) return null;
+          showToast(res.value.message);
+          return res.value.doc;
         },
         showToast,
         null,

@@ -137,9 +137,9 @@ describe('Video re-parse (subtitles_only overwrite & full_reparse)', () => {
     if (!ingested.ok) return;
     const existingBlobHash = ingested.value.hash;
 
-    const url = 'https://www.youtube.com/watch?v=revive123';
+    const url = 'https://media.example.org/watch?v=revive123';
     transcriptCache.set({
-      sourceKey: 'youtube:revive123',
+      sourceKey: 'url:' + url,
       sourceType: 'platform_subtitle',
       language: 'en',
       segments: [{ startSec: 0, endSec: 5, text: 'STALE_BROKEN_TRANSCRIPT' }],
@@ -156,7 +156,7 @@ describe('Video re-parse (subtitles_only overwrite & full_reparse)', () => {
         {
           id: 'v1',
           kind: 'video',
-          provider: 'youtube',
+          provider: 'generic',
           sourceUrl: url,
           blobHash: existingBlobHash,
           status: 'local',
@@ -223,6 +223,15 @@ describe('Video re-parse (subtitles_only overwrite & full_reparse)', () => {
     expect(res.value.contentMd).not.toContain('STALE_BROKEN_TRANSCRIPT');
     expect(res.value.mediaManifest[0]?.blobHash).toBe(existingBlobHash);
     expect(res.value.mediaManifest[0]?.archiveState).toBe('archived');
+    downloadSubtitles.mockResolvedValue(err(createAppError('NOT_FOUND', '无字幕')));
+    const empty = await runner.regenerateVideoNote({
+      taskId: 'empty',
+      docId: doc.id,
+      reparseMode: 'full_reparse',
+      targetMode: 'overwrite',
+    });
+    expect(empty.ok).toBe(false);
+    expect(localStore.getDocument(doc.id)?.contentMd).toBe(res.value.contentMd);
   });
 
   it('clears cached transcript and re-extracts from CAS file for local video full_reparse', async () => {
@@ -341,6 +350,7 @@ describe('Video re-parse (subtitles_only overwrite & full_reparse)', () => {
     try {
       const job = queue.enqueueRegenerateNote({
         docId: 'vid-q1',
+        expectedVersion: 3,
         displayTitle: 'Demo Video',
         sourceUrl: 'https://www.bilibili.com/video/BV1xx411c7mD',
         reparseMode: 'full_reparse',
@@ -354,6 +364,7 @@ describe('Video re-parse (subtitles_only overwrite & full_reparse)', () => {
       expect(regenerateVideoNote).toHaveBeenCalledWith(
         expect.objectContaining({
           docId: 'vid-q1',
+          expectedVersion: 3,
           reparseMode: 'full_reparse',
           targetMode: 'overwrite',
         }),
@@ -361,6 +372,7 @@ describe('Video re-parse (subtitles_only overwrite & full_reparse)', () => {
       );
 
       const reloaded = persistence.load();
+      expect(reloaded[0]?.expectedVersion).toBe(3);
       expect(reloaded[0]?.reparseMode).toBe('full_reparse');
       expect(reloaded[0]?.targetMode).toBe('overwrite');
     } finally {

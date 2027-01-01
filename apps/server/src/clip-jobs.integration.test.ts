@@ -1010,6 +1010,55 @@ describe('Phase 1.3 multi-device clip jobs, server cleaning, and cloud-authorita
     }
   });
 
+  it('serves a single byte range to mobile video players only while the local download URL is valid', async () => {
+    const { app, advanceMs, cleanup } = await createTestContext();
+    try {
+      const { accessToken } = await registerUser(app, 'seek@example.com', 'Phone', 'mobile');
+      const hash = await uploadBlob(app, accessToken, '0123456789', 'video/mp4');
+      const result = await jsonEnv<BlobDownloadUrlResponse>(
+        await app.request(`/v1/blobs/${hash}/download-url`, {
+          headers: { authorization: `Bearer ${accessToken}` },
+        }),
+      );
+      if (!result.ok) throw new Error(result.error.message);
+      const path = new URL(result.value.url).pathname;
+      const readRange = (range: string) => app.request(path, { headers: { range } });
+      const full = await app.request(path);
+      expect(full.status).toBe(200);
+      expect(full.headers.get('accept-ranges')).toBe('bytes');
+      expect(await full.text()).toBe('0123456789');
+      for (const [range, expected, span] of [
+        ['bytes=0-', '0123456789', '0-9'],
+        ['bytes=5-7', '567', '5-7'],
+        ['bytes=8-999', '89', '8-9'],
+        ['bytes=-3', '789', '7-9'],
+      ] as const) {
+        const response = await readRange(range);
+        expect(response.status).toBe(206);
+        expect(response.headers.get('content-type')).toBe('video/mp4');
+        expect(response.headers.get('content-range')).toBe(`bytes ${span}/10`);
+        expect(response.headers.get('content-length')).toBe(String(expected.length));
+        expect(await response.text()).toBe(expected);
+      }
+      const beyond = await readRange('bytes=10-');
+      expect(beyond.status).toBe(416);
+      expect(beyond.headers.get('content-range')).toBe('bytes */10');
+      expect(await beyond.text()).toBe('');
+      expect((await readRange('bytes=0-1,4-5')).status).toBe(200);
+      const conditional = await app.request(path, {
+        headers: { range: 'bytes=2-3', 'if-range': '"old"' },
+      });
+      expect(conditional.status).toBe(200);
+      expect(await conditional.text()).toBe('0123456789');
+      advanceMs(86400000);
+      const expired = await readRange('bytes=1-');
+      expect(expired.status).toBe(401);
+      expect(expired.headers.has('content-range')).toBe(false);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('enforces partial metadata/media updates, baseVersion body protection with rollback snapshot, non-resurrection of deleted docs, signed blob URLs, and 4-source orphan blob GC', async () => {
     const { app, blobStorage, now, advanceMs, cleanup } = await createTestContext();
     try {
@@ -1095,6 +1144,15 @@ describe('Phase 1.3 multi-device clip jobs, server cleaning, and cloud-authorita
         }),
       );
       expect(mediaRes.ok && mediaRes.value.ack.version).toBe(3);
+
+      const staleRemoval = await app.request('/v1/sync/documents/doc-keep/media', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          items: [{ mediaId: 'm1', expectedBlobHash: sharedBlob, blobHash: null }],
+        }),
+      });
+      expect(staleRemoval.status).toBe(409);
 
       // Stale body edit (baseVersion=1) returns VERSION_MISMATCH; forceOverwrite saves 1-version rollback snapshot
       const staleBody = await jsonEnv<SyncPushResponse>(

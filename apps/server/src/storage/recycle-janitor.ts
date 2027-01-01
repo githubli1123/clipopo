@@ -137,6 +137,14 @@ export async function purgeExpiredRecycleBinAndOrphanBlobs(params: {
           for (const h of extractBlobHashesFromMediaManifest(cp.checkpoint.mediaManifest)) {
             addUserRef(referencedByUser, userId, h);
           }
+        } else if (cp.checkpoint.stepName === 'video_capture') {
+          const { blobHash, posterBlobHash, frames } = cp.checkpoint;
+          if (blobHash) addUserRef(referencedByUser, userId, blobHash);
+          if (posterBlobHash) addUserRef(referencedByUser, userId, posterBlobHash);
+          for (const frame of frames) addUserRef(referencedByUser, userId, frame.hash);
+        } else if (cp.checkpoint.stepName === 'video_analysis') {
+          for (const frame of cp.checkpoint.plan.input.frames)
+            addUserRef(referencedByUser, userId, frame.hash);
         } else if (cp.checkpoint.stepName === 'audio') {
           addUserRef(referencedByUser, userId, cp.checkpoint.audioBlobKey);
         } else if (cp.checkpoint.stepName === 'html_snapshot') {

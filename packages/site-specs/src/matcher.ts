@@ -80,7 +80,8 @@ export function urlMatchesPattern(pattern: string, rawUrl: string): boolean {
   if (parsedPattern.path === null) {
     return true;
   }
-  const path = parsedUrl.pathname.replace(/^\//, '');
+  // Normalize both sides like parseUrlPattern so /explore/ cannot stand in for a note ID.
+  const path = parsedUrl.pathname.replace(/^\//, '').replace(/\/+$/, '');
   const escaped = parsedPattern.path.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
   return new RegExp(`^${escaped}$`).test(path);
 }

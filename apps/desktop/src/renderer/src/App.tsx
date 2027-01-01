@@ -1,3 +1,4 @@
+import { useWorkspaceQueues } from './hooks/useWorkspaceQueues.js';
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react';
 import { appearance } from './appearance/bootstrap.js';
 import type { Appearance } from './appearance/preferences.js';
@@ -11,6 +12,7 @@ import {
 import { HeaderBar } from './components/HeaderBar.js';
 import { InterruptedDraftNotice } from './components/InterruptedDraftNotice.js';
 import { ReadOnlyNotice } from './components/ReadOnlyNotice.js';
+import { VerificationNotice } from './components/VerificationNotice.js';
 import { ResizeHandle } from './components/ResizeHandle.js';
 import { RightOutlinePanel } from './components/RightOutlinePanel.js';
 import type { SettingsSectionId } from './components/settings/SettingsPage.js';
@@ -20,13 +22,11 @@ import { WorkspaceMain } from './components/WorkspaceMain.js';
 import { WorkspaceModals } from './components/WorkspaceModals.js';
 import { useAppUpdate } from './hooks/useAppUpdate.js';
 import { useClipopoApp } from './hooks/useClipopoApp.js';
-import { useClipQueue } from './hooks/useClipQueue.js';
 import { useDesktopSession, type DesktopSession } from './hooks/useDesktopSession.js';
 import { useDocHistory } from './hooks/useDocHistory.js';
 import { useGlobalErrorReporter } from './hooks/useGlobalErrorReporter.js';
 import { DraftSource } from './hooks/useInterruptedDrafts.js';
 import { useReparseActions } from './hooks/useReparseActions.js';
-import { useVideoQueue } from './hooks/useVideoQueue.js';
 import { useCopyText, useWorkspaceShortcuts } from './hooks/useWorkspaceEffects.js';
 import { useWorkspaceLayout } from './hooks/useWorkspaceLayout.js';
 
@@ -48,28 +48,7 @@ function Workspace({ session }: { session: DesktopSession }): JSX.Element {
   const appUpdate = useAppUpdate(app.showToast);
   const [captureOpen, setCaptureOpen] = useState(false);
   const openCapture = useCallback(() => setCaptureOpen(!app.readOnly), [app.readOnly]);
-  const clipQueue = useClipQueue({
-    accountKey: session.accountKey,
-    hasActiveDoc: app.activeDoc !== null,
-    onTaskCompleted: (docId, title, shouldSelect) => {
-      if (shouldSelect && !editMode) app.setActiveId(docId);
-      void app.refreshAll();
-      app.showToast(`剪藏完成：「${title}」`);
-    },
-    showToast: app.showToast,
-  });
-  const videoQueue = useVideoQueue({
-    hasActiveDoc: app.activeDoc !== null,
-    onJobCompleted: (docId, title, shouldSelect) => {
-      if (shouldSelect && !editMode) {
-        clipQueue.setActiveTaskId(null);
-        app.setActiveId(docId);
-      }
-      void app.refreshAll();
-      app.showToast(`视频任务完成：「${title}」`);
-    },
-    showToast: app.showToast,
-  });
+  const { clipQueue, videoQueue } = useWorkspaceQueues(app, session, editMode);
   const ws = useWorkspaceLayout();
   const inspectorToggle = useRef<HTMLButtonElement>(null);
   const { theme, preferences } = useSyncExternalStore(appearance.subscribe, appearance.getSnapshot);
@@ -267,8 +246,22 @@ function Workspace({ session }: { session: DesktopSession }): JSX.Element {
         onApplyUpdate={() => void appUpdate.applyUpdate()}
       />
 
-      <InterruptedDraftNotice session={session} />
+      <InterruptedDraftNotice
+        session={session}
+        onSaveCopy={
+          editMode || readOnly
+            ? undefined
+            : async (draft) =>
+                app.createNote({
+                  title: (draft.title.trim() || '无标题').slice(0, 490) + '（恢复草稿）',
+                  contentMd: draft.contentMd,
+                  tags: [],
+                  copyFromId: draft.docId,
+                })
+        }
+      />
       <ReadOnlyNotice app={app} />
+      <VerificationNotice queue={clipQueue} />
       <div className="workspace-row">
         {ws.layout.sidebarVisible && ws.layout.sidebarOverlay && (
           <button

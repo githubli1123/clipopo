@@ -1,5 +1,11 @@
-import { VideoClipSettingsSchema } from '@clipopo/shared';
+import {
+  VideoAnalysisModeSchema,
+  SubmitClipJobSchema,
+  VideoClipSettingsSchema,
+} from '@clipopo/shared';
 import { z } from 'zod';
+
+const HttpUrlSchema = SubmitClipJobSchema.shape.url;
 
 export const VideoJobStageSchema = z.enum([
   'queued',
@@ -64,7 +70,7 @@ export const VideoEnqueueLocalInputSchema = z.strictObject({
 export type VideoEnqueueLocalInput = z.infer<typeof VideoEnqueueLocalInputSchema>;
 
 export const VideoEnqueueUrlsInputSchema = z.strictObject({
-  urls: z.array(z.string().min(1).max(2000)).min(1).max(20),
+  urls: z.array(HttpUrlSchema).min(1).max(20),
 });
 
 export type VideoEnqueueUrlsInput = z.infer<typeof VideoEnqueueUrlsInputSchema>;
@@ -75,6 +81,11 @@ export const VideoMediaActionInputSchema = z.object({
 });
 
 export type VideoMediaActionInput = z.infer<typeof VideoMediaActionInputSchema>;
+
+export const AnalyzeVideoSchema = VideoMediaActionInputSchema.extend({
+  mode: VideoAnalysisModeSchema,
+}).strict();
+export type AnalyzeVideo = z.infer<typeof AnalyzeVideoSchema>;
 
 export const VideoAttachLocalMediaInputSchema = z.object({
   docId: z.string().min(1).max(128),
@@ -99,6 +110,11 @@ export const VideoEnqueueLocalResultSchema = z.object({
 
 export type VideoEnqueueLocalResult = z.infer<typeof VideoEnqueueLocalResultSchema>;
 
+export const VideoEnqueueUrlsResultSchema = VideoEnqueueLocalResultSchema.extend({
+  duplicates: z.array(z.object({ url: HttpUrlSchema, docId: z.string().min(1) })),
+});
+export type VideoEnqueueUrlsResult = z.infer<typeof VideoEnqueueUrlsResultSchema>;
+
 export const VideoJobIdInputSchema = z.object({
   jobId: z.string().min(1).max(128),
 });
@@ -111,6 +127,7 @@ export const VideoQueueUpdateEventSchema = z.object({
     .object({
       jobId: z.string().min(1),
       docId: z.string().min(1),
+      warning: z.string().optional(),
       title: z.string(),
     })
     .optional(),

@@ -15,13 +15,18 @@ import {
   settleViewportZero,
   type ExtractedPageState,
 } from '@clipopo/capture-engine';
+import { readVideoTimeline, type BrowserTimeline } from './video-timeline.js';
+import { VideoMaterialUnavailable } from '../media/video-material-unavailable.js';
 import type { LoggerPort } from '@clipopo/core';
 import {
+  isXiaohongshuPostUrl,
+  isXiaohongshuVideoPost,
   throwAppError,
   type CleanRequest,
   type ClipJobEgress,
   type ClipJobGateReason,
   type SiteSpec,
+  type SubmitHtmlSnapshotResponse,
 } from '@clipopo/shared';
 import type { BrowserContext, Page } from 'playwright-core';
 import {
@@ -50,7 +55,9 @@ export interface CapturedCookieEntry {
 export type CloudCaptureOutcome =
   | {
       readonly kind: 'captured';
+      readonly video?: BrowserTimeline;
       readonly cleanRequest: CleanRequest;
+      readonly snapshot?: SubmitHtmlSnapshotResponse;
       readonly finalUrl: string;
       readonly cookies: readonly CapturedCookieEntry[];
       readonly proxy: ResolvedPlaywrightProxy | undefined;
@@ -64,14 +71,18 @@ export type CloudCaptureOutcome =
       readonly message: string;
     };
 
+interface CaptureParams {
+  readonly url: string;
+  readonly video?: { longConfirmed: boolean };
+  readonly submitPost?: (request: CleanRequest) => Promise<SubmitHtmlSnapshotResponse>;
+  readonly egress: ClipJobEgress;
+  readonly siteSpecs?: readonly SiteSpec[];
+  readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
+}
+
 export interface CloudArticleCapturer {
-  capture(params: {
-    readonly url: string;
-    readonly egress: ClipJobEgress;
-    readonly siteSpecs?: readonly SiteSpec[];
-    readonly timeoutMs: number;
-    readonly signal?: AbortSignal;
-  }): Promise<CloudCaptureOutcome>;
+  capture(params: CaptureParams): Promise<CloudCaptureOutcome>;
 }
 
 function resolveUserAgentForUrl(url: string, siteSpecs: readonly SiteSpec[]): string {
@@ -80,18 +91,17 @@ function resolveUserAgentForUrl(url: string, siteSpecs: readonly SiteSpec[]): st
   return mode === 'native' ? formatNativeCaptureUserAgent('') : formatChromeCaptureUserAgent('');
 }
 
-async function runPageExtraction(params: {
-  readonly page: Page;
-  readonly context: BrowserContext;
-  readonly url: string;
-  readonly activeSpecs: readonly SiteSpec[];
-  readonly proxy: ResolvedPlaywrightProxy | undefined;
-  readonly userAgent: string;
-  readonly timeoutMs: number;
-  readonly networkGuard: RunnerNetworkGuard;
-  readonly logger: LoggerPort;
-  readonly signal?: AbortSignal;
-}): Promise<CloudCaptureOutcome> {
+async function runPageExtraction(
+  params: CaptureParams & {
+    readonly page: Page;
+    readonly context: BrowserContext;
+    readonly activeSpecs: readonly SiteSpec[];
+    readonly proxy: ResolvedPlaywrightProxy | undefined;
+    readonly userAgent: string;
+    readonly networkGuard: RunnerNetworkGuard;
+    readonly logger: LoggerPort;
+  },
+): Promise<CloudCaptureOutcome> {
   const { page, context, url, activeSpecs, proxy, userAgent, timeoutMs, networkGuard, logger } =
     params;
   const snapshotScript = buildSnapshotScript(DESKTOP_CAPTURE_OPTIONS);
@@ -162,9 +172,11 @@ async function runPageExtraction(params: {
           message: `HTTP ${String(mainStatus)} blocked on cloud runner`,
         };
       }
-      throwAppError('INTERNAL_ERROR', 'Cloud capture timed out without visible article content', {
-        retryable: true,
-      });
+      if (!params.video)
+        throwAppError('INTERNAL_ERROR', 'Cloud capture timed out without visible article content', {
+          retryable: true,
+        });
+      if ((await page.locator('video,audio').count()) === 0) throw new VideoMaterialUnavailable();
     }
 
     const spec = stage1.spec;
@@ -239,6 +251,8 @@ async function runPageExtraction(params: {
     }
 
     if (isCapturedSnapshotEmptyShell(merged.html, hints.length)) {
+      if (params.video)
+        throw new VideoMaterialUnavailable('公开页面未加载出音视频内容，请在电脑上重新采集。');
       throwAppError('INTERNAL_ERROR', 'Captured HTML snapshot is an empty shell', {
         retryable: true,
       });
@@ -258,20 +272,37 @@ async function runPageExtraction(params: {
       path: c.path,
     }));
 
+    const cleanRequest: CleanRequest = {
+      url: finalUrl,
+      html: merged.html,
+      capturedAt: new Date().toISOString(),
+      captureProfile: 'desktop',
+      metaHints: merged.metaHints,
+      ...(hints.length > 0 ? { mediaHints: hints } : {}),
+    };
+    // Keep the original player alive until the server decides whether this post is a video.
+    const post = isXiaohongshuVideoPost(url, finalUrl);
+    const snapshot = post ? await params.submitPost?.(cleanRequest) : undefined;
+    const video =
+      !!params.video || (snapshot?.outcome === 'cleaned' && snapshot.job.pool === 'video');
+    if (video && isXiaohongshuPostUrl(url) && (!post || page.url() !== finalUrl))
+      throw new VideoMaterialUnavailable('小红书原视频页面已变更，请在电脑上重新采集。');
     return {
       kind: 'captured',
+      video: video
+        ? await readVideoTimeline(
+            page,
+            !!params.video?.longConfirmed,
+            timeoutMs,
+            post ? (stateSnap?.mediaHints ?? []) : undefined,
+          )
+        : undefined,
       finalUrl,
       cookies,
       proxy,
       userAgent,
-      cleanRequest: {
-        url: finalUrl,
-        html: merged.html,
-        capturedAt: new Date().toISOString(),
-        captureProfile: 'desktop',
-        metaHints: merged.metaHints,
-        ...(hints.length > 0 ? { mediaHints: hints } : {}),
-      },
+      cleanRequest,
+      snapshot,
     };
   } catch (error: unknown) {
     if (error instanceof CloudGateDetectedError) {
@@ -323,14 +354,12 @@ export function createPlaywrightArticleCapturer(deps: {
           return runPageExtraction({
             page,
             context,
-            url: params.url,
+            ...params,
             activeSpecs,
             proxy: egressInfo.proxy,
             userAgent,
-            timeoutMs: params.timeoutMs,
             networkGuard: deps.networkGuard,
             logger: deps.logger,
-            signal: params.signal,
           });
         },
       );

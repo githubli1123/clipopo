@@ -15,3 +15,10 @@
 .notice button {
   flex-shrink: 0;
 }
+.verification {
+  composes: notice;
+  flex-wrap: wrap;
+  color: var(--warning);
+  background: var(--warning-soft);
+  overflow-wrap: anywhere;
+}

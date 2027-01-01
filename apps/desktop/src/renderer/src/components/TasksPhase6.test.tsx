@@ -6,6 +6,8 @@ import type { ClipTaskDto, VideoJobDto } from '../../../shared/ipc.js';
 import { ClipTaskView } from './ClipTaskView.js';
 import { MarkdownImage } from './MarkdownImage.js';
 import { SidebarTaskRow } from './SidebarTaskRow.js';
+import { VerificationNotice } from './VerificationNotice.js';
+import { findActiveReparseForDoc } from '../utils/reparse.js';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -27,6 +29,76 @@ afterEach(() => {
 });
 
 describe('Phase 6 task & media feedback states', () => {
+  it('offers verification actions on return without switching documents or claiming success', async () => {
+    vi.useFakeTimers();
+    try {
+      const verifyClipTask = vi.fn().mockResolvedValue(undefined);
+      const task: ClipTaskDto = {
+        id: 'pending',
+        docId: 'stub',
+        url: 'https://example.org/story',
+        displayTitle: 'Example',
+        status: 'running',
+        stage: 'waiting_user',
+        message: '已看到正文了吗？',
+        error: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        verificationExpiresAt: new Date(Date.now() + 5000).toISOString(),
+        verificationPageClosed: true,
+      };
+      expect(findActiveReparseForDoc('another', [task], [])).toBeNull();
+      expect(findActiveReparseForDoc('stub', [task], [])).toMatchObject({
+        taskId: 'pending',
+        label: '等待继续采集',
+        verification: 'closed',
+      });
+      function render(activeTaskId: string | null, closed: boolean) {
+        act(() =>
+          root.render(
+            <VerificationNotice
+              queue={{
+                tasks: [{ ...task, verificationPageClosed: closed }],
+                activeTaskId,
+                verifyClipTask,
+              }}
+            />,
+          ),
+        );
+      }
+      render(null, false);
+      expect(host.textContent).toBe('');
+      render('pending', true);
+      expect(host.textContent).toBe('');
+      render(null, true);
+      expect(host.textContent).toContain('example.org');
+      expect(host.textContent).not.toContain('验证通过');
+      expect(verifyClipTask).not.toHaveBeenCalled();
+      for (const button of host.querySelectorAll('button')) {
+        await act(async () => {
+          button.click();
+          await Promise.resolve();
+        });
+      }
+      expect(verifyClipTask.mock.calls).toEqual([
+        [{ taskId: 'pending', action: 'takeover' }],
+        [{ taskId: 'pending', action: 'resume' }],
+      ]);
+      task.error = task.message = '还没读到正文，请重新打开网页。';
+      render(null, true);
+      expect(host.querySelector('[role="status"]')?.textContent).toContain('还没读到正文');
+      expect([...host.querySelectorAll('button')].map((button) => button.textContent)).toEqual([
+        '重新打开网页',
+      ]);
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(host.textContent).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('renders waiting and failed ClipTaskView states with actionable controls', async () => {
     const verified = Promise.withResolvers<void>();
     const onVerify = vi.fn(() => verified.promise);
@@ -77,6 +149,28 @@ describe('Phase 6 task & media feedback states', () => {
         ?.click(),
     );
     expect(onCancel).toHaveBeenCalledWith('t1');
+
+    act(() =>
+      root.render(
+        <ClipTaskView
+          task={{
+            ...task,
+            verificationExpiresAt: new Date(Date.now() + 60000).toISOString(),
+            verificationPageClosed: true,
+            message: '还没读到正文，请重新打开网页。',
+            error: '还没读到正文，请重新打开网页。',
+          }}
+          onVerify={onVerify}
+          onCancel={onCancel}
+          onRetry={onRetry}
+          onDismiss={onDismiss}
+          onCopyUrl={onCopyUrl}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain('需重新打开网页');
+    expect(host.textContent).not.toContain('继续采集');
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('还没读到正文');
 
     act(() =>
       root.render(

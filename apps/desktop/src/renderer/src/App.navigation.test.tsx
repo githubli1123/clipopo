@@ -15,6 +15,8 @@ const flush = vi.fn<() => Promise<boolean>>();
 const showToast = vi.fn();
 const refreshAll = vi.fn<() => Promise<void>>();
 const enqueueClips = vi.fn<ClipopoDesktopBridge['enqueueClips']>();
+const enqueueVideoUrls = vi.fn();
+const reparseArticleDoc = vi.fn<ClipopoDesktopBridge['reparseArticleDoc']>();
 const retryClipTask = vi.fn<ClipopoDesktopBridge['retryClipTask']>();
 let update: (event: ClipQueueUpdateEvent) => void;
 let account: string;
@@ -59,7 +61,7 @@ vi.mock('./hooks/useClipopoApp.js', () => ({
   },
 }));
 vi.mock('./hooks/useVideoQueue.js', () => ({
-  useVideoQueue: () => ({ jobs: [], setActiveJobId: vi.fn() }),
+  useVideoQueue: () => ({ jobs: [], setActiveJobId: vi.fn(), enqueueVideoUrls }),
 }));
 vi.mock('./components/DocumentCanvas.js', () => ({
   DocumentCanvas({ flushRef, editMode }: DocumentCanvasProps) {
@@ -85,6 +87,7 @@ beforeEach(async () => {
   };
   vi.stubGlobal('clipopoBridge', {
     enqueueClips,
+    reparseArticleDoc,
     retryClipTask,
     listClipTasks: () => Promise.resolve({ ok: true, value: [] }),
     onClipQueueUpdate: (listener: typeof update) => {
@@ -218,6 +221,35 @@ async function submit(urls: string[]) {
   return trigger;
 }
 
+it('uses a server task to overwrite or copy a duplicate video and keeps an unsaved draft', async () => {
+  const url = 'https://www.youtube.com/watch?v=preview';
+  const docId = '0';
+  enqueueVideoUrls.mockResolvedValue([{ url, docId }]);
+  reparseArticleDoc.mockResolvedValue({
+    ok: true,
+    traceId: 'task',
+    value: { ...task, url, video: true },
+  });
+  await click('编辑');
+  flush.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  await submit([url]);
+  await click('重新抓取并覆盖');
+  expect(reparseArticleDoc).not.toHaveBeenCalled();
+  expect(host.querySelector('dialog [role=alert]')).not.toBeNull();
+  await click('重新抓取并覆盖');
+  expect(reparseArticleDoc).toHaveBeenCalledExactlyOnceWith({
+    docId,
+    mode: 'full',
+    targetMode: 'overwrite',
+  });
+  expect(host.querySelector('dialog')).toBeNull();
+  await submit([url]);
+  await click('另存为新篇');
+  expect(reparseArticleDoc).toHaveBeenLastCalledWith({ docId, mode: 'full', targetMode: 'copy' });
+  expect(enqueueClips).not.toHaveBeenCalled();
+  expect(flush).toHaveBeenCalledTimes(2);
+});
+
 it('opens an existing document only after saving the current draft and restores focus', async () => {
   await click('编辑');
   flush.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
@@ -323,6 +355,21 @@ it('disables writes offline and drops pending duplicate choices and task updates
   expect(host.querySelector('dialog')).toBeNull();
 });
 
+it('reports missing video materials without switching away from the current document', () => {
+  const completed = { taskId: 'job', docId: '1', title: '海边' };
+  const degradedReasons = ['未获取平台字幕', '原片未上云', '仅获取 1 张视频画面'];
+  act(() => update({ tasks: [], completed: { ...completed, degradedReasons } }));
+  expect(showToast).toHaveBeenCalledExactlyOnceWith(
+    '视频笔记已保存，未获取平台字幕、原片未上云、仅获取 1 张视频画面 ·「海边」',
+  );
+  expect(host.querySelector('header strong')?.textContent).toBe('地图');
+  const long = { ...completed, degradedReasons, title: '🎬'.repeat(250) };
+  act(() => update({ tasks: [], completed: long }));
+  expect(showToast).toHaveBeenLastCalledWith(expect.stringContaining('🎬'.repeat(40) + '…」'));
+  act(() => update({ tasks: [], completed: { ...completed, degradedReasons: [] } }));
+  expect(showToast).toHaveBeenLastCalledWith('剪藏完成：「海边」');
+});
+
 it('deduplicates repeated sync errors, follows a retried task and opens only its result', async () => {
   const failed: ClipTaskDto = {
     ...task,
@@ -348,6 +395,7 @@ it('deduplicates repeated sync errors, follows a retried task and opens only its
   expect(host.textContent).toContain('已提交，等待接单');
   expect(host.textContent).not.toContain('采集失败');
   act(() => update({ tasks: [], completed: { taskId: 'retry', docId: '1', title: '图例' } }));
+  expect(showToast).toHaveBeenLastCalledWith('剪藏完成：「图例」');
   expect(host.querySelector('header strong')?.textContent).toBe('图例');
   expect(refreshAll).toHaveBeenCalledTimes(2);
 });

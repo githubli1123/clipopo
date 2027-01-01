@@ -84,6 +84,7 @@ export function registerTransferHandlers(deps: {
             flattenedFolderCount: 0,
             assetCount: 0,
             skippedCount: 0,
+            attachmentIssues: [],
             errors: [],
           };
         }
@@ -107,6 +108,7 @@ export function registerTransferHandlers(deps: {
         flattenedFolderCount: result.flattenedFolderCount,
         assetCount: result.assetCount,
         skippedCount: result.skippedCount,
+        attachmentIssues: [...result.attachmentIssues],
         errors: [...result.errors],
       };
     },

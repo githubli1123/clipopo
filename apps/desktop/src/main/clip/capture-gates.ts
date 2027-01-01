@@ -26,8 +26,10 @@ import type { BrowserWindow } from 'electron';
 import type { ClipProgressEvent } from '../../shared/ipc.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import { registerClipNetworkLifecycleObserver } from './clip-session.js';
+import { VerificationRequired } from './verification-required.js';
 
 export interface GateWaitOptions {
+  readonly reportGates?: boolean;
   readonly signal?: AbortSignal;
   readonly onProgress?: (event: ClipProgressEvent) => void;
   /**
@@ -291,6 +293,12 @@ export function createElectronSpaDriver(params: {
     nowMs: () => Date.now(),
     sleep,
     async onHumanGate({ spec, gateKind, intendedTargetUrl }) {
+      if (options?.reportGates) {
+        throw new VerificationRequired(
+          gateKind === 'challenge' ? 'challenge' : 'login_required',
+          win.webContents.getTitle(),
+        );
+      }
       const targetUrl = await waitForHumanGatePass({
         win,
         initialSpec: spec,

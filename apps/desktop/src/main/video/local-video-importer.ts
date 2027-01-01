@@ -31,6 +31,7 @@ export interface LocalVideoImportInput {
 }
 
 export interface LocalVideoImportRunOptions {
+  readonly confirmDuration?: (seconds: number) => Promise<boolean>;
   readonly signal?: AbortSignal;
   readonly onProgress?: (stage: VideoJobStage, message: string) => void;
   readonly onTrace?: VideoTraceCallback;
@@ -118,6 +119,14 @@ export class LocalVideoImporter {
       );
     }
 
+    if (
+      !signal.aborted &&
+      probed?.durationSec &&
+      probed.durationSec > 7200 &&
+      !(await runOptions?.confirmDuration?.(probed.durationSec))
+    ) {
+      return err(createAppError('FORBIDDEN', '未确认长视频导入'));
+    }
     if (signal.aborted) {
       return err(createAppError('FORBIDDEN', '视频导入已取消', { retryable: true }));
     }

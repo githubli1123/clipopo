@@ -14,7 +14,7 @@ interface CaptureModalProps {
   readonly onClose: () => void;
   readonly onEnqueueClips: (urls: string[]) => Promise<ClipEnqueueResult>;
   readonly onResolveDuplicate: ResolveDuplicate;
-  readonly onEnqueueVideoUrls: (urls: string[]) => Promise<boolean>;
+  readonly onEnqueueVideoUrls: (urls: string[]) => Promise<ClipEnqueueResult['duplicates'] | null>;
   readonly onPickAndImportLocalVideos: () => Promise<boolean>;
   readonly onCreateNote: (input: DocsCreateNoteInput) => Promise<boolean>;
 }
@@ -60,7 +60,7 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
     try {
       const [articles, videos] = await Promise.allSettled([
         articleUrls.length ? onEnqueueClips(articleUrls) : null,
-        videoUrls.length ? onEnqueueVideoUrls(videoUrls) : true,
+        videoUrls.length ? onEnqueueVideoUrls(videoUrls) : [],
       ]);
       const result = articles.status === 'fulfilled' ? articles.value : null;
       const failed =
@@ -77,7 +77,11 @@ export function CaptureModal(props: CaptureModalProps): JSX.Element {
         if (failed.length !== detectedUrls.length) setUrlInput(failed.join('\n'));
         setUrlError(`${failed.length} 条链接未加入队列，可重试。${reason}`);
       }
-      if (result?.duplicates.length) setDuplicates(result.duplicates);
+      const matches = [
+        ...(result?.duplicates ?? []),
+        ...(videos.status === 'fulfilled' ? (videos.value ?? []) : []),
+      ];
+      if (matches.length) setDuplicates(matches);
       else if (!failed.length) onClose();
     } finally {
       setSubmitting(false);

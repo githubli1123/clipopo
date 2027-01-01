@@ -1,3 +1,4 @@
+import { classifyClipUrl } from '@clipopo/shared';
 import type { JSX, RefObject } from 'react';
 import type { Appearance } from '../appearance/preferences.js';
 import type { useClipopoApp } from '../hooks/useClipopoApp.js';
@@ -85,6 +86,11 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
       if (!(await onSelectDoc(docId)))
         throw new Error('当前草稿尚未保存。请先保存后再打开已有文档。');
       await app.refreshAll();
+      return;
+    }
+    if (classifyClipUrl(url).kind === 'video') {
+      if (!(await reparse.submitClipReparse({ docId, mode: 'full', targetMode: choice })))
+        throw new Error('未能提交视频重新解析，请重试。');
       return;
     }
     if (choice === 'overwrite' && editMode && app.activeDoc?.id === docId) {
@@ -177,7 +183,7 @@ export function WorkspaceModals(props: WorkspaceModalsProps): JSX.Element {
           initialVideoMode={reparse.modalTarget.videoMode}
           onClose={reparse.closeModal}
           onOpenBrowser={reparse.openSourceBrowser}
-          onSubmitArticle={reparse.submitArticleReparse}
+          onSubmitClip={reparse.submitClipReparse}
           onSubmitVideo={reparse.submitVideoReparse}
         />
       )}

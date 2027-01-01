@@ -90,5 +90,7 @@ export function mediaChanges(before: MediaAsset, after: MediaAsset): DocumentMed
     if (after[key] !== undefined && after[key] !== before[key])
       Object.assign(patch, { [key]: after[key] });
   }
+  if (patch.blobHash !== undefined && ['video', 'embed', 'audio'].includes(before.kind))
+    patch.expectedBlobHash = before.blobHash ?? null;
   return patch;
 }

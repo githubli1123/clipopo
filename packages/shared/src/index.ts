@@ -1,4 +1,6 @@
 export * from './ai.js';
+export * from './video-analysis.js';
+export * from './video-note-materials.js';
 export * from './auth.js';
 export * from './blob.js';
 export * from './clip.js';
@@ -16,3 +18,5 @@ export * from './release.js';
 export * from './site-spec.js';
 export * from './sync.js';
 export * from './video.js';
+
+export { HttpUrlSchema } from './primitives.js';

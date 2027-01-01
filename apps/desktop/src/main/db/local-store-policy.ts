@@ -6,6 +6,7 @@ import {
   parseMediaManifestJson,
 } from './blob-refs.js';
 import { asString, asStringArray } from './local-store-kv.js';
+import { CAPTURE_SOURCE_PREFIX } from './local-media.js';
 import { mapDocumentRow } from './local-store-sync.js';
 import type { LocalDocument } from './types.js';
 
@@ -35,13 +36,16 @@ export function listCloudSyncDocsWithAssetsInDb(
     .map(mapDocumentRow);
 }
 
-export function getReferencedBlobHashesAllAccountsInDb(db: DatabaseSync): Set<string> {
+export function getReferencedBlobHashesAllAccountsInDb(
+  db: DatabaseSync,
+  except?: { workspace: string; id: string },
+): Set<string> {
   const retained = `d.deleted_at IS NULL OR julianday(d.deleted_at) > julianday('now') - ?`;
   const rows = db
     .prepare(
-      `SELECT asset_hashes_json, content_md, media_manifest_json FROM documents d WHERE ${retained}`,
+      `SELECT asset_hashes_json, content_md, media_manifest_json FROM documents d WHERE (${retained}) AND NOT (workspace = ? AND id = ?)`,
     )
-    .all(RECYCLE_BIN_RETENTION_DAYS);
+    .all(RECYCLE_BIN_RETENTION_DAYS, except?.workspace ?? '', except?.id ?? '');
   const refs = new Set<string>();
   for (const row of rows) {
     for (const h of asStringArray(row['asset_hashes_json'])) {
@@ -62,5 +66,12 @@ export function getReferencedBlobHashesAllAccountsInDb(db: DatabaseSync): Set<st
     )
     .all(RECYCLE_BIN_RETENTION_DAYS);
   for (const row of localMedia) refs.add(asString(row['hash']));
+  const pending = db
+    .prepare(
+      `SELECT json_extract(value, '$.hash') AS hash FROM kv_state
+       WHERE key GLOB ? AND json_valid(value)`,
+    )
+    .all(CAPTURE_SOURCE_PREFIX + '*');
+  for (const row of pending) refs.add(asString(row['hash']));
   return refs;
 }

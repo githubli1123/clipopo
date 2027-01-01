@@ -49,7 +49,7 @@ export function useDesktopSession() {
       ? JSON.stringify([normalizeServerUrl(authState.serverUrl), authState.user.id])
       : null;
 
-  const { source, pending, dismiss, keepDraft } = useInterruptedDrafts(accountKey);
+  const { source, pending, dismiss, storageError, keepDraft } = useInterruptedDrafts(accountKey);
 
   // Ignore late poll results from the previous workspace, including a logout and
   // a subsequent sign-in to the same account.
@@ -78,6 +78,7 @@ export function useDesktopSession() {
     checkSession,
     source,
     pending,
+    storageError,
     dismiss,
   };
 }

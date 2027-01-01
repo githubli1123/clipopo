@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyClipUserAgent,
   formatChromeClipUserAgent,
-  formatNativeClipUserAgent,
+  resolveClipUserAgent,
   isRuntimeNativeUaHost,
   markHostNativeUa,
   normalizeUaHostKey,
@@ -12,9 +12,6 @@ import {
 
 const SAMPLE_ELECTRON_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) @clipopo/desktop/0.0.0 Chrome/145.0.7632.0 Electron/45.6.1 Safari/537.36';
-
-const CLEAN_NATIVE_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.7632.0 Electron/45.6.1 Safari/537.36';
 
 const CLEAN_CHROME_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36';
@@ -37,9 +34,9 @@ describe('clip-ua strategy', () => {
     resetRuntimeNativeUaHosts();
   });
 
-  it('formats native UA by stripping only Clipopo tokens and preserving Electron', () => {
-    expect(formatNativeClipUserAgent(SAMPLE_ELECTRON_UA)).toBe(CLEAN_NATIVE_UA);
-    expect(formatNativeClipUserAgent('', '145.0.7632.0', '45.6.1')).toBe(CLEAN_NATIVE_UA);
+  it('keeps the exact runtime UA in native mode without inventing a platform', () => {
+    expect(resolveClipUserAgent('native')).toBe(SAMPLE_ELECTRON_UA);
+    expect(resolveClipUserAgent('native', '')).toBe('');
   });
 
   it('formats chrome UA with Chromium UA Reduction and without Electron/Clipopo tokens', () => {
@@ -68,7 +65,7 @@ describe('clip-ua strategy', () => {
 
   it('applies UA only when current WebContents UA differs from target mode', () => {
     const setUserAgent = vi.fn();
-    let currentUa = CLEAN_NATIVE_UA;
+    let currentUa = SAMPLE_ELECTRON_UA;
     const wc = {
       getUserAgent: () => currentUa,
       setUserAgent: (next: string) => {
@@ -97,6 +94,6 @@ describe('clip-ua strategy', () => {
       mode: 'native',
       changed: true,
     });
-    expect(setUserAgent).toHaveBeenLastCalledWith(CLEAN_NATIVE_UA);
+    expect(setUserAgent).toHaveBeenLastCalledWith(SAMPLE_ELECTRON_UA);
   });
 });

@@ -221,6 +221,7 @@ describe('Phase 5 SettingsPage', () => {
         assetCount: 3,
         skippedCount: 0,
         errors: [],
+        attachmentIssues: [{ path: '示例.md', message: '图.png（找不到附件）' }],
       },
     });
     const unusedBridgeResult = vi.fn().mockResolvedValue({
@@ -284,6 +285,7 @@ describe('Phase 5 SettingsPage', () => {
     });
     expect(importMarkdown).toHaveBeenCalledWith({ mode: 'directory' });
     expect(host.textContent).toContain('其中 2 篇超过 3 层目录已自动归入第 3 层');
+    expect(host.querySelector('details')?.textContent).toContain('图.png（找不到附件）');
     expect(onDocumentsChanged).toHaveBeenCalledTimes(1);
 
     const exportBtn = Array.from(host.querySelectorAll('button')).find((b) =>

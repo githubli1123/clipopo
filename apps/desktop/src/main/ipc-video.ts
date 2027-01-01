@@ -1,7 +1,10 @@
+import type { VideoAnalysis } from './video/video-analysis.js';
+import { splitVideoBookmarks } from './video/video-key-normalizer.js';
 import type { LoggerPort } from '@clipopo/core';
 import { throwAppError, toAppException } from '@clipopo/shared';
 import { dialog } from 'electron';
 import {
+  AnalyzeVideoSchema,
   EmptyIpcInputSchema,
   IPC_CHANNELS,
   VideoAttachLocalMediaInputSchema,
@@ -35,8 +38,13 @@ export function registerVideoHandlers(deps: {
   readonly logger: LoggerPort;
   readonly localStore: Pick<
     LocalStore,
-    'getCloudDocument' | 'requireAuthSession' | 'workspaceSignal'
+    | 'listDocumentSummaries'
+    | 'getCloudDocument'
+    | 'getDocument'
+    | 'requireAuthSession'
+    | 'workspaceSignal'
   >;
+  readonly videoAnalysis: VideoAnalysis;
   readonly videoQueue: VideoJobQueue;
   readonly remoteVideoRunner: RemoteVideoRunner;
   readonly videoSettingsStore: VideoSettingsStore;
@@ -59,6 +67,28 @@ export function registerVideoHandlers(deps: {
     if (!doc || doc.deletedAt) throwAppError('NOT_FOUND', '找不到可编辑的云端文档');
     return doc;
   }
+
+  registerSafeIpcHandler({
+    channel: IPC_CHANNELS.VIDEO_ANALYZE,
+    logger,
+    inputSchema: AnalyzeVideoSchema,
+    handler: ({ input }) =>
+      deps.videoAnalysis.run(
+        input,
+        async (message, detail, action) =>
+          (
+            await dialog.showMessageBox({
+              type: 'question',
+              message,
+              detail,
+              buttons: ['取消', action],
+              cancelId: 0,
+              defaultId: 0,
+              noLink: true,
+            })
+          ).response === 1,
+      ),
+  });
 
   registerSafeIpcHandler({
     channel: IPC_CHANNELS.VIDEO_PICK_LOCAL_FILES,
@@ -112,7 +142,14 @@ export function registerVideoHandlers(deps: {
     inputSchema: VideoEnqueueUrlsInputSchema,
     handler: ({ input }) => {
       localStore.requireAuthSession();
-      return videoQueue.enqueueVideoUrls(input);
+      const { pending, duplicates, skipped } = splitVideoBookmarks(
+        input.urls,
+        localStore.listDocumentSummaries({ kind: 'video_note' }),
+      );
+      const result = pending.length
+        ? videoQueue.enqueueVideoUrls({ urls: pending })
+        : { enqueued: [], skippedDuplicates: 0 };
+      return { ...result, skippedDuplicates: result.skippedDuplicates + skipped, duplicates };
     },
   });
 
@@ -136,15 +173,55 @@ export function registerVideoHandlers(deps: {
     logger,
     inputSchema: VideoMediaActionInputSchema,
     handler: async ({ input }) => {
-      videoDocument(input.docId);
-      const res = await remoteVideoRunner.releaseArchivedVideo({
-        docId: input.docId,
-        mediaId: input.mediaId,
+      const doc = videoDocument(input.docId);
+      const scope = localStore.workspaceSignal;
+      const cloud = doc.mediaManifest.find((item) => item.id === input.mediaId);
+      const asset = localStore
+        .getDocument(input.docId)
+        ?.mediaManifest.find((item) => item.id === input.mediaId);
+      if (!asset?.blobHash || !cloud) throwAppError('NOT_FOUND', '未找到原片');
+      const { response } = await dialog.showMessageBox({
+        type: 'question',
+        message: '管理原片 · ' + (asset.title || doc.title),
+        detail: cloud.blobHash
+          ? '清理本机缓存会保留云端原片，下次播放时重新下载。移除云端原片会影响所有设备。'
+          : '这份原片仅保存在本机。移除后保留笔记和封面，来源网站可能无法再次下载。',
+        buttons: cloud.blobHash
+          ? ['取消', '清理本机缓存', '移除云端原片…']
+          : ['取消', '移除本机原片'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
       });
-      if (!res.ok) {
-        throw toAppException(res.error);
+      scope.throwIfAborted();
+      if (response === 0) return null;
+      const action = response === 2 ? 'cloud' : 'local';
+      if (action === 'cloud') {
+        const confirmation = await dialog.showMessageBox({
+          type: 'warning',
+          message: '从所有设备移除此笔记的原片？',
+          detail: '笔记、封面和来源链接会保留。此操作无法撤销，来源网站可能无法再次下载。',
+          buttons: ['取消', '确认移除云端原片'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        });
+        scope.throwIfAborted();
+        if (confirmation.response !== 1) return null;
       }
-      return toDocDto(res.value);
+      const res = await remoteVideoRunner.releaseArchivedVideo({
+        ...input,
+        action,
+        expectedHash: asset.blobHash,
+      });
+      if (!res.ok) throw toAppException(res.error);
+      const message =
+        action === 'cloud'
+          ? '已移除这篇笔记的云端原片，笔记与封面已保留'
+          : cloud.blobHash
+            ? '已清理本机缓存，云端原片已保留'
+            : '已解除本机原片关联，笔记与封面已保留';
+      return { doc: toDocDto(res.value), message };
     },
   });
 
@@ -173,6 +250,7 @@ export function registerVideoHandlers(deps: {
     handler: ({ input }) => {
       const doc = videoDocument(input.docId);
       return videoQueue.enqueueRegenerateNote({
+        expectedVersion: doc.baseVersion,
         docId: input.docId,
         displayTitle: doc.title,
         ...(doc.sourceUrl ? { sourceUrl: doc.sourceUrl } : {}),

@@ -1,3 +1,4 @@
+import { executeVideo } from './execute-video.js';
 import type { LoggerPort } from '@clipopo/core';
 import {
   isAppError,
@@ -6,17 +7,18 @@ import {
   type ClipJobDto,
   type ClipJobLease,
 } from '@clipopo/shared';
-import type { LocalStore } from '../db/local-store.js';
 import type { ClipJobAccount } from '../sync/clip-jobs-client.js';
 import type { SyncEngine } from '../sync/sync-engine.js';
 import { isSafeExternalUrl } from './capturer-security.js';
-import { executeArticle, type ArticleDeps } from './execute-article.js';
+import type { CapturedPage } from './electron-capturer.js';
+import { articleMediaWork, executeArticle, type ArticleDeps } from './execute-article.js';
+
+type ReadPage = () => Promise<CapturedPage>;
 
 interface DesktopDeps extends ArticleDeps {
-  localStore: LocalStore;
   syncEngine: Pick<SyncEngine, 'syncNow'>;
   logger: LoggerPort;
-  openVerification: (url: string) => void;
+  openVerification: (url: string, onClose: () => void | Promise<void>) => ReadPage;
   preventSleep: () => () => void;
   onChange: () => void;
 }
@@ -29,7 +31,12 @@ export class DesktopRunner {
   private verification?: {
     lease: ClipJobLease;
     url: string;
-    proceed: () => void;
+    pageClosed: boolean;
+    pageError?: string;
+    read: ReadPage;
+    needsPage: boolean;
+    snapshot?: Promise<CapturedPage>;
+    proceed: (page?: CapturedPage) => void;
     account: ClipJobAccount;
   };
   private cleanup?: NodeJS.Timeout;
@@ -103,16 +110,56 @@ export class DesktopRunner {
 
   verificationFor(job: ClipJobDto) {
     const pending = this.verification;
-    if (!pending || pending.lease.jobId !== job.id) return;
+    if (!pending || pending.account.signal.aborted || pending.lease.jobId !== job.id) return;
     if (
       job.status === 'capturing' &&
       job.lease.ownerId === pending.lease.ownerId &&
-      job.lease.expiresAt === pending.lease.expiresAt
+      job.lease.expiresAt === pending.lease.expiresAt &&
+      Date.parse(pending.lease.expiresAt) > Date.now()
     )
-      return pending.lease.expiresAt;
+      return {
+        expiresAt: pending.lease.expiresAt,
+        pageClosed: pending.pageClosed,
+        pageError: pending.pageError,
+      };
     if (job.status === 'canceled' || job.status === 'failed' || job.status === 'completed')
       this.cancel(job.id);
     return;
+  }
+
+  private openVerification(url: string, lease: ClipJobLease) {
+    const read = this.deps.openVerification(url, () => {
+      const pending = this.verification;
+      if (
+        !pending ||
+        pending.read !== read ||
+        pending.lease !== lease ||
+        pending.account.signal.aborted ||
+        Date.parse(lease.expiresAt) <= Date.now()
+      )
+        return;
+      const reportClose = (pageError?: string) => {
+        if (
+          this.verification !== pending ||
+          pending.read !== read ||
+          pending.account.signal.aborted
+        )
+          return;
+        pending.pageClosed = true;
+        pending.pageError = pageError;
+        this.deps.onChange();
+      };
+      if (!pending.needsPage) return reportClose();
+      pending.snapshot ??= read();
+      return pending.snapshot.then(
+        () => reportClose(),
+        (error: unknown) =>
+          reportClose(
+            isAppError(error) ? error.message : '未能读取验证标签，请重新打开网页后再试。',
+          ),
+      );
+    });
+    return read;
   }
 
   async takeover(id: string) {
@@ -124,7 +171,14 @@ export class DesktopRunner {
         Date.parse(this.verification.lease.expiresAt) <= Date.now()
       )
         throwAppError('CONFLICT', '接管已结束，请刷新任务。');
-      this.deps.openVerification(this.verification.url);
+      this.verification.read = this.openVerification(
+        this.verification.url,
+        this.verification.lease,
+      );
+      this.verification.snapshot = undefined;
+      this.verification.pageClosed = false;
+      this.verification.pageError = undefined;
+      this.deps.onChange();
       return;
     }
     if (this.pendingClaim) {
@@ -139,8 +193,8 @@ export class DesktopRunner {
       scope.signal.throwIfAborted();
       if (!isSafeExternalUrl(claimed.job.url))
         throwAppError('INVALID_INPUT', '无法打开这个来源链接。');
-      this.deps.openVerification(claimed.job.url);
-      void this.run(scope, claimed, true).catch((error: unknown) => {
+      const read = this.openVerification(claimed.job.url, claimed.lease);
+      void this.run(scope, claimed, read).catch((error: unknown) => {
         if (!scope.signal.aborted) this.deps.logger.warn('desktop verification failed', { error });
       });
     } finally {
@@ -153,8 +207,10 @@ export class DesktopRunner {
     const pending = this.verification;
     if (!pending || pending.lease.jobId !== id)
       throwAppError('CONFLICT', '接管已结束，请刷新任务。');
+    const read = pending.read;
     const job = await this.deps.client.get(pending.account, id);
     pending.account.signal.throwIfAborted();
+    if (read !== pending.read) throwAppError('CONFLICT', '网页已重新打开，请查看新页面。');
     if (
       this.verification !== pending ||
       !this.verificationFor(job) ||
@@ -163,8 +219,19 @@ export class DesktopRunner {
       if (this.verification === pending) this.cancel(id);
       throwAppError('CONFLICT', '任务已到期或已移交，请重新查看任务。');
     }
+    let page;
+    if (pending.needsPage) {
+      pending.snapshot ??= read();
+      try {
+        page = await pending.snapshot;
+      } finally {
+        if (read === pending.read && !pending.pageClosed) pending.snapshot = undefined;
+      }
+      if (pending !== this.verification || read !== pending.read || !this.verificationFor(job))
+        throwAppError('CONFLICT', '接管页面或任务已更改，请重新查看任务。');
+    }
     this.verification = undefined;
-    pending.proceed();
+    pending.proceed(page);
   }
 
   private watchLease(
@@ -213,7 +280,7 @@ export class DesktopRunner {
     watch(lease);
   }
 
-  private async run(scope: ClipJobAccount, claimed: ClaimedClipJob, manual = false) {
+  private async run(scope: ClipJobAccount, claimed: ClaimedClipJob, read?: ReadPage) {
     const stop = new AbortController();
     this.active = { id: claimed.job.id, stop };
     const account = {
@@ -222,19 +289,23 @@ export class DesktopRunner {
     };
     const { localStore, syncEngine, onChange } = this.deps;
     try {
-      this.watchLease(account, claimed.lease, stop, manual);
+      this.watchLease(account, claimed.lease, stop, !!read);
       if (account.signal.aborted) return;
-      if (manual) {
-        const ready = Promise.withResolvers<void>();
+      let verifiedPage;
+      if (read) {
+        const ready = Promise.withResolvers<CapturedPage | undefined>();
         this.verification = {
           lease: claimed.lease,
           url: claimed.job.url,
+          pageClosed: false,
+          read,
+          needsPage: claimed.job.pool === 'article' && !articleMediaWork(claimed),
           proceed: ready.resolve,
           account,
         };
-        account.signal.addEventListener('abort', () => ready.resolve(), { once: true });
+        account.signal.addEventListener('abort', () => ready.resolve(undefined), { once: true });
         onChange();
-        await ready.promise;
+        verifiedPage = await ready.promise;
         if (account.signal.aborted) return;
       }
       onChange();
@@ -242,7 +313,10 @@ export class DesktopRunner {
         const release = this.deps.preventSleep();
         account.signal.addEventListener('abort', release, { once: true });
       }
-      const result = await executeArticle(this.deps, account, claimed);
+      const result =
+        claimed.job.pool === 'video'
+          ? await executeVideo(this.deps, account, claimed)
+          : await executeArticle(this.deps, account, claimed, verifiedPage);
       stop.abort();
       if (result && !scope.signal.aborted) {
         const summary = await syncEngine.syncNow('desktop_runner');

@@ -56,6 +56,7 @@ export function buildArticleClipTraceRecord(params: {
   readonly syncPolicyEffective: EffectiveSyncPolicy;
   readonly startedAt: string;
   readonly startedAtMs: number;
+  readonly finishedAt?: string;
   readonly canceled: boolean;
   readonly cleanSource?: 'cloud' | 'local';
   readonly cleanResult?: CleanResult;
@@ -65,8 +66,8 @@ export function buildArticleClipTraceRecord(params: {
   readonly failedStage?: string;
   readonly error?: { readonly code: string; readonly message: string };
 }): ClipTraceRecord {
-  const finishedAt = new Date().toISOString();
-  const totalDurationMs = Math.max(0, Date.now() - params.startedAtMs);
+  const finishedAt = params.finishedAt ?? new Date().toISOString();
+  const totalDurationMs = Math.max(0, Date.parse(finishedAt) - params.startedAtMs);
   const sanitizedInput = sanitizeDiagnosticUrl(params.inputUrl);
   const sanitizedFinal = sanitizeDiagnosticUrl(params.finalUrl || params.inputUrl);
   const domain = extractSafeDomain(params.finalUrl || params.inputUrl);

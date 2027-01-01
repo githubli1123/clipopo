@@ -32,6 +32,7 @@ export interface VideoJobFinishedEvent {
 }
 
 export interface VideoJobQueueDeps {
+  readonly confirmDuration?: (title: string, seconds: number) => Promise<boolean>;
   readonly localImporter: Pick<LocalVideoImporter, 'importLocalFile'>;
   readonly remoteRunner?: Pick<
     RemoteVideoRunner,
@@ -143,6 +144,7 @@ export class VideoJobQueue {
     readonly displayTitle?: string;
     readonly sourceUrl?: string | null;
     readonly reparseMode?: VideoReparseMode;
+    readonly expectedVersion?: number;
     readonly targetMode?: ReparseTargetMode;
   }): VideoJobDto | null {
     if (!this.deps.remoteRunner) return null;
@@ -245,7 +247,14 @@ export class VideoJobQueue {
       this.deps.logger.info('video job step', { jobId: job.id, stage, method, detail });
       this.emitUpdate();
     };
-    return dispatchVideoJob(this.deps, job, { signal, onProgress, onTrace });
+    const confirmDuration = async (seconds: number) => {
+      if (!isActive()) return false;
+      onProgress('probing', '视频超过 120 分钟，等待确认');
+      const accepted = await this.deps.confirmDuration?.(job.displayTitle, seconds);
+      if (!accepted && isActive()) this.cancelJob(job.id);
+      return Boolean(accepted && isActive());
+    };
+    return dispatchVideoJob(this.deps, job, { signal, onProgress, onTrace, confirmDuration });
   }
 
   private async pump(): Promise<void> {
@@ -299,8 +308,25 @@ export class VideoJobQueue {
           recomputeVideoQueuePositions(this.jobs);
           this.persist();
           this.notifyFinished(next, res, durationMs, false);
+          const asset = next.mediaId
+            ? res.value.mediaManifest.find((a) => a.id === next.mediaId)
+            : res.value.mediaManifest[0];
+          const warning =
+            asset?.archiveState === 'failed'
+              ? '已保存笔记，原片归档失败'
+              : asset?.archiveState === 'needs_confirm'
+                ? '已保存笔记，原片待确认归档'
+                : res.value.kind === 'video_note' &&
+                    res.value.contentMd.includes('> 转写来源：暂无字幕')
+                  ? '已保存笔记，未获取到字幕'
+                  : undefined;
           this.emitUpdate({
-            completed: { jobId: next.id, docId: res.value.id, title: res.value.title },
+            completed: {
+              jobId: next.id,
+              docId: res.value.id,
+              title: res.value.title,
+              ...(warning ? { warning } : {}),
+            },
           });
         } else {
           next.status = 'failed';

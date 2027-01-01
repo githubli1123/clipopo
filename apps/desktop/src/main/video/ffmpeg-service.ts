@@ -133,7 +133,17 @@ export class FfmpegService {
 
     const res = await this.run({
       command: binRes.value,
-      args: ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath],
+      args: [
+        '-v',
+        'error',
+        '-print_format',
+        'json',
+        '-show_format',
+        '-show_streams',
+        '-protocol_whitelist',
+        'file',
+        filePath,
+      ],
       timeoutMs: 30_000,
       signal,
     });
@@ -198,7 +208,20 @@ export class FfmpegService {
     const seek = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
     const res = await this.run({
       command: binRes.value,
-      args: ['-y', '-ss', String(seek), '-i', inputPath, '-frames:v', '1', '-q:v', '3', outputPath],
+      args: [
+        '-y',
+        '-ss',
+        String(seek),
+        '-protocol_whitelist',
+        'file',
+        '-i',
+        inputPath,
+        '-frames:v',
+        '1',
+        '-q:v',
+        '3',
+        outputPath,
+      ],
       timeoutMs: 30_000,
       signal,
     });
@@ -212,6 +235,59 @@ export class FfmpegService {
         }),
       );
     }
+    return ok(outputPath);
+  }
+
+  async extractAudioSegment(
+    inputPath: string,
+    startSec: number,
+    durationSec: number,
+    outputPath: string,
+    signal: AbortSignal,
+  ): Promise<Result<string, AppError>> {
+    const tool = await this.deps.toolchain.resolveToolPath('ffmpeg');
+    if (!tool.ok) return tool;
+    const result = await this.run({
+      command: tool.value,
+      args: [
+        '-nostdin',
+        '-v',
+        'error',
+        '-y',
+        '-ss',
+        String(startSec),
+        '-protocol_whitelist',
+        'file',
+        '-i',
+        inputPath,
+        '-t',
+        String(durationSec),
+        '-map',
+        '0:a:0',
+        '-map_metadata',
+        '-1',
+        '-vn',
+        '-ac',
+        '1',
+        '-ar',
+        '16000',
+        '-b:a',
+        '48k',
+        '-f',
+        'mp3',
+        outputPath,
+      ],
+      timeoutMs: 300_000,
+      signal,
+    });
+    if (result.aborted) return err(createAppError('FORBIDDEN', '音频提取已取消'));
+    if (result.timedOut || result.exitCode !== 0)
+      return err(
+        createAppError(
+          'INTERNAL_ERROR',
+          result.timedOut ? '提取音频超时' : result.stderr.trim() || '提取音频失败',
+        ),
+      );
     return ok(outputPath);
   }
 

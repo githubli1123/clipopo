@@ -43,6 +43,7 @@ const doc = () => ({
 });
 function createBridge() {
   return {
+    createNote: vi.fn(),
     getAuthState: vi.fn().mockImplementation(() => Promise.resolve(ok(current))),
     listAuthProfiles: vi.fn().mockResolvedValue(ok([profile])),
     login: vi.fn(),
@@ -95,6 +96,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  localStorage.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -221,6 +223,35 @@ it('restores cached reading offline and removes the workspace immediately on log
   expect(bridge.loginWithProfile).toHaveBeenCalledExactlyOnceWith(profile.id);
   expect(host.textContent).toContain('我的正文');
   expect(bridge.importMarkdown).not.toHaveBeenCalled();
+});
+
+it('recovers an abrupt exit before autosave, keeps a later change and only uploads on explicit save', async () => {
+  current = session('alice');
+  await render();
+  await click('编辑');
+  await click('源码视图');
+  field('.editor-source-textarea', '第一版');
+  expect(Object.values(localStorage).join('')).toContain('第一版');
+  field('.editor-source-textarea', '最后一版');
+  act(() => root.unmount());
+  expect(bridge.updateDoc).not.toHaveBeenCalled();
+  root = createRoot(host);
+  await render();
+  await click('查看草稿');
+  expect(host.querySelector('dialog textarea')?.textContent).toContain('最后一版');
+  await click('稍后查看');
+  expect(bridge.createNote).not.toHaveBeenCalled();
+  await click('查看草稿');
+  bridge.createNote.mockResolvedValueOnce({ ok: false, error: { message: '离线' } });
+  await click('另存为新笔记');
+  expect(host.textContent).toContain('草稿已保留');
+  bridge.createNote.mockResolvedValueOnce(ok({ ...doc(), id: 'new' }));
+  await click('另存为新笔记');
+  expect(bridge.createNote).toHaveBeenLastCalledWith(
+    expect.objectContaining({ contentMd: '最后一版', copyFromId: 'same-id' }),
+  );
+  expect(host.textContent).not.toContain('查看草稿');
+  expect(Object.values(localStorage).join('')).not.toContain('最后一版');
 });
 
 it('guards failed saves before switching, and recovers interrupted drafts only for their own account and server', async () => {

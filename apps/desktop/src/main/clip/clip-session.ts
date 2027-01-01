@@ -6,12 +6,7 @@ import {
   type SiteSpec,
 } from '@clipopo/shared';
 import { session, type Session, type WebContents } from 'electron';
-import {
-  formatNativeClipUserAgent,
-  initClipUserAgentFallback,
-  resolveClipUaMode,
-  resolveClipUserAgent,
-} from './clip-ua.js';
+import { resolveClipUaMode, resolveClipUserAgent } from './clip-ua.js';
 import { guessMimeFromPath } from '../storage/mime.js';
 import { isSafeExternalUrl } from './capturer-security.js';
 import {
@@ -107,17 +102,7 @@ export function registerClipDownloadPolicy(policy: ClipDownloadPolicy): () => vo
   };
 }
 
-/**
- * 保留兼容导出：清洗默认 UA 时仅剥离 Clipopo app token，保留 Electron 原始标识。
- */
-export function normalizeClipUserAgent(rawUa: string): string {
-  return formatNativeClipUserAgent(rawUa);
-}
-
-/**
- * 供 Node 侧外部请求（媒体回放下载、字幕抓取等非会话请求）使用的 UA：
- * 按目标 URL 匹配同一套站点档位（chrome / native），保证与浏览器窗口同源。
- */
+/** Node 媒体请求沿用后台采集的站点策略。 */
 export function resolveClipClientUserAgent(url?: string, siteSpecs?: readonly SiteSpec[]): string {
   return resolveClipUserAgent(url ? resolveClipUaMode(url, siteSpecs) : 'chrome');
 }
@@ -156,7 +141,6 @@ export function inferMediaMimeType(
 export function ensureClipSession(logger: LoggerPort): {
   readonly session: Session;
 } {
-  initClipUserAgentFallback();
   const clipSes = session.fromPartition(CLIP_PARTITION);
 
   if (!guardedSessions.has(clipSes)) {

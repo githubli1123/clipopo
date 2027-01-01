@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import type { MediaAsset } from '@clipopo/shared';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DesktopDocDto } from '../../../shared/ipc.js';
@@ -51,12 +52,17 @@ afterEach(() => {
 });
 
 describe('Phase 4 reading & editing experience', () => {
-  function showDoc(id: string) {
+  function showDoc(
+    id: string,
+    overrides?: Partial<DesktopDocDto>,
+    onError?: (message: string) => void,
+  ) {
     act(() =>
       root.render(
         <DocumentCanvas
           key={id}
-          doc={makeDoc({ id })}
+          doc={makeDoc({ id, ...overrides })}
+          onError={onError}
           settings={null}
           wideMode={false}
           editMode={false}
@@ -69,6 +75,74 @@ describe('Phase 4 reading & editing experience', () => {
     );
     return host.querySelector<HTMLElement>('.canvas-scroll')!;
   }
+
+  const video: MediaAsset = {
+    id: 'v1',
+    kind: 'video',
+    sourceUrl: 'https://www.bilibili.com/video/BV123?p=2',
+    status: 'local',
+    blobHash: 'b'.repeat(64),
+  };
+  const timeline = '[01:04](#t=64)\n\n![视频](media://v1)';
+
+  it.each(['video', 'audio'] as const)(
+    'seeks the %s instead of an earlier playing Live Photo',
+    (kind) => {
+      const canvas = showDoc('live-' + kind, {
+        contentMd: '![实况](media://photo)\n\n' + timeline,
+        mediaManifest: [
+          { ...video, id: 'photo', kind: 'live_photo', motionBlobHash: 'c'.repeat(64) },
+          { ...video, kind },
+        ],
+      });
+      act(() => canvas.querySelector<HTMLButtonElement>('.prose-media-live-btn')!.click());
+      const [motion, player] = canvas.querySelectorAll<HTMLMediaElement>('video, audio');
+      const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+      motion!.scrollIntoView = vi.fn();
+      const scroll = vi.fn();
+      player!.scrollIntoView = scroll;
+      act(() => canvas.querySelector<HTMLAnchorElement>('.prose-timestamp-link')!.click());
+      expect(motion!.currentTime).toBe(0);
+      expect(player!.currentTime).toBe(64);
+      expect(scroll).toHaveBeenCalledOnce();
+      expect(play.mock.contexts).toEqual([player]);
+    },
+  );
+
+  it('does not pick the first player when the timeline could also refer to a remote video', () => {
+    const onError = vi.fn();
+    const canvas = showDoc(
+      'ambiguous',
+      {
+        contentMd: timeline + '\n\n![另一个视频](media://v2)',
+        mediaManifest: [video, { ...video, id: 'v2', status: 'remote_only', blobHash: null }],
+      },
+      onError,
+    );
+    const player = canvas.querySelector('video')!;
+    player.scrollIntoView = vi.fn();
+    const play = vi.spyOn(player, 'play').mockResolvedValue();
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    act(() => canvas.querySelector<HTMLAnchorElement>('.prose-timestamp-link')!.click());
+    expect(play).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('多个'));
+  });
+
+  it('opens the single remote video with its original page and the selected time', () => {
+    const canvas = showDoc('remote', {
+      kind: 'video_note',
+      sourceUrl: video.sourceUrl,
+      contentMd: '![背景](media://bg)\n\n' + timeline + '\n\n![重复引用](media://v1)',
+      mediaManifest: [
+        { ...video, id: 'bg', role: 'decorative' },
+        { ...video, status: 'remote_only', blobHash: null },
+      ],
+    });
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    act(() => canvas.querySelector<HTMLAnchorElement>('.prose-timestamp-link')!.click());
+    expect(open).toHaveBeenCalledWith(video.sourceUrl + '&t=64', '_blank', 'noopener,noreferrer');
+  });
 
   it('restores each document before paint after a keyed remount', () => {
     const first = showDoc('read-a');

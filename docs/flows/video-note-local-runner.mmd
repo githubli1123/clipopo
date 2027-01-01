@@ -4,40 +4,72 @@ sequenceDiagram
     participant Queue as VideoJobQueue
     participant Tools as 本机工具与字幕缓存
     participant Writer as DocumentMutations
-    participant Server as apps/server
+    participant Server as 服务端
     participant Cache as SQLite 与 Markdown 镜像
 
-    UI->>Queue: 登录后提交视频任务
-    Note over UI,Writer: 绑定当前服务器与账号，切换工作区时中止旧任务
+    break 已支持的独立视频笔记完整重抓，含重复链接选择覆盖或另存
+        UI->>Server: 通过网页任务队列指定本机，覆盖传原 ID，另存传原目录
+        Note over UI,Server: 走 video-relay.mmd，采集不用本机旧字幕缓存，服务端检查版本和材料
+    end
+    UI->>Queue: 其余桌面视频任务走本机队列，切换工作区时中止旧任务
+    opt 同批或资料库已有视频链接
+        Queue-->>UI: 合并同批重复，已有笔记可打开、另存或覆盖
+    end
     alt 文章内视频归档
         Queue->>Tools: 按 docId 和 mediaId 探测来源及封面
         opt 预设允许归档或用户手动下载
-            Queue->>Tools: 检查下载限制，按需请求用户确认
+            Queue->>Tools: 检查下载限制，按需请求确认
             Tools-->>Queue: 本机文件与资源引用
         end
-        Queue->>Writer: 只更新指定媒体及附件引用
-        Note over Queue,Writer: 不取字幕，不转写，不改文章正文
-    else 独立视频链接、本机文件或重新生成笔记
-        Queue->>Tools: 探测元数据，按预设和用户确认处理文件
-        Queue->>Tools: 复用缓存或读取可用的平台、文件字幕
-        opt 没有有效时间轴且文件和时长可用
-            Queue->>Tools: 用 ffmpeg 提取预览帧
+        break 用户手动归档失败
+            Queue-->>UI: 返回实际原因，保留来源与正文
         end
-        Note over Queue,Tools: 桌面不调用 AI 或 ASR 供应商
+        Queue->>Writer: 仅更新该媒体及附件引用，不取字幕、不转写、不改正文
+    else 本机文件、仅整理已有字幕或其他本机视频任务
+        Queue->>Tools: 探测元数据，超过 120 分钟先确认，继续仍受归档限制
+        Queue->>Tools: 复用字幕缓存或读取平台、文件字幕
+        opt 缺有效时间轴且有原片和时长
+            Queue->>Tools: 用 FFmpeg 提取预览帧
+        end
         break 重新生成时既没有字幕也没有可用画面
             Queue-->>UI: 报告原因并保留原笔记
         end
-        Queue->>Writer: 提交独立笔记及媒体清单
+        Note over UI,Queue: 普通保存可提示原片下载失败、待确认或缺字幕，不自动转写
+        Queue->>Writer: 默认另存，覆盖前检查排队版本、标题、正文与原片
         Note over Queue,Writer: 自动补全仅适用于未编辑的初始视频笔记
     end
-    Writer->>Server: 查重并上传不超过 25 MiB 的附件
-    Note over Writer,Server: 大视频只在下载设备保存，云端保留 remote_only 及可用封面和来源
-    Writer->>Server: 提交局部媒体更新或视频笔记
-    alt 服务端确认
-        Server-->>Writer: 返回版本及写入顺序
-        Writer->>Cache: 按账号更新缓存和本机文件映射，按设置单向导出
-        Queue-->>UI: 显示结果
+    Writer->>Server: 查重并上传不超过 25 MiB 的附件，提交局部更新或视频笔记
+    Note over Writer,Server: 大原片保留在本机，云端记录 remote_only、来源和可用封面
+    alt 写入成功
+        Server-->>Writer: 核验更新的基准版本，覆盖留一版快照，返回版本与 syncSeq
+        Writer->>Cache: 同步后绑定本机文件，按设置单向导出 Markdown
+        Queue-->>UI: 显示结果和提醒
     else 提交失败
         Server-->>Writer: 返回错误
         Queue-->>UI: 显示失败原因
+    end
+
+    opt 用户指定已同步的媒体，选择转写、关键帧、Flash 或 Pro 总结
+        UI->>Tools: 复用原片，总结可用已有字幕和画面，超过 120 分钟先确认准备素材
+        Tools->>Tools: 按需截图，转写须有音轨，按 30 分钟分段提取音频，最长 48 小时
+        Tools->>Server: 请求估价
+        alt 已有完整结果
+            Server-->>UI: 打开已有笔记，不重复扣分
+        else 用户确认材料与积分上限
+            Tools->>Server: 上传缺少的材料，上传前后核对版本和来源，再提交计划
+            Server->>Server: 按步骤结算，纯抽帧免费，已完成步骤可零积分复用
+            Server-->>Cache: 独立笔记追加结果并留快照，文章或并发编辑时另存
+        end
+        Tools->>Tools: 提交、取消或失败后清理临时素材
+        opt 另存结果已同步
+            Cache->>Cache: 核对原文、媒体和原片引用，副本复用未释放的本机文件
+        end
+    end
+    opt 用户选择释放原片
+        alt 仅释放本机
+            UI->>Cache: 核验来源并解绑或清理无其他引用的缓存，云端不变
+        else 二次确认移除云端原片
+            UI->>Writer: 指定文档、媒体和预期原片哈希
+            Writer->>Server: 校验原片未变且有远程来源，仅移除该引用，保留来源与封面
+        end
     end

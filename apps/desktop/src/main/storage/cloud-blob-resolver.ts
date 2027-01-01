@@ -1,3 +1,4 @@
+import { workspaceKey } from '../db/workspace.js';
 import type { LoggerPort } from '@clipopo/core';
 import type { BlobHash } from '@clipopo/shared';
 import type { LocalStore } from '../db/local-store.js';
@@ -291,11 +292,16 @@ export class CloudBlobResolver {
 
     const signal = this.deps.localStore.workspaceSignal;
     const docs = this.deps.localStore.listCloudSyncDocsWithAssets();
+    const docsByHash = collectDocsByBlobHash(docs);
+    for (const hash of docsByHash.keys()) {
+      if (this.deps.localStore.getKv(workspaceKey('on-demand:' + hash, session)) === '1')
+        docsByHash.delete(hash);
+    }
     return runBlobBackfillBatch({
       scannedDocs: docs.length,
       limit: Math.max(1, options?.limit ?? 20),
       concurrency: Math.max(1, options?.concurrency ?? 2),
-      docsByHash: collectDocsByBlobHash(docs),
+      docsByHash,
       hasLocalBlob: async (hash) => (await this.deps.casStore.getBlobStat(hash)) !== null,
       hasActiveCooldown: (hash) => this.getActiveCooldown(hash) !== null,
       ensureLocal: (hash) =>

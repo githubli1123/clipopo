@@ -43,16 +43,20 @@ function renderPortableMediaLink(
     ? blobRelByHash.get(asset.posterBlobHash.toLowerCase())
     : undefined;
 
-  if (asset.kind === 'video') {
+  if (asset.kind === 'live_photo') {
+    const motion =
+      (asset.motionBlobHash && blobRelByHash.get(asset.motionBlobHash.toLowerCase())) ||
+      asset.motionUrl;
+    const still = '![' + label + '](' + (mainRel ?? asset.sourceUrl) + ')';
+    return motion ? still + '\n\n[▶ ' + label + ' 动态片段](' + motion + ')' : still;
+  }
+  if (asset.kind === 'video' || asset.kind === 'embed') {
     if (mainRel) return `[▶ ${label}](${mainRel})`;
     if (posterRel) return `[![${label}](${posterRel})](${asset.sourceUrl})`;
     return `[▶ ${label}](${asset.sourceUrl})`;
   }
   if (asset.kind === 'audio') {
     return mainRel ? `[🔊 ${label}](${mainRel})` : `[🔊 ${label}](${asset.sourceUrl})`;
-  }
-  if (asset.kind === 'embed') {
-    return `[▶ ${label}](${asset.sourceUrl})`;
   }
   return mainRel ? `![${label}](${mainRel})` : `![${label}](${asset.sourceUrl})`;
 }

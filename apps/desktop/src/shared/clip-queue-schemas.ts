@@ -33,10 +33,13 @@ export const ClipTaskDtoSchema = z.object({
   displayTitle: z.string().min(1),
   status: ClipTaskStatusSchema,
   stage: ClipTaskStageSchema,
+  analysis: z.boolean().optional(),
+  video: z.boolean().optional(),
   credits: JobCreditsSchema.optional(),
   message: z.string().min(1),
-  gateKind: z.enum(['login_wall', 'challenge']).optional(),
+  gateKind: z.enum(['login_wall', 'challenge', 'long_video']).optional(),
   verificationExpiresAt: z.iso.datetime().optional(),
+  verificationPageClosed: z.boolean().optional(),
   siteLabel: z.string().min(1).optional(),
   failedStage: z.string().optional(),
   error: z.string().nullable(),
@@ -94,6 +97,7 @@ export const ClipQueueUpdateEventSchema = z.object({
       taskId: z.string().min(1),
       docId: z.string().min(1),
       title: z.string(),
+      degradedReasons: z.array(z.string().min(1)).optional(),
     })
     .optional(),
   failed: z

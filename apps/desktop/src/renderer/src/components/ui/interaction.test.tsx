@@ -251,7 +251,9 @@ function capture() {
       duplicates: [],
     }),
     onResolveDuplicate: vi.fn(() => Promise.resolve()),
-    onEnqueueVideoUrls: vi.fn(() => Promise.resolve(false)),
+    onEnqueueVideoUrls: vi
+      .fn<() => Promise<ClipEnqueueResult['duplicates'] | null>>()
+      .mockResolvedValue(null),
     onCreateNote: vi.fn(() => Promise.resolve(true)),
     onPickAndImportLocalVideos: vi.fn(() => Promise.resolve(true)),
   };
@@ -271,12 +273,28 @@ it('keeps the failed group of a mixed submission and retries only those links', 
   expect(props.onClose).not.toHaveBeenCalled();
   expect(input.value).toBe(video);
   expect(input.getAttribute('aria-invalid')).toBe('true');
-  props.onEnqueueVideoUrls.mockResolvedValue(true);
+  props.onEnqueueVideoUrls.mockResolvedValue([]);
   await submitCapture();
   expect(props.onEnqueueClips).toHaveBeenCalledOnce();
   expect(props.onEnqueueVideoUrls).toHaveBeenNthCalledWith(2, [video]);
   expect(props.onEnqueueVideoUrls).toHaveBeenCalledTimes(2);
   expect(props.onClose).toHaveBeenCalledOnce();
+});
+
+it('shows a video duplicate in the same decision dialog as a webpage', async () => {
+  const props = capture();
+  const video = { url: 'https://www.bilibili.com/video/av170001', docId: 'video' };
+  props.onEnqueueVideoUrls.mockResolvedValueOnce([video]);
+  fill(find<HTMLTextAreaElement>('textarea'), video.url);
+  await submitCapture();
+  expect(document.activeElement?.textContent).toContain('打开已有文档');
+  await act(() =>
+    Promise.resolve(
+      [...document.querySelectorAll('button')].find((b) => b.textContent === '另存为新篇')!.click(),
+    ),
+  );
+  expect(props.onResolveDuplicate).toHaveBeenCalledWith(video, 'copy');
+  expect(props.onEnqueueClips).not.toHaveBeenCalled();
 });
 
 it('preserves independent note and link drafts across tab changes and total failure', async () => {

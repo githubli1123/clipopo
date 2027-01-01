@@ -1,3 +1,4 @@
+import { isPlaceholderVideoNoteContent } from '@clipopo/core';
 import { rm } from 'node:fs/promises';
 import {
   classifyClipUrl,
@@ -23,7 +24,6 @@ import type {
   RemoteVideoRunnerDeps,
   RemoteVideoRuntime,
 } from './remote-video-types.js';
-import { releaseArchivedVideoFromDocument } from './video-attach-local.js';
 import { buildCanonicalVideoSourceKey } from './video-key-normalizer.js';
 import { buildVideoNoteContent } from './video-transcript-resolver.js';
 
@@ -40,12 +40,6 @@ export function isHttpUrl(raw: string): boolean {
 
 export function buildSourceKey(url: string, platform: string, videoId?: string): string {
   return buildCanonicalVideoSourceKey(url, platform, videoId);
-}
-
-function isPlaceholderVideoNoteContent(contentMd: string): boolean {
-  return /^!\[[^\n]*\]\(media:\/\/[^)\n]+\)\n\n(?:> 时长：[\d:]+\n)?> 转写来源：暂无字幕\n(?:> 来源：\[原链接\]\([^\n]+\)\n)?\n## 字幕与时间轴\n\n暂无可用字幕或转写内容。(?:（原因：[^）\n]*）)?$/.test(
-    contentMd.trim(),
-  );
 }
 
 export async function archiveRemotePoster(
@@ -67,7 +61,7 @@ export async function archiveRemotePoster(
 
 function backfillResult(updated: LocalDocument | null): Result<LocalDocument, AppError> {
   if (!updated) {
-    return err(createAppError('NOT_FOUND', '文档已删除', { retryable: false }));
+    return err(createAppError('NOT_FOUND', '文档已删除或原片已变更', { retryable: false }));
   }
   return ok(updated);
 }
@@ -83,7 +77,7 @@ export async function runEmbeddedVideoBackfill(
   }
   const targetIdx = doc.mediaManifest.findIndex((m) => m.id === input.mediaId);
   const asset = targetIdx >= 0 ? doc.mediaManifest[targetIdx] : undefined;
-  if (!asset) {
+  if (!asset || !['video', 'embed'].includes(asset.kind)) {
     return err(createAppError('NOT_FOUND', '未找到对应的视频资源', { retryable: false }));
   }
 
@@ -100,7 +94,8 @@ export async function runEmbeddedVideoBackfill(
     const updated = await rt.deps.documents.update(doc.id, (latest) => {
       const idx = latest.mediaManifest.findIndex((m) => m.id === input.mediaId);
       const current = idx >= 0 ? latest.mediaManifest[idx] : undefined;
-      if (!current) return null;
+      if (!current || current.sourceUrl !== asset.sourceUrl || current.blobHash !== asset.blobHash)
+        return null;
       const mergedAsset: MediaAsset = {
         ...current,
         ...patch,
@@ -125,13 +120,18 @@ export async function runEmbeddedVideoBackfill(
     return backfillResult(updated);
   };
 
+  async function failed(error: AppError) {
+    const saved = await updateAsset({ archiveState: 'failed' });
+    return saved.ok && input.forceArchive ? err(error) : saved;
+  }
+
   if (!isSafeExternalUrl(asset.sourceUrl)) {
     rt.deps.logger.warn('blocked unsafe embedded video url before backfill', {
       docId: doc.id,
       mediaId: asset.id,
       sourceUrl: asset.sourceUrl,
     });
-    return updateAsset({ archiveState: 'failed' });
+    return failed(createAppError('INVALID_INPUT', '该视频来源不支持归档'));
   }
   const settings = rt.deps.settingsStore.getSettings();
   const ytDlpOpts = await rt.buildYtDlpOpts(asset.sourceUrl, doc.sourceUrl ?? undefined, signal);
@@ -145,7 +145,7 @@ export async function runEmbeddedVideoBackfill(
       code: metaRes.error.code,
       message: metaRes.error.message,
     });
-    return updateAsset({ archiveState: 'failed' });
+    return failed(metaRes.error);
   }
 
   const meta = metaRes.value;
@@ -204,6 +204,17 @@ export async function runEmbeddedVideoBackfill(
         onProgress,
       );
       tempVideoPath = dl.tempPath;
+      if (!dl.blobHash && input.forceArchive) {
+        const saved = await updateAsset({ ...basePatch, archiveState: 'failed' });
+        committed = saved.ok;
+        if (!committed) await reclaimIngested();
+        return saved.ok
+          ? err(
+              dl.error ??
+                createAppError('STORAGE_IO_ERROR', '未能保存视频原片', { retryable: true }),
+            )
+          : saved;
+      }
       if (dl.blobHash) {
         ingestedHashes.push(dl.blobHash);
       }
@@ -224,6 +235,7 @@ export async function runEmbeddedVideoBackfill(
     if (
       doc.kind === 'video_note' &&
       doc.localRev === 1 &&
+      doc.baseVersion <= 1 &&
       isPlaceholderVideoNoteContent(doc.contentMd)
     ) {
       const route = classifyClipUrl(asset.sourceUrl);
@@ -293,19 +305,4 @@ export async function runEmbeddedVideoBackfill(
       await rm(tempVideoPath, { force: true }).catch(() => undefined);
     }
   }
-}
-
-export function runReleaseArchivedVideo(
-  rt: RemoteVideoRuntime,
-  input: { readonly docId: string; readonly mediaId: string },
-): Promise<Result<LocalDocument, AppError>> {
-  return releaseArchivedVideoFromDocument(
-    {
-      localStore: rt.deps.localStore,
-      casStore: rt.deps.casStore,
-      documents: rt.deps.documents,
-      logger: rt.deps.logger,
-    },
-    input,
-  );
 }

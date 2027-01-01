@@ -50,7 +50,7 @@ export function extractXiaohongshuState(
       }
       if (
         parsed.protocol === 'http:' &&
-        (parsed.hostname.endsWith('xhscdn.com') || parsed.hostname.endsWith('xiaohongshu.com'))
+        /(^|\.)(xhscdn|xiaohongshu|rednotecdn)\.com$/.test(parsed.hostname)
       ) {
         parsed.protocol = 'https:';
       }
@@ -76,6 +76,23 @@ export function extractXiaohongshuState(
       }
     }
     return undefined;
+  };
+
+  const videoDurationSec = (): number | undefined => {
+    const players = doc.querySelectorAll<HTMLVideoElement>(
+      '#noteContainer .media-container video, .note-container .media-container video',
+    );
+    const duration = players.length === 1 ? players[0]?.duration : undefined;
+    if (duration !== undefined && Number.isFinite(duration) && duration > 0) return duration;
+
+    // The player may not have loaded metadata yet. Only parse an explicit clock.
+    const clock = doc
+      .querySelector('meta[name="og:videotime"], meta[property="og:videotime"]')
+      ?.getAttribute('content')
+      ?.trim();
+    if (!clock || !/^(?:\d{1,3}:)?[0-5]?\d:[0-5]\d$/.test(clock)) return undefined;
+    const seconds = clock.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+    return seconds > 0 ? seconds : undefined;
   };
 
   const formatDate = (rawTime: unknown): string | undefined => {
@@ -152,9 +169,11 @@ export function extractXiaohongshuState(
   if (asString(note['type']) === 'video') {
     // Let the captured player survive if the state contains only its cover.
     if (!videoStreamUrl) return { metaHints, mediaHints };
+    const durationSec = videoDurationSec();
     mediaHints.push({
       kind: 'video',
       url: videoStreamUrl,
+      ...(durationSec !== undefined ? { durationSec } : {}),
       ...(firstPoster ? { posterUrl: firstPoster } : {}),
       title: title || '小红书视频',
       mimeType: 'video/mp4',

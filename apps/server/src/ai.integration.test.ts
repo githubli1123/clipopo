@@ -1,26 +1,28 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import {
-  AuthSessionResponseSchema,
-  ClipJobDtoSchema,
   JobAiResponseSchema,
   ListClipJobsResponseSchema,
   SubmitClipJobResultSchema,
-  type AuthSessionResponse,
 } from '@clipopo/shared';
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { DashScope } from './ai/dashscope.js';
-import { JobAiGateway } from './ai/gateway.js';
-import { createSiteSpecRegistry } from './clip/site-spec-registry.js';
+import { expect, it, vi } from 'vitest';
 import { releaseExpired } from './credits/ledger.js';
-import { createPgDb, type PgDbConnection } from './db/client.js';
 import { creditAccounts, creditLedger, clipJobCheckpoints } from './db/schema.js';
-import { loadDotEnvFiles, loadServerEnv, loadTestDatabaseUrl, type AiConfig } from './env.js';
-import { createServerApp, type ServerApp } from './http.js';
 import { createPgRepositories } from './repositories/pg-repositories.js';
-import { LocalCloudBlobStorage } from './storage/local-blob-storage.js';
+import {
+  conn,
+  app,
+  gateway,
+  session,
+  config,
+  clock,
+  network,
+  runner,
+  call,
+  register,
+  job,
+  logger,
+  advanceTime,
+} from './test/ai-fixture.js';
 import { claimVideo, upload, value } from './test/ai-requests.js';
 import {
   failedTranscriptions,
@@ -28,29 +30,6 @@ import {
   transcriptionResponses,
   uploadPolicy,
 } from './test/dashscope-responses.js';
-import { resetTestDatabase } from './test/test-db.js';
-
-let conn: PgDbConnection;
-let registry: Awaited<ReturnType<typeof createSiteSpecRegistry>>;
-let app: ServerApp;
-let gateway: JobAiGateway;
-let dir: string;
-let session: AuthSessionResponse;
-let config: AiConfig;
-let time: number;
-const clock = () => new Date(time);
-const logger = {
-  info: vi.fn(),
-  warn: vi.fn(),
-  error: vi.fn(),
-  fatal: vi.fn(),
-  debug: vi.fn(),
-  child() {
-    return this;
-  },
-};
-const network = vi.fn<typeof fetch>();
-const runner = randomUUID();
 const summary = {
   stepName: 'ai_summary',
   mediaId: 'm2',
@@ -59,23 +38,6 @@ const summary = {
   instruction: '总结',
 };
 const ai = (id: string, body: object = summary) => call('clip-jobs/' + id + '/ai', body);
-function call(path: string, body?: object, token = session.accessToken) {
-  return app.request('/v1/' + path, {
-    method: body ? 'POST' : 'GET',
-    headers: { authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-async function register() {
-  const input = {
-    email: randomUUID() + '@example.org',
-    password: randomUUID(),
-    deviceName: 'phone',
-    platform: 'mobile',
-  };
-  const signup = await call('auth/register', input, '');
-  return AuthSessionResponseSchema.parse(await value(signup));
-}
 async function submit(url = 'https://youtu.be/' + randomUUID()) {
   const r = SubmitClipJobResultSchema.parse(
     await value(await call('clip-jobs', { url, targetRunner: 'cloud' })),
@@ -83,46 +45,6 @@ async function submit(url = 'https://youtu.be/' + randomUUID()) {
   if (r.code !== 'ACCEPTED') throw Error();
   return r.job.id;
 }
-async function job(id: string) {
-  return ClipJobDtoSchema.parse((await value(await call('clip-jobs/' + id))).job);
-}
-beforeAll(async () => {
-  loadDotEnvFiles();
-  conn = createPgDb(loadTestDatabaseUrl());
-  registry = await createSiteSpecRegistry(logger);
-  dir = await mkdtemp(join(tmpdir(), 'clipopo-ai-'));
-});
-beforeEach(async () => {
-  await resetTestDatabase(conn.db);
-  time = Date.now();
-  network.mockReset();
-  const jwtSecret = randomUUID();
-  config = loadServerEnv({
-    JWT_SECRET: jwtSecret,
-    DATABASE_URL: loadTestDatabaseUrl(),
-    DASHSCOPE_API_KEY: randomUUID(),
-    AI_FLASH_MODEL: 'fast',
-    AI_PRO_MODEL: 'vision',
-  }).ai;
-  const storage = new LocalCloudBlobStorage(dir);
-  gateway = new JobAiGateway(conn.db, config, new DashScope(config, storage, network), clock);
-  app = createServerApp(logger, {
-    jwtSecret,
-    runnerToken: runner,
-    blobStorage: storage,
-    ai: gateway,
-    repos: createPgRepositories(conn.db),
-    siteSpecRegistry: registry,
-    clock,
-  });
-  session = await register();
-});
-afterAll(async () => {
-  registry.close();
-  await conn.close();
-  await rm(dir, { recursive: true, force: true });
-});
-
 it('routes images, bills actual total tokens once, keeps steps independent and caps charges', async () => {
   const id = await submit();
   const hash = await upload(app, session, Buffer.from('image'), 'image/png');
@@ -147,7 +69,9 @@ it('routes images, bills actual total tokens once, keeps steps independent and c
   expect(network.mock.calls[1]?.[1]?.body).toContain('"model":"fast"');
   expect((await job(id)).credits?.consumed).toBe(9);
   const accounts = await conn.db.select().from(creditAccounts);
-  expect(accounts).toMatchObject([{ granted: 300, expiresAt: new Date(time + 30 * 86400000) }]);
+  expect(accounts).toMatchObject([
+    { granted: 300, expiresAt: new Date(clock().getTime() + 30 * 86400000) },
+  ]);
 });
 
 it('holds available credits across jobs and cancels the open step without charging its late result', async () => {
@@ -174,7 +98,16 @@ it('holds available credits across jobs and cancels the open step without chargi
   deferred.resolve(response());
   expect((await pending).status).toBe(409);
   expect((await ai(id, step)).status).toBe(409);
-  expect(await conn.db.select().from(clipJobCheckpoints)).toHaveLength(1);
+  const saved = await conn.db.select().from(clipJobCheckpoints);
+  expect(saved.map((cp) => cp.stepName).sort()).toEqual([
+    'ai_summary',
+    'video_request',
+    'video_request',
+  ]);
+  expect(saved.find((cp) => cp.stepName === 'ai_summary')).toMatchObject({
+    jobId: id,
+    mediaId: 'm2',
+  });
   network.mockResolvedValueOnce(response(1));
   await value(await ai(other));
 });
@@ -233,7 +166,7 @@ it('returns failed and timed-out holds, ignores a stale attempt during retry, an
   });
   const old = ai(id);
   await vi.waitFor(() => expect(network).toHaveBeenCalledTimes(2));
-  time += 601000;
+  advanceTime(601000);
   await releaseExpired(conn.db, clock());
   expect(await job(id)).toMatchObject({ status: 'failed', credits: { reserved: 0, consumed: 0 } });
   const retry = ai(id);
@@ -261,7 +194,7 @@ it('returns failed and timed-out holds, ignores a stale attempt during retry, an
       ],
     }),
   );
-  time += 31 * 86400000;
+  advanceTime(31 * 86400000);
   expect((await ai(id, { ...summary, mediaId: 'm3' })).status).toBe(403);
   expect(await value(await ai(id))).toEqual(result);
   expect((await value(await call('sync/pull?cursor=0'))).docs).toMatchObject([
@@ -299,6 +232,48 @@ async function audioJob() {
   return { id, initial, audioBlobKey, body: { stepName: 'transcript', mediaId: 'm2' } };
 }
 
+it('resumes two media in one job and charges each transcript once when the second fails', async () => {
+  const { id, initial, body } = await audioJob();
+  const other = { ...body, mediaId: 'm3' };
+  const audioBlobKey = await upload(app, session, Buffer.from('second audio'), 'audio/mpeg');
+  const audio = { stepName: 'audio', mediaId: other.mediaId, audioBlobKey };
+  await value(await initial.save(audio));
+  for (const reply of transcriptionResponses()) network.mockResolvedValueOnce(reply);
+  const first = JobAiResponseSchema.parse(await value(await ai(id, body)));
+  const resumed = await claimVideo(app, runner, 'cloud:second');
+  expect(resumed.job.id).toBe(id);
+  expect(resumed.checkpoints).toContainEqual(first.checkpoint);
+  expect(resumed.checkpoints).toContainEqual({ jobId: id, ...audio });
+
+  network.mockResolvedValueOnce(new Response(null, { status: 502 }));
+  expect((await ai(id, other)).status).toBe(500);
+  expect(await job(id)).toMatchObject({
+    status: 'failed',
+    credits: { reserved: 0, consumed: 2 },
+  });
+  expect(await value(await ai(id, body))).toEqual(first);
+  const replies = transcriptionResponses();
+  replies[replies.length - 1] = Response.json({
+    transcripts: [{ sentences: [{ begin_time: 0, end_time: 1000, text: '第二段' }] }],
+  });
+  for (const reply of replies) network.mockResolvedValueOnce(reply);
+  const second = JobAiResponseSchema.parse(await value(await ai(id, other)));
+  expect(second.checkpoint).toMatchObject({ mediaId: 'm3', transcript: [{ text: '第二段' }] });
+  const final = await claimVideo(app, runner, 'cloud:third');
+  expect(final.job.id).toBe(id);
+  expect(final.checkpoints).toContainEqual(first.checkpoint);
+  expect(final.checkpoints).toContainEqual(second.checkpoint);
+  expect(await value(await ai(id, body))).toEqual(first);
+  expect(await value(await ai(id, other))).toEqual(second);
+  expect(network).toHaveBeenCalledTimes(11);
+  expect((await job(id)).credits).toEqual({ estimated: 3, reserved: 0, consumed: 3 });
+  const ledger = await conn.db.select().from(creditLedger).orderBy(creditLedger.stepKey);
+  expect(ledger).toMatchObject([
+    { jobId: id, stepKey: 'transcript:m2', state: 'settled', consumed: 2 },
+    { jobId: id, stepKey: 'transcript:m3', state: 'settled', consumed: 1 },
+  ]);
+});
+
 it.each(failedTranscriptions)('releases the ASR hold for $name', async ({ output, reason }) => {
   const { id, body } = await audioJob();
   for (const reply of transcriptionResponses(output)) network.mockResolvedValueOnce(reply);
@@ -315,7 +290,8 @@ it.each(failedTranscriptions)('releases the ASR hold for $name', async ({ output
   expect(await conn.db.select().from(creditLedger)).toMatchObject([
     { state: 'released', consumed: 0 },
   ]);
-  expect(await conn.db.select().from(clipJobCheckpoints)).toMatchObject([{ stepName: 'audio' }]);
+  const saved = await conn.db.select().from(clipJobCheckpoints);
+  expect(saved.map((cp) => cp.stepName).sort()).toEqual(['audio', 'video_request']);
   network.mockReset();
   for (const reply of transcriptionResponses()) network.mockResolvedValueOnce(reply);
   const retry = await value(await ai(id, body));

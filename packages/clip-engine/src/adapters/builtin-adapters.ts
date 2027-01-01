@@ -1,4 +1,5 @@
 import { CAPTURE_DOM_ATTRS } from '@clipopo/shared';
+import { resolveUrl } from '../clean.js';
 import type { SiteAdapter } from '../types.js';
 import {
   extractCssBackgroundImageUrls,
@@ -126,6 +127,36 @@ export function removeOpenAiRelatedPosts(doc: Document, url: URL): void {
     footer.querySelectorAll('a[href*="/index/"]').length >= 2
   ) {
     footer.remove();
+  }
+}
+
+export function unwrapDiscourseLightboxes(doc: Document, url: string): void {
+  if (!doc.querySelector('meta[name="generator"][content^="Discourse"]')) return;
+  const selector = '.topic-post .cooked .lightbox-wrapper > a.lightbox';
+  for (const link of Array.from(doc.querySelectorAll(selector))) {
+    const images = link.querySelectorAll('img');
+    const preview = images[0];
+    if (!preview || images.length !== 1) continue;
+
+    const original = resolveUrl(link.getAttribute('href') ?? '', url);
+    if (original && /^https?:/i.test(original)) {
+      // Keep thumbnail srcset and lazy-loading attributes from overriding the full image.
+      const image = doc.createElement('img');
+      image.setAttribute('src', original);
+      image.setAttribute('alt', preview.getAttribute('alt') || link.getAttribute('title') || '');
+      preview.replaceWith(image);
+    }
+    const meta = link.querySelector('.meta');
+    const caption = meta?.querySelector('figcaption, .caption');
+    const label = meta?.querySelector('.filename')?.textContent?.trim();
+    if (meta && caption) {
+      meta.replaceWith(caption);
+    } else if (meta && label && !link.parentElement?.querySelector('figcaption, .caption')) {
+      meta.textContent = label;
+    } else {
+      meta?.remove();
+    }
+    link.replaceWith(...Array.from(link.childNodes));
   }
 }
 

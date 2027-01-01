@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   ClipEnqueueInput,
   ClipEnqueueResult,
+  ClipQueueUpdateEvent,
   ClipReparseInput,
   ClipTaskDto,
   VerifyTask,
@@ -11,7 +12,10 @@ import { requireBridge, runGuarded, toErrorMessage } from './clipopoAppActions.j
 export interface UseClipQueueOptions {
   readonly accountKey: string | null;
   readonly hasActiveDoc: boolean;
-  readonly onTaskCompleted: (docId: string, title: string, shouldSelect: boolean) => void;
+  readonly onTaskCompleted: (
+    completed: NonNullable<ClipQueueUpdateEvent['completed']>,
+    shouldSelect: boolean,
+  ) => void;
   readonly showToast: (msg: string) => void;
 }
 
@@ -21,7 +25,10 @@ export interface ClipQueueState {
   readonly activeTask: ClipTaskDto | null;
   readonly setActiveTaskId: (id: string | null) => void;
   readonly enqueueClips: (input: ClipEnqueueInput) => Promise<ClipEnqueueResult>;
-  readonly reparseArticleDoc: (input: ClipReparseInput) => Promise<boolean>;
+  readonly reparseArticleDoc: (
+    input: ClipReparseInput,
+    inspect: (taskId: string) => void,
+  ) => Promise<boolean>;
   readonly verifyClipTask: (input: VerifyTask) => Promise<void>;
   readonly cancelClipTask: (taskId: string) => Promise<void>;
   readonly retryClipTask: (taskId: string) => Promise<void>;
@@ -96,7 +103,7 @@ export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
         if (shouldSelect) {
           setActiveTaskId(null);
         }
-        onTaskCompletedRef.current(event.completed.docId, event.completed.title, shouldSelect);
+        onTaskCompletedRef.current(event.completed, shouldSelect);
       } else if (event.failed) {
         showToastRef.current(`采集失败：「${event.failed.title}」`);
       }
@@ -131,18 +138,24 @@ export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
     [accountKey, showToast, setActiveTaskId],
   );
 
-  const reparseArticleDoc = useCallback(
-    async (input: ClipReparseInput): Promise<boolean> =>
+  const reparseArticleDoc = useCallback<ClipQueueState['reparseArticleDoc']>(
+    async (input, inspect) =>
       runGuarded(
         async () => {
+          if (!accountKey || accountKey !== account.current) return false;
           const bridge = requireBridge();
           const res = await bridge.reparseArticleDoc(input);
+          if (accountKey !== account.current) return false;
           if (!res.ok) {
             showToast(res.error.message);
             return false;
           }
           if (!res.value) {
             showToast('该文档已在重新解析队列中');
+            return true;
+          }
+          if (res.value.stage === 'waiting_user') {
+            inspect(res.value.id);
             return true;
           }
           if (input.mode === 'repair_media') {
@@ -159,7 +172,7 @@ export function useClipQueue(options: UseClipQueueOptions): ClipQueueState {
         showToast,
         false,
       ),
-    [showToast],
+    [accountKey, showToast],
   );
 
   const verifyClipTask = useCallback(

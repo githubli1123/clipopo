@@ -8,6 +8,7 @@ import {
   SubmitHtmlSnapshotResponseSchema,
   ok,
   throwAppError,
+  type ClipJobCheckpoint,
   type ClaimedClipJob,
   type ClipJobLease,
   type CompleteClipJobRequest,
@@ -30,7 +31,8 @@ export function checkClaim(account: ClipJobAccount, claimed: ClaimedClipJob, exp
     job.userId !== account.session.user.id ||
     job.id !== lease.jobId ||
     (expectedId !== undefined && job.id !== expectedId) ||
-    job.pool !== 'article' ||
+    job.analysis ||
+    !['https:', 'http:'].includes(new URL(job.url).protocol) ||
     lease.ownerId !== 'device:' + account.session.device.id ||
     (job.status !== 'leased' && job.status !== 'capturing') ||
     job.lease.ownerId !== lease.ownerId ||
@@ -108,7 +110,7 @@ export class RunnerClient extends ClipJobsClient {
       account,
       'runner/jobs/claim',
       ClaimClipJobResponseSchema,
-      { pools: ['article'] },
+      { pools: ['article', 'video'] },
     );
     if (claimed) checkClaim(account, claimed);
     return claimed;
@@ -139,6 +141,24 @@ export class RunnerClient extends ClipJobsClient {
     )
       throwAppError('CONFLICT', '任务已移交。');
     return next;
+  }
+  checkpoint(account: ClipJobAccount, lease: ClipJobLease, checkpoint: ClipJobCheckpoint) {
+    return this.request(
+      account,
+      jobPath(lease) + 'checkpoint',
+      z.object({ saved: z.literal(true) }),
+      { leaseId: lease.leaseId, checkpoint },
+    );
+  }
+  async confirmDuration(account: ClipJobAccount, id: string) {
+    const { job } = await this.request(
+      account,
+      'clip-jobs/' + encodeURIComponent(id) + '/confirm-duration',
+      z.object({ job: ClipJobDtoSchema }),
+      {},
+    );
+    if (job.id !== id || job.userId !== account.session.user.id || job.status !== 'queued')
+      throwAppError('CONFLICT', '长视频未重新入队，请刷新任务。');
   }
   snapshot(account: ClipJobAccount, lease: ClipJobLease, snapshot: CleanRequest) {
     return this.request(account, jobPath(lease) + 'snapshot', SubmitHtmlSnapshotResponseSchema, {

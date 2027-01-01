@@ -64,7 +64,13 @@ function renderMirrorMediaPlaceholder(
     ? blobRelByHash.get(asset.posterBlobHash.toLowerCase())
     : undefined;
 
-  if (asset.kind === 'video') {
+  if (asset.kind === 'live_photo') {
+    const motion = asset.motionBlobHash && blobRelByHash.get(asset.motionBlobHash.toLowerCase());
+    const still = '![' + label + '](' + (mainRel ?? asset.sourceUrl) + ')';
+    if (motion) return still + '\n\n![[' + motion + ']]';
+    return asset.motionUrl ? still + '\n\n[▶ 动态片段](' + asset.motionUrl + ')' : still;
+  }
+  if (asset.kind === 'video' || asset.kind === 'embed') {
     if (mainRel) {
       return `![[${mainRel}]]`;
     }
@@ -76,10 +82,6 @@ function renderMirrorMediaPlaceholder(
 
   if (asset.kind === 'audio') {
     return mainRel ? `![[${mainRel}]]` : `[🔊 ${label}](${asset.sourceUrl})`;
-  }
-
-  if (asset.kind === 'embed') {
-    return `[▶ ${label}](${asset.sourceUrl})`;
   }
 
   if (mainRel) {

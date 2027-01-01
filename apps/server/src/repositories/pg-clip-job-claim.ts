@@ -5,7 +5,7 @@ import {
   type ClaimedClipJob,
   type DevicePlatform,
 } from '@clipopo/shared';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, notLike, eq, inArray } from 'drizzle-orm';
 import type { ServerDb } from '../db/client.js';
 import { clipJobs, devices } from '../db/schema.js';
 import {
@@ -57,6 +57,7 @@ export async function claimNextClipJobTx(
       .where(
         and(
           eq(clipJobs.status, 'queued'),
+          notLike(clipJobs.id, 'analysis-%'),
           inArray(clipJobs.pool, [...pools]),
           ...(caller.kind === 'desktop' ? [eq(clipJobs.userId, caller.userId)] : []),
         ),

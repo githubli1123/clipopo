@@ -19,6 +19,7 @@ import { jobWithCredits, release } from '../credits/ledger.js';
 import type { ServerDb } from '../db/client.js';
 import { clipJobCheckpoints, clipJobs, devices } from '../db/schema.js';
 import { hasNextCascadeRunner, type JobSchedulerConfig } from '../jobs/runner-scheduler.js';
+import { confirmDuration, verifyVideoCheckpoint } from './pg-video-capture.js';
 import { claimNextClipJobTx } from './pg-clip-job-claim.js';
 import { reportJobGateTx, takeoverWaitingJobTx } from './pg-clip-job-gates.js';
 import {
@@ -27,7 +28,7 @@ import {
   toClipJobDto,
   toSchedulableJob,
 } from './pg-clip-job-helpers.js';
-import { completeJobArticleTx, recordJobSnapshotAndClean } from './pg-clip-job-lifecycle.js';
+import { completeJobTx, recordJobSnapshotAndClean } from './pg-clip-job-lifecycle.js';
 import { submitClipJobTx } from './pg-clip-job-submit.js';
 import type { ClipJobRepository, RunnerClaimCaller } from './types.js';
 
@@ -179,13 +180,22 @@ export class PgClipJobRepository implements ClipJobRepository {
       const row = (
         await tx.select().from(clipJobs).where(eq(clipJobs.id, jobId)).for('update').limit(1)
       )[0];
-      assertActiveLease(row, caller, leaseId, now);
+      const job = assertActiveLease(row, caller, leaseId, now);
       if (checkpoint.jobId !== jobId) {
         throwAppError('INVALID_INPUT', 'Checkpoint jobId does not match route jobId', {
           retryable: false,
         });
       }
-      if (checkpoint.stepName === 'transcript' || checkpoint.stepName === 'ai_summary') {
+      if (checkpoint.stepName === 'video_duration' || checkpoint.stepName === 'video_capture') {
+        await verifyVideoCheckpoint(tx, job, checkpoint, now);
+        if (checkpoint.stepName === 'video_duration') return;
+      }
+      if (
+        checkpoint.stepName === 'video_request' ||
+        checkpoint.stepName === 'video_analysis' ||
+        checkpoint.stepName === 'transcript' ||
+        checkpoint.stepName === 'ai_summary'
+      ) {
         throwAppError('FORBIDDEN', '转写和总结结果只能由服务端保存。');
       }
       if (checkpoint.stepName === 'audio') {
@@ -221,13 +231,12 @@ export class PgClipJobRepository implements ClipJobRepository {
     });
   }
 
-  completeArticleJob(
-    jobId: string,
-    caller: RunnerClaimCaller,
-    input: CompleteClipJobRequest,
-    now: Date,
-  ) {
-    return completeJobArticleTx(this.db, jobId, caller, input, now);
+  confirmLongVideo(userId: string, jobId: string, now: Date) {
+    return confirmDuration(this.db, userId, jobId, now);
+  }
+
+  completeJob(jobId: string, caller: RunnerClaimCaller, input: CompleteClipJobRequest, now: Date) {
+    return completeJobTx(this.db, jobId, caller, input, now);
   }
 
   reportGate(

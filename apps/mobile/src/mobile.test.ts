@@ -10,7 +10,8 @@ import {
 } from './api';
 import { organize, libraryRows } from './library';
 import { pendingShares, submitShare } from './shares';
-import { readingHtml } from './reader/html';
+import { summarizeNote } from './reader/video-summary';
+import { playbackReply, readingHtml, timelineTrack } from './reader/html';
 
 const network = vi.hoisted(() => vi.fn<(url: string, opts: RequestInit) => Promise<Response>>());
 vi.mock('expo/fetch', () => ({ fetch: network }));
@@ -246,6 +247,8 @@ describe('mobile library', () => {
       /<video [^>]*data-live-photo preload="none"[^>]*src="https:\/\/assets\.test\/motion"/,
     );
     expect(html).toMatch(/<video [^>]*preload="metadata"[^>]*src="https:\/\/assets\.test\/movie"/);
+    expect(html.match(/data-seekable/g)).toHaveLength(1);
+    expect(html).toMatch(/<video [^>]*data-seekable[^>]*src="https:\/\/assets\.test\/movie"/);
     for (const text of [
       '<table>',
       'hljs-keyword',
@@ -258,6 +261,117 @@ describe('mobile library', () => {
       expect(html).toContain(text);
     for (const text of ['<script', '<img src=x', 'tracking.test', 'javascript:', 'test-token'])
       expect(html).not.toContain(text);
+  });
+});
+
+describe('mobile video timestamps', () => {
+  const video = {
+    id: 'v1',
+    kind: 'video' as const,
+    status: 'remote_only' as const,
+    sourceUrl: 'https://www.bilibili.com/video/BV123?p=2&t=3',
+  };
+  const note: CloudDocument = {
+    ...doc,
+    kind: 'video_note',
+    mediaManifest: [video],
+    contentMd: '[00:12](#t=12.5)\n\n![视频](media://v1)',
+  };
+
+  it('offers an explicit external time link for a remote video, without loading the source', () => {
+    const frame = 'd'.repeat(64);
+    const html = readingHtml(
+      { ...note, contentMd: note.contentMd + '\n\n![画面预览 00:12](blob://' + frame + ')' },
+      new Map([[frame, 'https://assets.test/frame']]),
+    );
+    expect(html).toContain(
+      '<a href="https://www.bilibili.com/video/BV123?p=2&amp;t=12">00:12 · 打开来源 ↗</a>',
+    );
+    expect(html).toContain('src="https://assets.test/frame"');
+    expect(html).not.toMatch(/<video|<script|<button|src="https:\/\/www\.bilibili/);
+    const vimeo = readingHtml({ ...note, sourceUrl: 'https://vimeo.com/123#old' }, new Map());
+    expect(vimeo).toContain('href="https://vimeo.com/123#t=12s">00:12 · 打开来源 ↗');
+  });
+
+  it('seeks the signed original inline and never substitutes an external link on URL failure', () => {
+    const hash = 'a'.repeat(64);
+    const saved = { ...video, status: 'local' as const, blobHash: hash };
+    const stored = { ...note, mediaManifest: [saved] };
+    const html = readingHtml(stored, new Map([[hash, 'https://assets.test/video']]));
+    expect(html).toContain('<button data-time="12.5">00:12</button>');
+    expect(html).toContain('data-seekable src="https://assets.test/video"');
+    expect(html).not.toContain('00:12 · 打开来源');
+    expect(readingHtml(stored, new Map())).toContain('<p>00:12</p>');
+    const multiple = readingHtml(
+      {
+        ...stored,
+        mediaManifest: [saved, { ...saved, id: 'v2' }],
+        contentMd: note.contentMd + '\n\n![另一个视频](media://v2)',
+      },
+      new Map([[hash, 'https://assets.test/video']]),
+    );
+    expect(multiple.match(/<video /g)).toHaveLength(2);
+    expect(multiple).toContain('<p>00:12</p>');
+    expect(multiple).not.toContain('data-seekable');
+  });
+
+  it('binds expiry only to the unique signed track, never its Live Photo neighbor', () => {
+    const motion = 'd'.repeat(64);
+    const saved = { ...video, status: 'local' as const, blobHash: 'a'.repeat(64) };
+    const live = { ...saved, id: 'l1', kind: 'live_photo' as const, motionBlobHash: motion };
+    const urls = new Map([
+      [saved.blobHash, 'https://assets.test/video'],
+      [motion, 'https://assets.test/motion'],
+    ]);
+    const stored = {
+      ...note,
+      contentMd: '![实况](media://l1)\n\n' + note.contentMd,
+      mediaManifest: [live, saved],
+    };
+    const html = readingHtml(stored, urls, now);
+    expect(timelineTrack(stored)).toBe(saved);
+    expect(html.match(/data-expires=/g)).toHaveLength(1);
+    expect(html).toContain(
+      'data-expires="' + Date.parse(now) + '" data-seekable src="https://assets.test/video"',
+    );
+    for (const mediaManifest of [[live], [video], [saved, { ...saved, id: 'v2' }]]) {
+      const copy = { ...stored, mediaManifest };
+      expect(timelineTrack(copy)?.blobHash).toBeUndefined();
+      expect(readingHtml(copy, urls, now)).not.toContain('data-expires');
+    }
+  });
+
+  it('replies with only the new web address and expiry, returning errors as data', () => {
+    const signed = { url: 'https://assets.test/new?q=1', expiresAt: now, byteSize: 128 };
+    expect(playbackReply(signed)).toBe(
+      'window.clipopoPlayback?.({"url":"https://assets.test/new?q=1","expires":' +
+        Date.parse(now) +
+        '});true;',
+    );
+    for (const url of ['javascript:alert(1)', 'https://user:pass@assets.test/media'])
+      expect(playbackReply({ ...signed, url })).toContain('"url":null');
+    const error = '原片不可用 "\n';
+    expect(playbackReply({ error })).toBe(
+      'window.clipopoPlayback?.(' + JSON.stringify({ error }) + ');true;',
+    );
+  });
+
+  it('keeps plain timestamps when the media or web destination is ambiguous or unsafe', () => {
+    const bad = { ...video, sourceUrl: 'https://user:pass@youtu.be/demo' };
+    const changes: Partial<CloudDocument>[] = [
+      { mediaManifest: [bad], sourceUrl: 'javascript:alert(1)' },
+      { mediaManifest: [{ ...video, sourceUrl: 'file:///movie.mp4' }] },
+      { mediaManifest: [video, { ...video, id: 'v2' }] },
+      { mediaManifest: [{ ...video, role: 'decorative' }] },
+      { mediaManifest: [] },
+      { kind: 'article_clip' },
+      { contentMd: '[00:12](#t=12)\n\n`![视频](media://v1)`' },
+    ];
+    for (const change of changes) {
+      const html = readingHtml({ ...note, ...change }, new Map());
+      expect(html).toContain('<p>00:12</p>');
+      expect(html).not.toMatch(/data-time=|00:12 · 打开来源|javascript:|user:pass|file:\/\//);
+    }
   });
 });
 
@@ -364,4 +478,116 @@ it('requires a matching server receipt before confirming an AI cancellation', as
   await expect(api.cancelJob('j')).resolves.toEqual(canceled);
   expect(network.mock.lastCall?.[0]).toBe('https://example.org/v1/clip-jobs/j/cancel');
   expect(network.mock.lastCall?.[1].method).toBe('POST');
+});
+
+describe('summaries from a synced video note', () => {
+  const hash = 'c'.repeat(64);
+  const url = 'https://example.org/clip';
+  const note: CloudDocument = {
+    ...doc,
+    kind: 'video_note',
+    assetHashes: [hash],
+    mediaManifest: [
+      { id: 'v1', kind: 'video', status: 'remote_only', durationSec: 70, sourceUrl: url },
+    ],
+    contentMd:
+      '![演示](media://v1)\n\n私人笔记\n\n## 画面预览\n\n![画面预览 00:10](blob://' +
+      hash +
+      ')\n\n[00:10](#t=10)\n\n## 字幕与时间轴\n\n暂无字幕',
+  };
+  const asset = {
+    url: 'https://example.org/signed',
+    mimeType: 'image/jpeg',
+    expiresAt: now,
+    byteSize: 73,
+  };
+  const quote = { credits: 7, steps: 1, completedDocId: null };
+  it('confirms the quoted maximum with the exact material and never posts when canceled', async () => {
+    network.mockReset();
+    const signal = new AbortController().signal;
+    reply(asset);
+    reply(quote);
+    await summarizeNote(
+      note,
+      api,
+      'flash',
+      (msg) => {
+        expect(msg).toContain('7 积分');
+        return Promise.resolve(false);
+      },
+      signal,
+    );
+    expect(network).toHaveBeenCalledTimes(2);
+    reply(asset);
+    reply(quote);
+    reply({ job: { ...queuedJob(url), pool: 'video', analysis: true } });
+    expect(await summarizeNote(note, api, 'flash', () => Promise.resolve(true), signal)).toEqual({
+      jobId: 'j',
+    });
+    const body = network.mock.calls.at(-1)?.[1].body;
+    expect(body).toContain('"maxCredits":7');
+    expect(body).toContain('"startSec":10');
+    expect(body).not.toContain('私人笔记');
+    expect(body).not.toContain('signed');
+  });
+  it('cancels long videos before preparing material and rechecks after estimation', async () => {
+    network.mockReset();
+    const long = { ...note, mediaManifest: [{ ...note.mediaManifest![0]!, durationSec: 7201 }] };
+    const accept = vi
+      .fn<(msg: string, action: string) => Promise<boolean>>()
+      .mockResolvedValueOnce(false);
+    const signal = new AbortController().signal;
+    await summarizeNote(long, api, 'flash', accept, signal);
+    expect(network).not.toHaveBeenCalled();
+    reply(asset);
+    reply(quote);
+    accept.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await summarizeNote(long, api, 'flash', accept, signal);
+    expect(accept.mock.calls.map(([, action]) => action)).toEqual([
+      '继续准备',
+      '继续准备',
+      '确认提交',
+    ]);
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(network.mock.calls.at(-1)?.[1].body).toContain('"longConfirmed":true');
+  });
+  it('requires consent to restore a missing summary at no new cost', async () => {
+    network.mockReset();
+    reply(asset);
+    reply({ ...quote, credits: 0 });
+    const confirm = vi.fn().mockResolvedValue(false);
+    await summarizeNote(note, api, 'pro', confirm, new AbortController().signal);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('不再调用模型'), '确认提交');
+    expect(network).toHaveBeenCalledTimes(2);
+  });
+  it('does not pay on stale screens, duplicate results or unreferenced images', async () => {
+    network.mockReset();
+    const controller = new AbortController();
+    const go = () => Promise.resolve(true);
+    await expect(
+      summarizeNote({ ...note, assetHashes: [] }, api, 'pro', go, controller.signal),
+    ).rejects.toThrow('关键帧');
+    expect(network).not.toHaveBeenCalled();
+    reply(asset);
+    reply({ ...quote, completedDocId: 'prior' });
+    expect(await summarizeNote(note, api, 'pro', go, controller.signal)).toEqual({
+      docId: 'prior',
+      reused: true,
+    });
+    reply(asset);
+    reply(quote);
+    await expect(
+      summarizeNote(
+        note,
+        api,
+        'pro',
+        () => {
+          controller.abort();
+          return go();
+        },
+        controller.signal,
+      ),
+    ).rejects.toThrow();
+    expect(network).toHaveBeenCalledTimes(4);
+  });
 });

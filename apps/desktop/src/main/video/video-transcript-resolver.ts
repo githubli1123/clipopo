@@ -110,6 +110,7 @@ export async function buildVideoNoteContent(
     readonly sourceUrl?: string | null;
     readonly transcript: ResolvedTranscript;
     readonly videoFilePath?: string | null;
+    readonly includePreviewWithTranscript?: boolean;
     readonly signal?: AbortSignal;
     readonly onProgress?: VideoProgressCallback;
   },
@@ -117,6 +118,7 @@ export async function buildVideoNoteContent(
 ): Promise<{
   readonly contentMd: string;
   readonly extraAssetHashes: string[];
+  readonly frames: { hash: string; startSec: number }[];
 }> {
   const {
     taskId,
@@ -131,7 +133,7 @@ export async function buildVideoNoteContent(
   } = params;
   const hasTimestamps = hasRealTranscriptTimestamps(transcript.segments);
 
-  let extraAssetHashes: string[] = [];
+  let frames: { hash: string; startSec: number }[] = [];
   let contentMd = buildOfflineVideoNoteMarkdown({
     title,
     mediaId,
@@ -141,15 +143,21 @@ export async function buildVideoNoteContent(
     segments: transcript.segments,
     ...(transcript.diagnostic ? { diagnostic: transcript.diagnostic } : {}),
   });
-  if (videoFilePath && durationSec && durationSec > 0 && !hasTimestamps && !signal?.aborted) {
+  if (
+    videoFilePath &&
+    durationSec &&
+    durationSec > 0 &&
+    (!hasTimestamps || params.includePreviewWithTranscript) &&
+    !signal?.aborted
+  ) {
     const pv = await extractUniformPreviewFrames(
       { taskId, videoFilePath, durationSec, signal, onProgress },
       deps,
     );
-    extraAssetHashes = pv.assetHashes;
+    frames = pv.frames;
     if (pv.sectionMd) {
       contentMd = contentMd.replace('## 字幕与时间轴', `${pv.sectionMd}\n\n## 字幕与时间轴`);
     }
   }
-  return { contentMd, extraAssetHashes };
+  return { contentMd, extraAssetHashes: frames.map((f) => f.hash), frames };
 }

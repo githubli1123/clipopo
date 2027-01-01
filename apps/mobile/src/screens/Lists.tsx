@@ -45,12 +45,14 @@ function CreditDetails({
   const c = usePalette();
   const [busy, setBusy] = useState(false);
   const credits = job.credits;
-  if (!credits) return null;
-  async function cancel() {
+  const long = job.status === 'waiting_human' && job.gateReason === 'long_video';
+  if (!credits && job.pool !== 'video') return null;
+  async function updateTask(confirm = false) {
     if (busy) return;
     setBusy(true);
     try {
-      await client.cancelJob(job.id);
+      if (confirm) await client.confirmDuration(job.id);
+      else await client.cancelJob(job.id);
     } catch (error) {
       report(error);
     } finally {
@@ -60,19 +62,29 @@ function CreditDetails({
   }
   return (
     <View style={s.stack}>
-      <Text accessibilityLiveRegion="polite" style={[s.meta, { color: c.text }]}>
-        预估 {credits.estimated} 分 · 预留 {credits.reserved} 分 · 已消耗 {credits.consumed} 分
-      </Text>
+      {long && (
+        <>
+          <Text style={[s.meta, { color: c.text }]}>
+            视频超过 120 分钟，继续采集可能需要较多时间和存储空间，不会自动扣分。
+          </Text>
+          <Button disabled={busy} title="确认继续采集" onPress={() => void updateTask(true)} />
+        </>
+      )}
+      {credits && (
+        <Text accessibilityLiveRegion="polite" style={[s.meta, { color: c.text }]}>
+          预估 {credits.estimated} 分 · 预留 {credits.reserved} 分 · 已消耗 {credits.consumed} 分
+        </Text>
+      )}
       {!['failed', 'completed', 'canceled'].includes(job.status) && (
         <>
-          {credits.reserved > 0 && (
+          {credits && credits.reserved > 0 && (
             <Text style={[s.meta, { color: c.muted }]}>中止后退回当前预留，已消耗的积分不变。</Text>
           )}
           <Button
             disabled={busy}
             title={busy ? '正在中止…' : '中止处理'}
             tone="danger"
-            onPress={() => void cancel()}
+            onPress={() => void updateTask()}
           />
         </>
       )}
@@ -82,12 +94,14 @@ function CreditDetails({
 
 export function Tasks({
   notified,
+  docs,
   session,
   client,
   open,
   report,
 }: {
   notified?: string;
+  docs: ReadonlyMap<string, CloudDocument>;
   session: Session;
   client: MobileClient;
   open: Common['open'];
@@ -191,19 +205,24 @@ export function Tasks({
           <>
             <View style={s.row}>
               <Text style={[s.item, s.flex, { color: warning ? c.danger : c.accent }]}>
-                {item.id === notified ? '通知 · ' : ''}
+                {item.analysis ? '视频分析 · ' : item.id === notified ? '通知 · ' : ''}
                 {active === 'asr'
                   ? '正在转写语音'
                   : active === 'flash'
                     ? 'Flash 总结中'
                     : active === 'pro'
                       ? 'Pro 总结中'
-                      : labels[item.status]}
+                      : item.status === 'waiting_human' && item.gateReason === 'long_video'
+                        ? '等待时长确认'
+                        : labels[item.status]}
               </Text>
               {completed ? <ArrowSquareOutIcon color={c.muted} size={20} /> : null}
             </View>
             <Text numberOfLines={2} style={[s.meta, { color: c.text }]}>
-              {item.url}
+              {item.url.startsWith('clipopo://document/')
+                ? docs.get(item.docId ?? item.url.slice('clipopo://document/'.length))?.title ||
+                  '本地媒体'
+                : item.url}
             </Text>
             <CreditDetails job={item} client={client} report={report} refresh={refresh} />
             {failed ? (
@@ -215,7 +234,8 @@ export function Tasks({
             ) : null}
             {item.degradedReasons?.length ? (
               <Text style={{ color: c.danger }}>
-                部分媒体缺失 · {item.degradedReasons.join('、')}
+                {item.pool === 'video' ? '视频提示' : '部分媒体缺失'} ·{' '}
+                {item.degradedReasons.join('、')}
               </Text>
             ) : null}
             <Text style={[s.meta, { color: c.muted }]}>

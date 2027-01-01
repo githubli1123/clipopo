@@ -4,7 +4,11 @@ import {
   matchSiteSpecForCapture,
   matchSiteSpecForClean,
 } from '@clipopo/site-specs';
-import { BUILTIN_SITE_ADAPTERS, removeOpenAiRelatedPosts } from './adapters/builtin-adapters.js';
+import {
+  BUILTIN_SITE_ADAPTERS,
+  removeOpenAiRelatedPosts,
+  unwrapDiscourseLightboxes,
+} from './adapters/builtin-adapters.js';
 import { findSiteAdapterById } from './adapters/registry.js';
 import { applyRemove, parseDoc, selectContent } from './clean.js';
 import { extractMetadata } from './metadata.js';
@@ -212,7 +216,11 @@ export async function clipDocument(
         return { status: 'error', message: blockedReason };
       }
       preprocessDocument(genericDoc, req);
+      unwrapDiscourseLightboxes(genericDoc, req.url);
       removeOpenAiRelatedPosts(genericDoc, parsedUrl);
+      if (captureSpec.id === 'v2ex' && /^\/t\/\d+\/?$/.test(parsedUrl.pathname)) {
+        genericDoc.querySelector('#Rightbar #pro-campaign-container')?.remove();
+      }
       const slots = protectMediaSlots(genericDoc.body ?? genericDoc.documentElement, req);
       const generic = await standardizer.standardize(genericDoc, {
         url: req.url,

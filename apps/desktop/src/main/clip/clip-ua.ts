@@ -19,7 +19,6 @@ const MULTI_PART_TLDS = new Set([
 ]);
 
 const runtimeNativeUaHosts = new Set<string>();
-let fallbackInitialized = false;
 
 function stripClipopoTokens(rawUa: string): string {
   return rawUa
@@ -47,23 +46,6 @@ function readRuntimeDefaultUserAgent(): string {
   } catch {
     return '';
   }
-}
-
-/**
- * 原生模式 UA（给 Cloudflare 等校对 Sec-CH-UA 的站点）：
- * 仅剥离 Clipopo 自身 app token，保留 Chrome + Electron 原始标识，
- * 使 UA 与底层 Client Hints（Sec-CH-UA: Chromium）完全自洽。
- */
-export function formatNativeClipUserAgent(
-  rawUa: string,
-  chromeVersion = process.versions.chrome || DEFAULT_CHROME_FALLBACK,
-  electronVersion = process.versions.electron ?? '0',
-): string {
-  const cleaned = stripClipopoTokens(rawUa);
-  if (cleaned) {
-    return cleaned;
-  }
-  return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Electron/${electronVersion} Safari/537.36`;
 }
 
 /**
@@ -142,36 +124,9 @@ export function resolveClipUaMode(url: string, siteSpecs?: readonly SiteSpec[]):
   return matchSiteSpecForCapture(url, specs).capture?.uaMode ?? 'chrome';
 }
 
-/**
- * 在应用启动及会话初始化时清洗全局 Electron `app.userAgentFallback`：
- * 剥离 `@clipopo/desktop/...` 字样但保留原生 Electron UA。
- * 这样处于 `native` 档的窗口无需调用 `setUserAgent` 即可发出干净、自洽的原生请求。
- */
-export function initClipUserAgentFallback(): void {
-  if (fallbackInitialized) {
-    return;
-  }
-  fallbackInitialized = true;
-  try {
-    if (!app || typeof app.userAgentFallback !== 'string') {
-      return;
-    }
-    const current = app.userAgentFallback;
-    if (!current.trim()) {
-      return;
-    }
-    const cleaned = formatNativeClipUserAgent(current);
-    if (cleaned !== current) {
-      app.userAgentFallback = cleaned;
-    }
-  } catch {
-    // Ignore if Electron app lifecycle is not ready in unit tests
-  }
-}
-
 export function resolveClipUserAgent(mode: CaptureUaMode, rawUa?: string): string {
   const base = rawUa ?? readRuntimeDefaultUserAgent();
-  return mode === 'native' ? formatNativeClipUserAgent(base) : formatChromeClipUserAgent(base);
+  return mode === 'native' ? base : formatChromeClipUserAgent(base);
 }
 
 export function applyClipUserAgent(
@@ -182,7 +137,7 @@ export function applyClipUserAgent(
   const mode = resolveClipUaMode(url, siteSpecs);
   const desired = resolveClipUserAgent(mode);
   const current = webContents.getUserAgent();
-  if (current === desired) {
+  if (!desired || current === desired) {
     return { mode, changed: false };
   }
   webContents.setUserAgent(desired);

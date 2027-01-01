@@ -21,6 +21,7 @@ export function buildSourceFromBrowserCapture(
     platform: route.kind === 'video' ? route.platform : 'generic',
     ...(route.kind === 'video' && route.videoId ? { videoId: route.videoId } : {}),
     title: cap.title,
+    durationSec: cap.durationSec,
     ...(cap.thumbnailUrl ? { thumbnailUrl: cap.thumbnailUrl } : {}),
     webpageUrl: cap.finalUrl,
     ...(cap.directVideoUrl ? { directVideoUrl: cap.directVideoUrl } : {}),

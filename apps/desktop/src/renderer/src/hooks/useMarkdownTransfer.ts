@@ -6,6 +6,7 @@ export type TransferBusyAction = 'export' | 'import_dir' | 'import_files' | null
 export interface TransferFeedback {
   readonly tone: 'success' | 'danger' | 'neutral';
   readonly message: string;
+  readonly issues?: MarkdownImportResultDto['errors'];
 }
 
 export interface MarkdownTransferState {
@@ -33,9 +34,18 @@ function formatImportFeedback(res: MarkdownImportResultDto): TransferFeedback {
   if (res.errors.length > 0) {
     details.push(`${String(res.errors.length)} 篇导入失败`);
   }
+  const issues = [...res.errors, ...res.attachmentIssues];
+  if (res.attachmentIssues.length)
+    details.push(String(res.attachmentIssues.length) + ' 个附件未导入，已保留原链接');
   const suffix = details.length > 0 ? `（${details.join('；')}）` : '';
   return {
-    tone: res.errors.length > 0 && res.importedCount === 0 ? 'danger' : 'success',
+    tone:
+      res.errors.length > 0 && res.importedCount === 0
+        ? 'danger'
+        : issues.length
+          ? 'neutral'
+          : 'success',
+    issues,
     message: `已导入 ${String(res.importedCount)} 篇 Markdown 文档${suffix}。`,
   };
 }

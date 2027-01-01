@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { normalizeBilibiliVideoUrl } from '@clipopo/shared';
+import { normalizeBilibiliVideoUrl, classifyClipUrl } from '@clipopo/shared';
 
 const TRACKING_PARAMS = new Set([
   'spm_id_from',
@@ -73,4 +73,35 @@ export function buildCanonicalVideoSourceKey(
     return `${platform}:${cleanId}`;
   }
   return `url:${normalizeVideoUrlForKey(url)}`;
+}
+
+export function videoBookmarkKey(url: string) {
+  const route = classifyClipUrl(url);
+  return route.kind === 'video'
+    ? buildCanonicalVideoSourceKey(url, route.platform, route.videoId)
+    : 'url:' + normalizeVideoUrlForKey(url);
+}
+
+export function splitVideoBookmarks(
+  urls: readonly string[],
+  notes: readonly { id: string; sourceUrl: string | null }[],
+) {
+  const existing = new Map<string, string>();
+  for (const note of notes) {
+    if (!note.sourceUrl) continue;
+    const key = videoBookmarkKey(note.sourceUrl);
+    if (!existing.has(key)) existing.set(key, note.id);
+  }
+  const pending: string[] = [];
+  const duplicates: { url: string; docId: string }[] = [];
+  const seen = new Set<string>();
+  for (const url of urls) {
+    const key = videoBookmarkKey(url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const docId = existing.get(key);
+    if (docId) duplicates.push({ url, docId });
+    else pending.push(url);
+  }
+  return { pending, duplicates, skipped: urls.length - seen.size };
 }

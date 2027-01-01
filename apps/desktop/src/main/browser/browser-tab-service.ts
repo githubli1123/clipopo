@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { LoggerPort } from '@clipopo/core';
-import type { SiteSpec } from '@clipopo/shared';
-import { getDefaultSiteSpecs } from '@clipopo/site-specs';
 import { app, BrowserWindow, WebContentsView } from 'electron';
 import { resolveAppIconPath } from '../app-icon.js';
 import {
@@ -10,12 +8,12 @@ import {
   ensureClipSession,
   registerClipDownloadPolicy,
 } from '../clip/clip-session.js';
-import { applyClipUserAgent } from '../clip/clip-ua.js';
 import { installCaptureNavigationGuard } from '../clip/navigation-guard.js';
 import { showAppWindowWhenReady } from '../show-app-window.js';
 import { createSecureWebPreferences } from '../security.js';
 import { BROWSER_TAB_STATE_PUSH_CHANNEL } from '../../shared/browser-tabs-ipc.js';
 import { isAllowedBrowserTabUrl, normalizeBrowserTabUrl } from './browser-url.js';
+import { isXiaohongshuShare, trackXiaohongshuRedirect } from './xiaohongshu-redirect.js';
 import {
   MAX_BROWSER_TABS,
   type BrowserTabRecord,
@@ -30,8 +28,7 @@ const CHROME_HEIGHT = 70;
  * 模式，裁剪 Profile 多开/CDP 自动化/批注）。
  * 移植要点：
  * - 视图 = 真实可见的 WebContentsView（非 offscreen），人机校验可正常交互；
- * - 会话 = persist:webclip（与剪藏采集共享登录态与 cf_clearance）；
- * - 全链路零 UA 干预（ekko 式环境自洽）；
+ * - 同一服务器和账号内与采集共享会话，标签页保持 Electron 默认 UA；
  * - 导航与弹窗沿用 installCaptureNavigationGuard 的 SSRF 安全边界；
  * - 下载仅对浏览器标签放行（默认保存对话框），隐藏采集窗维持取消策略。
  */
@@ -39,17 +36,13 @@ export class BrowserTabService {
   private readonly tabs = new Map<string, BrowserTabRecord>();
   private tabOrder: string[] = [];
   private activeTabId: string | null = null;
+  private verificationTab?: { id: string; onUserClose: () => void | Promise<void> };
   private hostWindow: BrowserWindow | null = null;
   private readonly trackedContents = new Set<Electron.WebContents>();
   private unregisterDownloadPolicy: (() => void) | null = null;
   private chromeDevUrl: string | null = null;
-  private getSiteSpecs: () => readonly SiteSpec[] = getDefaultSiteSpecs;
 
   constructor(private readonly logger: LoggerPort) {}
-
-  setSiteSpecsProvider(provider: () => readonly SiteSpec[]): void {
-    this.getSiteSpecs = provider;
-  }
 
   setChromeDevUrl(devUrl: string | null | undefined): void {
     this.chromeDevUrl = devUrl ? `${devUrl.replace(/\/+$/, '')}/browser-chrome/index.html` : null;
@@ -83,7 +76,9 @@ export class BrowserTabService {
     void this.loadChromePage(win);
     win.on('resize', () => this.applyActiveBounds());
     win.on('close', () => {
-      this.closeAllTabs();
+      if (this.hostWindow !== win) return;
+      this.activeTabId = null;
+      for (const id of [...this.tabOrder]) this.removeTab(id, 'window');
     });
     win.on('closed', () => {
       if (this.hostWindow === win) {
@@ -105,7 +100,7 @@ export class BrowserTabService {
     if (this.tabOrder.length >= MAX_BROWSER_TABS) {
       const oldest = this.tabOrder[0];
       if (oldest) {
-        this.closeTab(oldest);
+        this.removeTab(oldest, 'cleanup');
       }
     }
     const tab = this.createTabView(url);
@@ -115,39 +110,31 @@ export class BrowserTabService {
     return this.snapshotOf(tab);
   }
 
-  /**
-   * 剪藏/自动流程用的打开方式：同 URL 已有标签则直接激活复用（避免重复等待时
-   * 堆积同 URL 标签），否则新开；无论新建还是复用都把容器窗带到前台，
-   * 保证"自动弹出"对用户可见（含最小化恢复）。
-   */
-  openOrFocusTab(rawUrl: string): void {
+  /** 接管时优先聚焦已有标签，保留用户当前的页面状态。 */
+  openOrFocusTab(rawUrl: string, onUserClose?: () => void | Promise<void>): BrowserTabRecord {
     const url = normalizeBrowserTabUrl(rawUrl);
-    const existing = [...this.tabs.values()].find((tab) => tab.url === url);
-    if (existing) {
-      const { changed } = applyClipUserAgent(existing.view.webContents, url, this.getSiteSpecs());
-      if (changed) {
-        existing.view.webContents.reload();
-      }
-      this.activateTab(existing.id);
-    } else {
-      this.openTab(url);
-    }
+    // 短链的目标必须由这次接管发起的导航确定，不能继承旧标签的跳转。
+    const existing =
+      onUserClose && isXiaohongshuShare(url)
+        ? undefined
+        : [...this.tabs.values()].find((tab) => tab.url === url);
+    const tab = existing ?? this.openTab(url);
+    if (existing) this.activateTab(existing.id);
+    // 本机同时只能接管一个任务。登录跳转可能改变 URL，关闭时按标签 ID 匹配。
+    if (onUserClose) this.verificationTab = { id: tab.id, onUserClose };
     const win = this.hostWindow;
     if (win && !win.isDestroyed() && !win.webContents.isLoadingMainFrame()) {
-      if (win.isMinimized()) {
-        win.restore();
-      }
+      if (win.isMinimized()) win.restore();
       win.show();
       win.focus();
     }
+    return this.tabs.get(tab.id)!;
   }
 
   activateTab(tabId: string): void {
     const win = this.ensureHostWindow();
     const tab = this.tabs.get(tabId);
-    if (!tab) {
-      return;
-    }
+    if (!tab) return;
     this.activeTabId = tabId;
     for (const [id, record] of this.tabs) {
       if (id === tabId) {
@@ -164,21 +151,33 @@ export class BrowserTabService {
   }
 
   closeTab(tabId: string): void {
+    this.removeTab(tabId, 'tab');
+  }
+
+  private removeTab(tabId: string, reason: 'tab' | 'window' | 'cleanup'): void {
     const tab = this.tabs.get(tabId);
-    if (!tab) {
-      return;
-    }
+    if (!tab) return;
     this.tabOrder = this.tabOrder.filter((id) => id !== tabId);
     this.tabs.delete(tabId);
     this.trackedContents.delete(tab.view.webContents);
     if (this.hostWindow && !this.hostWindow.isDestroyed()) {
       this.hostWindow.contentView.removeChildView(tab.view);
     }
-    try {
-      tab.view.webContents.close();
-    } catch {
-      // already destroyed
+    const wc = tab.view.webContents;
+    let reading;
+    if (this.verificationTab?.id === tabId) {
+      const { onUserClose } = this.verificationTab;
+      this.verificationTab = undefined;
+      if (reason !== 'cleanup') reading = onUserClose();
     }
+    const close = () => {
+      if (!wc.isDestroyed()) wc.close();
+    };
+    if (reading && !wc.isDestroyed()) {
+      wc.setAudioMuted(true);
+      void reading.then(close, close);
+    } else close();
+    if (reason === 'window') return;
     if (this.activeTabId === tabId) {
       this.activeTabId = this.tabOrder[this.tabOrder.length - 1] ?? null;
       if (this.activeTabId) {
@@ -199,7 +198,6 @@ export class BrowserTabService {
     }
     const url = normalizeBrowserTabUrl(rawUrl);
     tab.loading = true;
-    applyClipUserAgent(tab.view.webContents, url, this.getSiteSpecs());
     void tab.view.webContents.loadURL(url).catch((error: unknown) => {
       this.logger.warn('browser tab navigate warning', { url, error });
     });
@@ -240,7 +238,7 @@ export class BrowserTabService {
 
   closeAllTabs(): void {
     for (const id of [...this.tabOrder]) {
-      this.closeTab(id);
+      this.removeTab(id, 'cleanup');
     }
     this.activeTabId = null;
   }
@@ -290,7 +288,7 @@ export class BrowserTabService {
       partition: CLIP_PARTITION,
     });
     this.attachTabEvents(tab);
-    applyClipUserAgent(view.webContents, url, this.getSiteSpecs());
+    if (isXiaohongshuShare(url)) trackXiaohongshuRedirect(tab);
     void view.webContents.loadURL(url).catch((error: unknown) => {
       this.logger.warn('browser tab initial load warning', { url, error });
     });
@@ -318,7 +316,10 @@ export class BrowserTabService {
       tab.title = title || tab.url;
       this.emitState();
     });
-    wc.on('did-navigate', refresh);
+    wc.on('did-navigate', (_event, _url, status) => {
+      tab.mainStatus = status;
+      refresh();
+    });
     wc.on('did-navigate-in-page', refresh);
     wc.on('render-process-gone', () => {
       this.logger.warn('browser tab renderer gone', { url: tab.url });
@@ -326,7 +327,7 @@ export class BrowserTabService {
       this.emitState();
     });
     wc.setWindowOpenHandler(({ url: popupUrl }) => {
-      if (!isAllowedBrowserTabUrl(popupUrl)) {
+      if (!this.trackedContents.has(wc) || !isAllowedBrowserTabUrl(popupUrl)) {
         this.logger.debug('browser tab popup denied by allowlist', { url: popupUrl });
         return { action: 'deny' };
       }

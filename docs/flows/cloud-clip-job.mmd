@@ -55,11 +55,28 @@ sequenceDiagram
                     Client->>Server: POST /v1/clip-jobs/:jobId/takeover on this device
                     Server->>DB: Verify owner, current desktop and waiting_human, lock job
                     Server-->>Client: Exclusive human lease, 10 minutes, no renewal
-                    Client->>Client: Open built-in browser for user verification
-                    alt User finishes verification in time
-                        Client->>Runner: Continue snapshot on same desktop with current lease
+                    Client->>Client: Open or focus the verification tab with the browser's default user agent
+                    opt Xiaohongshu short link
+                        Client->>Client: Bind the first direct main-frame redirect to the HTTPS post ID
+                        Note over Client,Runner: Later navigation cannot change that ID. Read only the matching post.
+                    end
+                    opt User closes the article tab or window
+                        Client->>Runner: Read the original tab before releasing it, without navigating again
+                        alt Article readable
+                            Runner-->>Client: Keep snapshot in memory and offer Continue or Reopen
+                        else Wrong page, challenge or article not ready
+                            Runner-->>Client: Explain the error and offer Reopen, hide Continue
+                        end
+                        Note over Client,Runner: No upload on close. Reopen discards the old read and keeps the same deadline.
+                    end
+                    alt User clicks Continue in time
+                        Client->>Server: GET /v1/clip-jobs/:jobId
+                        Server-->>Client: Current status, owner and deadline
+                        Client->>Runner: Check the same takeover and tab, use the saved snapshot or read the open article tab
+                        Note over Runner,Server: Only submit a readable article under the current lease. Resume video and asset work separately.
                     else Expired or removed
                         Server->>DB: Return to waiting_human, reject late writes
+                        Client->>Client: Discard the in-memory snapshot
                     end
                 end
             end
@@ -72,7 +89,14 @@ sequenceDiagram
             alt no_rule or error
                 Server->>DB: Record failed step and reason
                 Server-->>Client: Report failure without local recleaning
+            else Xiaohongshu video overwrite without a confirmed video post
+                Server-->>Client: Reject the overwrite and keep the existing note
+            else Confirmed standalone Xiaohongshu video, new or replacing a video
+                Server->>DB: Keep job and lease, record video_request and media_manifest, switch pool to video
+                Server-->>Runner: Continue with mediaWorkList and video-relay.mmd
+                Note over Server,Runner: Require the site rule without fallback, matching video post and a single reconciled content video
             else ok
+                Note over Engine,Server: Galleries, Live Photos and article overwrites remain articles
                 Server->>DB: Save media_manifest checkpoint and return asset work list
                 opt Lease expired or device revoked before asset retrieval
                     Server-->>Runner: Next runner claims new leaseId with verified checkpoints
@@ -91,6 +115,6 @@ sequenceDiagram
             Client->>Server: POST /v1/clip-jobs/:jobId/ai with mediaId and step
             Server->>DB: Check ownership, existing result and available credits
             Server-->>Client: Return checkpoint or explain failure
-            Note over Client,Runner: Automatic extraction and video note creation are planned for Phase 2.3
+            Note over Client,Runner: See video-relay.mmd for free capture, duration confirmation, checkpoints and video notes.
         end
     end

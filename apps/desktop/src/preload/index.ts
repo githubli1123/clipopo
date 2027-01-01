@@ -24,6 +24,7 @@ import {
   SyncStatusDtoSchema,
   TranscriptCacheStatsSchema,
   VideoEnqueueLocalResultSchema,
+  VideoEnqueueUrlsResultSchema,
   VideoJobDtoSchema,
   VideoPickFilesResultSchema,
   VideoQueueUpdateEventSchema,
@@ -192,7 +193,7 @@ const bridge: ClipopoDesktopBridge = {
     ),
   enqueueVideoUrls: async (input) =>
     parseTypedEnvelope(
-      VideoEnqueueLocalResultSchema,
+      VideoEnqueueUrlsResultSchema,
       await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_ENQUEUE_URLS, input),
     ),
   archiveVideoMedia: async (input) =>
@@ -200,9 +201,14 @@ const bridge: ClipopoDesktopBridge = {
       VideoJobDtoSchema.nullable(),
       await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_ARCHIVE_MEDIA, input),
     ),
+  analyzeVideo: async (input) =>
+    parseTypedEnvelope(
+      z.object({ message: z.string(), docId: z.string().nullable() }).nullable(),
+      await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_ANALYZE, input),
+    ),
   releaseVideoMedia: async (input) =>
     parseTypedEnvelope(
-      DesktopDocDtoSchema,
+      z.object({ doc: DesktopDocDtoSchema, message: z.string() }).nullable(),
       await ipcRenderer.invoke(IPC_CHANNELS.VIDEO_RELEASE_MEDIA, input),
     ),
   attachLocalVideoMedia: async (input) =>

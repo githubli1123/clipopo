@@ -75,7 +75,9 @@ import type {
   VideoEnqueueLocalInput,
   VideoEnqueueLocalResult,
   VideoEnqueueUrlsInput,
+  VideoEnqueueUrlsResult,
   VideoJobDto,
+  AnalyzeVideo,
   VideoMediaActionInput,
   VideoPickFilesResult,
   VideoQueueUpdateEvent,
@@ -134,6 +136,7 @@ export const IPC_CHANNELS = {
   VIDEO_ENQUEUE_LOCAL: 'clipopo:video:enqueue-local',
   VIDEO_ENQUEUE_URLS: 'clipopo:video:enqueue-urls',
   VIDEO_ARCHIVE_MEDIA: 'clipopo:video:archive-media',
+  VIDEO_ANALYZE: 'clipopo:video:analyze',
   VIDEO_RELEASE_MEDIA: 'clipopo:video:release-media',
   VIDEO_ATTACH_LOCAL_MEDIA: 'clipopo:video:attach-local-media',
   VIDEO_REGENERATE_NOTE: 'clipopo:video:regenerate-note',
@@ -232,9 +235,14 @@ export interface ClipopoDesktopBridge {
   enqueueLocalVideos(
     input: VideoEnqueueLocalInput,
   ): Promise<ResultEnvelope<VideoEnqueueLocalResult>>;
-  enqueueVideoUrls(input: VideoEnqueueUrlsInput): Promise<ResultEnvelope<VideoEnqueueLocalResult>>;
+  enqueueVideoUrls(input: VideoEnqueueUrlsInput): Promise<ResultEnvelope<VideoEnqueueUrlsResult>>;
   archiveVideoMedia(input: VideoMediaActionInput): Promise<ResultEnvelope<VideoJobDto | null>>;
-  releaseVideoMedia(input: VideoMediaActionInput): Promise<ResultEnvelope<DesktopDocDto>>;
+  analyzeVideo(
+    input: AnalyzeVideo,
+  ): Promise<ResultEnvelope<{ message: string; docId: string | null } | null>>;
+  releaseVideoMedia(
+    input: VideoMediaActionInput,
+  ): Promise<ResultEnvelope<{ doc: DesktopDocDto; message: string } | null>>;
   attachLocalVideoMedia(input: VideoAttachLocalMediaInput): Promise<ResultEnvelope<DesktopDocDto>>;
   regenerateVideoNote(input: VideoRegenerateNoteInput): Promise<ResultEnvelope<VideoJobDto | null>>;
   listVideoJobs(): Promise<ResultEnvelope<VideoJobDto[]>>;

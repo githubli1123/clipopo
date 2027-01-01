@@ -11,6 +11,7 @@ import type { ServerRunnerClient } from '../client/server-runner-client.js';
 import type { ResolvedPlaywrightProxy } from '../egress/proxy-resolver.js';
 import type { RunnerNetworkGuard } from '../security/network-guard.js';
 import { fetchDirectSafe, fetchViaProxySafe } from './safe-media-transport.js';
+import { VideoMaterialUnavailable } from './video-material-unavailable.js';
 
 function buildCookieHeader(
   url: string,
@@ -37,6 +38,7 @@ function buildCookieHeader(
 export async function archiveCloudJobMedia(params: {
   readonly jobId: string;
   readonly leaseId: string;
+  readonly standaloneFile?: 'required' | 'optional';
   readonly mediaWorkList: readonly MediaAsset[];
   readonly refererUrl: string;
   readonly cookies: readonly CapturedCookieEntry[];
@@ -84,7 +86,7 @@ export async function archiveCloudJobMedia(params: {
         { 'user-agent': params.userAgent },
       ];
 
-      let lastOversized = false;
+      let failure = '';
       for (const headers of attempts) {
         const fetched = proxyApiCtx
           ? await fetchViaProxySafe({
@@ -104,10 +106,11 @@ export async function archiveCloudJobMedia(params: {
               signal: params.signal,
             });
         if (fetched.kind === 'oversized') {
-          lastOversized = true;
+          failure = 'oversized';
           break;
         }
         if (fetched.kind === 'failed' || !fetched.mimeType.startsWith(kind + '/')) {
+          failure = fetched.kind === 'failed' ? fetched.reason : 'invalid_mime';
           continue;
         }
         const hash = createHash('sha256').update(fetched.bytes).digest('hex');
@@ -128,9 +131,11 @@ export async function archiveCloudJobMedia(params: {
       logger.warn('cloud media fetch skipped or failed', {
         jobId,
         url: sanitizeDiagnosticUrl(mediaUrl),
-        oversized: lastOversized,
+        reason: failure,
       });
-      return { hash: null, oversized: lastOversized };
+      if (kind === 'video' && params.standaloneFile === 'required')
+        throw VideoMaterialUnavailable.withoutTimeline(failure);
+      return { hash: null, oversized: failure === 'oversized' };
     })();
 
     uploadCache.set(cacheKey, task);
@@ -170,11 +175,13 @@ export async function archiveCloudJobMedia(params: {
         }
 
         if (item.kind === 'video' || item.kind === 'embed') {
-          const poster = item.posterUrl ? await fetchAndUpload(item.posterUrl, 'image') : null;
           const clip =
-            item.kind === 'video' && item.role === 'decorative' && item.archiveState !== 'failed'
+            item.kind === 'video' &&
+            (params.standaloneFile || item.role === 'decorative') &&
+            item.archiveState !== 'failed'
               ? await fetchAndUpload(item.sourceUrl, 'video')
               : null;
+          const poster = item.posterUrl ? await fetchAndUpload(item.posterUrl, 'image') : null;
           if (!poster && !clip) continue;
           const failed =
             item.archiveState === 'failed' ||

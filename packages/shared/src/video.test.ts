@@ -11,6 +11,8 @@ import {
   evaluateVideoAutoArchive,
   formatVideoTimestamp,
   formatVideoTimestampLink,
+  isXiaohongshuPostUrl,
+  isXiaohongshuVideoPost,
   normalizeBilibiliVideoUrl,
   parseVideoTimestampHash,
 } from './index.js';
@@ -159,6 +161,25 @@ describe('@clipopo/shared video contracts and helpers', () => {
       kind: 'article',
     });
     expect(classifyClipUrl('not a url')).toEqual({ kind: 'article' });
+  });
+
+  it('requires a matching video landing page before routing a mixed-platform post', () => {
+    const short = 'https://xhslink.com/o/6EqXuKxKzON';
+    const note = 'https://www.xiaohongshu.com/explore/6b2008b1';
+    const landing = 'https://www.rednote.com/discovery/item/6b2008b1?share=1&type=video';
+    expect(classifyClipUrl(landing)).toEqual({ kind: 'article' });
+    expect(isXiaohongshuPostUrl(short)).toBe(true);
+    expect(isXiaohongshuPostUrl(note)).toBe(true);
+    expect(isXiaohongshuPostUrl('https://www.rednote.com/explore/')).toBe(false);
+    expect(isXiaohongshuVideoPost(short, landing)).toBe(true);
+    expect(isXiaohongshuVideoPost(note, landing)).toBe(true);
+    expect(isXiaohongshuVideoPost(short, note + '?type=video')).toBe(true);
+    expect(isXiaohongshuVideoPost(note + '?type=normal', landing)).toBe(false);
+    expect(isXiaohongshuVideoPost(note + '1', landing)).toBe(false);
+    expect(isXiaohongshuVideoPost(short, note)).toBe(false);
+    expect(isXiaohongshuVideoPost(short, note + '?type=normal')).toBe(false);
+    expect(isXiaohongshuVideoPost(short, landing.replace('com/', 'com.example.org/'))).toBe(false);
+    expect(isXiaohongshuVideoPost('https://example.org/post', landing)).toBe(false);
   });
 
   it('formats and parses video timestamps and platform deep links', () => {

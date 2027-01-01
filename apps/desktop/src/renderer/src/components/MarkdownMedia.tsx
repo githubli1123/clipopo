@@ -13,6 +13,7 @@ import {
   parseMediaRefId,
   resolveBlobImageSrc,
 } from '../utils/markdown.js';
+import { VideoAnalysisActions } from './VideoAnalysisActions.js';
 import { MarkdownImage } from './MarkdownImage.js';
 
 interface MarkdownMediaProps {
@@ -155,7 +156,11 @@ export function MarkdownMedia({
     return <MarkdownImage src={targetSrc} alt={label} />;
   }
 
-  if (asset.kind === 'video' && localMediaSrc) {
+  const timelineId = asset.role === 'decorative' ? undefined : asset.id;
+  if (
+    (asset.kind === 'video' || (asset.kind === 'embed' && asset.mimeType?.startsWith('video/'))) &&
+    localMediaSrc
+  ) {
     if (asset.role === 'decorative') {
       return (
         <span className="prose-media-card">
@@ -173,11 +178,11 @@ export function MarkdownMedia({
       );
     }
     return (
-      <span className="prose-media-card">
+      <span className="prose-media-card" data-timeline-media={timelineId}>
         <video
           className="prose-media-video"
           controls
-          preload="metadata"
+          preload="none"
           src={localMediaSrc}
           poster={posterSrc || undefined}
         />
@@ -190,22 +195,24 @@ export function MarkdownMedia({
               className="prose-media-live-btn"
               onClick={() => onReleaseMedia(asset.id)}
             >
-              <span>释放原片</span>
+              <span>管理原片</span>
             </button>
           )}
         </span>
+        <VideoAnalysisActions media={asset} />
       </span>
     );
   }
 
   if (asset.kind === 'audio' && localMediaSrc) {
     return (
-      <span className="prose-media-card">
+      <span className="prose-media-card" data-timeline-media={timelineId}>
         <audio className="prose-media-audio" controls preload="metadata" src={localMediaSrc} />
         <span className="prose-media-meta">
           <SpeakerHighIcon size={14} />
           <span>{label}</span>
         </span>
+        <VideoAnalysisActions media={asset} />
       </span>
     );
   }
@@ -214,8 +221,8 @@ export function MarkdownMedia({
     asset.kind === 'embed'
       ? providerLabel(asset.provider)
       : asset.kind === 'audio'
-        ? '音频资源（离线缓存预留）'
-        : '视频资源（离线缓存预留）';
+        ? '音频'
+        : '视频';
 
   const statePill = archiveStateLabel(asset.archiveState);
   const canArchive =
@@ -225,7 +232,7 @@ export function MarkdownMedia({
     asset.archiveState !== 'downloading';
 
   return (
-    <span className="prose-media-card">
+    <span className="prose-media-card" data-timeline-media={timelineId}>
       {posterSrc && (
         <img
           className="prose-media-poster"
@@ -273,6 +280,7 @@ export function MarkdownMedia({
           </a>
         )}
       </span>
+      <VideoAnalysisActions media={asset} />
     </span>
   );
 }

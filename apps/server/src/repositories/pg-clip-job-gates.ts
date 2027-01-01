@@ -81,7 +81,7 @@ export async function reportJobGateTx(
         userId: active.userId,
         kind: 'article_clip',
         title: stubTitle,
-        contentMd: `> 页面受限（${input.gateReason}），请在桌面端接管验证后重新抓取。\n\n[查看原链接](${stubUrl})`,
+        contentMd: `> 页面受限。请在桌面端打开这条任务，点击「去验证接管」。看到正文或视频后，返回原任务点击「继续采集」。\n\n[查看原链接](${stubUrl})`,
         folderPath: active.folderPath,
         tags: [],
         sourceUrl: active.canonicalUrl,
@@ -153,7 +153,7 @@ export async function takeoverWaitingJobTx(
         .limit(1)
     )[0];
     if (!row) throwAppError('NOT_FOUND', 'Clip job not found', { retryable: false });
-    if (row.status !== 'waiting_human') {
+    if (row.status !== 'waiting_human' || row.gateReason === 'long_video') {
       throwAppError(
         'CONFLICT',
         `Job is not waiting for human verification (status: ${row.status})`,

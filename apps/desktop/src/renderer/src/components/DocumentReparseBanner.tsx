@@ -46,15 +46,25 @@ export function DocumentReparseBanner(props: DocumentReparseBannerProps): JSX.El
     onOpenBrowser,
   } = props;
 
+  // The workbench already shows both actions after the verification page closes.
+  if (activeReparse?.verification === 'closed') return null;
   if (activeReparse) {
     return (
-      <div className={styles.banner} data-tone="running" role="status">
+      <div
+        className={styles.banner}
+        data-tone={activeReparse.verification ? 'warning' : 'running'}
+        role="status"
+      >
         <div className={styles.main}>
-          <SpinnerGapIcon
-            size={14}
-            className={`${styles.icon} ${styles.spin}`}
-            aria-hidden="true"
-          />
+          {activeReparse.verification ? (
+            <WarningIcon size={14} className={styles.icon} aria-hidden="true" />
+          ) : (
+            <SpinnerGapIcon
+              size={14}
+              className={`${styles.icon} ${styles.spin}`}
+              aria-hidden="true"
+            />
+          )}
           <span className={styles.text}>
             {activeReparse.label}：{activeReparse.message}
           </span>
@@ -66,7 +76,7 @@ export function DocumentReparseBanner(props: DocumentReparseBannerProps): JSX.El
               icon={ArrowSquareOutIcon}
               onClick={() => onInspectReparse(activeReparse)}
             >
-              查看进度
+              {activeReparse.verification ? '查看任务' : '查看进度'}
             </Button>
           )}
           {onCancelReparse && (

@@ -173,7 +173,8 @@ export interface ClipJobRepository {
     readonly storageKey?: string;
     readonly now: Date;
   }): Promise<void>;
-  completeArticleJob(
+  confirmLongVideo(userId: string, jobId: string, now: Date): Promise<ClipJobDto>;
+  completeJob(
     jobId: string,
     caller: RunnerClaimCaller,
     input: CompleteClipJobRequest,

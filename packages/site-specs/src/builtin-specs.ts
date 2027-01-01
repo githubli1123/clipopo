@@ -5,8 +5,19 @@ export const BUILTIN_SITE_SPECS: readonly SiteSpec[] = [
     id: 'xiaohongshu',
     label: '小红书',
     enabled: true,
-    hostPatterns: ['xiaohongshu.com', '*.xiaohongshu.com', 'xhslink.com', '*.xhslink.com'],
-    urlPatterns: ['*.xiaohongshu.com/explore/*', '*.xiaohongshu.com/discovery/item/*'],
+    hostPatterns: [
+      'xiaohongshu.com',
+      '*.xiaohongshu.com',
+      'xhslink.com',
+      '*.xhslink.com',
+      '*.rednote.com',
+    ],
+    urlPatterns: [
+      '*.xiaohongshu.com/explore/*',
+      '*.xiaohongshu.com/discovery/item/*',
+      '*.rednote.com/explore/*',
+      '*.rednote.com/discovery/item/*',
+    ],
     capture: {
       readySelectors: ['#noteContainer', '.note-container'],
       minReadyTextLength: 1,

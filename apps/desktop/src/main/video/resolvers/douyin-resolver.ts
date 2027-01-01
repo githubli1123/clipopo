@@ -32,6 +32,7 @@ export const douyinResolver: VideoSourceResolver = {
       platform: 'douyin',
       ...(videoId ? { videoId } : {}),
       title: captured.title,
+      durationSec: captured.durationSec,
       ...(captured.thumbnailUrl ? { thumbnailUrl: captured.thumbnailUrl } : {}),
       webpageUrl: captured.finalUrl,
       ...(captured.directVideoUrl ? { directVideoUrl: captured.directVideoUrl } : {}),

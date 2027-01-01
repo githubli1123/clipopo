@@ -25,6 +25,6 @@ export const RunnerUpdateSchema = z.strictObject({
   change: RunnerChangeSchema,
 });
 export const VerifyTaskSchema = ClipTaskIdInputSchema.extend({
-  action: z.enum(['takeover', 'resume']),
+  action: z.enum(['takeover', 'resume', 'confirm_duration']),
 }).strict();
 export type VerifyTask = z.infer<typeof VerifyTaskSchema>;

@@ -1,8 +1,10 @@
 import type { ClipTraceRecord } from '@clipopo/shared';
 import { ArrowCounterClockwiseIcon, GlobeIcon, WarningIcon, XIcon } from '@phosphor-icons/react';
 import { useState, type JSX } from 'react';
+import { isServerVideoNote } from '../../../shared/clip-urls.js';
 import type {
   ArticleReparseMode,
+  ClipReparseInput,
   DesktopDocDto,
   ReparseTargetMode,
   VideoReparseMode,
@@ -26,11 +28,7 @@ export interface ReparseModalProps {
   readonly initialVideoMode?: VideoReparseMode;
   readonly onClose: () => void;
   readonly onOpenBrowser?: (url: string) => void;
-  readonly onSubmitArticle: (input: {
-    readonly docId: string;
-    readonly mode: ArticleReparseMode;
-    readonly targetMode: ReparseTargetMode;
-  }) => Promise<boolean>;
+  readonly onSubmitClip: (input: ClipReparseInput) => Promise<boolean>;
   readonly onSubmitVideo: (input: {
     readonly docId: string;
     readonly reparseMode: VideoReparseMode;
@@ -51,7 +49,7 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
     initialVideoMode,
     onClose,
     onOpenBrowser,
-    onSubmitArticle,
+    onSubmitClip,
     onSubmitVideo,
   } = props;
 
@@ -59,7 +57,7 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
   const failedMediaCount = countRepairableArticleMedia(doc);
   const hasSafeSource = Boolean(doc.sourceUrl && isSafeHttpUrl(doc.sourceUrl));
   const hasVideoSource = hasRemoteVideoSource(doc) || hasLocalArchivedVideo(doc);
-  const likelyEdited = isLikelyManuallyEdited(doc, degraded);
+  const likelyEdited = isLikelyManuallyEdited(doc);
 
   const defaultArticleMode: ArticleReparseMode =
     initialArticleMode ??
@@ -75,12 +73,17 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
   const [articleMode, setArticleMode] = useState<ArticleReparseMode>(defaultArticleMode);
   const [videoMode, setVideoMode] = useState<VideoReparseMode>(defaultVideoMode);
   const [targetMode, setTargetMode] = useState<ReparseTargetMode>(() =>
-    getDefaultReparseTargetMode(doc, degraded),
+    getDefaultReparseTargetMode(doc),
   );
   const [submitting, setSubmitting] = useState(false);
 
   const domain = domainLabelFromUrl(doc.sourceUrl, doc.kind);
   const isArticle = doc.kind === 'article_clip';
+  const captureMode = isArticle
+    ? articleMode
+    : videoMode === 'full_reparse' && isServerVideoNote(doc)
+      ? 'full'
+      : null;
   const showTargetSelector = !isArticle || articleMode === 'full';
   const showOverwriteWarning = showTargetSelector && likelyEdited && targetMode === 'overwrite';
 
@@ -94,11 +97,11 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
     if (!canSubmit || submitting) return;
     setSubmitting(true);
     try {
-      const ok = isArticle
-        ? await onSubmitArticle({
+      const ok = captureMode
+        ? await onSubmitClip({
             docId: doc.id,
-            mode: articleMode,
-            targetMode: articleMode === 'repair_media' ? 'overwrite' : targetMode,
+            mode: captureMode,
+            targetMode: captureMode === 'repair_media' ? 'overwrite' : targetMode,
           })
         : await onSubmitVideo({
             docId: doc.id,
@@ -118,7 +121,13 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
       <div className={styles.content}>
         <div className={styles.header}>
           <h2>{isArticle ? '重新解析网页剪藏' : '重新解析视频笔记'}</h2>
-          <IconButton size="small" icon={XIcon} label="关闭窗口" onClick={onClose} />
+          <IconButton
+            data-initial-focus
+            size="small"
+            icon={XIcon}
+            label="关闭窗口"
+            onClick={onClose}
+          />
         </div>
 
         <div className={styles.docSummary}>
@@ -169,7 +178,7 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
               />
               <p className={styles.fieldDesc}>
                 {videoMode === 'full_reparse'
-                  ? '重新检查视频来源，提取可用的字幕和关键帧。没有字幕时不会自动转写。'
+                  ? '重新检查视频来源，提取可用的字幕和关键帧。缺少字幕时，可在原片下方点击「语音转写」并确认积分。'
                   : '用本机已保存的字幕生成时间轴，不重新下载视频。'}
               </p>
             </div>
@@ -198,11 +207,15 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
             <p className={styles.fieldDesc}>
               {isArticle
                 ? targetMode === 'overwrite'
-                  ? '覆盖后保留原目录和标签，并保存上一版正文，方便回退。'
+                  ? doc.clipRule === 'restricted_stub'
+                    ? '如果原任务仍在等待验证，会打开该任务。看到正文后，点击「继续采集」。'
+                    : '覆盖后保留原目录和标签，并保存上一版正文，方便回退。'
                   : '保留当前文档，将新剪藏另存到原目录。'
                 : targetMode === 'overwrite'
                   ? `原地更新当前文档，保留创建时间与已打标签（${String(doc.tags.length)} 个）。`
-                  : '保留当前文档不动，将重新解析结果另存为一篇新文档并继承原标签。'}
+                  : captureMode
+                    ? '保留当前文档，将新笔记另存到原目录，不复制标签。'
+                    : '保留当前文档不动，将重新解析结果另存为一篇新文档并继承原标签。'}
             </p>
           </div>
         )}
@@ -227,7 +240,6 @@ export function ReparseModal(props: ReparseModalProps): JSX.Element {
           <div className={styles.footerRight}>
             <Button onClick={onClose}>取消</Button>
             <Button
-              data-initial-focus
               variant="primary"
               icon={ArrowCounterClockwiseIcon}
               busy={submitting}

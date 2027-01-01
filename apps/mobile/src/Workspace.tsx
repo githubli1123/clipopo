@@ -138,16 +138,18 @@ export function Workspace({
     await refresh();
   }
 
-  function open(id: string) {
-    if (latest.current.docs.has(id)) {
-      setReading(id);
-      return;
-    }
+  function openLatest(id: string, reused = false) {
     run(async () => {
       await afterWrite();
       if (!latest.current.docs.has(id)) throw new Error('未找到该文档，可能已超过回收站保留期');
       setReading(id);
+      if (reused) Alert.alert('已打开已有总结', '相同素材已完成分析，本次没有重复扣分。');
     });
+  }
+
+  function open(id: string) {
+    if (latest.current.docs.has(id)) setReading(id);
+    else openLatest(id);
   }
 
   function show() {
@@ -203,6 +205,10 @@ export function Workspace({
           doc={doc}
           client={client}
           onClose={back}
+          onAnalysis={(result) => {
+            if ('docId' in result) openLatest(result.docId, result.reused);
+            else showTask(result.jobId);
+          }}
           onError={report}
           onEdit={() => {
             if (!doc.deletedAt) {
@@ -290,9 +296,10 @@ export function Workspace({
           <Tasks
             key={notified}
             notified={notified}
+            docs={library.docs}
             session={session}
             client={client}
-            open={open}
+            open={openLatest}
             report={report}
           />
         ) : (

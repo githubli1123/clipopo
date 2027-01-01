@@ -1,11 +1,13 @@
 import { readdirSync, readFileSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
-import { VideoClipSettingsSchema, type ClaimedClipJob } from '@clipopo/shared';
+import { createAppError, VideoClipSettingsSchema, type ClaimedClipJob } from '@clipopo/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { toByteStream } from '../storage/cas-blob-store.js';
 import { RunnerClient } from '../sync/runner-client.js';
 import { createDevice, user, image, hash } from '../sync/test-device.js';
 import { DesktopRunner } from './desktop-runner.js';
+import type { CapturedPage } from './electron-capturer.js';
+import { executeVideo, type VideoCollector } from './execute-video.js';
 import { executeArticle, type ArticleDeps } from './execute-article.js';
 import type { FetchAsset } from './media-archiver.js';
 import { RunnerFailures } from './runner-failures.js';
@@ -65,6 +67,8 @@ beforeEach(() => {
   client = new RunnerClient(fetchImpl);
   deps = {
     client,
+    collectVideo: vi.fn(),
+    localStore: device.store,
     cas: device.cas,
     capturer: { capture },
     fetchAsset,
@@ -105,6 +109,8 @@ it('uses only job-authorized blob routes, reports degraded images and preserves 
       response({ job: { ...claimed.job, status: 'completed', docId: 'doc' } }),
     );
   expect(await executeArticle(deps, scope(), claimed)).toEqual({ docId: 'doc', mappings: [] });
+  expect(capture.mock.calls[0]?.[0]).toBe(url);
+  expect(capture.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
   expect(fetchAsset).toHaveBeenCalledTimes(2);
   expect(
     fetchImpl.mock.calls.map(
@@ -179,7 +185,6 @@ it('heartbeats while busy, bounds concurrency and releases sleep prevention afte
   capture.mockReturnValue(pending.promise);
   const runner = new DesktopRunner({
     ...deps,
-    localStore: device.store,
     syncEngine: device.engine,
     logger: device.logger,
     onChange: vi.fn(),
@@ -220,21 +225,55 @@ function manualFixture() {
   claimed.lease.expiresAt = new Date(Date.now() + 600_000).toISOString();
   claimed.job = { ...claimed.job, status: 'capturing', lease: claimed.lease };
   fetchImpl.mockResolvedValueOnce(response({ claimed }));
-  const openVerification = vi.fn();
+  const read = vi
+    .fn<() => Promise<CapturedPage>>()
+    .mockResolvedValue({ html: '<article>已验证</article>', finalUrl: url });
+  const openVerification = vi
+    .fn<ConstructorParameters<typeof DesktopRunner>[0]['openVerification']>()
+    .mockImplementation(() => () => read());
+  const onChange = vi.fn();
   const preventSleep = vi.fn(() => vi.fn());
   device.store.setKv('runner_prevent_sleep', 'true');
   const runner = new DesktopRunner({
     ...deps,
-    localStore: device.store,
     syncEngine: device.engine,
     logger: device.logger,
-    onChange: vi.fn(),
+    onChange,
     preventSleep,
     openVerification,
   });
   runner.start();
-  return { runner, auto, renew, claimed, openVerification, preventSleep };
+  return { runner, auto, renew, claimed, read, openVerification, preventSleep, onChange };
 }
+
+it('prompts on close without uploading and reuses the same deadline on reopen', async () => {
+  const { runner, claimed, openVerification, onChange } = manualFixture();
+  try {
+    await runner.takeover('job');
+    onChange.mockClear();
+    await openVerification.mock.calls[0]![1]();
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(runner.verificationFor(claimed.job)).toEqual({
+      expiresAt: claimed.lease.expiresAt,
+      pageClosed: true,
+    });
+    await runner.takeover('job');
+    expect(openVerification).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(runner.verificationFor(claimed.job)).toEqual({
+      expiresAt: claimed.lease.expiresAt,
+      pageClosed: false,
+    });
+    runner.cancel('job');
+    onChange.mockClear();
+    expect(openVerification.mock.calls[1]![1]()).toBeUndefined();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(runner.verificationFor(claimed.job)).toBeUndefined();
+    expect(capture).not.toHaveBeenCalled();
+  } finally {
+    runner.dispose();
+  }
+});
 
 it('waits only on user action, never renews manual work, and frees the slot after ten minutes', async () => {
   const { runner, auto, renew, claimed, openVerification, preventSleep } = manualFixture();
@@ -242,10 +281,13 @@ it('waits only on user action, never renews manual work, and frees the slot afte
     expect(openVerification).not.toHaveBeenCalled();
     await runner.takeover('job');
     expect(fetchImpl.mock.calls[0]?.[0]).toMatch(/\/clip-jobs\/job\/takeover$/);
-    expect(openVerification).toHaveBeenCalledExactlyOnceWith(url);
+    expect(openVerification).toHaveBeenCalledExactlyOnceWith(url, expect.any(Function));
     await expect(runner.takeover('other')).rejects.toThrow('稍后再接管');
     await vi.advanceTimersByTimeAsync(599_999);
-    expect(runner.verificationFor(claimed.job)).toBe(claimed.lease.expiresAt);
+    expect(runner.verificationFor(claimed.job)).toEqual({
+      expiresAt: claimed.lease.expiresAt,
+      pageClosed: false,
+    });
     expect(renew).not.toHaveBeenCalled();
     expect(capture).not.toHaveBeenCalled();
     expect(preventSleep).not.toHaveBeenCalled();
@@ -269,7 +311,7 @@ it('lets a click during an empty poll take over without a second click', async (
     expect(fetchImpl).not.toHaveBeenCalled();
     poll.resolve(null);
     await request;
-    expect(openVerification).toHaveBeenCalledExactlyOnceWith(url);
+    expect(openVerification).toHaveBeenCalledExactlyOnceWith(url, expect.any(Function));
   } finally {
     runner.dispose();
   }
@@ -298,20 +340,114 @@ it('rechecks the live lease before continuing and never captures after a remote 
     runner.dispose();
   }
 });
-it('captures the server URL once after verification and reports a repeated gate without reopening', async () => {
-  const { runner, claimed, openVerification, preventSleep } = manualFixture();
+it.each(['open', 'closed'])(
+  'continues the %s verification tab without navigating again',
+  async (state) => {
+    const { runner, claimed, openVerification, read, preventSleep } = manualFixture();
+    try {
+      await runner.takeover('job');
+      if (state === 'closed') await openVerification.mock.calls[0]![1]();
+      expect(read).toHaveBeenCalledTimes(state === 'closed' ? 1 : 0);
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      fetchImpl
+        .mockResolvedValueOnce(response({ job: claimed.job }))
+        .mockResolvedValueOnce(
+          response({ outcome: 'cleaned', job: claimed.job, mediaWorkList: [] }),
+        )
+        .mockResolvedValueOnce(
+          response({ job: { ...claimed.job, status: 'completed', docId: 'doc' } }),
+        );
+      await runner.resume('job');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(read).toHaveBeenCalledOnce();
+      expect(capture).not.toHaveBeenCalled();
+      expect(openVerification).toHaveBeenCalledOnce();
+      expect(preventSleep).toHaveBeenCalledOnce();
+      expect(fetchImpl.mock.calls[2]?.[0]).toMatch(/\/snapshot$/);
+      expect(requestBody(2)).toMatchObject({
+        leaseId: 'lease',
+        snapshot: { html: '<article>已验证</article>', url },
+      });
+      expect(fetchImpl.mock.calls[3]?.[0]).toMatch(/\/complete$/);
+    } finally {
+      runner.dispose();
+    }
+  },
+);
+it('waits for the page read before offering to continue after close', async () => {
+  const { runner, claimed, openVerification, read, onChange } = manualFixture();
+  const pending = Promise.withResolvers<CapturedPage>();
   try {
     await runner.takeover('job');
-    capture.mockRejectedValue(new VerificationRequired('challenge', '验证'));
-    fetchImpl
-      .mockResolvedValueOnce(response({ job: claimed.job }))
-      .mockResolvedValueOnce(response({ job: { ...claimed.job, status: 'waiting_human' } }));
-    await runner.resume('job');
+    onChange.mockClear();
+    read.mockReturnValueOnce(pending.promise);
+    const closing = openVerification.mock.calls[0]![1]();
+    expect(runner.verificationFor(claimed.job)?.pageClosed).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+    pending.reject(createAppError('INVALID_INPUT', '未读到正文'));
+    await closing;
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(runner.verificationFor(claimed.job)).toMatchObject({
+      pageClosed: true,
+      pageError: '未读到正文',
+    });
+  } finally {
+    runner.dispose();
+  }
+});
+it('keeps the lease on a wrong page, then discards the old read on reopen', async () => {
+  const { runner, claimed, openVerification, read } = manualFixture();
+  try {
+    await runner.takeover('job');
+    read.mockRejectedValueOnce(createAppError('INVALID_INPUT', '请重新打开网页'));
+    await openVerification.mock.calls[0]![1]();
+    expect(runner.verificationFor(claimed.job)?.pageError).toBe('请重新打开网页');
+    fetchImpl.mockResolvedValueOnce(response({ job: claimed.job }));
+    await expect(runner.resume('job')).rejects.toThrow('请重新打开网页');
+    expect(runner.verificationFor(claimed.job)?.pageClosed).toBe(true);
+    await runner.takeover('job');
+    expect(runner.verificationFor(claimed.job)?.pageError).toBeUndefined();
+    expect(read).toHaveBeenCalledOnce();
+    await openVerification.mock.calls[1]![1]();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(capture).not.toHaveBeenCalled();
+  } finally {
+    runner.dispose();
+  }
+});
+it('keeps the new tab open when an earlier continue is still checking ownership', async () => {
+  const { runner, claimed, read } = manualFixture();
+  try {
+    await runner.takeover('job');
+    const check = Promise.withResolvers<Response>();
+    fetchImpl.mockReturnValueOnce(check.promise);
+    const continuing = runner.resume('job');
+    await runner.takeover('job');
+    check.resolve(response({ job: claimed.job }));
+    await expect(continuing).rejects.toThrow('网页已重新打开');
+    expect(read).not.toHaveBeenCalled();
+    expect(runner.verificationFor(claimed.job)?.pageClosed).toBe(false);
+  } finally {
+    runner.dispose();
+  }
+});
+it('does not submit an in-flight read after an account switch', async () => {
+  const { runner, claimed, read, openVerification } = manualFixture();
+  const pending = Promise.withResolvers<CapturedPage>();
+  try {
+    await runner.takeover('job');
+    read.mockReturnValueOnce(pending.promise);
+    const closing = openVerification.mock.calls[0]![1]();
+    fetchImpl.mockResolvedValueOnce(response({ job: claimed.job }));
+    const resumed = runner.resume('job');
     await vi.advanceTimersByTimeAsync(1);
-    expect(capture).toHaveBeenCalledExactlyOnceWith(url, expect.anything());
-    expect(openVerification).toHaveBeenCalledOnce();
-    expect(preventSleep).toHaveBeenCalledOnce();
-    expect(fetchImpl.mock.calls.at(-1)?.[0]).toMatch(/\/gate$/);
+    device.store.setAuthSession(user('bob'));
+    pending.resolve({ html: '<article>previous account</article>', finalUrl: url });
+    await closing;
+    await expect(resumed).rejects.toThrow();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(capture).not.toHaveBeenCalled();
   } finally {
     runner.dispose();
   }
@@ -323,4 +459,120 @@ it('rejects an unrelated device list and removal of this session', async () => {
     client.changeDevice(scope(), { kind: 'remove', deviceId: 'laptop' }),
   ).rejects.toThrow('账号设置');
   expect(fetchImpl).toHaveBeenCalledOnce();
+});
+
+it('hands the server-selected post video to the same lease without fetching it as an article', async () => {
+  const claimed = claim();
+  claimed.job.url = 'https://xhslink.com/o/6EqXuKxKzON';
+  const post = {
+    id: 'm1',
+    kind: 'video',
+    provider: 'xiaohongshu',
+    role: 'content',
+    title: '主视频',
+    sourceUrl: 'https://cdn.example.org/main.mp4',
+    status: 'remote_only',
+    durationSec: 30,
+  } as const;
+  const job = { ...claimed.job, pool: 'video', status: 'capturing' };
+  const collectVideo = vi.fn<VideoCollector>().mockResolvedValue({
+    ok: true,
+    value: {
+      asset: { ...post, id: 'v1' },
+      frames: [],
+      segments: [{ startSec: 1, endSec: 2, text: '测试' }],
+    },
+  });
+  capture.mockResolvedValue({
+    html: '<video></video>',
+    finalUrl: 'https://www.rednote.com/discovery/item/123?type=video',
+  });
+  fetchImpl
+    .mockResolvedValueOnce(response({ outcome: 'cleaned', job, mediaWorkList: [post] }))
+    .mockResolvedValueOnce(response({ saved: true }))
+    .mockResolvedValueOnce(response({ job: { ...job, status: 'completed', docId: 'vdoc' } }));
+  expect(await executeArticle({ ...deps, collectVideo }, scope(), claimed)).toEqual({
+    docId: 'vdoc',
+    mappings: [],
+  });
+  expect(capture).toHaveBeenCalledOnce();
+  expect(collectVideo).toHaveBeenCalledWith('job', claimed.job.url, scope().signal, false, post);
+  expect(fetchAsset).not.toHaveBeenCalled();
+  expect(requestBody(1)).toMatchObject({
+    leaseId: 'lease',
+    checkpoint: { url: claimed.job.url, stepName: 'video_capture' },
+  });
+  expect(requestBody(2)).toEqual({ leaseId: 'lease', mediaUpdates: [] });
+});
+
+it('prepares a leased video and checkpoints its timeline before completion, without writing a local note', async () => {
+  const scopeJob = claim();
+  scopeJob.job.pool = 'video';
+  scopeJob.job.url = 'https://youtu.be/abc';
+  const collectVideo = vi.fn<VideoCollector>().mockResolvedValue({
+    ok: true,
+    value: {
+      asset: {
+        id: 'v1',
+        title: '课程',
+        sourceUrl: scopeJob.job.url,
+        kind: 'video',
+        status: 'remote_only',
+      },
+      frames: [],
+      segments: [{ startSec: 0, endSec: 3, text: '测试' }],
+    },
+  });
+  fetchImpl
+    .mockResolvedValueOnce(response({ saved: true }))
+    .mockResolvedValueOnce(
+      response({ job: { ...scopeJob.job, status: 'completed', docId: 'vdoc' } }),
+    );
+  const result = await executeVideo(
+    { ...deps, collectVideo, localStore: device.store },
+    scope(),
+    scopeJob,
+  );
+  expect(result).toEqual({ docId: 'vdoc', mappings: [] });
+  expect(requestBody(0)).toMatchObject({
+    leaseId: 'lease',
+    checkpoint: { stepName: 'video_capture', jobId: 'job', segments: [{ text: '测试' }] },
+  });
+  expect(requestBody(1)).toEqual({ leaseId: 'lease', mediaUpdates: [] });
+  expect(device.store.getDocument('vdoc')).toBeNull();
+});
+
+it('pauses long clips before submission and reuses a capture made on another device', async () => {
+  const scopeJob = claim();
+  scopeJob.job.pool = 'video';
+  scopeJob.job.url = 'https://youtu.be/abc';
+  const collectVideo = vi
+    .fn<VideoCollector>()
+    .mockResolvedValue({ ok: true, value: { durationSec: 7380 } });
+  fetchImpl.mockResolvedValueOnce(response({ saved: true }));
+  await executeVideo({ ...deps, collectVideo, localStore: device.store }, scope(), scopeJob);
+  expect(requestBody(0)).toMatchObject({
+    leaseId: 'lease',
+    checkpoint: { stepName: 'video_duration', durationSec: 7380 },
+  });
+  expect(fetchImpl).toHaveBeenCalledOnce();
+  scopeJob.checkpoints.push({
+    jobId: 'job',
+    stepName: 'video_capture',
+    title: '测试',
+    url: scopeJob.job.url,
+    blobHash: hash,
+    posterBlobHash: null,
+    segments: [],
+    frames: [],
+  });
+  fetchImpl.mockResolvedValueOnce(
+    response({ job: { ...scopeJob.job, status: 'completed', docId: 'vdoc' } }),
+  );
+  expect(
+    await executeVideo({ ...deps, collectVideo, localStore: device.store }, scope(), scopeJob),
+  ).toMatchObject({
+    docId: 'vdoc',
+  });
+  expect(collectVideo).toHaveBeenCalledOnce();
 });

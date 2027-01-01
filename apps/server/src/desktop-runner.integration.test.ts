@@ -4,7 +4,9 @@ import {
   AuthSessionResponseSchema,
   ClaimClipJobResponseSchema,
   ClipJobDtoSchema,
+  ListClipJobsResponseSchema,
   SubmitClipJobResultSchema,
+  SyncPullResponseSchema,
 } from '@clipopo/shared';
 import { z } from 'zod';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -164,4 +166,144 @@ it('bounds human verification to the requesting desktop and restores quiet waiti
   const removed = await phone.call('devices/' + main.id, undefined, 'DELETE');
   expect((await value(removed)).releasedLeases).toBe(1);
   expect(await phone.job(id)).toMatchObject({ status: 'waiting_human', docId: stub.docId });
+});
+
+async function gatedArticle() {
+  const main = await device('primary');
+  const phone = await device('phone', 'mobile');
+  const id = await phone.submit(main.id);
+  const first = await main.claim();
+  const route = 'runner/jobs/' + id;
+  await value(
+    await main.call(route + '/gate', { leaseId: first?.lease.leaseId, gateReason: 'challenge' }),
+  );
+  const stub = await phone.job(id);
+  if (!stub.docId || stub.status !== 'waiting_human') throw Error('Expected a restricted article');
+  const { docId, url } = stub;
+  const post = async (options: object) => {
+    const response = await main.call('clip-jobs', { url, ...options });
+    const result = SubmitClipJobResultSchema.parse(await value(response));
+    if (result.code !== 'ACCEPTED') throw Error('Job not accepted');
+    return result.job;
+  };
+  const pull = async () =>
+    SyncPullResponseSchema.parse(await value(await phone.call('sync/pull'))).docs;
+  const finish = async (leaseId: string, jobId = id) => {
+    const path = 'runner/jobs/' + jobId;
+    const html =
+      '<article><h1>Article</h1><p>' + 'Actual article content. '.repeat(25) + '</p></article>';
+    const snapshot = await value(
+      await main.call(path + '/snapshot', { leaseId, snapshot: { url, html } }),
+    );
+    expect(snapshot.outcome).toBe('cleaned');
+    await value(await main.call(path + '/complete', { leaseId }));
+    return phone.job(jobId);
+  };
+  return {
+    main,
+    phone,
+    id,
+    docId,
+    url,
+    stub,
+    post,
+    pull,
+    finish,
+    take: 'clip-jobs/' + id + '/takeover',
+  };
+}
+
+it('reuses a restricted article before and during verification without changing its lease or document', async () => {
+  const { main, phone, id, docId, url, stub, post, pull, finish, take } = await gatedArticle();
+  const overwrite = {
+    url: url + '?utm_source=retry',
+    overwriteDocId: docId,
+    targetRunner: 'desktop',
+    targetDeviceId: main.id,
+  };
+  expect(await post(overwrite)).toEqual(stub);
+  const [before] = await pull();
+  expect(before).toMatchObject({ id: docId, version: 1, clipRule: 'restricted_stub' });
+  expect(before?.contentMd).toContain('继续采集');
+  const claimed = await main.claim(take);
+  if (!claimed) throw Error('Expected verification lease');
+  expect(await post({ overwriteDocId: docId, targetRunner: 'cloud' })).toEqual(claimed.job);
+  expect(await pull()).toEqual([before]);
+  expect(await main.claim()).toBeNull();
+  expect(await finish(claimed.lease.leaseId)).toMatchObject({ id, docId, status: 'completed' });
+  const docs = await pull();
+  expect(docs).toMatchObject([{ id: docId, version: 2 }]);
+  expect(docs[0]?.contentMd).toContain('Actual article content');
+  expect(
+    ListClipJobsResponseSchema.parse(await value(await phone.call('clip-jobs'))).jobs,
+  ).toHaveLength(1);
+  expect((await post(overwrite)).id).not.toBe(id);
+});
+
+it('keeps copies separate from restricted articles and refuses to replace a stub from another URL', async () => {
+  const { main, docId, id, post, stub } = await gatedArticle();
+  const wrong = await main.call('clip-jobs', {
+    url: 'https://example.org/other',
+    overwriteDocId: docId,
+  });
+  expect(wrong.status).toBe(400);
+  const copy = await post({ saveAsNew: true });
+  expect(copy.id).not.toBe(id);
+  expect(copy.docId).toBeNull();
+  expect(await post({ saveAsNew: true })).toEqual(copy);
+  expect(await post({ overwriteDocId: docId })).toEqual(stub);
+  await value(await main.call('clip-jobs/' + id + '/cancel', {}));
+  const replacement = await post({ overwriteDocId: docId });
+  expect(replacement.id).not.toBe(id);
+  expect(replacement.id).not.toBe(copy.id);
+  expect(replacement.docId).toBe(docId);
+  expect(replacement.overwriteDocId).toBeUndefined();
+  expect(await post({ overwriteDocId: docId })).toEqual(replacement);
+});
+
+it('retains the folder and tags when a canceled article is retried in its own stub', async () => {
+  const { main, phone, id, docId, post, finish, pull } = await gatedArticle();
+  await value(await main.call('clip-jobs/' + id + '/cancel', {}));
+  const retry = await post({ overwriteDocId: docId, targetDeviceId: main.id });
+  expect(await post({})).toEqual(retry);
+  const claimed = await main.claim();
+  if (!claimed) throw Error('Expected retry lease');
+  const metadata = { folderPath: 'Articles', tags: ['reading'] };
+  await value(await phone.call('sync/documents/' + docId + '/metadata', metadata, 'PATCH'));
+  expect(await finish(claimed.lease.leaseId, retry.id)).toMatchObject({
+    docId,
+    status: 'completed',
+  });
+  expect(await pull()).toMatchObject([{ id: docId, version: 3, ...metadata }]);
+});
+
+it.each(['verification', 'retry'])('does not let a late %s replace saved content', async (mode) => {
+  const { main, phone, id, docId, url, finish, take, post, pull } = await gatedArticle();
+  if (mode === 'retry') {
+    await value(await main.call('clip-jobs/' + id + '/cancel', {}));
+    await post({ overwriteDocId: docId, targetDeviceId: main.id });
+  }
+  const claimed = await main.claim(mode === 'retry' ? undefined : take);
+  if (!claimed) throw Error('Expected verification lease');
+  const contentMd = 'Previously saved text';
+  const document = {
+    id: docId,
+    kind: 'article_clip',
+    title: 'Saved',
+    sourceUrl: url,
+    clipRule: 'restricted_stub',
+    contentMd,
+    tags: [],
+    assetHashes: [],
+    wordCount: contentMd.length,
+    baseVersion: 1,
+    deleted: false,
+  };
+  await value(await phone.call('sync/push', { docs: [document] }));
+  expect(await finish(claimed.lease.leaseId, claimed.job.id)).toMatchObject({
+    status: 'failed',
+    errorCode: 'CONFLICT',
+    failedStage: 'committing',
+  });
+  expect(await pull()).toMatchObject([{ id: docId, contentMd, version: 2 }]);
 });

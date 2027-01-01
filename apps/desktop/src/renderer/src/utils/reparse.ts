@@ -27,6 +27,13 @@ export interface ActiveReparseStatus {
   readonly status: 'queued' | 'running';
   readonly message: string;
   readonly label: string;
+  readonly verification?: 'waiting' | 'closed';
+}
+
+export function waitingTaskLabel(task: ClipTaskDto): string {
+  if (task.gateKind === 'long_video') return '等待时长确认';
+  if (task.verificationPageClosed && task.error) return '需重新打开网页';
+  return task.verificationPageClosed ? '等待继续采集' : '等待人工验证';
 }
 
 export function isRepairableArticleMediaItem(item: MediaAsset): boolean {
@@ -64,8 +71,12 @@ export function canReparseDoc(doc: DesktopDocDto): boolean {
   return countRepairableArticleMedia(doc) > 0;
 }
 
+function hasVoiceTimeline(content: string) {
+  return /^## 语音转写与时间轴\s+\[[\d:]+\]\(#t=\d+\)/m.test(content);
+}
+
 export function isVideoNotePlaceholder(doc: Pick<DesktopDocDto, 'kind' | 'contentMd'>): boolean {
-  if (doc.kind !== 'video_note') return false;
+  if (doc.kind !== 'video_note' || hasVoiceTimeline(doc.contentMd)) return false;
   return (
     doc.contentMd.includes('> 转写来源：暂无字幕') ||
     doc.contentMd.includes('暂无可用字幕或转写内容')
@@ -148,12 +159,14 @@ export function detectDocDegradedStatus(
     if (isVideoNotePlaceholder(doc)) {
       return {
         kind: 'placeholder_transcript',
-        message: '未找到字幕。可以在登录视频站点后重新解析，检查是否有可用字幕。',
+        message: hasLocalArchivedVideo(doc)
+          ? '未找到字幕。点击原片下方的「语音转写」可查看积分预估，也可以直接总结画面。'
+          : '未找到字幕。请先离线保存或关联原片，再选择语音转写。',
         suggestedVideoMode: 'full_reparse',
       };
     }
     const archiveFailed = doc.mediaManifest?.[0]?.archiveState === 'failed';
-    if (trace?.outcome === 'degraded' || archiveFailed) {
+    if ((trace?.outcome === 'degraded' && !hasVoiceTimeline(doc.contentMd)) || archiveFailed) {
       return {
         kind: 'degraded_video',
         message: '上次未能获取全部内容。可以用已有字幕整理笔记，也可以重新解析视频。',
@@ -164,23 +177,13 @@ export function detectDocDegradedStatus(
   return null;
 }
 
-export function isLikelyManuallyEdited(
-  doc: DesktopDocDto,
-  degraded: DocDegradedStatus | null,
-): boolean {
-  if ((doc.localRev ?? 1) <= 1) return false;
-  if (degraded?.kind === 'placeholder_transcript') return false;
-  if (doc.kind === 'article_clip' && doc.wordCount < 40 && (doc.mediaManifest?.length ?? 0) === 0) {
-    return false;
-  }
-  return true;
+export function isLikelyManuallyEdited(doc: DesktopDocDto): boolean {
+  // A freshly synced document can have a local revision of 1 and years of remote edits.
+  return doc.kind === 'video_note' || Math.max(doc.baseVersion ?? 1, doc.localRev ?? 1) > 1;
 }
 
-export function getDefaultReparseTargetMode(
-  doc: DesktopDocDto,
-  degraded: DocDegradedStatus | null,
-): ReparseTargetMode {
-  return isLikelyManuallyEdited(doc, degraded) ? 'copy' : 'overwrite';
+export function getDefaultReparseTargetMode(doc: DesktopDocDto): ReparseTargetMode {
+  return isLikelyManuallyEdited(doc) ? 'copy' : 'overwrite';
 }
 
 export function findActiveReparseForDoc(
@@ -198,9 +201,15 @@ export function findActiveReparseForDoc(
       taskId: clipTask.id,
       status: clipTask.status,
       message: clipTask.message,
+      verification:
+        clipTask.stage === 'waiting_user' && clipTask.gateKind !== 'long_video'
+          ? clipTask.verificationPageClosed
+            ? 'closed'
+            : 'waiting'
+          : undefined,
       label:
         clipTask.stage === 'waiting_user'
-          ? '等待人工验证'
+          ? waitingTaskLabel(clipTask)
           : clipTask.status === 'queued'
             ? '排队中'
             : clipTask.reparseMode === 'repair_media'

@@ -29,6 +29,38 @@ describe('public article media', () => {
     expect(result.markdown).toContain('![安装完成]');
   });
 
+  const topic = `<html><body><div id="Wrapper"><div class="content">
+    <div id="Rightbar"><div class="box" id="pro-campaign-container">
+      <p>Promoted by Sidebar</p><img src="https://example.org/promo.jpg">
+    </div></div>
+    <div id="Main"><div class="box">
+      <h1>关于推广文案的讨论</h1>
+      <div class="topic_content"><p>主帖引用了 Promoted by 这段文字。</p>
+        <img src="https://example.org/topic.jpg"></div>
+      <div class="topic_content"><p>补充一张截图的说明。</p></div>
+    </div><div id="topic-replies"><div class="reply_content">回复也应该保留。</div></div></div>
+  </div></div></body></html>`;
+
+  it('excludes V2EX sidebar campaigns while preserving the topic, addendum and replies', async () => {
+    const result = await clipDocument({ url: 'https://www.v2ex.com/t/123?p=2', html: topic });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') return;
+    expect(result.markdown).not.toContain('Promoted by Sidebar');
+    expect(result.markdown).toContain('主帖引用了 Promoted by 这段文字');
+    expect(result.markdown).toContain('补充一张截图的说明');
+    expect(result.markdown).toContain('回复也应该保留');
+    expect(result.media.map((m) => m.sourceUrl)).toEqual(['https://example.org/topic.jpg']);
+  });
+
+  it.each(['https://example.org/t/123', 'https://www.v2ex.com/go/test'])(
+    'leaves the same markup alone outside V2EX topics at %s',
+    async (url) => {
+      const result = await clipDocument({ url, html: topic });
+      expect(result.status).toBe('ok');
+      if (result.status === 'ok') expect(result.markdown).toContain('Promoted by Sidebar');
+    },
+  );
+
   const article = `<html><body><main><article>
     <h1>演示</h1>
     <div><p>${'在正文中有一段完整的演示，介绍如何操作软件和查看结果。'.repeat(12)}</p>
