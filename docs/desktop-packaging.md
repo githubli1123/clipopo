@@ -117,11 +117,44 @@ pnpm release:upload --install-coscli
 # export COS_UPLOAD_SECRET_ID=...
 # export COS_UPLOAD_SECRET_KEY=...
 
-# 3. 签名并本地演练校验（不实际上传）
-pnpm release:upload --sign --notes "版本说明" --dry-run
-
-# 4. 正式上传（也可先单独跑 pnpm release:manifest --generate）
+# 3. 只发布更新 ZIP 和清单时，可直接签名并上传
 pnpm release:upload --sign --notes "版本说明"
 ```
 
 上传前脚本会自动用 [ed25519.ts](../apps/desktop/src/main/updater/ed25519.ts) 中内置的公钥验证 `latest.json.sig`，并核对每个 `Clipopo-<target>.zip` 的文件大小与 SHA-256。常用可选参数：`--dir`、`--bucket`（默认 `webclip-1381111088`）、`--region`（默认 `ap-shanghai`）、`--prefix`（默认 `releases/`）、`--config`、`--coscli`、`--version`、`--key`。
+
+### 同时上传安装包和签名更新
+
+在本机 Mac 上使用已配置的 `~/.cos.yaml` 和现有签名密钥。先修改 `apps/desktop/package.json` 版本号，再在仓库根目录执行下列命令。每次正式发布使用新版本号，保留上一版清单和签名。只需重传已经签名的同一份产物时，跳过构建和签名两步。
+
+```bash
+(
+  set -e
+  v=$(node -p "require('./apps/desktop/package.json').version")
+  pnpm package:desktop darwin-arm64 darwin-x64 win32-x64
+  pnpm smoke:desktop
+  (cd apps/desktop/dist/updates && shasum -a 256 -c SHA256SUMS.txt)
+  pnpm release:upload --sign --notes "请替换为本次更新说明" --dry-run
+  for file in apps/desktop/dist/installers/Clipopo-{mac-arm64.dmg,mac-x64.dmg,windows-x64.exe}; do
+    "$HOME/.clipopo/bin/coscli" cp "$file" "cos://webclip-1381111088/releases/$v/installers/${file##*/}" \
+      -e cos.ap-shanghai.myqcloud.com --bucket-type COS --disable-log --fail-output=false --process-log=false
+  done
+  pnpm release:upload --bucket webclip-1381111088 --region ap-shanghai --prefix releases/
+)
+```
+
+`--sign --dry-run` 在本地生成并核验清单和签名。循环把三个手动安装包放到私有的 `releases/<版本>/installers/`。最后一条命令复核本地签名，把三个 ZIP 放到 `releases/<版本>/`，然后依次发布 `releases/latest.json.sig` 和 `releases/latest.json`。客户端通过清单中的 SHA-256 核对 ZIP。手动安装包不在这份清单中。
+
+### 核对线上版本
+
+在生产服务的 `.env.prod` 中配置可读取 `releases/` 的 `COS_SECRET_ID`、`COS_SECRET_KEY`，核对 `COS_BUCKET=webclip-1381111088`、`COS_REGION=ap-shanghai`、`COS_ENDPOINT=https://cos.ap-shanghai.myqcloud.com` 和 `COS_RELEASE_PREFIX=releases/`。附件的 `S3_*` 配置独立生效。签名私钥只留在打包机。修改配置后按[部署指南](deploy-vps.md)重新创建服务容器。
+
+```bash
+curl -fsS https://clipopo.gulpwarm.cn/v1/releases/latest | python3 -c 'import json,sys; v=json.load(sys.stdin)["value"]; print(json.loads(v["manifestRaw"])["version"], sorted(v["downloadUrls"]))'
+```
+
+服务端最多缓存清单 60 秒。核对输出的版本号和三个平台名，避免转发带有临时下载链接的完整响应。如返回 404，请在服务器的项目目录执行以下命令，检查更新接口是否启用。已启用时再核对桶、前缀和两个清单文件的读取权限。
+
+```bash
+docker compose --env-file .env.prod -f docker-compose.prod.yml logs --tail=200 server | grep 'desktop release updater endpoint'
+```
